@@ -19,7 +19,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.contexts import jobs, linkstates, store
+from agent_hub.contexts import jobs, linkstates, store, watch
 from agent_hub.contexts.linkstates import Fact, LinkStates, age_class, rows_of
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
@@ -543,6 +543,54 @@ def test_a_late_delivery_of_an_older_state_is_no_news_against_the_readers_row(
         assert state_of(checkpoints, link) == state
 
 
+@pytest.mark.parametrize("reader", ["current", "read_failure"])
+@pytest.mark.parametrize("first", ["settle", "link_states"])
+def test_a_late_delivery_of_an_older_state_settles_no_closed_tasks_link(
+    checkpoints: Checkpoints, reader: str, first: str
+) -> None:
+    """The same delivery for a link of a closed task that nobody watches, whose watch kept a conflict: neither job
+    stores the older close, whichever runs first, also while the reader fails. A close after the change the reader's
+    row holds is stored then."""
+    task, _session = checkpoints.outbox.session()
+    link, desk, hub = linked(checkpoints, task, 1), checkpoints.outbox.desk, checkpoints.outbox.hub
+    tied(checkpoints, link)
+    named_as_tied(checkpoints)
+    watched(checkpoints, link, "conflict")
+    close(checkpoints, task)
+    desk.execute("UPDATE hub.pr_link_pull SET state = NULL, read_at = NULL, github_at = NULL")
+    desk.execute(f"UPDATE hub.core_repo SET {READER_STATES[reader]}")
+    [(name, changed)] = desk.rows(
+        "SELECT r.full_name, c.updated_at FROM hub.core_pull c JOIN hub.core_repo r ON r.id = c.repo_id"
+    )
+
+    def both() -> int:
+        """Both jobs once; the links `pulls.linked` settled."""
+        if first == "link_states":
+            link_pass(checkpoints)
+        with hub.pool.connection() as connection, connection.transaction():
+            settled = linked_pulls.settle(connection, hub.clock())
+        if first == "settle":
+            link_pass(checkpoints)
+        return len(settled)
+
+    def deliver(at: datetime) -> None:
+        payload = {"pull_request": {"number": 1, "state": "closed", "merged": False, "updated_at": at.isoformat()}}
+        with hub.pool.connection() as connection:
+            assert from_delivery(connection, [checkpoints.scene.org], name, payload, hub.clock()) == 1
+
+    deliver(changed - timedelta(minutes=1))
+    for _look in range(2):
+        assert both() == 0
+        assert state_of(checkpoints, link) == ("open", None)
+        assert desk.rows(KEPT, link) == [("conflict", True, True)]
+    hub.clock.advance(60)
+    deliver(changed + timedelta(minutes=1))
+    both()
+    ended = reader == "read_failure"
+    assert state_of(checkpoints, link) == (("ended", "closed") if ended else ("open", None))
+    assert desk.rows(KEPT, link) == [("closed", False, False) if ended else ("conflict", True, True)]
+
+
 @pytest.mark.parametrize("change", ["number = number + 1", "repo = 'example-org/other'"])
 def test_a_name_of_another_pull_request_than_the_tied_one_says_nothing(checkpoints: Checkpoints, change: str) -> None:
     """The link is tied to an open pull request by the hub's own record; the name in the clear is one of another pull
@@ -706,6 +754,164 @@ def test_a_corrected_name_takes_back_the_ends_the_old_one_put_on_the_other_links
     assert desk.rows(KEPT, first) == [("checking", False, False)]
 
 
+@pytest.mark.parametrize("report", [False, True], ids=["the holder writes nothing", "the holder reports the merge"])
+def test_an_end_whose_row_is_held_during_the_correction_is_taken_back_by_a_later_pass(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], report: bool
+) -> None:
+    """The correction waits for no watch row, nor does the pass; the end stays only where the holder of the row stored
+    it as its own word."""
+    first, second = beside(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    [(name,)] = desk.rows(
+        "SELECT r.full_name FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id WHERE c.number = 1"
+    )
+    desk.execute("DELETE FROM hub.pr_involvement")
+    link_pass(checkpoints)
+    assert desk.rows(KEPT, first) == [("merged", False, False)]
+    hub.clock.advance(60)
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.pr_link_watch WHERE tag = %s FOR UPDATE", (first,))
+        rename(checkpoints, second, name, 1)
+        link_pass(checkpoints)
+        assert desk.rows(KEPT, first) == [("merged", False, False)]
+        if report:
+            owner.execute("UPDATE hub.pr_link_watch SET checked_at = %s WHERE tag = %s", (hub.clock(), first))
+    link_pass(checkpoints)
+    assert linked_pulls.LEFT.take() == []
+    assert desk.rows(KEPT, first) == [("merged" if report else "checking", False, False)]
+    state = ("ended", "merged") if report else ("open", None)
+    assert [state_of(checkpoints, link) for link in (first, second)] == [state] * 2
+
+
+def test_a_database_error_while_an_end_is_taken_back_leaves_it_to_the_next_pass(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The pass took the ends a correction left and wrote the row when the database failed: the write is rolled back,
+    the rest of the pass runs, and the end is not lost."""
+    first, second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    [(name,)] = desk.rows(
+        "SELECT r.full_name FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id WHERE c.number = 1"
+    )
+    desk.execute("DELETE FROM hub.pr_involvement")
+    link_pass(checkpoints)
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.pr_link_watch WHERE tag = %s FOR UPDATE", (first,))
+        rename(checkpoints, second, name, 1)
+    take_back = linked_pulls.take_back
+    written: list[str] = []
+
+    def failing(connection: psycopg.Connection[Any], ends: Any) -> Any:
+        taken, _left = take_back(connection, ends)
+        written.extend(end.tag for end in taken)
+        connection.execute("SELECT 1 / 0")
+
+    with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):
+        patched.setattr(linked_pulls, "take_back", failing)
+        link_pass(checkpoints)
+    assert written == [first]
+    assert [record.levelno for record in caplog.records if "a rename left" in record.message] == [logging.ERROR]
+    assert desk.rows(KEPT, first) == [("merged", False, False)]
+    link_pass(checkpoints)
+    assert linked_pulls.LEFT.take() == []
+    assert desk.rows(KEPT, first) == [("checking", False, False)]
+    assert [state_of(checkpoints, link) for link in (first, second)] == [("open", None)] * 2
+
+
+@pytest.mark.usefixtures("no_app")
+def test_a_corrected_name_keeps_the_tie_of_the_links_watch(checkpoints: Checkpoints) -> None:
+    """The link is tied by the pull request its device's watch named and the task's record. A member names it wrongly,
+    then wrongly again: it stays tied, and neither name ends it. A pull request the record does not tie goes."""
+    first, _second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    [(repo,)] = desk.rows("SELECT repo_id FROM hub.core_pull WHERE number = 1")
+    desk.execute("DELETE FROM hub.pr_involvement")
+    desk.execute("UPDATE hub.pr_link_watch SET repo_id = %s, number = 1 WHERE tag = %s", repo, first)
+    desk.execute("UPDATE hub.pr_link SET same_epoch = NULL, same_tag = NULL")
+    rename(checkpoints, first, "example-org/third", 3)
+    rename(checkpoints, first, "example-org/elsewhere", 2)
+    named = "SELECT repo_id, number FROM hub.pr_link_watch WHERE tag = %s"
+    assert desk.rows(named, first) == [(repo, 1)]
+    for _pass in range(2):
+        assert older_pass(checkpoints) == 0
+        link_pass(checkpoints)
+        assert state_of(checkpoints, first) == ("open", None)
+    desk.execute("UPDATE hub.pr_link_watch SET number = 9 WHERE tag = %s", first)
+    rename(checkpoints, first, "example-org/third", 3)
+    assert desk.rows(named, first) == [(None, None)]
+
+
+@pytest.mark.parametrize("change", ["nothing", "a tie", "the root is left", "the link leaves", "the name is gone"])
+def test_a_name_is_spread_only_while_its_group_is_as_it_was_read(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """`linked.spread` reads its candidates without a lock; another connection commits a change before the insert."""
+    first, second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute("DELETE FROM hub.pr_involvement")
+    if change == "the link leaves":  # the named link is the root, so the group keeps its root and its name
+        desk.execute("UPDATE hub.pr_link SET same_epoch = NULL, same_tag = NULL")
+        desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", second, first)
+    lock = linked_pulls.lock_names
+
+    def changed(connection: psycopg.Connection[Any]) -> None:
+        if change == "a tie":
+            tied(checkpoints, first)
+        elif change in ("the root is left", "the link leaves"):
+            desk.execute("UPDATE hub.pr_link SET same_epoch = NULL, same_tag = NULL")
+        elif change == "the name is gone":
+            desk.execute("DELETE FROM hub.pr_link WHERE tag = %s", second)
+        lock(connection)
+
+    monkeypatch.setattr(linked_pulls, "lock_names", changed)
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        assert linked_pulls.spread(connection, checkpoints.outbox.hub.clock()) == (1 if change == "nothing" else 0)
+    assert (first in names(checkpoints)) == (change == "nothing")
+
+
+def test_the_readers_end_is_stored_only_where_all_ties_say_its_pull_request(checkpoints: Checkpoints) -> None:
+    """`watch.reader_ended` for a link whose watch row names a merged pull request tied to its task: marked as one with
+    a link tied to another pull request it takes no end, alone it does. A kept close is open again by its own tie."""
+    first, second = beside(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE state <> 'closed'")
+    [(repo,)] = desk.rows("SELECT repo_id FROM hub.core_pull WHERE number = 2")
+    desk.execute("UPDATE hub.core_repo SET coordinated = true")
+    watched(checkpoints, second, "clean")
+    desk.execute("UPDATE hub.pr_link_watch SET repo_id = %s, number = 2 WHERE tag = %s", repo, second)
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 2, task_id, gen_random_uuid(), 'created', 'operation', now()"
+        " FROM hub.pr_link WHERE tag = %s",
+        checkpoints.scene.org,
+        repo,
+        second,
+    )
+
+    def ended() -> list[str]:
+        with hub.pool.connection() as connection, connection.transaction():
+            return [link for _org, _wg, _epoch, link in watch.reader_ended(connection, now=hub.clock())]
+
+    assert ended() == []
+    [(merged_at, closed_at)] = desk.rows("SELECT merged_at, closed_at FROM hub.core_pull WHERE number = 2")
+    desk.execute("UPDATE hub.core_pull SET state = 'open', merged_at = NULL, closed_at = NULL WHERE number = 2")
+    desk.execute("UPDATE hub.pr_link_watch SET state = 'closed' WHERE tag = %s", second)
+    assert ended() == [second]
+    assert desk.rows(KEPT, second) == [("checking", False, False)]
+    desk.execute(
+        "UPDATE hub.core_pull SET state = 'merged', merged_at = %s, closed_at = %s WHERE number = 2",
+        merged_at,
+        closed_at,
+    )
+    assert ended() == []
+    desk.execute("UPDATE hub.pr_link SET same_epoch = NULL, same_tag = NULL")
+    assert ended() == [second]
+    assert desk.rows(KEPT, first) == [("conflict", True, True)]
+
+
 @pytest.mark.usefixtures("no_app")
 @pytest.mark.parametrize("own", ["tie", "name", "report"])
 def test_a_corrected_name_leaves_an_end_that_is_not_the_old_names(checkpoints: Checkpoints, own: str) -> None:
@@ -859,6 +1065,50 @@ def test_an_own_read_that_says_nothing_of_a_closed_link_does_not_look_for_it_as_
     assert opened() == [(wg, 1, link)]
     desk.execute("UPDATE hub.pr_link_pull SET number = number + 1")
     assert opened() == []
+
+
+@pytest.mark.parametrize(("core", "own"), [("open", "open"), ("open", "closed"), ("closed", "open")])
+@pytest.mark.parametrize("before", ["no core repository", "listed under another ID"])
+def test_a_closed_link_is_opened_again_in_the_next_pass_once_the_reader_keeps_its_repository(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, before: str, core: str, own: str
+) -> None:
+    """The state was stored without an ID of the reader's repository, or with the one of a row that is unlisted now, and
+    neither the walk nor a request reaches the link: the row the reader holds current as open is found by the link's
+    name, whatever the own read says, one it holds as closed keeps the link closed, and another pull request's name
+    finds nothing."""
+    task, _session = checkpoints.outbox.session()
+    link, hub, desk = linked(checkpoints, task, 1), checkpoints.outbox.hub, checkpoints.outbox.desk
+    held_open(checkpoints)
+    desk.execute("UPDATE hub.pr_link_pull SET state = 'closed'")
+    [(name, number)] = desk.rows("SELECT repo, number FROM hub.pr_link_pull WHERE tag = %s", link)
+
+    def listed(state: str) -> UUID:
+        now, repo = hub.clock(), uuid4()
+        seed = Seed(hub.pool, str(checkpoints.scene.org), now)
+        seed.repo(name, id=str(repo), reader="ok", reconcile_seconds=60, read_at=now, reconciled_at=now)
+        seed.pull(str(repo), number, id=str(uuid4()), state=state, closed_at=None if state == "open" else now)
+        return repo
+
+    def opened() -> dict[UUID, list[tuple[int, str]]]:
+        with hub.pool.connection() as connection:
+            return LinkStates()._ended(connection)
+
+    old = None if before == "no core repository" else listed("closed")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("ended", "closed")
+    assert desk.rows("SELECT repo_id FROM hub.pr_link_state WHERE tag = %s", link) == [(old,)]
+    monkeypatch.setattr(linkstates, "_NEXT", f"SELECT * FROM ({linkstates._NEXT}) walk WHERE false")
+    assert opened() == {}
+    desk.execute("UPDATE hub.core_repo SET unlisted_at = %s", hub.clock())
+    listed(core)
+    desk.execute("UPDATE hub.pr_link_pull SET state = %s, read_at = %s", own, hub.clock())
+    assert opened() == ({UUID(checkpoints.scene.wg): [(1, link)]} if core == "open" else {})
+    if old is not None:
+        desk.execute("UPDATE hub.pr_link_pull SET number = number + 1")
+        assert opened() == {}
+        desk.execute("UPDATE hub.pr_link_pull SET number = number - 1")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == (("open", None) if core == "open" else ("ended", "closed"))
 
 
 def test_a_closed_link_beside_one_that_goes_on_is_not_looked_for_as_opened_again(checkpoints: Checkpoints) -> None:

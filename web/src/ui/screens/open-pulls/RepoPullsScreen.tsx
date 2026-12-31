@@ -18,7 +18,7 @@
 // - While the feature `pulls_one_page` is on this address leads to `/o/:org/pulls/open?orepo=<owner/name>` with the
 //   chosen person, age, workgroup, order and search text (ADR-1516 section 15): one list of open pull requests with one
 //   row design, ordered by the hub.
-// - An entry the setting does not name is the hub's `not_found`: the page says so and shows no row.
+// - A repository the overview does not count is the hub's `not_found`: the page says so and shows no row.
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Navigate, useParams } from 'react-router-dom';

@@ -11,6 +11,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the hub's measuring run starts the heavy test runs of `develop` every night by itself, in test VMs and not on GitHub; no check of a pull request starts one.
 Rule 4 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy suite starts by hand only once every light check of the head is green.
 Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30) for the platform command: an admin of the organization starts checks in every workgroup and past a missing Review 1, and a pull request outside the core repositories gets them too.
+Changed by [ADR-4552](4552-no-heavy-check-runs-in-the-ci.md) (the owner's decision of 2026-12-30): the platform CI controller starts no heavy check, on no command, start or rerun either, and the merge gate counts none; every part of this record that starts, repeats or requires a heavy check of the platform no longer applies.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -290,7 +291,7 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    A handled command starts nothing again, and nothing runs again by itself except below.
    A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
    the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
-   schedule says; a heavy check does so only after a restart of the runner cut it, and such a cut counts as no run ([ADR-1929, amendments](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
+   schedule says; a heavy check does so only by a new command (ADR-902), whatever ended it ([ADR-1929, last amendment](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
    A light check the command names runs
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is
@@ -442,7 +443,7 @@ Until now a check that failed or passed never ran again on its head: only an `er
    A session never starts a heavy suite itself, so the hub refuses its rerun at once (`not_ended`) unless it keeps a final result of every named check, `agent/<name>`, on the head, and the controller judges the run itself (point 4).
    The device reads a session's rerun in a list of its own (`session_reruns`), so a controller from before that rule takes none.
    A light check has no result of its own where the repository's `statuses` are `aggregate`, so only a member runs it again there.
-6. A heavy check the restart of a runner cut runs again by itself, each time ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendments of 2026-12-28 and 2026-12-30); this addendum changes nothing there.
+6. A heavy check the restart of a runner cut does not run again by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), last amendment of 2026-12-30); this addendum changes nothing there.
 7. A plain start or the comment command that orders a heavy check whose run ended `failure` runs it again under its next key, in the same run of the controller too.
    Before, that worked only after a restart of the controller; until then the hub showed the start as `taken` and nothing ran, as for the check `test` of DFXswiss/backend#7169 on 2026-12-29.
    It gives nobody a new right, because the same member may start every heavy check of the head by a plain start.

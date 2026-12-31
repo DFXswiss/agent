@@ -26,13 +26,13 @@ from agent_runner.ci.github import GitHubUnavailable
 from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 
 from .kit import PR_OWNER, REPO, SHA, WG
-from .test_controller import HEAVY_DEFINITION, NEW, _statuses, _tick
+from .test_controller import DEFINITION, NEW, _statuses, _tick
 from .test_controller_elsewhere import URL, LinkingGitHub
-from .test_start_lifecycle import DRAFT, _leaves
+from .test_start_lifecycle import _leaves
 from .test_starts_controller import (
+    DRAFT,
     FOURTH,
     KEY,
-    MIXED,
     NO_ROOM,
     OTHER,
     START,
@@ -52,6 +52,8 @@ from .test_starts_controller import (
 )
 
 LINT = [(7, SHA, "lint")]
+LINT_ALONE = DEFINITION.replace(b'"unit", "kind": "light"', b'"unit", "kind": "heavy"')
+"""`lint` is the one check of the base that runs in the CI (ADR-4552)."""
 
 
 class Paged(Hub):
@@ -101,7 +103,7 @@ def test_a_start_displaced_from_the_page_stays_known(tmp_path: Path, then: str) 
     left the start out, and forgot it. The pull request closed and opened again, the page showed the start once more,
     and it was new to the controller, which let its check run on a bypass the closure had ended. While the page does not
     show a start, nothing is asked for it either."""
-    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=MIXED)
+    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=DEFINITION)
     hub, link.first[SHA], link.first[NEW] = link.hub, False, False
     assert isinstance(hub, Paged)
     github.open = [DRAFT]
@@ -183,14 +185,14 @@ def test_a_check_of_another_workgroup_asks_github_for_nothing(tmp_path: Path, ou
     that bears them now gets its link, once."""
     control, _link, _github, clock, _logs = _setup(tmp_path)
     link, github = Room(Hub()), LinkingGitHub(tmp_path / "spool")
-    github.files["develop"] = HEAVY_DEFINITION
+    github.files["develop"] = LINT_ALONE
     control.link, control.github = link, github
     marks: dict[str, Any] = {"outside": True} if outside else {}  # without the word the hub is one from before it
     link.hub.starts[OTHER], link.beyond = outside_start(OTHER, **marks), {OTHER, FOURTH}
     _ticks(control, clock, 4)
     assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [])
     link.pulls[7] = replace(PR_OWNER, wg_id=THIRD)
-    control, clock = _restarted(tmp_path, link, github, HEAVY_DEFINITION)
+    control, clock = _restarted(tmp_path, link, github, LINT_ALONE)
     link.away = True
     _ticks(control, clock, 5)
     assert (github.linked, _started(link)) == ([], [])
@@ -206,7 +208,7 @@ def test_a_release_asks_for_the_link_only_once_it_is_spent(tmp_path: Path, monke
     not asked. A link GitHub does not give sends nothing, so the release waits for the next tick."""
     control, _link, _github, clock, _logs = _setup(tmp_path)
     link, github = Room(Hub()), LinkingGitHub(tmp_path / "spool")
-    github.files["develop"] = MIXED
+    github.files["develop"] = DEFINITION
     control.link, control.github, link.first[SHA] = link, github, False
     _ticks(control, clock, 2)
     assert _pass_over(control, link, clock, past_start()) == ("taken", None)
@@ -263,9 +265,9 @@ def test_a_definition_that_changed_and_came_back_ends_an_uncertain_start(tmp_pat
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.hub.starts[OTHER], link.past, link.lose = past_start(), {OTHER}, 99
     _ticks(control, clock, 1)
-    github.files["develop"] = MIXED.replace(b"make lint", b"make lint2")
+    github.files["develop"] = DEFINITION.replace(b"make lint", b"make lint2")
     _ticks(control, clock, 2)
-    github.files["develop"] = MIXED
+    github.files["develop"] = DEFINITION
     _ticks(control, clock, 2)
     link.lose = 0
     _ticks(control, clock, 4)
@@ -273,7 +275,7 @@ def test_a_definition_that_changed_and_came_back_ends_an_uncertain_start(tmp_pat
     _runs_again(control, link, clock)
 
 
-STARTS = {"repo": KEY[0], "number": 7, "sha": SHA, "wg": WG, "version": version_of(MIXED)}
+STARTS = {"repo": KEY[0], "number": 7, "sha": SHA, "wg": WG, "version": version_of(DEFINITION)}
 
 
 @pytest.mark.parametrize(
@@ -288,7 +290,7 @@ STARTS = {"repo": KEY[0], "number": 7, "sha": SHA, "wg": WG, "version": version_
 def test_what_an_older_controller_wrote_as_live_is_revoked(tmp_path: Path, older: dict[str, Any]) -> None:
     """The ledger of a controller from before the rule cannot say that no closure was lost, so its records release
     nothing. The check of a dropped release says that the restart ended it."""
-    control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
+    control, link, github, clock, logs = _setup(tmp_path, definition=DEFINITION)
     link.first[SHA] = False
     pending = [{"repo": KEY[0], "number": 7, "sha": SHA, "names": ["lint"]}] if "past_review" in older else []
     ledger = {"heads": [], "cancels": {}, "orders": [], "pending": pending, **older}
@@ -340,7 +342,7 @@ def test_a_head_that_left_before_its_first_sighting_ends_the_start(
     """Review 1 of #4503, a security defect at `471ed865`: the pull request closed before the first poll that read the
     start, and opened again at the same head within the hour. The start was taken and its check ran without the Review
     1. It is over also when no poll of that time showed the start: the hub had it hidden, displaced, or was not read."""
-    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=MIXED)
+    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=DEFINITION)
     hub, link.first[SHA], link.first[NEW] = link.hub, False, False
     assert isinstance(hub, Paged)
     control.wall = lambda: 1_000_000.0 + clock[0]
@@ -393,15 +395,14 @@ def test_what_a_controller_saw_leave_and_could_not_write_is_over_for_the_next_on
     _runs_again(control, link, clock)
 
 
-@pytest.mark.parametrize("checks", [("lint",), ()], ids=["named", "every heavy one"])
-def test_a_crash_after_the_hub_took_the_start_says_so(tmp_path: Path, checks: tuple[str, ...]) -> None:
+def test_a_crash_after_the_hub_took_the_start_says_so(tmp_path: Path) -> None:
     """Review 1 of #4503: the hub confirmed `taken`, and the controller died before its next ledger. The hub shows the
     start as taken and nothing runs, and the status said only that the check waits for its Review 1. It names the
     restart and the command, in full."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.hub.starts[START] = start(checks=("lint",))
     _ticks(control, clock, 3)  # a member's: the check waits for its Review 1
-    link.hub.starts[OTHER], link.past, link.lose = past_start(checks=checks), {OTHER}, 1
+    link.hub.starts[OTHER], link.past, link.lose = past_start(), {OTHER}, 1
     _ticks(control, clock, 1)
     assert link.hub.ended[OTHER][0] == "taken"
     control, clock = _restarted(tmp_path, link, github)
@@ -420,7 +421,7 @@ def test_a_release_given_back_keeps_what_was_unsure_before(tmp_path: Path, why: 
     same key came back, and with it the check counted as never asked for."""
     control, _link, _github, clock, _logs = _setup(tmp_path)
     link, github = Room(Hub()), LinkingGitHub(tmp_path / "spool")
-    github.files["develop"] = MIXED
+    github.files["develop"] = DEFINITION
     control.link, control.github, link.first[SHA] = link, github, False
     _ticks(control, clock, 2)
     assert _pass_over(control, link, clock, past_start()) == ("taken", None)

@@ -3868,6 +3868,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_overview": {"properties": {}, "required": []},
     "read.org.pull_record_findings": {"properties": {}, "required": []},
     "read.org.pull_records": {"properties": {}, "required": []},
+    "read.org.pull_states": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},

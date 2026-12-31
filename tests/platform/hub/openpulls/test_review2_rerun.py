@@ -453,7 +453,7 @@ def _read_pull(ops: Ops, repo: str, comment: int, fixture: str, at: datetime, *,
         reader_reset_at=None,
         branches=("develop",),
     )
-    context = pulls_store.Context(frozenset(), classes=classes)
+    context = pulls_store.Context(classes=classes)
     with ops.hub.pool.connection() as connection, connection.transaction():
         pulls_store.write_pull(connection, listed, found, context, cause="read", now=at)
 

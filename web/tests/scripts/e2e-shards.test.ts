@@ -1,5 +1,5 @@
-// The CI shards of the Playwright suite (`e2e/shards/plan.ts`, `platform-web-e2e.yml`): the matrix names every shard
-// of the plan, and the job `merge` finds a missing shard, a test that no shard or two shards ran, a failed test and a
+// The CI shards of the Playwright suite (`e2e/shards/plan.ts`): each shard has its own name, and
+// the merge finds a missing shard, a test that no shard or two shards ran, a failed test and a
 // volume shard without its seed file.
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -74,17 +74,9 @@ function report(tests: [string, string, number, string?][]): Report {
 }
 
 describe('the plan', () => {
-  it('names each shard once, and the workflow matrix runs exactly these shards', () => {
+  it('names each shard once', () => {
     const names = SHARDS.map((shard) => shard.name);
     expect(new Set(names).size).toBe(names.length);
-    const workflow = readFileSync(join(WEB_DIR, '..', '.github', 'workflows', 'platform-web-e2e.yml'), 'utf8');
-    const matrix = /\n {8}shard:\n((?: {10}- [\w-]+\n)+)/.exec(workflow);
-    expect(
-      matrix?.[1]
-        ?.trim()
-        .split('\n')
-        .map((line) => line.replace(/^\s*- /, '')),
-    ).toEqual(names);
   });
 
   it('runs every lane project and the time to interactive without its dependencies', () => {

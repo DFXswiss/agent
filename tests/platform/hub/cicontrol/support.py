@@ -15,11 +15,13 @@ import pytest
 from agent_hub.cicontrol import definition, jobs, lead, statuses
 from agent_hub.ciplace import jobs as places
 from agent_hub.measuring import sources
+from agent_hub.measuring.writer import NotWritten
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM
-from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
+from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_open
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 
 BACKEND = "dfxswiss/backend"
 NUMBER = 7
@@ -55,6 +57,7 @@ class GitHub:
         self.posted: list[tuple[str, str, str]] = []
         self.links = 0
         self.fault: Exception | None = None
+        self.linked = True
 
     def available(self) -> bool:
         return True
@@ -66,6 +69,8 @@ class GitHub:
 
     def link(self, _commit: sources.Commit) -> str:
         self.links += 1
+        if not self.linked:
+            raise NotWritten("source_http_404")
         return LINK
 
     def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
@@ -137,6 +142,15 @@ class Scene:
         heard = now - lead.SILENT
         self.desk.execute("UPDATE hub.ci_controller SET heard_at = %s, seen_at = %s, leads = true", heard, now)
 
+    def asks(self) -> None:
+        """The CI controller of a platform device asks for its starts; the scene's device is one for this question."""
+        device = self.checkpoints.outbox.device.id
+        kind = "UPDATE hub.device SET kind = %s, owner_org = %s WHERE id = %s"
+        [owner] = self.desk.rows("SELECT owner_org FROM hub.device WHERE id = %s", device)[0]
+        self.desk.execute(kind, "platform", None, device)
+        assert device_open(self.checkpoints)[0] == 200
+        self.desk.execute(kind, "org", owner, device)
+
     def wait(self, seconds: int, *, step: int = 30) -> None:
         """Time goes on while the hub looks every `step` seconds."""
         for _ in range(0, seconds, step):
@@ -148,7 +162,7 @@ class Scene:
         return str(
             self.desk.rows(
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state,"
-                " created_at, rerun, past_review) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, 'open', %s,"
+                f" created_at, rerun, past_review) VALUES ({V7}, %s, %s, %s, %s, %s, %s, %s, 'open', %s,"
                 " %s, %s) RETURNING id",
                 str(scene.org),
                 str(scene.wg),

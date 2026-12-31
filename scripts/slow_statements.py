@@ -1,5 +1,5 @@
 """The hub's slow statements beside the server's own time for each: the last observation of a part of a storage
-comparison (the input `storage_comparison` of `.github/workflows/platform-runner.yml`).
+comparison (`STORAGE_COMPARISON` of `scripts/ci_plan.py`).
 
     python scripts/slow_statements.py results.xml postgres.log
 

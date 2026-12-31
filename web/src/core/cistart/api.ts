@@ -1,4 +1,4 @@
-// The hub calls of the starts of heavy checks (docs/platform/pull-request-records.md, "The comments end"; the twin
+// The hub calls of the starts of light checks (docs/platform/pull-request-records.md, "The comments end"; the twin
 // of `agent_platform/cistart.py`). Every call is one signed request to the Agent API: nothing here reads GitHub or
 // starts a check; the hub stores the start and the CI controller takes it.
 //
@@ -90,7 +90,7 @@ function startOf(value: unknown): CiStart | null {
   };
 }
 
-/** Start the checks `checks`, light or heavy (none: every heavy check), of exactly `headSha` (module comment). */
+/** Start the light checks `checks`, at least one, of exactly `headSha` (module comment). */
 export async function startChecks(
   context: Client,
   wg: string,
@@ -99,7 +99,8 @@ export async function startChecks(
   headSha: string,
   checks: readonly string[],
 ): Promise<CiStart> {
-  if (!SHA.test(headSha) || checks.length > CHECKS_MAX || !checks.every((name) => CHECK_NAME.test(name))) {
+  const fits = checks.length > 0 && checks.length <= CHECKS_MAX && checks.every((name) => CHECK_NAME.test(name));
+  if (!SHA.test(headSha) || !fits) {
     throw new HubError('request_invalid', 400);
   }
   const answer = await context.client.request('POST', starts(wg), {

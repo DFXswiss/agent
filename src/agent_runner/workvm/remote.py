@@ -34,6 +34,12 @@ body:
   it cannot read (the source raises `CallFailed` at once; a repetition under the same ID gets the same answer, the
   failure is kept like a result). Only `call_failed` may also come after call.out records, when the output broke off.
 
+**Contents the target holds** (`agent_runner.workvm.pieces`). The `HELPER apply` of a large push is not sent whole: the
+source asks which contents of it the target already keeps for the task (`have`), sends the missing ones compressed, in
+batches that are calls of their own (`put`), and then the recipe of the archive (`apply`), from which the target builds
+the same archive and runs the helper with it. The target answers the first two itself. One that refuses these calls gets
+the whole archive as before.
+
 **Numbered records.** Each record of a call carries its number in its direction on one stream: the source's `o` is 0
 and its call.data records 1, 2, ...; the target's call.out records are 0, 1, ... and its `c` or `x` the next. The call
 ID and the number travel before the sealed part and are bound into its associated data, so a record can only be read
@@ -146,7 +152,7 @@ from agent_runner import bulkio, sealfile, spawner
 from agent_runner.crypto import aead
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.vnc import screen
-from agent_runner.workvm import browser_helper, jobs
+from agent_runner.workvm import browser_helper, jobs, pieces
 from agent_runner.workvm.jobs import ShellResult
 
 PHASE = "calls"
@@ -315,8 +321,13 @@ def classify_process(argv: Sequence[str]) -> str:
 
 
 def classify(argv: Sequence[str]) -> str:
-    """The kind of `argv` (`KINDS`), `CallRefused` for any other shape."""
+    """The kind of `argv` (`KINDS`, or `pieces.KINDS` for the calls the target answers from the contents it keeps),
+    `CallRefused` for any other shape."""
     items = list(argv)
+    if items in ([pieces.NAME, "have"], [pieces.NAME, "put"]):
+        return f"pieces.{items[1]}"
+    if len(items) == 3 and items[:2] == [pieces.NAME, "apply"] and isinstance(items[2], str) and _root(items[2]):
+        return "pieces.apply"
     if len(items) < 4 or tuple(items[:2]) != _PREFIX or not all(isinstance(item, str) for item in items):
         raise CallRefused("shape")
     helper, args = items[2], items[3:]
@@ -457,6 +468,13 @@ class Sent:
     """The output records the furthest attempt received."""
     moved: float | None = None
     """When the call's input or output last came further than any attempt before (the loop's clock); None: not yet."""
+    of: Sent | None = None
+    """The call this one is a step of (`RemoteShell._by_pieces`): it has a stream and moves on while its steps do."""
+
+    def link(self, linked: bool) -> None:
+        self.linked = linked
+        if self.of is not None:
+            self.of.linked = linked
 
     def travelled(self, *, carried: int = 0, told: int = 0) -> None:
         """An attempt sent its input record `carried`, or received its output record `told`. One an earlier attempt
@@ -464,6 +482,8 @@ class Sent:
         if carried > self.carried or told > self.told:
             self.carried, self.told = max(carried, self.carried), max(told, self.told)
             self.moved = asyncio.get_running_loop().time()
+            if self.of is not None:
+                self.of.moved = self.moved
 
     @property
     def ran(self) -> bool | None:
@@ -737,6 +757,8 @@ class RemoteShell:
         """The long-lived processes of `spawn` that have not ended, by their call ID."""
         self._finished: set[str] = set()
         """The calls whose last answer record came on the current stream: a record of one of them is a repeat."""
+        self._whole = False
+        """The target refused the calls of `pieces`: every push goes whole."""
         self._closing: asyncio.Future[None] | None = None
         self._lock = asyncio.Lock()
         self._send = asyncio.Lock()
@@ -761,6 +783,10 @@ class RemoteShell:
         except CallRefused:
             return ShellResult(self.refused, b"", False)
         known = Sent() if sent is None else sent
+        if kind == "apply" and stdin is not None and not isinstance(stdin, bytes) and not self._whole:
+            answer = await self._by_pieces(argv[-1], stdin, timeout=timeout, limit=limit, out=out, known=known)
+            if answer is not None:
+                return answer
         call = secrets.token_hex(16)
         header = {
             "call": call,
@@ -783,12 +809,12 @@ class RemoteShell:
             link: Link | None = None
             try:
                 link = pending.link = await self._connected()
-                known.linked = True
+                known.link(True)
                 await self._put(link, call, 0, record(OPEN, header))
                 await self._input(link, call, stdin)
                 return await self._answer_of(pending, pending.done, timeout + MARGIN)
             except (LinkBroken, TimeoutError):
-                known.linked = False
+                known.link(False)
                 if link is not None:
                     # only the stream this attempt was sent on; an opener that failed opened none, so the current
                     # stream (another call's, reopened meanwhile) is left as it is
@@ -805,6 +831,44 @@ class RemoteShell:
                 if found is not None and found.done is not None and found.done.done() and not found.done.cancelled():
                     found.done.exception()  # retrieved: a failure that ended this attempt is no unhandled error
                 self._arm()
+
+    async def _by_pieces(
+        self, root: str, tar: Path, *, timeout: float, limit: int, out: Path | BinaryIO | None, known: Sent
+    ) -> ShellResult | None:
+        """The `HELPER apply root` of the push tar `tar` with only the contents the target lacks (`pieces`); None: the
+        VM saw nothing of it, and the tar is to be sent whole."""
+        plan = await bulkio.run(pieces.plan, tar)
+        if plan is None or not await self._filled(plan, tar, known):
+            return None
+        argv = [pieces.NAME, "apply", root]
+        try:
+            return await self(argv, stdin=plan.recipe, timeout=timeout, limit=limit, out=out, sent=known)
+        except CallFailed as error:
+            if str(error) != pieces.PieceMissing.__name__:
+                raise
+            known.whole, known.carried = False, 0  # nothing ran, and the tar starts from its first record
+            return None
+
+    async def _filled(self, plan: pieces.Plan, tar: Path, known: Sent) -> bool:
+        """Send the target the contents of `plan` it lacks; False when it does not keep them (`_whole`: it never does),
+        or cannot: a full disk, or the task's contents went."""
+
+        async def step(name: str, stdin: bytes, answer: int) -> ShellResult:
+            argv = [pieces.NAME, name]
+            return await self(argv, stdin=stdin, timeout=pieces.STEP_SECONDS, limit=answer, sent=Sent(of=known))
+
+        try:
+            held = await step("have", plan.digests(), len(plan.contents))
+            self._whole = held.returncode == self.refused
+            if held.returncode != 0 or len(held.stdout) != len(plan.contents):
+                return False
+            for batch in plan.batches(held.stdout):
+                put = await step("put", await bulkio.run(pieces.pack, tar, batch), 0)
+                if put.returncode != 0:
+                    return False
+        except CallFailed:
+            return False
+        return True
 
     def _give_up(self, pending: _Pending, call: str) -> None:
         """The call ends here before its whole input was sent (cancelled, or the input cannot be read): tell the target,
@@ -1419,8 +1483,7 @@ async def _new_file(make: Callable[..., tuple[Path, BinaryIO]], *args: Any) -> t
 class RemoteServer:
     """The target's side of one placed work VM (module docstring): it runs the calls of the placement's stream in the
     VM through `shell` (the target's own `jobs.Shell` of the VM, `limactl shell` there) once each and answers them.
-    `served` is the time of the last call it served, which the target's idle pass reads like the last call of its own
-    VMs.
+    `served` is the time of the last call it served.
 
     A call runs only once its whole input arrived, as a task of the server, not of the stream: a stream that breaks
     while the input comes ran nothing (the repetition sends the input again), and one that breaks while the call runs
@@ -1428,6 +1491,9 @@ class RemoteServer:
 
     A long-lived process (`PROCESSES`) is started through `spawn` (None: each is refused) and belongs to its stream
     (`_Served`): it ends with it. `hold` surrounds each of them from before its start to its end.
+
+    `moved` is called at every piece of a call's input that arrived and of its output that was sent: nothing of the call
+    runs in the VM meanwhile, and a large workspace may travel longer than an unused VM stays up.
 
     The shell of a call finds in `jobs.CAME` when its `call.open` came, by `now`: opening the call's scratch files may
     take long, and a start of a job must not take effect once its source has forgotten it (`placed_target`).
@@ -1445,14 +1511,19 @@ class RemoteServer:
         now: Callable[[], datetime] = jobs.utc_now,
         spawn: Spawn | None = None,
         hold: Hold = contextlib.nullcontext,
+        moved: Callable[[], None] = lambda: None,
+        contents: pieces.Task | None = None,
     ) -> None:
         self.shell = shell
+        self.contents = contents
+        """What this device keeps of the task's contents; None: the calls of `pieces` are refused."""
         self.seal = seal
         self.scratch = scratch
         self.clock = clock
         self.now = now
         self.spawn = spawn
         self.hold = hold
+        self.moved = moved
         self.processes = 0
         """The long-lived processes that run now (`OPEN_PROCESSES`)."""
         self._served_tasks: set[asyncio.Task[None]] = set()
@@ -1640,6 +1711,7 @@ class RemoteServer:
                     if found is None:
                         raise EOFError("call_end")
                     piece, more = found
+                    self.moved()
                     await sink.write(piece)
             await bulkio.run(file.close)
         except BaseException:
@@ -1656,7 +1728,8 @@ class RemoteServer:
         )
         if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
             raise CallRefused("argv")
-        if classify(argv) != header.get("kind"):
+        kind = classify(argv)
+        if kind != header.get("kind") or (kind in pieces.KINDS and (self.contents is None or has_input is not True)):
             raise CallRefused("kind")
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= TIMEOUT_MAX:
             raise CallRefused("timeout")
@@ -1679,7 +1752,7 @@ class RemoteServer:
                 output, file = await _new_file(_output_file, self.scratch, stdin, seal)
                 del seal
                 try:
-                    result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=file)
+                    result = await self._ran(argv, stdin=stdin, timeout=timeout, limit=limit, out=file)
                     if result.stdout:  # a shell that returns its output instead
                         await bulkio.run(file.write, result.stdout)
                 finally:
@@ -1703,6 +1776,28 @@ class RemoteServer:
                     await bulkio.run(_remove, stdin)  # its directory stays while it holds the output
             finally:
                 self.running.pop(call, None)
+
+    async def _ran(
+        self, argv: list[str], *, stdin: Path | None, timeout: float, limit: int, out: BinaryIO
+    ) -> ShellResult:
+        """Run the call: in the VM, or for a call of `pieces` with what this device keeps of the task's contents."""
+        if argv[0] != pieces.NAME:
+            return await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=out)
+        assert self.contents is not None  # `_checked`: refused without them, as without an input
+        assert stdin is not None
+        if argv[1] == "have":
+            held = await self.contents.have(stdin)
+            return ShellResult(0, held[:limit], len(held) > limit)
+        if argv[1] == "put":
+            await self.contents.put(stdin)
+            return ShellResult(0, b"", False)
+        tar = stdin.with_name("tar")
+        try:
+            await self.contents.build(stdin, tar, self._files())
+            whole = ["sudo", "-n", jobs.HELPER, "apply", argv[2]]
+            return await self.shell(whole, stdin=tar, timeout=timeout, limit=limit, out=out)
+        finally:
+            await bulkio.run(functools.partial(tar.unlink, missing_ok=True))
 
     async def _keep(self, call: str, kept: _Kept) -> _Kept:
         """Keep the answer of a call; beyond `KEPT_CALLS` and `KEPT_BYTES` the oldest go. The table is changed before
@@ -1739,6 +1834,7 @@ class RemoteServer:
                 async with contextlib.aclosing(_pieces(kept.output, self._files())) as pieces:
                     async for piece, more in pieces:
                         await put(call, number, record(OUT, {"call": call, "more": more}, piece))
+                        self.moved()
                         number += 1
             except _Unreadable as error:
                 failed = str(error)

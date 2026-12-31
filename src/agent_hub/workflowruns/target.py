@@ -5,8 +5,7 @@ that judges a target, for the request (`store.create`), again for its claim and 
 - The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`). A
   re-run in any other repository its installation reaches is `agent_hub.workflowruns.outside`.
 - `develop`, `staging` and `main` (`catalog.LEADS`) are decided before any pull request, so a release pull request's
-  head `staging` is the branch. They need an admin of the organization: a run there takes the one heavy slot everybody
-  waits for, and no workgroup owns the branch.
+  head `staging` is the branch. They need an admin of the organization, because no workgroup owns the branch.
 - Every other branch is the head branch of exactly one open pull request of the repository itself, never of a fork
   (`fork_head`; `head_unknown` while the mirror does not hold which repository the head lies in). It needs an admin of
   the organization, or write rights in a workgroup of a task the pull request is linked to, as `pr ci-start` and the

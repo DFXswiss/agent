@@ -11,7 +11,9 @@ after it was switched off (`store` "The switch", Review 2 defect 3):
   (`agent_hub.ciplace.jobs`). A repeated request of the same ticket answers its row as it stands.
 - `POST /v1/device/ci-placements/poll` (the controller's device): `{ids}` -> `{placements}`, the states of its
   placements (`requested` until the job placed it); reads only.
-- `POST /v1/device/ci-placements/cancel` (the controller's device): `{id, reason}` -> the placement.
+- `POST /v1/device/ci-placements/cancel` (the controller's device): `{id, reason}` -> the placement. With
+  `{ticket, session_id, cpus, reason}` it settles a request whose answer was lost (`store.withdraw`): only a check no
+  device claimed ends, a claimed one is answered as it stands, and a ticket without a row gets one that ended.
 - `POST /v1/device/ci-placements/report` (the device the check is placed on): `{id, state, result_sealed?}` with
   `running` (the claim, before the target obtains the VM), `ended` (with the sealed result), `refused` or `gone` (its
   result could not be sealed: ended `gone` `unsealed`) -> `{state, cancel, claimed}`; the target starts the command
@@ -74,8 +76,20 @@ class Poll(Closed):
 
 
 class Cancel(Closed):
-    id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    """The placement by its `id`, or by the `ticket` of its request with the session and cores of that request."""
+
+    id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)] | None = None
+    ticket: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    session_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)] | None = None
+    cpus: Annotated[StrictInt, Field(ge=1, le=64)] | None = None
     reason: Literal["superseded", "closed", "stopped"]
+
+    @model_validator(mode="after")
+    def _fits(self) -> Cancel:
+        named = self.model_fields_set - {"reason"}
+        if named not in ({"id"}, {"ticket", "session_id", "cpus"}) or None in (getattr(self, name) for name in named):
+            raise ValueError("id")
+        return self
 
 
 Count = Annotated[StrictInt, Field(ge=0, le=2**31 - 1)] | None
@@ -159,11 +173,14 @@ async def post_poll(context: Context, principal: ActiveDevice, body: Poll) -> di
 
 @router.post(BASE + "/cancel", auth="device", right="device")
 async def post_cancel(context: Context, principal: ActiveDevice, body: Cancel) -> dict[str, Any]:
-    """The controller cancels its check (module docstring)."""
-    now = context.clock()
+    """The controller cancels its check, or settles one whose placement it does not know (module docstring)."""
+    now, source = context.clock(), device_id(principal)
 
     def work(db: Any) -> tuple[dict[str, Any], list[str]]:
-        answer, target = store.cancel(db, device_id(principal), body.id, body.reason, now)
+        if body.id is None:
+            answer, target = store.withdraw(db, source, body.model_dump(), now)
+        else:
+            answer, target = store.cancel(db, source, body.id, body.reason, now)
         return answer, [] if target is None else [target]
 
     return await _run(context, work)

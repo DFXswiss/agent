@@ -554,6 +554,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - a target whose join the hub refuses `busy` opens its end again while the source's end waits (`calls.JOIN_TRIES`)
     - a stopped VM goes on starting when its session gives up the process it starts for after 30 s, so a VM that takes longer still comes up (`PlacedTarget._running`)
     - no idle stop takes a VM in which a long-lived process of its session lives, and its idle time counts from the end of that process (`WorkVms.placed_processes`)
+    - no idle stop takes a VM while the input or output of a call moves on, because every piece counts as a use (`PlacedTarget._moved`)
     - the end-to-end test of the production runners on the hub over the device sockets: `tests/platform/hub/stream/test_work_call_stream.py`
   - Covered by, no kept disk is lost by a restart or a refused report: pull request #3629, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-KEPT-OVER-RESTART.md](../../contracts/changes/ML-18-KEPT-OVER-RESTART.md))
     - after a restart the target stops a placed VM with its disk and lets the hub decide (`WorkVms._adopt`, `PlacedTarget._left`); one it had stopped itself it reports `stopped`
@@ -708,6 +709,11 @@ The workspace keeps E-67:
 - The source exports from the session's guest as today (`_export`), plans against the manifest (`sync.plan_push`) and writes the push archive (`sync.write_push_tar`); the archive is the input of `HELPER apply`, sent as sealed `call.data` frames.
 - The hub passes ciphertext through a bounded buffer in memory and keeps no copy in any form; `workvm_sync` from the VM goes back the same way as the output of `HELPER pack`.
 - A reassignment before the start repeats the transfer, never a command (ADR-1774 section 1 point 6).
+- The archive does not travel whole when the target holds parts of it (`agent_runner/workvm/pieces.py`):
+  - The source names the contents of the archive by their SHA-256 (`pieces.have`), sends the missing ones compressed in batches (`pieces.put`) and then the recipe (`pieces.apply`), from which the target builds the same archive for `HELPER apply`.
+  - Each batch is a call of its own, so a transfer that broke off goes on with what is missing.
+  - The target keeps the batches per task, sealed with the task's key, for the next VM of the task on it; the wipe of the task removes them, and no task learns what another one holds.
+  - A target without these calls refuses the first one, and a content that went is reported before the VM saw anything: in both cases the archive goes whole.
 
 Tests:
 

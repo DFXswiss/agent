@@ -1,0 +1,419 @@
+"""The set of covered repositories (ADR-4518, `agent_hub.pulls.covered.repos`) on a real PostgreSQL: every repository
+of every owner with an active owner webhook that the organization's installations reach, beside the core repositories,
+whose list and rows never change; one no installation reaches is shown as not installed, and only a complete answer of
+GitHub takes one away."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+
+from agent_hub.dfx_app import shared
+from agent_hub.pulls import jobs
+from agent_hub.pulls.covered import reader, repos, store
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
+
+OWNERS = ("home-org", "second-org", "third-org", "fourth-org")
+
+
+@pytest.fixture
+def covered(world: World) -> World:
+    """Four covered owners, one of them the owner of the only core repository."""
+    for owner in OWNERS:
+        world.hook(owner)
+    world.core(HOME)
+    world.reach(HOME, "home-org/tool", "second-org/app", "third-org/app", "fourth-org/app")
+    return world
+
+
+def test_every_reached_repository_of_every_owner_but_the_core_ones_is_covered(covered: World) -> None:
+    covered.facts = {"second-org/app": fact(github_id=71, default_branch="trunk")}
+    assert covered.pass_() == 4
+    assert covered.states() == dict.fromkeys(
+        ("home-org/tool", "second-org/app", "third-org/app", "fourth-org/app"), "covered"
+    )
+    assert covered.one(
+        "SELECT github_id, private, archived, default_branch, read_at, reconciled_at, due_at, first_seen_at"
+        " FROM hub.covered_repo WHERE full_name = 'second-org/app'"
+    ) == (71, True, False, "trunk", None, None, covered.clock(), covered.clock())
+    # a second pass changes nothing, also when GitHub names no default branch this time
+    covered.facts = {"second-org/app": fact(github_id=71, default_branch=None)}
+    assert covered.pass_(60) == 0
+
+
+def test_a_new_repository_and_a_fifth_owner_are_covered_without_a_code_change(covered: World) -> None:
+    covered.pass_()
+    covered.reach(HOME, "home-org/tool", "second-org/app", "second-org/new", "third-org/app", "fourth-org/app", "e/x")
+    assert covered.pass_(60) == 1
+    assert covered.states()["second-org/new"] == "covered"
+    assert "e/x" not in covered.states()  # reached, but without a webhook
+    covered.hook("e")
+    assert covered.pass_(60) == 1
+    assert covered.states()["e/x"] == "covered"
+
+
+def test_the_core_repositories_keep_their_rows_and_nothing_counts_twice(covered: World) -> None:
+    listed = "SELECT array_agg(r ORDER BY r.full_name) FROM hub.core_repo r"
+    before = covered.one(listed)
+    covered.pass_()
+    assert covered.one(listed) == before
+    assert HOME not in covered.states()
+    assert covered.one("SELECT count(*) FROM hub.core_repo r JOIN hub.covered_repo c USING (full_name)") == (0,)
+    assert covered.one("SELECT count(*) FROM hub.core_pull") == (0,)
+    # one that becomes a core repository counts by its core rows at once, and the next pass retires it here
+    covered.core(HOME, "home-org/tool")
+    assert "home-org/tool" not in dict(covered.countable())
+    assert covered.pass_(60) == 1
+    assert covered.states()["home-org/tool"] == "retired"
+    # one that stops being a core repository is covered again by the next answer
+    covered.core(HOME)
+    assert covered.pass_(60) == 1
+    assert covered.states()["home-org/tool"] == "covered"
+
+
+def test_an_archived_repository_is_shown_and_not_counted(covered: World) -> None:
+    covered.facts = {"third-org/app": fact(archived=True)}
+    covered.pass_()
+    assert covered.states()["third-org/app"] == "archived"
+    assert covered.unreadable() == [("third-org/app", "archived")]
+    assert "third-org/app" not in dict(covered.countable())
+    assert "third-org/app" not in {repo.full_name for repo in store.readable(covered.writer, ORG)}
+    covered.writer.execute("UPDATE hub.covered_repo SET due_at = 'infinity', read_failure = 'timeout'")
+    covered.facts = {"third-org/app": fact(archived=False)}
+    covered.pass_(60)
+    state = "SELECT state, due_at, reconciled_at, read_failure FROM hub.covered_repo WHERE full_name = 'third-org/app'"
+    assert covered.one(state) == ("covered", covered.clock(), None, None)  # read anew at once
+
+
+# --- the names of deliveries
+
+
+def test_a_repository_no_installation_reaches_is_shown_as_not_installed(covered: World) -> None:
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    app = covered.hook("second-org", kind="app")
+    covered.delivered(hook, "second-org/hidden")
+    covered.delivered(hook, "second-org/app")  # reached
+    covered.delivered(hook, None, "organization", "member_added")
+    covered.delivered(app, "second-org/by-app")  # not the owner's own webhook
+    covered.delivered(hook, "stranger/thing")  # an owner without a webhook
+    home = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'home-org'")[0]
+    covered.delivered(home, HOME)
+    covered.pass_()
+    assert covered.unreadable() == [("second-org/hidden", "not_installed")]
+    assert not {"second-org/by-app", "stranger/thing", HOME} & set(covered.states())
+    assert covered.one("SELECT seq FROM hub.covered_cursor WHERE org_id = %s", ORG) == (6,)
+    # the installation is given access: covered from the next pass on
+    covered.reach(HOME, "home-org/tool", "second-org/app", "second-org/hidden", "third-org/app", "fourth-org/app")
+    covered.pass_(60)
+    assert covered.states()["second-org/hidden"] == "covered"
+    assert covered.unreadable() == []
+
+
+def test_an_owner_no_installation_reaches_belongs_to_the_organization_of_the_scope(world: World) -> None:
+    hook = world.hook("far-org")
+    world.reach("other/thing")
+    world.reach("third/thing", org=OTHER_ORG)
+    world.delivered(hook, "far-org/app")
+    world.pass_()
+    assert world.states() == {"far-org/app": "not_installed"}
+    assert world.states(OTHER_ORG) == {}
+
+
+def test_an_owner_another_organization_reaches_is_its_own(world: World) -> None:
+    world.hook("shared")
+    world.hook("theirs")
+    world.reach("shared/one", "theirs/two")
+    world.pass_()
+    assert world.states() == dict.fromkeys(("shared/one", "theirs/two"), "covered")
+    # the owner's installation moved to the other organization
+    world.clock.advance(60)
+    world.reach("shared/one")
+    world.reach("shared/three", "theirs/two", org=OTHER_ORG)
+    world.pass_()
+    assert world.states() == {"shared/one": "covered", "theirs/two": "retired"}
+    assert world.states(OTHER_ORG) == dict.fromkeys(("shared/three", "theirs/two"), "covered")
+
+
+def test_the_stored_deliveries_are_read_once_and_in_batches(covered: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repos, "BATCH", 2)
+    monkeypatch.setattr(repos, "BATCHES", 2)
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    for number in range(5):
+        covered.delivered(hook, f"second-org/hidden-{number}")
+    covered.pass_()
+    assert len(covered.unreadable()) == 4
+    covered.pass_(60)
+    assert len(covered.unreadable()) == 5
+    assert covered.one("SELECT seq FROM hub.covered_cursor") == (5,)
+
+
+def test_a_deleted_repository_is_retired_until_a_newer_word(covered: World) -> None:
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.pass_()
+    covered.clock.advance(30)
+    covered.delivered(hook, "second-org/app", "repository", "deleted")
+    covered.pass_()
+    assert covered.states()["second-org/app"] == "retired"
+    # the kept answer of the installation is older than the deletion and still names it
+    covered.pass_(60)
+    assert covered.states()["second-org/app"] == "retired"
+    covered.clock.advance(60)
+    covered.reach(HOME, "home-org/tool", "second-org/app", "third-org/app", "fourth-org/app")
+    covered.pass_()
+    assert covered.states()["second-org/app"] == "covered"
+    # the last word of a batch counts: deleted and made again, where no installation reaches the new one
+    covered.reach(HOME, "home-org/tool", "third-org/app", "fourth-org/app")
+    covered.delivered(hook, "second-org/app", "repository", "deleted")
+    covered.pass_(60)
+    assert covered.states()["second-org/app"] == "retired"
+    covered.delivered(hook, "second-org/app", "repository", "deleted")
+    covered.delivered(hook, "second-org/app", "repository", "created")
+    covered.pass_(60)
+    assert covered.states()["second-org/app"] == "not_installed"
+
+
+def test_an_old_name_of_a_repository_that_is_reached_is_retired(covered: World) -> None:
+    """The stored deliveries go back to before a repository was renamed: GitHub's ID in them tells the old name."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    home = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'home-org'")[0]
+    covered.writer.execute("UPDATE hub.core_repo SET github_id = 5 WHERE full_name = %s", (HOME,))
+    covered.facts = {"second-org/app": fact(github_id=71)}
+    covered.delivered(hook, "second-org/before", github_id=71)
+    covered.delivered(home, "home-org/core-before", github_id=5)
+    covered.delivered(hook, "second-org/hidden", github_id=99)
+    covered.pass_()
+    assert covered.unreadable() == [("second-org/hidden", "not_installed")]
+    assert (covered.states()["second-org/before"], covered.states()["home-org/core-before"]) == ("retired", "retired")
+    assert covered.one("SELECT github_id FROM hub.covered_repo WHERE full_name = 'second-org/hidden'") == (99,)
+    # a late delivery under the old name, with and without the ID, does not bring it back
+    covered.delivered(hook, "second-org/before", github_id=71)
+    covered.pass_(60)
+    covered.delivered(hook, "second-org/before")
+    covered.pass_(60)
+    assert covered.unreadable() == [("second-org/hidden", "not_installed")]
+
+
+def test_an_old_name_is_retired_when_the_present_one_is_known_later(covered: World) -> None:
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/before")  # a body without the ID
+    covered.pass_()
+    assert covered.unreadable() == [("second-org/before", "not_installed")]
+    covered.delivered(hook, "second-org/before", github_id=71)
+    covered.pass_(60)
+    assert covered.unreadable() == [("second-org/before", "not_installed")]  # no reached repository has this ID yet
+    covered.facts = {"second-org/app": fact(github_id=71)}
+    covered.pass_(60)
+    assert covered.unreadable() == []
+    assert covered.states()["second-org/before"] == "retired"
+
+
+def test_of_two_names_nobody_reaches_the_newest_one_is_shown(covered: World) -> None:
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/z-first", github_id=80)
+    covered.delivered(hook, "second-org/second", github_id=80)
+    covered.pass_()
+    assert covered.unreadable() == [("second-org/second", "not_installed")]
+    covered.delivered(hook, "second-org/third", github_id=80)
+    covered.pass_(60)
+    assert covered.unreadable() == [("second-org/third", "not_installed")]
+
+
+def test_a_delivery_after_the_deletion_does_not_bring_the_name_back(covered: World) -> None:
+    """The check of a deleted repository ends after it: its delivery comes behind the one of the deletion."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/gone")
+    covered.delivered(hook, "second-org/gone", "repository", "deleted")
+    covered.delivered(hook, "second-org/gone", "check_run", "completed")
+    covered.pass_()
+    assert "second-org/gone" not in covered.states()
+    assert covered.unreadable() == []
+
+
+def test_a_body_that_is_too_long_is_not_read(covered: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repos, "BODY_MAX", 10)
+    monkeypatch.setattr(repos, "READ", 1)
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/long", github_id=81)
+    covered.delivered(hook, "second-org/other")
+    covered.pass_()
+    ids = "SELECT array_agg(github_id) FROM hub.covered_repo WHERE state = 'not_installed'"
+    assert covered.one(ids) == ([None, None],)
+
+
+@pytest.mark.parametrize(
+    ("body", "found"),
+    [
+        (b'{"repository": {"id": 7}}', 7),
+        (b'{"repository": {"id": "7"}}', None),
+        (b'{"repository": {"id": true}}', None),
+        (b'{"repository": {"id": 0}}', None),
+        (b'{"repository": {"id": 9223372036854775808}}', None),
+        (b'{"repository": null}', None),
+        (b"[]", None),
+        (b"\xff", None),
+    ],
+)
+def test_the_id_in_a_stored_body(body: bytes, found: int | None) -> None:
+    assert repos.repository_id(body) == found
+
+
+# --- what takes a repository away
+
+
+@pytest.mark.parametrize("case", ["partial", "no_scope", "other_scope", "empty", "other_answer"])
+def test_an_incomplete_answer_removes_nothing(covered: World, case: str) -> None:
+    covered.pass_()
+    before = covered.states()
+    if case == "partial":
+        covered.reach(HOME, "home-org/tool", "second-org/app", partial=True)
+    elif case == "empty":
+        covered.reach()
+    else:
+        covered.reach(HOME)
+    if case == "no_scope":  # a process without an answer of its own, such as one that just started
+        covered.scope = None
+    elif case == "other_scope":
+        covered.scope = SimpleNamespace(org_id=OTHER_ORG)  # type: ignore[assignment]
+    elif case == "other_answer":
+        assert covered.scope is not None
+        covered.scope.set_installed(frozenset({HOME, "second-org/app"}))
+    covered.pass_(60)
+    assert covered.states() == before
+
+
+def test_a_complete_answer_takes_a_repository_away_and_deletes_no_row(covered: World) -> None:
+    covered.facts = {"second-org/app": fact(github_id=71), "third-org/app": fact(github_id=72)}
+    covered.pass_()
+    covered.reach(HOME, "home-org/tool", "second-org/renamed")
+    covered.facts = {"second-org/renamed": fact(github_id=71)}
+    covered.pass_(60)
+    assert covered.states() == {
+        "home-org/tool": "covered",
+        "second-org/app": "retired",  # GitHub reaches the same repository under its new name
+        "second-org/renamed": "covered",
+        "third-org/app": "not_installed",
+        "fourth-org/app": "not_installed",
+    }
+    covered.pass_(60)
+    assert covered.states()["second-org/app"] == "retired"
+
+
+def test_an_owner_whose_webhook_ended_is_no_longer_covered(covered: World) -> None:
+    covered.pass_()
+    covered.retire_hook("third-org")
+    covered.pass_(60)
+    assert covered.states()["third-org/app"] == "retired"
+    # an old secret that still works for a day keeps the owner covered
+    covered.writer.execute(
+        "UPDATE hub.github_hook SET retired_at = %s WHERE owner = 'third-org'", (covered.clock() + timedelta(days=1),)
+    )
+    covered.pass_(60)
+    assert covered.states()["third-org/app"] == "covered"
+
+
+def test_a_refused_repository_stays_refused_until_the_reader_was_answered(covered: World) -> None:
+    covered.pass_()
+    covered.writer.execute("UPDATE hub.covered_repo SET state = 'forbidden' WHERE full_name = 'second-org/app'")
+    covered.pass_(60)
+    assert covered.states()["second-org/app"] == "forbidden"
+    assert covered.unreadable() == [("second-org/app", "forbidden")]
+
+
+def test_a_pass_beside_another_one_writes_nothing(covered: World, migrated_db: HubDatabase) -> None:
+    with migrated_db.connect(migrated_db.writer_role) as other:
+        other.execute(repos.LOCK, (ORG,))
+        assert covered.pass_() == 0
+    assert covered.states() == {}
+    assert covered.pass_() == 4
+
+
+def test_a_large_set_is_written_in_batches(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repos, "WRITE", 2)
+    world.hook("big-org")
+    world.reach(*(f"big-org/app-{number}" for number in range(5)))
+    assert world.pass_() == 5
+    assert len(world.states()) == 5
+
+
+# --- what the page counts
+
+
+@pytest.mark.parametrize(
+    ("read", "interval", "failure", "current"),
+    [
+        ((0, 0), 300, None, True),
+        ((600, 600), 60, None, True),
+        ((601, 601), 60, None, False),
+        ((3600, 3600), 1800, None, True),
+        ((3601, 3601), 1800, None, False),
+        ((0, None), 300, None, False),
+        ((None, None), 1800, None, False),
+        ((0, 0), 300, "timeout", False),
+    ],
+)
+def test_a_count_is_current_only_after_a_complete_recent_reading(
+    world: World, read: tuple[int | None, int | None], interval: int, failure: str | None, current: bool
+) -> None:
+    """`read`: the seconds since GitHub last answered and since the newest complete reconciliation."""
+    world.hook("a")
+    world.reach("a/b")
+    world.pass_()
+
+    def ago(seconds: int | None) -> datetime | None:
+        return None if seconds is None else world.clock() - timedelta(seconds=seconds)
+
+    world.writer.execute(
+        "UPDATE hub.covered_repo SET read_at = %s, reconciled_at = %s, interval_seconds = %s, read_failure = %s",
+        (ago(read[0]), ago(read[1]), interval, failure),
+    )
+    assert repos.countable(world.writer, UUID(ORG), world.clock()) == [("a/b", world.repo("a/b").id, current)]
+
+
+def test_a_repository_never_read_whole_is_pending_with_its_reason(covered: World) -> None:
+    covered.pass_()
+    names = ("fourth-org/app", "home-org/tool", "second-org/app", "third-org/app")
+    assert covered.pending() == [(name, "not_read_yet") for name in names]
+    failing = "UPDATE hub.covered_repo SET read_failure = %s WHERE full_name = %s"
+    covered.writer.execute(failing, ("timeout", "home-org/tool"))
+    held = covered.repo("second-org/app").id
+    store.write_paused(covered.writer, ORG, [held])
+    covered.writer.execute(
+        "UPDATE hub.covered_repo SET reconciled_at = %s WHERE full_name = 'third-org/app'", (covered.clock(),)
+    )
+    assert covered.pending() == [
+        ("fourth-org/app", "not_read_yet"),
+        ("home-org/tool", "read_failing"),
+        ("second-org/app", "budget_pause"),
+    ]
+    # the pause ends: only its own mark is taken back
+    store.write_paused(covered.writer, ORG, [])
+    assert dict(covered.pending()) == {
+        "fourth-org/app": "not_read_yet",
+        "home-org/tool": "read_failing",
+        "second-org/app": "not_read_yet",
+    }
+    # one that was read whole once is counted by its age, not marked
+    store.write_paused(covered.writer, ORG, [covered.repo("third-org/app").id])
+    assert covered.one("SELECT read_failure FROM hub.covered_repo WHERE full_name = 'third-org/app'") == (None,)
+    # neither one that is not read nor one that became a core repository waits for a reading
+    covered.writer.execute("UPDATE hub.covered_repo SET state = 'forbidden' WHERE full_name = 'fourth-org/app'")
+    covered.core(HOME, "home-org/tool")
+    assert covered.pending() == [("second-org/app", "not_read_yet")]
+
+
+def test_the_facts_come_from_the_process_s_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shared, "current", lambda: None)
+    assert repos.facts_of() == {}
+    held = {"a/b": fact()}
+    monkeypatch.setattr(shared, "current", lambda: SimpleNamespace(repository_facts=lambda: held))
+    assert repos.facts_of() == held
+
+
+def test_the_jobs_run_beside_the_core_reader() -> None:
+    named = {job.name: job for job in jobs.JOBS}
+    assert named["pulls.covered_repos"].interval_seconds == repos.PASS_SECONDS
+    assert named["pulls.covered_read"].interval_seconds == reader.PASS_SECONDS
