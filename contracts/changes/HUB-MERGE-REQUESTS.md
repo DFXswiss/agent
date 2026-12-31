@@ -28,11 +28,39 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`, switch `merge_requests`) answers every condition of the hub's merge of the pull request at its current head: at most three levels, at most ten entries per level.
 - The points of the first level follow the stage: a pull request into `develop`, a release into `staging` or `main`, or a direct change of `main`.
 - An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
-- The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and no rule is met.
-- What the hub's own rows hold comes from them as they are now, also without such a decision: whether the pull request is open and a draft, its base, the conflict, the reviews, the merge blockers and the checks.
-- What only the kept facts hold comes, while the decision has no fresh ones, from the newest facts of exactly this head (`hub.core_pull_decision.shown_rules`): the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition.
-  `facts_built_at` is the time of these facts (null: the hub never read any of this head) and `facts_outdated` says that they are too old to decide on.
-- `unknown` with `never_read` stays for what the hub never read for this head; facts of another head or base are never shown.
+- The state of a rule is the outcome the hub's stored decision of exactly this head and base kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and no rule is met.
+- What the hub's own rows hold comes from them as they are now, also without such a decision: whether the pull request is open and a draft, its base, the conflict, the merge blockers and the checks.
+- What was judged or built for another base counts for nothing, as what is of another head: a pull request moved to another base shows neither the stage and the rules of the decision before nor its view, its approvals, its merge commit's checks or a merge request into the old base, only what the hub's own rows and the name of the new base answer, until the next decision.
+- What only the kept facts hold comes from one view the hub's background stored with its decision (`hub.core_pull_decision.shown_rules`, KONZEPT E-101): the outcomes on the newest facts of exactly this head and base, and the flag that the hub reads these facts again.
+  With that flag the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition; the approvals say how many these facts counted (`approvals_read`) and are not judged.
+  `facts_built_at` is the stored time of these facts (null: the hub never read any of this head for this base) and `facts_outdated` the stored flag; the client always shows this time.
+  The answer turns to `facts_outdated` with the next pass of the job after the facts grew too old, at most a few minutes later, while the merge itself refuses them at once.
+- Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
+  For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
+  The view names every excused check, without a bound.
+- Stored with the view as well, each as its state and finding: Review 1, Review 2, the reviews of a release as one entry of both together, and the merge blockers of a review that is missing.
+  The background takes them from the review columns of the head while the switch `records_decide` is on, with the time it read them, which is the `read_at` of these entries.
+  A new review record begins the job's next pass at once with its pull request, so the entries follow within that pass; a record of a pull request that is not open any more changes these entries of its kept view alone.
+  Before the first decision of a head the entries of its reviews are `unknown` with `never_read`.
+  When a pull request ends, the background stores its view with the flag, so one opened again at the same head shows nothing old as current before its next decision, and the rules of an ended decision count for no open pull request; one that is not open shows the view from before the last reading.
+  That such a pull request shows its last state says the stored `state` of the answer (`closed` or `merged`), with the time of the facts; the client says so beside this time.
+  The request gives each stored outcome its `state` and finding by a fixed table, for example `running` for a rule that failed with the word `pending`.
+  Without a stored view of this head and base the request takes the decision's own rules where that judged fresh facts, excuses no check, and the approvals a link asks for are `unknown`.
+- Put together by the request from the hub's rows of now, and by nothing stored:
+  - the groups with their state and how many entries hold, `done`, how many checks passed of those that count, the order of the checks, and which entries stand for more than ten;
+  - the stage by the name of the base alone, while neither the view nor the decision of this head names one;
+  - whether the pull request is open, a draft and in conflict, the merge blockers its review records name, and the state of each check that is not excused;
+  - whether the pull request or a check of GitHub's merge commit changed after the decision, which takes a passed rule on the checks or the conflict back to `facts_waiting`;
+  - the workgroup's constraints by the executor's own check, which also asks whether the facts are fresh; its answer on the green checks and approvals counts only while the view is not read again;
+  - a link's extra conditions: its approvals, the stored number against the setting of now, its named checks and the minutes left of its quiet time;
+  - why a required check has not started, how long a check runs and usually takes, and what a person's merge order lifts;
+  - the entries of the hub itself: the freeze, the fresh facts, the commit and the policy of the decision, the assessor, the queue of the base, the last merge request, the approval and what the coordinator does.
+- The client works out no state and shows `done` as the hub counted it.
+  It names at most four points that are not done and says how many more there are, picks the finding that holds a group, and marks a row whose state differs from the answer before.
+- `refreshing` of a group is always false: its own flag would have to be worked out in the request.
+- For a head the hub has no facts of, the view holds what the names of the branches and the hub's approval policy answer alone: whether the head branch may be released into the base, and that the base asks for no reviews.
+  Which bases a repository allows for its other pull requests stands in its trusted configuration, which comes with the facts, so that stays `unknown`.
+- `unknown` with `never_read` stays for what the hub never read for this head and base; facts of another head or base are never shown.
 - The fields `refreshing`, `facts_built_at` and `facts_outdated` are additive; a client that does not know them shows such an entry as `running`.
 - While the pull request or one of its checks changed after that decision, a passed rule that rests on the checks (all checks, the guard, the release gate, the migrations) is `running` with `facts_waiting`, and so is the conflict until GitHub's answer for the current base is known; a conflict the hub's row names for the current base is `open`.
 - A failed rule of the conflict is `unknown` with `conflict_unjudged` unless GitHub's answer for the current base is a conflict.

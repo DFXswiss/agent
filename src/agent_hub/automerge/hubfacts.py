@@ -3698,23 +3698,27 @@ so no stored time can hold the facts of a pull request back for ever."""
 
 
 def keep(
-    connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None
-) -> bool:
+    connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None,
+    proven_at: datetime | None = None,
+) -> bool:  # fmt: skip
     """Keep the facts of a build (`built`), with the merge commit's checks as `hub.core_check` rows, or the failure
     that left none (`failure`); the facts of the last build stay beside a failure, and the decision takes no facts of
-    a row with a failure (`kept`). False when a build of a newer state is kept already (`_NEWER`): then nothing is
-    written."""
+    a row with a failure (`kept`). `proven_at`: until when the facts prove that a workflow has no run (`_proven_at`),
+    None for facts that prove nothing of it. False when a build of a newer state is kept already (`_NEWER`): then
+    nothing is written."""
     if built is not None:
         merged = built.checked.merge
         done = connection.execute(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-            " merge_sha, failure, built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s)"
+            " merge_sha, failure, built_at, source_read_at, proven_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s, %s)"
             " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_ref = EXCLUDED.base_ref,"
             " facts = EXCLUDED.facts, checks_read = EXCLUDED.checks_read, merge_sha = EXCLUDED.merge_sha,"
-            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at"
+            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at,"
+            " proven_at = EXCLUDED.proven_at"
             + _NEWER,
             (pull.repo_id, pull.number, org_id, built.head_sha, built.base_ref, Jsonb(built.facts),
-             built.checked.read, None if merged is None else merged[0], now, pull.source_read_at),
+             built.checked.read, None if merged is None else merged[0], now, pull.source_read_at, proven_at),
         )  # fmt: skip
         if done.rowcount and merged is not None:
             _merge_checks(connection, org_id, pull, merged, now)
@@ -3981,6 +3985,24 @@ def _decide(context: Any, state: _Pass, job: _Job, **how: bool) -> None:
         state.undecided = state.undecided or error
 
 
+def _reason(context: Any, state: _Pass, job: _Job, *, passed: bool, repaired: bool, patient: bool = False) -> None:
+    """Name why the links of a pull request the decision did not take still wait (`hubdecide.name_waits`), only after
+    news: a change, the first build, or facts that were missing and are there now (`repaired`, as `_step`). A renewed
+    or an aged build says what the one before said, so it costs no statement here. `passed`: the decision just read
+    the pull request. A failure is kept as in `_decide`."""
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
+
+    pull = job.pull
+    if not (pull.changed or pull.unbuilt or repaired):
+        return
+    try:
+        key = (pull.repo_id, pull.number)
+        hubdecide.name_waits(context.pool, context.clock, [key], patient=patient, passed=passed)
+    except Exception as error:  # whatever fails, the other pull requests are built and decided
+        LOG.exception("pulls.facts reason of %s#%d failed", pull.full_name, pull.number)
+        state.undecided = state.undecided or error
+
+
 def _ended(state: _Pass) -> int:
     """The number of builds kept, once every builder ended; the failure that ended the builds is raised, else the first
     one of a decision, so the job shows it."""
@@ -3992,16 +4014,20 @@ def _ended(state: _Pass) -> int:
 
 def _follow(context: Any, state: _Pass, job: _Job) -> None:
     """What follows one build of the reader at once (`build_due`): facts that are missing are asked for once more
-    (`_missed`), a finished pull request is decided, not at a device's next report (`_decide`), and the coordinator's
-    job is told to take its step (`_step`). All of it asks the hub's own database alone. The decision waits for no lock
-    here (`hubdecide._decide_one`), and the step runs in a job of its own, so the builds of the call never wait for the
-    global audit lock it takes."""
+    (`_missed`), a finished pull request is decided, not at a device's next report (`_decide`), the links of any other
+    changed one name why they wait (`_reason`), and the coordinator's job is told to take its step (`_step`). All of it
+    asks the hub's own database alone. The decision and the name wait for no lock here (`hubdecide._decide_one`,
+    `hubdecide._name_one`), and the step runs in a job of its own, so the builds of the call never wait for the global
+    audit lock it takes."""
     key = (job.pull.repo_id, job.pull.number)
     missed = _missed(state, key)
-    if key in state.finished:
+    repaired = not missed and job.pull.trigger in REPEATS
+    finished = key in state.finished
+    if finished:
         state.finished.remove(key)
         _decide(context, state, job)
-    _step(job, repaired=not missed and job.pull.trigger in REPEATS)
+    _reason(context, state, job, passed=finished, repaired=repaired)
+    _step(job, repaired=repaired)
 
 
 @dataclass(frozen=True)
@@ -4467,9 +4493,20 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     return True
 
 
+def _proven_at(job: _Job) -> datetime:
+    """Until when the facts of the build prove that a workflow of the head has no run (`prflow.plan.Assessment`). The
+    mirror answers the workflow runs only where the ledger proves them (`heldchecks.Head.flows`), and then no lost
+    delivery hides before `Mirrored.proven_at`, however long the ledger's walk took; else GitHub itself was asked, after
+    the build was taken."""
+    held = job.held
+    if isinstance(held, mirrored.Mirrored) and held.head is not None and held.head.flows:
+        return min(held.proven_at, job.at)
+    return job.at
+
+
 def _keep(connection: Connection, job: _Job, built: Built | None, failure: str | None) -> bool:
     """`keep` for a build that ended, and how it ended for the count of the builds (`buildhours`)."""
-    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure)
+    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure, proven_at=_proven_at(job))
     outcome = buildhours.KEPT if built is not None else buildhours.FAILED
     if failure == "moved":
         outcome = buildhours.MOVED
@@ -4716,8 +4753,10 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
         if state.kept > before:
             if key in state.asked:
                 wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
+            repaired = not missed and (key in state.asked or job.pull.trigger in REPEATS)
             _decide(context, state, job, patient=True)
-            _step(job, repaired=not missed and (key in state.asked or job.pull.trigger in REPEATS))
+            _reason(context, state, job, passed=True, repaired=repaired, patient=True)
+            _step(job, repaired=repaired)
 
     async def builder(first: bool) -> None:
         def going() -> bool:
@@ -4957,6 +4996,20 @@ def named_checks(names: tuple[str, ...], found: Kept) -> str:
     return checks.named_state(names, runs, statuses)
 
 
+def light_open(kept: Mapping[str, Any]) -> bool:
+    """`Facts.light_open` of the kept facts: a check beside the rows of the heavy runs is red, runs or is missing, by
+    what the light checks alone say while the rows are not green (`ignores.LIGHT_KEY`, `checks.LIGHT_ALONE`, as
+    `agent_hub.prflow.facts` reads them), else by all checks. What nobody knows counts as open."""
+    details = kept.get(check_details.KEY)
+    before = details.get(ignores.LIGHT_KEY) if isinstance(details, Mapping) else None
+    alone = before if isinstance(before, Mapping) else kept.get(checks.LIGHT_ALONE)
+    if kept.get("light_missing") is True:
+        return True
+    if isinstance(alone, Mapping):
+        return alone.get("red") is not False or alone.get("checks") not in ("success", "none")
+    return kept.get("red_checks") is not False or kept.get(checks.RUNNING) is True
+
+
 def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> Facts:
     """The `conditions.Facts` of the kept facts for a link with its conditions: its named checks (`named_checks`),
     `criteria` true - the hub's merge executor checks it right before its write with the workgroup's kept constraints
@@ -5022,5 +5075,6 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "head_at": parse_time(str(facts["head_at"])),
             "merge_methods": None if methods_found is None else tuple(methods_found),
             "rows_open": rows_open,  # Ready's alone, so no part of the key
+            "light_open": light_open(found.facts),  # shown only, so no part of the key
         }
     )

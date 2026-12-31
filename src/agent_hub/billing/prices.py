@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -370,6 +370,21 @@ def in_force(connection: Connection, at: datetime) -> Version | None:
     """The version in force at `at` (module docstring)."""
     row = next(iter(rows(connection, in_force_read(at))), None)
     return None if row is None else _version(row)
+
+
+BETWEEN = (
+    "SELECT p.version, p.valid_from, p.document FROM hub.price_list p WHERE p.valid_from <= %(end)s"
+    " AND p.valid_from >= COALESCE((SELECT max(q.valid_from) FROM hub.price_list q WHERE q.valid_from <= %(start)s),"
+    " p.valid_from) ORDER BY p.valid_from, p.version"
+)
+
+
+def between_sent(connection: Connection, start: datetime, end: datetime) -> Callable[[], list[Version]]:
+    """The versions in force at any time from `start` to `end`, in the order they begin (of two that begin at once the
+    higher one last, which is the one in force), each document parsed once; the answer is taken by the returned call,
+    for a statement that goes out in a pipeline."""
+    asked = connection.execute(BETWEEN, {"start": start, "end": end})
+    return lambda: [_version(row) for row in asked.fetchall()]
 
 
 def stored(connection: Connection, version: int, at: datetime) -> Version | None:
