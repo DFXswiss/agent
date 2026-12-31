@@ -40,7 +40,9 @@
   Every row carries `runner_version` (KONZEPT E-89, `agent_hub.device.runner_version.state_json`): the running and the
   expected runner version and the state, `below_minimum_version` for a device the hub gives no work. Every row
   carries `start_failures` (rule E-78 point 6, task 01a29cae, `agent_hub.scheduler.health.state_json`): the starts
-  that failed on the device in the hub's window and whether they take it out of the placement of new sessions.
+  that failed on the device in the hub's window and whether they take it out of the placement of new sessions; and
+  `operations_waiting` (`agent_hub.operations.waiting.state_json`): the accepted operations whose start the device has
+  not reported for over two minutes, with the age of the oldest.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
 `capacity`, `capacity_low` with `capacity_reasons`, `memory_use` and `load`): the scheduler's own rule, served once,
@@ -82,6 +84,7 @@ from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.events.routes import parse_uuid
+from agent_hub.operations import waiting as backlog
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
@@ -410,6 +413,7 @@ def org_devices(
     vms = _readable_vms(connection, org_id, user, ids)
     # rule E-78 point 6, task 01a29cae: the start failures of the page's devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)
+    late = backlog.by_device(connection, now, ids)
     online = online_after(now, online_seconds)
     devices = []
     for device_id, row in zip(ids, rows, strict=True):
@@ -434,6 +438,8 @@ def org_devices(
                 "runner_version": runner_version.state_json(row[18]),
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(device_id, 0)),
+                # the accepted operations whose start it has not reported for over two minutes
+                "operations_waiting": backlog.state_json(late.get(device_id)),
             }
         )
     total = {"total": int(counted[0][0])} if single else {}
