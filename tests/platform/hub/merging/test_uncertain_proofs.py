@@ -861,8 +861,8 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     """Follow-up of #4464, the rolling start and the way back: a hub that still reads the owner alone writes the order
     of a third text C that refers to the merge while the referring text B is valid. The trigger
     `release_request_one_rollout` refuses that write with a `check_violation`, and C stays open; once B expired the same
-    write passes. A text that owns its own record is left to the unique index. Red at c250e541: the write passed, and
-    C held a second valid rollout of the merge."""
+    write passes. A text that would own the record is held alike, and then left to the unique index. Red at c250e541:
+    the write passed, and C held a second valid rollout of the merge."""
     release = Release(checkpoints)
     mine = _rolled_out_then_expired(release)
     _proposed(release, hours=1)
@@ -874,12 +874,15 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
         release.desk.execute(_REFERS, mine, now, third)
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
-    # an owner's write beside the valid referring text B passes the trigger, which runs before the row is written, and
-    # the unique index `release_request_merge` refuses it as a second owner of A's record (Review 2 of the follow-up)
+    # an owner's write beside the valid referring text B is refused by the trigger as well, which runs before the row is
+    # written; once B expired it passes the trigger, and the unique index `release_request_merge` refuses it as a second
+    # owner of A's record (Review 2 of the follow-up)
     fourth, later = uuid4(), now + timedelta(seconds=1)  # created after C, so it is listed after C
     release.desk.execute(_COPY, fourth, "f" * 64, now + timedelta(hours=12), later, later, second)
-    with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
         release.desk.execute(_OWNS, mine, now, fourth)
+    with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+        release.desk.execute(_OWNS, mine, now + timedelta(hours=2), fourth)
     assert refused.value.diag.constraint_name == "release_request_merge"
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", fourth) == [("open",)]
     release.desk.execute(_REFERS, mine, now + timedelta(hours=2), third)  # B expired by then
@@ -990,6 +993,29 @@ def test_a_rollout_is_held_by_a_valid_text_of_every_record_of_the_merge(
     with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
         release.desk.execute(_REFERS, mine, now, third)
     release.desk.execute(_REFERS, mine, now + timedelta(hours=13), third)  # B expired by then
+
+
+def test_a_text_becomes_the_owner_of_a_record_only_while_no_text_of_the_merge_is_valid(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 1 and Review 2 of #4730: an older hub left two records of one merge, one that no release text owns and one
+    owned by the valid text B. The previous hub code reads the owner of the first record alone, finds none and makes a
+    text C its owner. The trigger refuses that write while B is valid and passes it once B expired. Red at 86fb9845: the
+    trigger let every owner's write pass, and the merge had two valid rollouts."""
+    release = Release(checkpoints)
+    mine = _rolled_out_then_expired(release)
+    newer = _restored_pair(release, mine, True, repo=None, head=None)
+    unowned, third, now = str(uuid4()), uuid4(), release.hub.clock()
+    with transaction(release.hub.pool) as restoring:
+        restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        restoring.execute(_RESTORED_RECORD, (unowned, None, None, f"restored-{uuid4()}", mine))
+    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=12), now, now, newer)
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_OWNS, unowned, now, third)
+    assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
+    release.desk.execute(_OWNS, unowned, now + timedelta(hours=13), third)  # B expired by then
+    owned = "SELECT merge_request_id::text, merge_owner FROM hub.release_request WHERE id = %s"
+    assert release.desk.rows(owned, third) == [(unowned, True)]
 
 
 @pytest.mark.parametrize("ending", ["proof", "window"])
