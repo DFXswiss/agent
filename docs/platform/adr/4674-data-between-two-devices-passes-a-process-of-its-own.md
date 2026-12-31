@@ -31,19 +31,20 @@ Faster handling of a frame moves that point but does not remove it, because the 
    A ticket opens an end for 60 seconds and lets it run for five minutes.
 4. **Every stream renews its tickets.**
    Its ends ask the hub with `run.renew` every minute, the hub admits them again, and the end hands the fresh ticket to the relay.
-   A refusal ends the stream; so does a ticket that runs out, so the hub may be away for about four minutes before the open streams end.
+   A refusal ends the stream at once: the end closes its connection and hands out nothing that still waited.
+   A ticket that runs out ends it as well, so the hub may be away for about four minutes before the open streams end.
    This takes the place of the hub's own hourly check on this way, and of the hour after which a transfer of a run ends.
    A device that is decertified gets no further ticket, and the hub tells the other end of each of its streams at once, which leaves, whether the device is connected or not.
    A device that may no longer be used for another reason is found by its next heartbeat or connection, and its streams end the same way, also when the signature check already refuses that connection.
 5. **A receiver sets the pace.**
-   The credit of ADR-1776 stays between the two ends, and the relay reads no more from an end than its peer takes, so it holds a few messages per end and never a record.
+   The credit of ADR-1776 stays between the two ends, a grant beyond the window ends the stream as before, and the relay reads no more from an end than its peer takes, so it holds a few messages per end and never a record.
    A receiver that takes nothing for about 40 seconds no longer answers the relay's ping and loses its connection.
 6. **Both ends take the same way, chosen by the hub.**
    They use the relay when the hub knows its address (`AGENT_HUB_RELAY_ORIGIN`) and both devices announced `run.relay` on their present connection.
    With an older runner at one end both stay on the device sockets, which work as before.
    A relay that cannot be reached breaks the stream, and the caller begins again; there is no silent second way.
 7. **The hub still records each stream.**
-   `run_stream.connect` is written when both ends hold their ticket, and `run_stream.close` with the reason, the seconds and the bytes when the source reports `run.ended`.
+   `run_stream.connect` is written when the source reports that the relay paired the stream (`run.began`), because an end that holds its ticket may still never reach the relay, and `run_stream.close` with the reason, the seconds and the bytes when the source reports `run.ended`.
 8. **No feature switch.**
    The address of the relay is a property of the environment.
 
@@ -84,7 +85,7 @@ The figures compare the two ways on that machine; they say nothing about the har
 ## Compatibility and rollback
 
 - The order is: the relay runs and is reachable, then the hub gets its address; the runners may come before or after.
-- Contract: the frames `run.relay`, `run.renew` and `run.ended` and the feature `run.relay` (`contracts/changes/ADR-4674.md`), additive.
+- Contract: the frames `run.relay`, `run.renew`, `run.began` and `run.ended` and the feature `run.relay` (`contracts/changes/ADR-4674.md`), additive.
 - No migration and no stored form changes.
 - Rollback: take `AGENT_HUB_RELAY_ORIGIN` from the hub's settings, and every new stream passes the device sockets again.
 
