@@ -201,9 +201,10 @@ class Device:
             return min(MAX_ITEMS, max(LEAST, HEADROOM * stored))
         return MAX_ITEMS if len(items) >= size else size
 
-    def pushes(self, client: Any, done: threading.Event) -> None:
+    def pushes(self, client: Any, done: threading.Event, stop: threading.Event) -> None:
+        """Pushes until the queue is empty after `done`, or until `stop`, which leaves the rest."""
         size, due = MAX_ITEMS, 0.0
-        while not (done.is_set() and not self.queue):
+        while not (stop.is_set() or (done.is_set() and not self.queue)):
             time.sleep(max(0.0, due - time.perf_counter(), 0.0 if self.queue else 0.02))
             if self.queue:
                 due = time.perf_counter() + SLICE_S
@@ -391,7 +392,7 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
     ):
         threads = reads(devices, stop, answers)
         threads.append(threading.Thread(target=lock.run, args=(stop,), daemon=True))
-        pushing = [threading.Thread(target=d.pushes, args=(client, written), daemon=True) for d in devices]
+        pushing = [threading.Thread(target=d.pushes, args=(client, written, stop), daemon=True) for d in devices]
         for thread in (*threads, *pushing):
             thread.start()
         gaps, started = random.Random(f"operations {rate}"), time.perf_counter()
@@ -421,8 +422,11 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
         drained = time.perf_counter() - started - seconds
         unsent = sum(len(device.queue) for device in devices)
         stop.set()
-        for thread in threads:
+        for thread in (*threads, *pushing):
             thread.join(130)
+        for device in devices:  # the next phase starts with empty queues
+            device.queue.clear()
+            device.begun.clear()
         if unsent:
             print(f"\n{unsent} items were still queued {DRAIN_S} s after the load ended", flush=True)
     for device in devices:
