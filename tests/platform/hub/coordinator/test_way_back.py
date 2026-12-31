@@ -508,7 +508,7 @@ def test_the_hub_s_own_end_is_one_row_of_each_kept_pull_request(ops: Ops, reason
     _session(ops, session, "idle")
     _sweep(ops, _now(ops))
     _hub_ends(ops, task, reason)
-    row = {"mode": store.MODE, "step": machine.OBSERVE}
+    row: dict[str, Any] = {"mode": store.MODE, "step": machine.OBSERVE}
     expected = [("hub", {**row, "head": NEXT_HEAD}), ("hub", {**row, "head": HEAD, "number": NUMBER})]
     assert _ends(ops) == (expected if reason in modes.ENDED_BY_HUB else [])
 

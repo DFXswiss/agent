@@ -2095,7 +2095,9 @@ def hub_ended(connection: Connection, task: TaskRow, stored: dict[str, Any] | No
     the step `observe` and the head, without a job or a reason. So whoever reads the rows alone (`figures`) sees that
     its job is withdrawn and that nobody names a reason of a wait from now on."""
     kept = _kept_pulls(stored or {})
-    rows = [{"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra} for extra, state in kept]
+    rows: list[dict[str, Any]] = [
+        {"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra} for extra, state in kept
+    ]
     _append(connection, task, rows, now)
 
 
