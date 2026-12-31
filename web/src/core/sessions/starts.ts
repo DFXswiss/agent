@@ -25,8 +25,9 @@
 //   orchestrator no top node reaches heads a card of its own tasks. The order is the read's: pinned tasks first, then
 //   the newest activity; the top nodes in the order of the best placed task each holds (also below an orchestrator that
 //   is itself a node), a node's subagents oldest first, then the tasks it created in the read's order.
-// - `startLines`: the lines of the windowed list. Below a creator its tasks stand in up to four groups ("Waiting",
-//   "Running", "No agent", "Finished", `START_GROUPS`; a group without a task is left out) as the hub names each
+// - `startLines`: the lines of the windowed list. Below a creator its tasks stand in up to six groups ("Waiting",
+//   "Running", "Goes on by itself", "Not known", "No agent", "Finished", `START_GROUPS`; a group without a task is left
+//   out; a hub before ADR-4759 counts the third and fourth under "No agent") as the hub names each
 //   task's group, in the read's order within a group; while a task of a creator has no group, that creator's tasks
 //   stand ungrouped as one list. Open at first: the signed-in person's card (else the first), "Waiting" and "Running"
 //   (else the first group). The figures of a card's head and of a group are the hub's (`creators`), none without them.
@@ -69,9 +70,12 @@ export interface StartCreator {
   readonly session: StartSession | null;
 }
 
-/** The groups of a creator's tasks on the page as the hub names them (`start_task.group`), in their order. */
-export const START_GROUPS = ['waiting', 'running', 'noagent', 'finished'] as const;
+/** The groups of a creator's tasks on the page as the hub names them (`start_task.state_group`), in their order: a task
+ *  that goes on by itself (`pending`) and one nobody can see into (`unknown`) are neither running nor at rest. */
+export const START_GROUPS = ['waiting', 'running', 'pending', 'unknown', 'noagent', 'finished'] as const;
 export type StartGroup = (typeof START_GROUPS)[number];
+/** The groups of a hub before ADR-4759 (`start_task.group`), which counts those two under `noagent`. */
+const OLDER_GROUPS = ['waiting', 'running', 'noagent', 'finished'] as const;
 
 export interface StartTask {
   readonly task: TaskRow;
@@ -94,10 +98,10 @@ export interface StartTask {
 }
 
 /** The figures of a creator's card as the hub counted them (`start_count`): its distinct tasks and per group its
- *  tasks (null while a task of the creator has no group). */
+ *  tasks (null while a task of the creator has no group; without `pending` and `unknown` from an older hub). */
 export interface CardCounts {
   readonly tasks: number;
-  readonly groups: Readonly<Record<StartGroup, number>> | null;
+  readonly groups: Readonly<Partial<Record<StartGroup, number>>> | null;
 }
 
 export interface Starts {
@@ -189,7 +193,9 @@ const isCreator = (value: unknown): value is StartCreator =>
   isText(value.id) &&
   (value.session === null || isStartSession(value.session));
 
-const isGroup = (value: unknown): value is StartGroup => START_GROUPS.includes(value as StartGroup);
+/** One of `groups`, null (no group) or absent (an older hub). */
+const isGroupOf = (groups: readonly StartGroup[], value: unknown): value is StartGroup | null | undefined =>
+  value === undefined || value === null || groups.includes(value as StartGroup);
 
 /** A task of the answer: its row (with its attention record, `task_row.attention`), pin, creator and group. */
 interface ListedStart {
@@ -197,6 +203,7 @@ interface ListedStart {
   readonly pinned_at: string | null;
   readonly creator: StartCreator | null;
   readonly group?: StartGroup | null;
+  readonly state_group?: StartGroup | null;
 }
 
 const isListedStart = (value: unknown): value is ListedStart =>
@@ -204,28 +211,40 @@ const isListedStart = (value: unknown): value is ListedStart =>
   isTaskRow(value.task) &&
   (value.pinned_at === null || isTime(value.pinned_at)) &&
   (value.creator === null || isCreator(value.creator)) &&
-  (value.group === undefined || value.group === null || isGroup(value.group));
+  isGroupOf(OLDER_GROUPS, value.group) &&
+  isGroupOf(START_GROUPS, value.state_group);
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-const isGroups = (value: unknown): value is Record<StartGroup, number> =>
-  isRecord(value) &&
-  Object.keys(value).length === START_GROUPS.length &&
-  START_GROUPS.every((group) => isCount(value[group]));
+/** The figures of exactly `groups`, or null. */
+const isGroupsOf = (groups: readonly StartGroup[], value: unknown): value is CardCounts['groups'] =>
+  value === null ||
+  (isRecord(value) && Object.keys(value).length === groups.length && groups.every((group) => isCount(value[group])));
 
-const isStartCount = (value: unknown): value is { readonly creator: StartCreator | null } & CardCounts =>
+/** A figure of the answer: the groups of every release, and with `state_groups` those of this one. */
+interface StartCount extends CardCounts {
+  readonly creator: StartCreator | null;
+  readonly state_groups?: CardCounts['groups'];
+}
+
+const isStartCount = (value: unknown): value is StartCount =>
   isRecord(value) &&
   (value.creator === null || isCreator(value.creator)) &&
   isCount(value.tasks) &&
   value.tasks > 0 &&
-  (value.groups === null || isGroups(value.groups));
+  isGroupsOf(OLDER_GROUPS, value.groups) &&
+  (value.state_groups === undefined || isGroupsOf(START_GROUPS, value.state_groups));
+
+/** The groups of a figure as the page shows them: those of an older hub while it names no others. */
+const countedGroups = (item: StartCount): CardCounts['groups'] =>
+  item.state_groups === undefined ? item.groups : item.state_groups;
 
 /** The `creators` of an answer: absent (an older hub) or null (a cut read) is no figure, a list of `start_count`s
  *  the figures by card key; `undefined` for another form (the answer is refused). */
 function readCreators(value: unknown): ReadonlyMap<string, CardCounts> | null | undefined {
   if (value === undefined || value === null) return null;
   if (!Array.isArray(value) || !value.every(isStartCount)) return undefined;
-  return new Map(value.map((item) => [originKey(item.creator), { tasks: item.tasks, groups: item.groups }]));
+  return new Map(value.map((item) => [originKey(item.creator), { tasks: item.tasks, groups: countedGroups(item) }]));
 }
 
 /** The version (`versionKey`) of the task's own record of an answer, also with a state this client does not know. */
@@ -237,7 +256,7 @@ const ownVersion = (attention: unknown, task: string): string | null =>
 /** A task of the answer as the page uses it: the row without its record, the record's state and version, the group;
  *  a record of another task names nothing, one with a state this client does not know names its version only. */
 function startTask(item: ListedStart): StartTask {
-  const { task, pinned_at, creator, group } = item;
+  const { task, pinned_at, creator, group, state_group } = item;
   const { attention, ...row } = task;
   const record = ownVersion(attention, row.task_id);
   const state = record !== null && isAttentionRow(attention) ? (attention.work_state ?? null) : null;
@@ -249,7 +268,7 @@ function startTask(item: ListedStart): StartTask {
     reason: state !== null && isAttentionRow(attention) ? attention.reason : null,
     record,
     recorded: Object.prototype.hasOwnProperty.call(task, 'attention'),
-    group: group ?? null,
+    group: state_group ?? group ?? null,
   };
 }
 

@@ -909,6 +909,9 @@ GLANCE_KEYS = (
 )
 """The fields of the hub's glance `task show` passes on (contracts/changes/TASK-GLANCE.md); the task row, its attention
 record and usage are in `task show` already."""
+GLANCE_WAIT = ("state_word", "wait")
+"""What a hub of ADR-4759 names beside `state`: the word that tells a wait (`pending`) and an unknown task (`unknown`)
+from a wait for a person, with the cause and the beginning; an older hub sends neither."""
 
 
 def glance_of(account: Account, task: str) -> dict[str, Any] | None:
@@ -928,7 +931,7 @@ def glance_of(account: Account, task: str) -> dict[str, Any] | None:
         raise PlatformError("hub_refused", reason="response_invalid")
     if not isinstance(found["pulls"], list):
         raise PlatformError("hub_refused", reason="response_invalid")
-    return {key: found[key] for key in GLANCE_KEYS}
+    return {key: found[key] for key in GLANCE_KEYS} | {key: found[key] for key in GLANCE_WAIT if key in found}
 
 
 def task_show(account: Account, task: str, limit: int | None = None, before: int | None = None) -> dict[str, Any]:

@@ -74,6 +74,7 @@ def _operation(
     offline: datetime | None = None,
     attempt: str | None = None,
     target_offline: datetime | None = None,
+    test_vm: str | None = None,
 ) -> list[Any]:
     """An operation as the second column of `work.parts_sql` names it."""
     return [
@@ -87,6 +88,7 @@ def _operation(
         _iso(offline),
         attempt,
         _iso(target_offline),
+        test_vm,
     ]
 
 
@@ -105,7 +107,7 @@ def test_every_state_and_every_operation_type_has_a_meaning() -> None:
 
 def test_the_causes_and_the_task_states_equal_the_contract() -> None:
     defs = _defs()
-    assert (*work.CAUSES, work.DEVICE_SILENT) == tuple(defs["wait_cause"]["enum"])
+    assert (*work.CAUSES, *work.UNKNOWNS) == tuple(defs["wait_cause"]["enum"])
     assert tuple(defs["task_state"]["enum"]) == derive.TASK_STATES
     assert set(derive.ACTIVE_TASK_STATES) == set(derive.TASK_STATES) - {"idle", "failed", "closed"}
     assert "(" + ", ".join(f"'{state}'" for state in derive.ACTIVE_TASK_STATES) + ")" == derive.ACTIVE_TASK_SQL
@@ -145,6 +147,8 @@ def test_the_causes_and_the_task_states_equal_the_contract() -> None:
         (_session("suspended", held=True, wait_until=LATER, wait_at=SINCE), False, "quota_wait", SINCE, LATER),
         # an order without an access keeps its wait in no time: the wait began with the pause
         (_session("suspended", held=True), False, "quota_wait", ENTERED, None),
+        # the hold goes on past its time, when the runner looks again: only a report or the hub's order ends it
+        (_session("working", held=True, wait_until=PASSED, wait_at=SINCE), False, "quota_wait", SINCE, PASSED),
         (_session("working", offline=SINCE), False, "device_silent", SINCE, None),
         (_session("working", interrupted=SINCE, offline=SINCE), False, "device", SINCE, None),
         (_session("idle", interrupted=SINCE), False, "device", SINCE, None),
@@ -213,15 +217,26 @@ def test_the_meaning_of_an_operation_of_each_type(op_type: str, state: str) -> N
     if kind == work.MACHINE and state == "executing":
         assert found == Parts(works=True)
         return
-    cause = {work.MACHINE: "operation", work.PLACED: "test_vm"}.get(kind, kind)
+    # an executing test of which its runner says nothing is unknown
+    placed = "test_unreported" if state == "executing" else "test_vm"
+    cause = {work.MACHINE: "operation", work.PLACED: placed}.get(kind, kind)
     assert found == Parts(False, (Wait(cause, CREATED, None, SESSION, OPERATION),))
 
 
 @pytest.mark.parametrize(
     ("row", "works", "cause", "since"),
     [
-        # a test works only while an attempt of it runs on a device that answers
-        (_operation("test.run", attempt=None), False, "test_vm", CREATED),
+        # a test without an attempt the hub placed: what its runner says, and unknown when it says nothing
+        (_operation("test.run", "accepted"), False, "test_vm", CREATED),
+        (_operation("test.run"), False, "test_unreported", CREATED),
+        (_operation("test.run", test_vm="waiting"), False, "test_vm", CREATED),
+        (_operation("test.run", test_vm="running"), True, None, None),
+        (_operation("test.run", test_vm="running", session="working"), True, None, None),
+        (_operation("test.run", test_vm="running", offline=SINCE), False, "device_silent", SINCE),
+        # an earlier attempt the hub placed ended, and the runner carries the next one out itself
+        (_operation("test.run", attempt="ended", test_vm="running"), True, None, None),
+        (_operation("test.run", attempt="running", test_vm="waiting"), True, None, None),
+        # a placed test works only while an attempt of it runs on a device that answers
         (_operation("test.run", attempt="running"), True, None, None),
         (_operation("test.run", attempt="running", offline=SINCE), True, None, None),
         (_operation("test.run", attempt="running", target_offline=SINCE), False, "device_silent", SINCE),
@@ -252,7 +267,9 @@ def test_what_changes_the_meaning_of_an_operation(
 
 def test_a_working_part_does_not_hide_the_waiting_ones() -> None:
     found = work.parts(
-        [_session("working"), _session("requested", placed=False)], [_operation("test.run", session="working")], NOW
+        [_session("working"), _session("requested", placed=False)],
+        [_operation("test.run", session="working", test_vm="waiting")],
+        NOW,
     )
     assert found.works
     assert [wait.cause for wait in found.waits] == ["queued", "test_vm"]
@@ -300,3 +317,10 @@ def test_the_stored_waits_are_the_oldest_ones_and_match_the_contract() -> None:
 def test_the_machine_types_are_read_as_work_by_the_statement_of_the_record() -> None:
     sql = work.machine_runs_sql("o")
     assert {name for name in OPERATION_TYPES if f"'{name}'" in sql} == set(work.MACHINE_TYPES)
+
+
+def test_a_task_with_an_unreported_test_is_unknown_with_that_reason() -> None:
+    found = work.parts([_session("idle")], [_operation("test.run"), _operation("mail.find")], NOW)
+    main = derive.MainSession("idle", None, True)
+    state = derive.task_state(closed=False, parts=found, main=main, scheduling_reason=None)
+    assert state == derive.TaskState("unknown", "test_unreported", CREATED)

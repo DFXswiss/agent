@@ -52,6 +52,15 @@ def test_show_passes_a_waiting_question_on(tool: Tool, hub: HubFake, account: Us
     assert shown["glance"]["pulls"] == []
 
 
+def test_show_names_a_wait_for_no_person_with_its_cause(tool: Tool, hub: HubFake, account: User) -> None:
+    task = _task(tool, hub, account)
+    glance = _fixture("pending.json")
+    hub.hooks[("GET", f"/v1/tasks/{task}/glance")] = lambda body, request: (200, {"glance": glance})
+    shown = tool.run("task", "show", "--task", task)[1]["glance"]
+    assert (shown["state"], shown["state_word"]) == ("waiting", "pending")
+    assert shown["wait"] == {"cause": "test_vm", "since": "2026-11-21T12:05:00.000Z"}
+
+
 def test_show_without_the_feature_has_no_glance(tool: Tool, hub: HubFake, account: User) -> None:
     task = _task(tool, hub, account)
     hub.hooks[("GET", f"/v1/tasks/{task}/glance")] = lambda body, request: (404, {"error": "not_found"})

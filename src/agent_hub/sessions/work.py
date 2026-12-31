@@ -18,8 +18,13 @@ The meaning of each live session is stored with it (`hub.session.meaning`, `chan
 - `subagent.request` is no part of its own: the session it made says whether the subagent waits or works.
 - An operation the runner carries out itself (`MACHINE`) is part of the turn while its session is in one, and is not
   listed beside it: a turn with many short operations writes the task no more often for them.
-- A wait time that has passed counts as no wait (`github_wait_until`, `retry_wait_until`): a runner restarted during a
-  wait never reports its end.
+- A test without an attempt the hub placed runs on the device of its session, whose runner names in `operation.test_vm`
+  whether the test waits for its VM or its command runs there. A runner that names neither leaves the test unknown
+  (`TEST_UNREPORTED`), never waiting and never working.
+- A wait time that has passed counts as no wait for GitHub and for a continued turn (`github_wait_until`,
+  `retry_wait_until`): a runner restarted during such a wait never reports its end. The hold of a session's model
+  requests (`wait_until`) goes on past its time: that is when the hub or the runner looks again, and only a report or
+  the hub's order ends the hold.
 """
 
 from __future__ import annotations
@@ -64,7 +69,13 @@ OPERATIONS: Mapping[str, str] = MappingProxyType(
 QUEUED, STARTING, OPERATION, TEST_VM, WORK_VM = "queued", "starting", "operation", "test_vm", "work_vm"
 GITHUB_WAIT, CHECKS, MAIL, HOST, SUBAGENT = "github_wait", "checks", "mail", "host", "subagent"
 MODEL_RETRY, QUOTA_WAIT, URGENCY_HOLD, DEVICE = "model_retry", "quota_wait", "urgency_hold", "device"
-DEVICE_SILENT = "device_silent"
+DEVICE_SILENT, TEST_UNREPORTED = "device_silent", "test_unreported"
+UNKNOWNS = (DEVICE_SILENT, TEST_UNREPORTED)
+"""Why the hub cannot know about a part: its device does not answer, or its runner is of a version that does not report
+whether a test runs."""
+VM_WAITING, VM_RUNNING = "waiting", "running"
+TEST_VMS = (VM_WAITING, VM_RUNNING)
+"""`hub.operation.test_vm`: what the runner says of the VM of a `test.run` it carries out itself."""
 CAUSES = (
     QUEUED,
     STARTING,
@@ -86,8 +97,8 @@ browser VM or Mac), the GitHub quota, checks, a mail, the laptop of a person, a 
 turn, the quota, the hold by urgency) and the return of a failed device."""
 
 MACHINE, PLACED, CHILD = "machine", "placed", "child"
-"""`EXECUTING`: the runner carries the operation out itself; the attempt of the test decides; the subagent's session
-decides."""
+"""`EXECUTING`: the runner carries the operation out itself; the attempt of the test decides, or without one what the
+runner says of its VM (`TEST_VMS`); the subagent's session decides."""
 EXECUTING: Mapping[str, str] = MappingProxyType(
     {
         **dict.fromkeys(
@@ -277,7 +288,7 @@ def _meaning(works: bool, found: Sequence[Wait]) -> Meaning:
     if not found:
         return meaning(REST)
     own = found[-1]
-    return meaning(UNKNOWN if own.cause == DEVICE_SILENT else WAIT, own)
+    return meaning(UNKNOWN if own.cause in UNKNOWNS else WAIT, own)
 
 
 @dataclass(frozen=True)
@@ -293,12 +304,12 @@ class Parts:
     @property
     def silent(self) -> Wait | None:
         """The oldest part the hub cannot know about."""
-        return next((wait for wait in self.waits if wait.cause == DEVICE_SILENT), None)
+        return next((wait for wait in self.waits if wait.cause in UNKNOWNS), None)
 
     @property
     def pending(self) -> Wait | None:
         """The oldest wait."""
-        return next((wait for wait in self.waits if wait.cause != DEVICE_SILENT), None)
+        return next((wait for wait in self.waits if wait.cause not in UNKNOWNS), None)
 
 
 def _interrupted(alias: str) -> str:
@@ -329,8 +340,8 @@ def parts_sql(task: str) -> str:
         " OR s.github_wait_until IS NOT NULL OR s.retry_wait_until IS NOT NULL"
         f" OR s.state_reason = 'model_quota_exhausted' OR {_interrupted('s')})),"
         " (SELECT jsonb_agg(jsonb_build_array(o.id, o.session_id, o.type, o.state, o.created_at, r.state,"
-        " r.github_wait_until, d.offline_since, p.state, v.offline_since))"
-        f" FROM (SELECT id, session_id, type, state, created_at FROM hub.operation WHERE task_id = {task}"
+        " r.github_wait_until, d.offline_since, p.state, v.offline_since, o.test_vm))"
+        f" FROM (SELECT id, session_id, type, state, created_at, test_vm FROM hub.operation WHERE task_id = {task}"
         f" AND state IN ('accepted', 'executing') ORDER BY created_at DESC, id DESC LIMIT {OPERATIONS_MAX}) o"
         " JOIN hub.session r ON r.id = o.session_id LEFT JOIN hub.device d ON d.id = r.device_id"
         " LEFT JOIN hub.run_placement p ON p.operation_id = o.id AND p.started_at IS NOT NULL"
@@ -397,9 +408,19 @@ def _operation(  # noqa: PLR0911 - one answer per row of the table of ADR-4759 s
     if kind == MACHINE:
         return (True, None) if state == "executing" else (False, Wait(OPERATION, created, None, session, operation))
     if kind == PLACED:
-        # an attempt that started and ended leaves the operation waiting for its result
-        kind = TEST_VM if attempt is None else OPERATION
+        if state == "executing" and row[10] == VM_RUNNING:
+            return True, None  # also after an earlier attempt the hub placed: the runner takes the word back itself
+        kind = _test(state, attempt, row[10])
     return False, Wait(kind, created, None, session, operation)
+
+
+def _test(state: str, attempt: str | None, said: str | None) -> str:
+    """Why a test that does not work does not: an attempt that started and ended leaves the operation waiting for its
+    result; without one the runner says that the test waits for its VM, and what an older one does not say is
+    unknown."""
+    if attempt is not None:
+        return OPERATION
+    return TEST_VM if state == "accepted" or said == VM_WAITING else TEST_UNREPORTED
 
 
 def parts(
@@ -473,6 +494,7 @@ def machine_runs_sql(operation: str) -> str:
     say - the reason `operation` of a task that works, never the decision whether it works."""
     types = ", ".join(f"'{name}'" for name in MACHINE_TYPES)
     return (
-        f"({operation}.state = 'executing' AND {operation}.type IN ({types}) OR EXISTS (SELECT 1"
+        f"({operation}.state = 'executing' AND ({operation}.type IN ({types})"
+        f" OR {operation}.test_vm = '{VM_RUNNING}') OR EXISTS (SELECT 1"
         f" FROM hub.run_placement p WHERE p.operation_id = {operation}.id AND p.state = 'running'))"
     )

@@ -7,8 +7,10 @@ responsible for with their stages and reverts - a few statements over indexes, n
 
 **The state word** (`state_word`): `done` for a closed task, `failed` for a failed one or one whose attention record
 says `failed`, `working` while the attention record's category is `working` (or, without a record, while the task is
-working), `waiting` for every other open task, also one that starts, waits for something other than a person or whose
-device does not answer (ADR-4759; the attention record beside it says which).
+working), `waiting` for every other open task. A client of before ADR-4759 refuses a word it does not know, so `state`
+keeps these four; `state_word` beside it is the same word, except `pending` for a task that waits for something other
+than a person and `unknown` for one the hub cannot know about, and `wait` names the cause and the beginning of either
+(`wait_of`): as the task row holds them, and for a task that has no place yet or starts as its attention record does.
 
 **The task's pull requests** (ADR-1137 section 6): a pull request of a core repository belongs to the task when its
 responsible task (`agent_hub.pulls.tasks.responsible_join`, the rule the pull request reads answer) is this task: the
@@ -39,6 +41,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import NEEDS_DECISION, PENDING, UNKNOWN
 from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.crypto.encoding import format_time
@@ -49,6 +52,8 @@ from agent_hub.sessions import rows
 Connection = psycopg.Connection[Any]
 LIMIT = 100
 WORKING_STATES = frozenset({"working"})
+WAIT_WORDS = frozenset({PENDING, UNKNOWN})
+"""The states of a task and the categories of its record that are no wait for a person (`wait_of`)."""
 READ_ERRORS = frozenset({"alias_unmapped", "not_installed", "forbidden"})
 
 flows = functools.cache(check.flows)
@@ -70,6 +75,21 @@ def state_word(task: Mapping[str, Any], attention: Mapping[str, Any] | None) -> 
     return "working" if task["state"] in WORKING_STATES else "waiting"
 
 
+def wait_of(
+    word: str, task: Mapping[str, Any], attention: Mapping[str, Any] | None
+) -> tuple[str, dict[str, Any] | None]:
+    """`state_word` and `wait` (module docstring) from the rows the glance reads anyway. A record that asks a person
+    keeps `waiting`: that is what the task waits for."""
+    category = None if attention is None else attention["category"]
+    if word != "waiting" or category == NEEDS_DECISION:
+        return word, None
+    if task["state"] in WAIT_WORDS:
+        return task["state"], {"cause": task["state_reason"], "since": task["state_at"]}
+    if attention is not None and category in WAIT_WORDS:
+        return attention["category"], {"cause": attention["reason"], "since": attention["since"]}
+    return word, None
+
+
 def last_step(connection: Connection, task_id: UUID) -> dict[str, Any] | None:
     """The task's newest operation (`operation_task` index)."""
     row = connection.execute(
@@ -84,7 +104,7 @@ def last_step(connection: Connection, task_id: UUID) -> dict[str, Any] | None:
 
 def waiting(connection: Connection, word: str, attention: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """What a waiting task waits for, from its attention record of the category `needs_decision`."""
-    if word != "waiting" or attention is None or attention["category"] != "needs_decision":
+    if word != "waiting" or attention is None or attention["category"] != NEEDS_DECISION:
         return None
     operation = None
     if attention.get("ref_kind") == "operation" and attention.get("ref_id") is not None:
@@ -394,12 +414,15 @@ def glance(connection: Connection, task_id: UUID, *, records: bool = False) -> d
     assert task is not None
     attention = attention_row_json(connection, task_id)
     word = state_word(task, attention)
+    shown, wait = wait_of(word, task, attention)
     pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), records=records)
     return {
         "task": task,
         "attention": attention,
         "usage": usage_totals(connection, task_id),
         "state": word,
+        "state_word": shown,
+        "wait": wait,
         "state_since": attention["since"] if attention is not None else task["state_at"],
         "last_step": last_step(connection, task_id),
         "waiting": waiting(connection, word, attention),

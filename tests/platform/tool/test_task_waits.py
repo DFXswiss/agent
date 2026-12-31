@@ -72,6 +72,19 @@ def test_diagnose_names_a_wait_as_a_wait(
     assert found.get("waits", []) == waits
 
 
+def test_diagnose_names_a_test_whose_runner_does_not_report_it() -> None:
+    unreported = {**WAIT, "cause": "test_unreported"}
+    row = {"state": "unknown", "state_reason": "test_unreported", "waits": [unreported]}
+    answers = {
+        "/v1/tasks/t": {"task": row, "sessions": [], "transitions": []},
+        "/v1/tasks/t/queue": {"prompts": []},
+    }
+    account = SimpleNamespace(call=lambda _method, path: answers[path])
+    (found,) = diagnose._task(cast(Any, account), "t")
+    assert (found["reason"], found["waits"]) == ("test_unreported", [unreported])
+    assert found["reason"] not in diagnose.HEALTHY
+
+
 def test_diagnose_names_a_refused_turn_nothing_continues() -> None:
     answer = {
         "task": {"state": "idle", "state_reason": "model_billing_error", "waits": []},

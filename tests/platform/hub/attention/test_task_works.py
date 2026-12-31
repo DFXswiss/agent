@@ -91,6 +91,50 @@ def test_an_operation_of_a_resting_session_works_only_while_it_is_carried_out(si
     assert situation.kind(task) == ("done", "idle")
 
 
+def test_a_test_works_from_the_moment_its_runner_reports_that_the_command_runs(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "test.run")
+    requested = format_time(situation.hub.clock())
+    situation.ops.step(operation, "executing", test_vm="waiting")
+    situation.step(session, "idle")
+    assert _state(situation, task) == ("pending", "test_vm")
+    assert _waits(situation, task) == [("test_vm", requested)]
+    assert (situation.kind(task), _word(situation, task)) == (("pending", "test_vm"), "waits")
+    # the command starts: the report alone derives the task, without a pass of a job
+    situation.hub.clock.advance(60)
+    assert [status for _seq, status, _error in situation.ops.step(operation, "executing", test_vm="running")] == ["ok"]
+    assert (_state(situation, task), _waits(situation, task)) == (("working", None), [])
+    assert (situation.kind(task), _word(situation, task)) == (("working", "operation"), "working")
+    # the operation's own row and its steps stay as they are: the state is still the one the runner reported first
+    assert [row[1] for row in situation.ops.transitions(operation)].count("executing") == 1
+    # another attempt waits for another VM, since the request; a repeated item changes nothing
+    for _ in range(2):
+        situation.ops.step(operation, "executing", test_vm="waiting")
+        assert _waits(situation, task) == [("test_vm", requested)]
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 0
+    situation.ops.step(operation, "executing", test_vm="running")
+    situation.ops.finish(operation)
+    assert _state(situation, task) == ("idle", None)
+
+
+def test_a_test_whose_runner_reports_nothing_is_unknown_and_no_other_operation_names_a_vm(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "test.run")
+    requested = format_time(situation.hub.clock())
+    situation.ops.step(operation, "executing")
+    situation.step(session, "idle")
+    assert _state(situation, task) == ("unknown", "test_unreported")
+    assert _waits(situation, task) == [("test_unreported", requested)]
+    assert (situation.kind(task), _word(situation, task)) == (("unknown", "test_unreported"), "unknown")
+    situation.ops.finish(operation)
+    assert _state(situation, task) == ("idle", None)
+    other, _answer = situation.ops.decide(session, "github.comment")
+    ((_seq, status, error),) = situation.ops.step(other, "executing", test_vm="running")
+    assert (status, error) == ("rejected", "request_invalid")
+
+
 def test_an_operation_of_an_ended_session_wakes_nobody(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(1)
@@ -210,6 +254,27 @@ def test_the_comparison_logs_and_corrects_a_task_the_event_path_lost(
     assert _state(situation, task) == ("working", None)
     assert situation.kind(task) == ("working", "operation")
     assert operation_jobs.settle_lagging(context) == 0
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_the_comparison_logs_a_lost_change_also_beside_a_passed_end(
+    situation: Situation, caplog: pytest.LogCaptureFixture, lost: bool
+) -> None:
+    task, _operation = _resting_with_operation(situation)
+    due = situation.hub.clock() + timedelta(minutes=3)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE task_id = %s", due, task)
+    _derive(situation, task)
+    assert _state(situation, task) == ("working", None)
+    assert [cause for cause, _since in _waits(situation, task)] == ["model_retry"]
+    situation.hub.clock.advance(181)
+    if lost:
+        now, device = situation.hub.clock(), situation.scene.device.id
+        situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", now, device)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 1
+    assert (operation_jobs.LAGGING_METRIC in caplog.text) is lost
+    assert _state(situation, task) == (("unknown", "device_silent") if lost else ("working", None))
+    assert [cause for cause, _since in _waits(situation, task)] == (["device_silent"] if lost else [])
 
 
 def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation) -> None:

@@ -43,6 +43,9 @@ async def list_tasks(call: QueryCall) -> QueryOutcome:
         wg_id = await common.workgroup(call, scope, found_args)
         rows, following = await device_api.tasks(call.context, scope, wg_id, state=state, before=before, limit=limit)
         waits = await common.knows_waits(call)
+        if waits and state is not None:
+            # under `scheduling` the hub also lists what a runner of an earlier version is shown as `scheduling`
+            rows = [row for row in rows if row.state == state]
         listed = [
             {
                 "id": row.task_id,

@@ -52,8 +52,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
    (ref: the operation);
 3c. task `pending` (ADR-4759: no part of it works and one waits for something other than a person,
    `agent_hub.sessions.work`) → `pending/<cause>` of the oldest wait, with its known end as `wait_until`; task
-   `unknown` (the device that carries a part does not answer) → `unknown/device_silent`; neither names an object, and
-   `since` is when the wait began or the device went away;
+   `unknown` → `unknown/device_silent` (the device that carries a part does not answer) or `unknown/test_unreported`
+   (the runner of a test does not say whether it runs); neither names an object, and `since` is when the wait began,
+   the device went away or the test was requested;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `pending/queued`;
@@ -121,7 +122,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
-from agent_hub.sessions.work import CAUSES, DEVICE_SILENT, QUEUED, STARTING
+from agent_hub.sessions.work import CAUSES, DEVICE_SILENT, QUEUED, STARTING, UNKNOWNS
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 PENDING, UNKNOWN = "pending", "unknown"
@@ -195,7 +196,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
         ),
         WORKING: (DESCENDING, ("working", "operation", "subagents")),
         PENDING: (DESCENDING, CAUSES),
-        UNKNOWN: (DESCENDING, (DEVICE_SILENT,)),
+        UNKNOWN: (DESCENDING, UNKNOWNS),
         DONE: (DESCENDING, ("idle", "closed", "unstarted", *PULL_LACKS)),
     }
 )
@@ -812,7 +813,7 @@ def _by_state(inputs: Inputs) -> Attention:
             cause = inputs.task_reason if inputs.task_reason in CAUSES else "operation"
             return Attention(PENDING, cause, wait_until=inputs.wait_until)
         case "unknown":
-            return Attention(UNKNOWN, DEVICE_SILENT)
+            return Attention(UNKNOWN, inputs.task_reason if inputs.task_reason in UNKNOWNS else DEVICE_SILENT)
         case _:
             return _idle(inputs)
 

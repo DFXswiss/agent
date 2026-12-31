@@ -84,7 +84,7 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'device',
   ],
   // the task's device does not answer: the hub cannot see whether it works (ADR-4759)
-  unknown: ['device_silent'],
+  unknown: ['device_silent', 'test_unreported'],
   // only what really works: a session in a turn, an operation a machine carries out, a subagent in a turn (ADR-4759)
   working: ['working', 'operation', 'subagents'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its

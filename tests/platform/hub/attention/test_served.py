@@ -103,6 +103,7 @@ BY_RECORD = {
     "pending/urgency_hold": "paused",
     "pending/device": "waits",
     "unknown/device_silent": "unknown",
+    "unknown/test_unreported": "unknown",
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",

@@ -43,7 +43,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -480,14 +480,16 @@ _SETTLE = f"{_COMPARE} WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
 statement."""
 
 
-def _outdated(connection: Connection, row: Sequence[Any], now: datetime) -> tuple[TaskRow, Derived | None]:
+def _outdated(
+    connection: Connection, row: Sequence[Any], now: datetime, at: datetime | None = None
+) -> tuple[TaskRow, Derived | None]:
     """The task of a row of `_COMPARE`, with its derivation when the stored state, reason, beginning, waits or the
     meaning of a session differ from it. A closed task and a task without a main session (a captured one) are never
-    outdated: a person set their state."""
+    outdated: a person set their state. `at`: the time the derivation compares the ends of waits with, else `now`."""
     task = _task(tuple(row[:6]))
     if task.state == CLOSED or row[8] is None:
         return task, None
-    derived = _derived(connection, task, row[8:], now)
+    derived = _derived(connection, task, row[8:], at or now)
     found = derived.state
     same = (
         (found.state, found.reason) == (task.state, task.state_reason)
@@ -500,14 +502,17 @@ def _outdated(connection: Connection, row: Sequence[Any], now: datetime) -> tupl
 
 def outdated(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, bool]:
     """The tasks of `task_ids` whose stored state differs from the derivation, read without a lock, in the order of
-    their IDs: True where only the end of a stored wait passed (`until`: no writer runs at that time), False where a
-    writer should have stored the change (`agent_hub.operations.jobs.settle_lagging`)."""
+    their IDs: True where the end of a stored wait passed (`until`: no writer runs at that time) and explains the whole
+    difference - the same rows give what is stored for the moment before that end -, False where a writer should have
+    stored a change (`agent_hub.operations.jobs.settle_lagging`), also beside such an end."""
     found = {}
     for row in connection.execute(f"{_COMPARE} WHERE id = ANY(%b::uuid[]) ORDER BY id", (list(task_ids),)).fetchall():
         task, derived = _outdated(connection, row, now)
         if derived is not None:
-            ends = [wait["until"] for wait in row[7] if wait["until"] is not None]
-            found[task.id] = any(datetime.fromisoformat(end) <= now for end in ends)
+            ends = [datetime.fromisoformat(wait["until"]) for wait in row[7] if wait["until"] is not None]
+            passed = [end for end in ends if end <= now]
+            before = min(passed) - timedelta(milliseconds=1) if passed else None  # the stored ends name milliseconds
+            found[task.id] = before is not None and _outdated(connection, row, now, before)[1] is None
     return found
 
 

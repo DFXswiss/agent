@@ -31,6 +31,8 @@
   "open-session": "Open the session",
   "group.waiting": "Waiting",
   "group.running": "Running",
+  "group.pending": "Goes on by itself",
+  "group.unknown": "Not known",
   "group.noagent": "No agent",
   "group.finished": "Finished",
   "head.waiting": "{count} waiting",

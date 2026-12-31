@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.glance.core import SHA_A, SHA_B, SHA_D, Core, minutes
@@ -353,6 +354,20 @@ def test_a_closed_task_is_done_and_a_failed_one_failed(ops: Ops) -> None:
     assert _ok(ops, task)["state"] == "failed"
     ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", task)
     assert _ok(ops, task)["state"] == "done"
+
+
+def test_a_task_that_goes_on_by_itself_names_its_cause_and_beginning(ops: Ops) -> None:
+    task, session = ops.session()
+    working = _ok(ops, task)
+    assert (working["state_word"], working["wait"]) == ("working", None)
+    operation, _answer = ops.decide(session, "github.comment")
+    ops.hub.clock.advance(1)
+    ops.desk.transition(session, "idle")
+    [(begun,)] = ops.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task)
+    glance = _ok(ops, task)
+    assert (glance["state"], glance["state_word"]) == ("waiting", "pending")
+    assert glance["wait"] == {"cause": "operation", "since": format_time(begun)}
+    assert glance["last_step"]["operation_id"] == operation
 
 
 def test_a_waiting_question_names_its_operation(ops: Ops) -> None:

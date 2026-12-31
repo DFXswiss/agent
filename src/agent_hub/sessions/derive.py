@@ -25,8 +25,8 @@ Otherwise the parts of the task decide (`agent_hub.sessions.work`), in this orde
    it is live and interrupted because its device failed (ADR-087 section 2) ⇒ `scheduling` with the scheduler's reason
    or `device_failed`;
 3. the main session starts or resumes ⇒ `starting`;
-4. the hub cannot know about a part, because the device that carries it does not answer ⇒ `unknown` with the reason
-   `device_silent` since the device went away;
+4. the hub cannot know about a part ⇒ `unknown`: the device that carries it does not answer (`device_silent`, since the
+   device went away), or the runner of a test does not report whether it runs (`test_unreported`, since the request);
 5. a part waits ⇒ `pending` with the cause of the oldest wait as its reason, since that wait began;
 6. the main session `failed` ⇒ `failed` with the session's reason (a follow-up prompt creates a new main session, so
    a failed main session is never "retry pending");
@@ -60,7 +60,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from agent_hub.sessions import work
-from agent_hub.sessions.work import DEVICE_SILENT, Parts, parts_sql
+from agent_hub.sessions.work import Parts, parts_sql
 
 STARTUP, RESUMING, MODEL_STOPS = work.STARTUP, work.RESUMING, work.MODEL_STOPS
 WORKING, IDLE, SUSPENDED = "working", "idle", "suspended"
@@ -280,7 +280,7 @@ def task_state(  # noqa: PLR0911 - one answer per step of the order of ADR-4759 
     if main.state in STARTUP or main.state == RESUMING:
         return TaskState(STARTING)
     if parts.silent is not None:
-        return TaskState(UNKNOWN, DEVICE_SILENT, parts.silent.since)
+        return TaskState(UNKNOWN, parts.silent.cause, parts.silent.since)
     if parts.pending is not None:
         return TaskState(PENDING, parts.pending.cause, parts.pending.since)
     if main.state == FAILED and not main.rests:

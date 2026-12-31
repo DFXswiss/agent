@@ -72,6 +72,7 @@ WAIT_CAUSES = frozenset(
         "urgency_hold",
         "device",
         "device_silent",
+        "test_unreported",
     }
 )
 """`common.json#/$defs/wait_cause`."""

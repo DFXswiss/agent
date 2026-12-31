@@ -460,7 +460,7 @@ SPEC_ATTENTION = {
         "queued starting operation test_vm work_vm github_wait checks mail host subagent model_retry quota_wait"
         " urgency_hold device",
     ),
-    "unknown": ("since_desc", "device_silent"),
+    "unknown": ("since_desc", "device_silent test_unreported"),
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted

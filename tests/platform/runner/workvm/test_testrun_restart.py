@@ -26,7 +26,7 @@ from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
 
 from .kit import SESSION, START, TASK, WG, World, export_tar
-from .test_testrun import OP, OP_B, PYTEST_FAIL, ctx, events, run_rows, runs_for, vm_rows, world
+from .test_testrun import OP, OP_B, PYTEST_FAIL, ctx, events, reports, run_rows, runs_for, vm_rows, world
 
 __all__ = ["world"]  # the fixture
 
@@ -121,6 +121,34 @@ def test_a_run_goes_on_in_its_vm_after_a_restart_of_the_runner(world: World, bou
     assert (vm["state"], vm["delete_reason"]) == ("deleted", "run_ended")
     assert [event["state"] for event in events(world)] == ["running", "passed"]
     assert ("lifetime" in row["result"]) == bound  # the scene's guest is one before the field
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_after_a_restart_the_hub_hears_whether_the_command_runs(world: World, lost: bool) -> None:
+    """ADR-4759: a run that goes on says so once more; one that is started again waits for its new VM first."""
+    said: list[tuple[str, str]] = []
+
+    async def body(vms: WorkVms) -> None:
+        await started(world, vms)
+        new, runs = runner(world, vms.deps.db)
+        runs.report = reports(said)
+        if lost:
+            for name in world.instances:
+                world.instances[name] = "Stopped"
+            world.scripts["pytest"] = (PASSED, "exited", 0)
+        waiting = asyncio.ensure_future(runs.execute(again()))
+        await runs.reconcile()
+        if lost:
+            with pytest.raises(OperationFailed):
+                await waiting
+            await runs.execute(again(attempt=2))
+            return
+        ends(world)
+        await new.reconcile()
+        await waiting
+
+    world.run(body)
+    assert said == [(OP, "waiting"), (OP, "running")][0 if lost else 1 :]
 
 
 def test_the_time_limit_counts_from_the_start_of_the_job_not_from_the_restart(world: World) -> None:

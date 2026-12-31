@@ -163,7 +163,7 @@ from typing import Any, cast
 from agent_runner import bulkio, failplace, sealfile, vm_size
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.operations import contentfree
+from agent_runner.operations import contentfree, test_vm
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents.guest_features import (
@@ -481,6 +481,11 @@ class Active:
     cancel: str | None = None
     repositories: frozenset[str] | None = None
     """The repositories a heavy run names (empty: none, so any of them); None for a light check."""
+    operations: list[str] = field(default_factory=list)
+    """The operations of this device that wait for the run: its own and every one that joined it (`TestRuns.runs`). Empty
+    for the run of another device, whose attempt the hub sees itself."""
+    runs: bool = False
+    """The command runs in a VM of this device."""
 
 
 @dataclass(frozen=True)
@@ -550,6 +555,9 @@ class TestRuns:
     served: Callable[[Any], bool | None] | None = None
     """Whether the hub's newest desired state places this device's test runs (`agent_runner.runplace.wiring.served`);
     None: not asked (the placed path wherever `placed` builds a side)."""
+    report: Callable[[str, str], Awaitable[None]] | None = None
+    """Tells the hub whether the VM of an operation's run runs its command (`operations.test_vm`, ADR-4759); None:
+    nobody is told."""
 
     files: resultfiles.Kept | None = None
     """The result files this device keeps (ADR-2488); None: no run takes any."""
@@ -605,6 +613,16 @@ class TestRuns:
         if unproven is not None:
             return _told(result, lost, note=await self._doubt(ctx, unproven), ordered=False)
         return _told(result, lost, note=ANEW if await self._ran_anew(ctx, result) else "")
+
+    async def runs(self, active: Active) -> None:
+        """The run's command runs in its VM now: say so for every operation that waits for the run."""
+        active.runs = True
+        for operation_id in tuple(active.operations):
+            await self._say(operation_id, test_vm.RUNNING)
+
+    async def _say(self, operation_id: str, word: str) -> None:
+        if self.report is not None:
+            await self.report(operation_id, word)
 
     async def _doubt(self, ctx: OperationContext, unproven: frozenset[str]) -> str:
         """What the answer says of the workspaces of the `unproven` runs, any of which may have started the command,
@@ -765,6 +783,8 @@ class TestRuns:
         earlier = await self._earlier(ctx, asks_hub=source is not None)
         if earlier is not None:
             return await self._for_guest(session, earlier)
+        if ctx.attempt > 1 or ctx.resumed:  # the VM of the attempt before is gone: this one waits for another
+            await self._say(ctx.operation.id, test_vm.WAITING)
         if source is None and params.get("model") is not None:  # only a placed run has the attempt a grant hangs on
             raise OperationFailed("params_invalid", message=MODEL_UNPLACED)
         if source is not None:
@@ -804,10 +824,14 @@ class TestRuns:
                     org_id=session.org_id,
                     result=asyncio.get_running_loop().create_future(),
                     repositories=repositories,
+                    operations=[ctx.operation.id],
                 )
                 self.active[active.run_id] = active
         if joined is not None:
             self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
+            joined.operations.append(ctx.operation.id)
+            if joined.runs:
+                await self._say(ctx.operation.id, test_vm.RUNNING)
             shared = await asyncio.shield(joined.result)
             if shared.get("reason") == RESTART and not ctx.last:  # it went on after a restart and was lost after all
                 raise OperationFailed("workvm_unavailable", retryable=True, message=RESTARTED, cause=RESTART)
@@ -914,6 +938,8 @@ class TestRuns:
             result=asyncio.get_running_loop().create_future(),
             cancel=cancel,
             repositories=self._repositories({"command": run.command, "kind": run.kind, "cwd": run.cwd}),
+            operations=[run.operation_id],
+            runs=vm is not None,
         )
         self.active[run.run_id] = active
         self.survivors[run.operation_id] = Survivor(run, vm, active, begun)
@@ -992,6 +1018,8 @@ class TestRuns:
             await _to_end(self._finish(vm, run, outcome, active))
             return
         taken.outcome.saved = saved
+        if taken.outcome.ended is None:
+            await self.runs(active)
         await self._attend(vm, run, taken.outcome, active, taken.life, work=self._go_on(vm, run, active, taken))
 
     async def _had_result(self, run: Run) -> bool:
@@ -1634,6 +1662,7 @@ class TestRuns:
             outcome.note = "" if relay is None else MODEL_NOT_STARTED
             return
         outcome.job_id, outcome.job_started_at = job_id, self.store.now()
+        await self.runs(active)
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome, timeout=timeout)
         self._limited(run, outcome, timeout)
 

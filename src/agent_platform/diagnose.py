@@ -19,7 +19,7 @@ of the preference `auto` or `subscription` then uses DFX access when the own acc
 
 A task is `task_running` only while it works (KONZEPT E-106, ADR-4759). One that only waits is `task_pending`
 (`task_starting` while its main session starts) with the causes and beginnings the hub names (`waits`), one whose device
-is silent is `device_silent`, one whose agent ended its turn is `task_idle`, and one whose turn the model provider
+is silent is `device_silent`, one with a test whose runner does not report whether it runs is `test_unreported`, one whose agent ended its turn is `task_idle`, and one whose turn the model provider
 refused without anything that continues it is `model_refused`. Only `task_running` and `task_idle` are healthy
 (`HEALTHY`): in every other case the caller learns what the task waits for.
 
@@ -225,6 +225,10 @@ REASONS |= {
         "The device the task was running on does not answer, so nobody can say whether the task still runs. If the"
         " device stays away, the platform continues the task on another one by itself."
     ),
+    "test_unreported": (
+        "A test of the task was handed to a device whose runner does not report whether it runs or still waits for its"
+        " machine. The task goes on by itself with the result; an update of the runner on that device makes it say so."
+    ),
     "model_refused": (
         "The model provider refused the agent's last request, and nothing continues it by itself. Send a prompt to"
         " continue the task (`agent-platform task prompt`); if the reason of the stop is a login or a bill, fix that"
@@ -288,6 +292,8 @@ _OF_STATE = {
 }
 """The finding of an open task that has a place, by its state (`contracts/enums/task-states.json`; `running` of a hub of
 an older release)."""
+UNREPORTED = "test_unreported"
+"""The reason of an `unknown` task that is a finding of its own; every other one is `device_silent`."""
 HEALTHY = frozenset({"task_running", "task_idle"})
 """The findings that need nobody and hide no wait."""
 RESUMING = "resuming"
@@ -583,7 +589,9 @@ def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, An
     if row.get("state") == "idle" and _refused(answer):
         return finding("task", "model_refused")
     waits = waits_of(row)
-    return {**finding("task", _OF_STATE[str(row["state"])]), **({"waits": waits} if waits else {})}
+    unreported = row.get("state") == "unknown" and row.get("state_reason") == UNREPORTED
+    named = UNREPORTED if unreported else _OF_STATE[str(row["state"])]
+    return {**finding("task", named), **({"waits": waits} if waits else {})}
 
 
 def _task(account: Account, task: str) -> list[dict[str, Any]]:

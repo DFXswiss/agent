@@ -128,4 +128,5 @@ def test_hundreds_of_sessions_in_one_request(situation: Situation, workgroups: l
     assert (len(one["tasks"]), one["more"], one["sessions_cut"]) == (1, 0, False)
     creator = one["tasks"][0]["creator"]
     groups = {"waiting": 0, "running": 1, "noagent": 0, "finished": 0}
-    assert one["creators"] == [{"creator": creator, "tasks": 1, "groups": groups}]
+    named = {**groups, "pending": 0, "unknown": 0}
+    assert one["creators"] == [{"creator": creator, "tasks": 1, "groups": groups, "state_groups": named}]

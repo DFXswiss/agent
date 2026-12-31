@@ -50,6 +50,42 @@
           ],
           "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, working while its agent works or starts, waiting for every other open task (a question, an approval, a result to read, a place to run)"
         },
+        "state_word": {
+          "type": "string",
+          "enum": [
+            "working",
+            "waiting",
+            "pending",
+            "unknown",
+            "done",
+            "failed"
+          ],
+          "description": "contracts/changes/TASK-WAITS.md: state, except pending for a task that waits for something other than a person and goes on by itself, and unknown for one the hub cannot know about (state says waiting for both, because an older client refuses another word); absent from an older hub"
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "$ref": "../common.json#/$defs/wait_cause"
+                },
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "cause",
+                "since"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/TASK-WAITS.md: why a task with the state_word pending or unknown does not work and since when; null for every other word; absent from an older hub"
+        },
         "state_since": {
           "$ref": "../common.json#/$defs/time",
           "description": "since when the task is in this state: the attention record's since, else the task's state_at"

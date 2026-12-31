@@ -187,6 +187,9 @@ def test_a_wait_reaches_only_a_guest_that_knows_it(rig: Rig) -> None:
             task = await k.ok(main, "get_task", {"task_id": TASK})
             listed = await k.ok(main, "list_tasks", {})
             assert [context["task"]["state"], task["state"], listed["tasks"][0]["state"]] == [state] * 3
+            # the hub lists the row under `scheduling` as well: only for a guest that is shown that word
+            found = await k.ok(main, "list_tasks", {"state": "scheduling"})
+            assert [item["state"] for item in found["tasks"]] == ([] if changes else ["scheduling"])
             shown = {main: wait, second: meanings[second]} if changes else {}
             assert {item["id"]: item["meaning"] for item in task["sessions"] if "meaning" in item} == shown
             children = {item["session_id"]: item.get("meaning") for item in context["children"]}

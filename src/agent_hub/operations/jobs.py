@@ -214,9 +214,10 @@ def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
 
 def settle_lagging(context: Any) -> int:
     """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
-    follows their parts. A wait whose known end passed (a quota that came back while the runner was away) has no event
-    and is settled here. Every other change has its writer or its signal (`agent_hub.sessions.signals`), so another
-    task corrected here is one that path lost - a hub process that ended before the work ran, or a state stored before
+    follows their parts. A wait for GitHub or for a continued turn whose known end passed (the runner was away then)
+    has no event and is settled here. Every other change has its writer or its signal (`agent_hub.sessions.signals`),
+    so a task corrected here for anything but that passed end, also beside one, is one that path lost - a hub process
+    that ended before the work ran, or a state stored before
     ADR-4759 - and it is logged as a defect of that path (`LAGGING_METRIC`). Found without a lock and settled `BATCH`
     tasks per transaction under the audit lock, which is only tried: while another transaction holds it, the pass
     leaves the rest to the next one and logs nothing of it. How many it corrected.

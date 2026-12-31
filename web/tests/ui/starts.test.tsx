@@ -98,9 +98,17 @@ const GROUP_OF: Readonly<Record<string, string>> = {
   merge: 'waiting',
   waiting: 'waiting',
   working: 'running',
+  pending: 'noagent',
+  unknown: 'noagent',
   noagent: 'noagent',
   done: 'finished',
 };
+/** `state_group_of` of the same module: the two states above by their own names. */
+const OWN: ReadonlySet<string> = new Set(['pending', 'unknown']);
+const counted = (groups: readonly string[], of: readonly (string | null)[]) =>
+  of.includes(null)
+    ? null
+    : Object.fromEntries(groups.map((group) => [group, of.filter((item) => item === group).length]));
 
 /** The key of a creator's card, as the hub forms it (`creator_key`). */
 const cardKey = (creator: unknown): string => {
@@ -160,7 +168,8 @@ class Hub {
           if (this.legacy) return { ...item, pinned_at };
           const group = state === null ? null : (GROUP_OF[state] ?? null);
           const task: Record<string, unknown> = { ...item.task, attention };
-          return { ...item, task, pinned_at, group };
+          const state_group = state !== null && OWN.has(state) ? state : group;
+          return { ...item, task, pinned_at, group, state_group };
         })
         .sort(
           (a, b) =>
@@ -179,25 +188,22 @@ class Hub {
         })
         .sort((a, b) => b.count - a.count || (a.model ?? '').localeCompare(b.model ?? ''));
       // the figures of each creator's card: its distinct tasks and per group its tasks, none in a cut read
-      const cards = new Map<string, { creator: unknown; tasks: Set<string>; of: (string | null)[] }>();
+      type Of = (string | null)[];
+      const cards = new Map<string, { creator: unknown; tasks: Set<string>; of: Of; states: Of }>();
       for (const item of tasks) {
         const key = cardKey(item.creator);
-        const card = cards.get(key) ?? { creator: item.creator, tasks: new Set(), of: [] };
+        const card = cards.get(key) ?? { creator: item.creator, tasks: new Set(), of: [], states: [] };
+        const { group, state_group } = item as { group?: string | null; state_group?: string | null };
         card.tasks.add(item.task.task_id as string);
-        card.of.push((item as { group?: string | null }).group ?? null);
+        card.of.push(group ?? null);
+        card.states.push(state_group ?? null);
         cards.set(key, card);
       }
       const creators = [...cards.values()].map((card) => ({
         creator: card.creator,
         tasks: card.tasks.size,
-        groups: card.of.includes(null)
-          ? null
-          : Object.fromEntries(
-              ['waiting', 'running', 'noagent', 'finished'].map((group) => [
-                group,
-                card.of.filter((of) => of === group).length,
-              ]),
-            ),
+        groups: counted(['waiting', 'running', 'noagent', 'finished'], card.of),
+        state_groups: counted(['waiting', 'running', 'pending', 'unknown', 'noagent', 'finished'], card.states),
       }));
       return {
         generated_at: at(this.clock),
@@ -1344,6 +1350,24 @@ describe('the groups of a creator', () => {
     expect(toggle.className).toContain('min-h-11');
     expect(toggle.parentElement!.className).toBe('border-t border-gray-200');
     expect(groupToggle(me, 'waiting').parentElement!.className).toBe('');
+  });
+
+  it('shows a task that goes on by itself and an unknown one in groups of their own, never under "No agent"', async () => {
+    const { t, hub } = await grouped();
+    hub.states.set(T1, 'pending');
+    hub.states.set(T2, 'unknown');
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    const me = `user:${t.me.id}`;
+    expect(groups()).toEqual([
+      [me, 'running', 1, true],
+      [me, 'pending', 1, false],
+      [me, 'unknown', 1, false],
+      [me, 'noagent', 1, false],
+      [me, 'finished', 1, false],
+    ]);
+    expect(groupToggle(me, 'pending').textContent).toBe('Goes on by itself1');
+    expect(groupToggle(me, 'unknown').textContent).toBe('Not known1');
   });
 
   it('leaves out a part of the head and a group without a task, and opens the first group when none waits or runs', async () => {

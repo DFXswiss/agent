@@ -7156,10 +7156,28 @@
     },
     "start_task": {
       "type": "object",
-      "description": "one task of the start tree (ADR-715): its row with its attention record (`task.attention`, null without a record), the caller's pin (null without one), its creator (null when the hub knows none) and its group on the page (`group`, from the record's `work_state`: merge and waiting `waiting`, working `running`, noagent, pending and unknown `noagent`, done `finished`; null without a record or state); `attention` and `group` are absent from an older hub",
+      "description": "one task of the start tree (ADR-715): its row with its attention record (`task.attention`, null without a record), the caller's pin (null without one), its creator (null when the hub knows none) and its group on the page (`group`, from the record's `work_state`: merge and waiting `waiting`, working `running`, noagent, pending and unknown `noagent`, done `finished`; null without a record or state) and, for a client that knows it, `state_group` (contracts/changes/TASK-WAITS.md: the same group, except `pending` and `unknown` each by its own name); `attention`, `group` and `state_group` are absent from an older hub",
       "properties": {
         "task": {
           "$ref": "#/$defs/task_row"
+        },
+        "state_group": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "running",
+                "pending",
+                "unknown",
+                "noagent",
+                "finished"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "group": {
           "anyOf": [
@@ -7207,7 +7225,7 @@
     },
     "start_count": {
       "type": "object",
-      "description": "the figures of one creator's card in the start tree (ADR-715 addendum of 2026-12-23), counted by the hub over the listed tasks: `tasks` the distinct tasks of the creator (never main sessions), `groups` its tasks per group (null while a task of the creator has no group); the creator as in `start_task`, its card's key is its session where named, else its kind and ID, else unknown",
+      "description": "the figures of one creator's card in the start tree (ADR-715 addendum of 2026-12-23), counted by the hub over the listed tasks: `tasks` the distinct tasks of the creator (never main sessions), `groups` its tasks per group and `state_groups` per `state_group` (absent from an older hub), both null while a task of the creator has no group; the creator as in `start_task`, its card's key is its session where named, else its kind and ID, else unknown",
       "properties": {
         "creator": {
           "anyOf": [
@@ -7222,6 +7240,51 @@
         "tasks": {
           "type": "integer",
           "minimum": 1
+        },
+        "state_groups": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "waiting": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "running": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unknown": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "noagent": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "finished": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "waiting",
+                "running",
+                "pending",
+                "unknown",
+                "noagent",
+                "finished"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "groups": {
           "anyOf": [

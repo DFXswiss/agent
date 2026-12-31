@@ -34,9 +34,9 @@ class Starts:
     creators: dict[str, Json | None] = field(default_factory=dict)
     limit: int = 200
     groups: dict[str, str | None] = field(default_factory=dict)
-    """The group the hub names for a task (`start_task.group`; none without an entry)."""
+    """The group the hub names for a task (`start_task.state_group`; none without an entry)."""
     older: bool = False
-    """An older hub: no `group` and no `creators`."""
+    """An older hub: no `group`, no `state_group` and no `creators`."""
 
 
 def _card(creator: Json | None) -> str:
@@ -47,19 +47,28 @@ def _card(creator: Json | None) -> str:
     return f"session:{session['session_id']}" if session is not None else f"{creator['kind']}:{creator['id']}"
 
 
+OWN = ("pending", "unknown")
+"""The groups `state_group` alone names; `group` says `noagent` for them (`agent_hub.sessions.starts.OWN_GROUPS`)."""
+
+
 def _figures(tasks: list[Json]) -> list[Json]:
     """The figures of each creator's card as the hub counts them: distinct tasks, per group (none without groups)."""
     cards: dict[str, Json] = {}
     for item in tasks:
         card = cards.setdefault(_card(item["creator"]), {"creator": item["creator"], "tasks": set(), "of": []})
         card["tasks"].add(item["task"]["task_id"])
-        card["of"].append(item["group"])
-    names = ("waiting", "running", "noagent", "finished")
+        card["of"].append((item["group"], item["state_group"]))
+
+    def counted(card: Json, place: int, names: tuple[str, ...]) -> Json | None:
+        of = [groups[place] for groups in card["of"]]
+        return None if None in of else {name: of.count(name) for name in names}
+
     return [
         {
             "creator": card["creator"],
             "tasks": len(card["tasks"]),
-            "groups": None if None in card["of"] else {name: card["of"].count(name) for name in names},
+            "groups": counted(card, 0, ("waiting", "running", "noagent", "finished")),
+            "state_groups": counted(card, 1, ("waiting", "running", *OWN, "noagent", "finished")),
         }
         for card in cards.values()
     ]
@@ -119,14 +128,17 @@ def install(hub: HubFake) -> None:
                 "task": found["task"],
                 "pinned_at": held.pins.get((user, found["task"]["task_id"])),
                 "creator": held.creators.get(found["task"]["task_id"], person | {"id": found["task"]["owner_id"]}),
-                "group": held.groups.get(found["task"]["task_id"]),
+                "group": "noagent" if named in OWN else named,
+                "state_group": named,
             }
             for found in page
+            for named in [held.groups.get(found["task"]["task_id"])]
         ]
         more = len(rows) - len(page)
         extra: Json = {} if held.older else {"creators": None if more else _figures(tasks)}
         if held.older:
-            tasks = [{key: value for key, value in item.items() if key != "group"} for item in tasks]
+            newer = ("group", "state_group")
+            tasks = [{key: value for key, value in item.items() if key not in newer} for item in tasks]
         return 200, {
             **extra,
             "generated_at": now_ms_text(),

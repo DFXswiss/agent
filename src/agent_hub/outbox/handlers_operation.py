@@ -7,8 +7,10 @@ routed to a central executor (`executor_id`, rule E-62, ADR-538 section 4, step 
 `operation.result` event it then names; the session's device may only give it up (`expired`, `403 forbidden` for
 every other step). Allowed steps: `accepted` →
 `executing`; `accepted`/`executing` → `succeeded` or `failed`; `received`/`accepted`/`executing` → `expired`. The
-current state again changes nothing (a retry with another `origin_seq`); every other step - in particular from a
-final state - is `400 request_invalid`. A `result_event_id` must name the device's `operation.result` event of this
+current state again changes nothing (a retry with another `origin_seq`), except that `executing` again with another
+`test_vm` (a `test.run` the runner carries out itself, ADR-4759: it waits for its VM or its command runs there) stores
+that word and derives the task again; every other step - in particular from a
+final state - is `400 request_invalid`, and so is `test_vm` of another operation type. A `result_event_id` must name the device's `operation.result` event of this
 operation (`ref` = operation), which the runner sends earlier in the outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
@@ -58,6 +60,7 @@ ALLOWED_FROM = {
     "failed": frozenset({"accepted", "executing"}),
     "expired": frozenset({"received", "accepted", "executing"}),
 }
+TEST_RUN = "test.run"
 RELEASES_SLOT = frozenset({"failed", "expired"})
 ROW_COLUMNS = (
     "id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code, retryable, duplicate_of,"
@@ -132,7 +135,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     found = connection.execute(
         "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
-        " o.github_identity, o.triggered_by, s.depth, o.executor_id FROM hub.operation o"
+        " o.github_identity, o.triggered_by, s.depth, o.executor_id, o.test_vm FROM hub.operation o"
         " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s FOR UPDATE OF o",
         (body.operation_id,),
     ).fetchone()
@@ -152,9 +155,15 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         triggered_by,
         depth,
         executor,
+        test_vm,
     ) = found
     _check_reporter(item.device, device, executor, body.state)
+    if body.test_vm is not None and kind != TEST_RUN:
+        raise HubError("request_invalid")
     if state == body.state:
+        if body.test_vm is not None and body.test_vm != test_vm:
+            connection.execute("UPDATE hub.operation SET test_vm = %s WHERE id = %s", (body.test_vm, operation))
+            settle(connection, task, item.now, Actor("device", item.device), item.effects)
         return
     if state not in ALLOWED_FROM[body.state]:
         raise HubError("request_invalid")
@@ -166,7 +175,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         "UPDATE hub.operation SET state = %s, error_code = COALESCE(%s, error_code),"
         " retryable = COALESCE(%s, retryable), result_event_id = COALESCE(%s, result_event_id),"
         " started_at = CASE WHEN %s THEN COALESCE(started_at, %s) ELSE started_at END,"
-        " finished_at = CASE WHEN %s THEN %s ELSE finished_at END WHERE id = %s",
+        " finished_at = CASE WHEN %s THEN %s ELSE finished_at END, test_vm = COALESCE(%s, test_vm) WHERE id = %s",
         (
             body.state,
             body.error_code,
@@ -176,6 +185,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
             item.now,
             final,
             item.now,
+            body.test_vm,
             operation,
         ),
     )
