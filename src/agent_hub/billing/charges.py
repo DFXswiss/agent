@@ -15,7 +15,8 @@ items.
   (`device_id, origin_seq, part`) adds to none of them, as when each item wrote its own rows.
 
 The rules of a charge - what is charged, by which price - are those of `agent_hub.billing.outbox`. The items of a
-dedicated Mac and those of a session unknown when the push read are booked there one by one.
+dedicated Mac and those of a session unknown when the push read are booked there one by one, as the charged tokens;
+what these add to a person's sum is written here as well (`Share`).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from __future__ import annotations
 import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -72,13 +73,21 @@ WRITE = (
     " SET amount_micro_usd = hub.charge_daily.amount_micro_usd + EXCLUDED.amount_micro_usd,"
     " quantity = hub.charge_daily.quantity + EXCLUDED.quantity)"
     " INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
-    " SELECT org_id, day, COALESCE(triggered_by, %s::uuid), 'runtime', sum(amount_micro_usd), sum(held) FROM added"
-    " GROUP BY 1, 2, 3 ORDER BY 1, 2, 3 ON CONFLICT (org_id, day, user_id, kind) DO UPDATE"
+    " SELECT org_id, day, person, kind, sum(amount), sum(held) FROM"
+    " (SELECT org_id, day, COALESCE(triggered_by, %s::uuid) AS person, 'runtime'::text AS kind,"
+    " amount_micro_usd AS amount, held FROM added UNION ALL"
+    " SELECT * FROM unnest(%s::uuid[], %s::date[], %s::uuid[], %s::text[], %s::bigint[], %s::bigint[])) AS p"
+    " GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4 ON CONFLICT (org_id, day, user_id, kind) DO UPDATE"
     " SET amount_micro_usd = hub.charge_person_daily.amount_micro_usd + EXCLUDED.amount_micro_usd,"
     " quantity = hub.charge_person_daily.quantity + EXCLUDED.quantity"
 )
-"""The charges and what follows from them (module docstring). Only the rows of `charge_person_daily` are written by
-pushes of other devices as well: locked in the order of their key."""
+"""The charges and what follows from them (module docstring), with the shares of the charges booked by their items
+(`Share`). Pushes of other devices write the rows of `charge_person_daily` as well: one statement of the push locks them
+all, in the order of their key."""
+CHARGE_COLUMNS = 15
+"""The arrays of `WRITE` that hold the charges."""
+SHARE_COLUMNS = 6
+"""The arrays of `WRITE` that hold the shares."""
 
 
 @dataclass(frozen=True)
@@ -119,6 +128,20 @@ class Charge:
     person: UUID | None
 
 
+@dataclass(frozen=True)
+class Share:
+    """What a charge its item booked itself (`agent_hub.billing.outbox.book`) adds to the day's sum of a person, left
+    for the end of the push: an item behind it may wait for the audit lock, and a push that holds that lock may write
+    the same person's row."""
+
+    org: UUID
+    day: date
+    person: UUID
+    kind: str
+    amount: int
+    count: int
+
+
 def read(connection: Connection, bodies: Collection[RuntimeBody], now: datetime) -> Known:
     """What the charges of the `runtime` items `bodies` need, in one pipeline (module docstring). An item whose end is
     no real date is refused before it is charged (`agent_hub.billing.outbox.book_runtime`)."""
@@ -141,8 +164,14 @@ def _charged_at(body: RuntimeBody, now: datetime) -> datetime | None:
         return None
 
 
-def write(push: PushContext, rows: list[Charge]) -> None:
-    """The writer of the charges the push's items left (`WRITE`), one statement whatever their number."""
+def _columns(rows: Sequence[tuple[Any, ...]], count: int) -> list[list[Any]]:
+    """The `count` columns of `rows`, each empty without a row."""
+    return [list(column) for column in zip(*rows, strict=True)] if rows else [[] for _ in range(count)]
+
+
+def write(push: PushContext, rows: list[Charge | Share]) -> None:
+    """The writer of the charges and the shares the push's items left (`WRITE`), one statement whatever their
+    number."""
     values = [
         (
             uuid7(int(row.at.timestamp() * 1000)),
@@ -156,7 +185,9 @@ def write(push: PushContext, rows: list[Charge]) -> None:
             row.person,
         )
         for row in rows
+        if isinstance(row, Charge)
     ]
+    shares = [(row.org, row.day, row.person, row.kind, row.amount, row.count) for row in rows if isinstance(row, Share)]
     unattributed = UUID(int=0)  # `agent_hub.billing.outbox.UNATTRIBUTED`: a primary key holds no NULL
-    columns = [list(column) for column in zip(*values, strict=True)]
-    push.connection.execute(WRITE, [push.device, *columns, unattributed])
+    charged, shared = _columns(values, CHARGE_COLUMNS), _columns(shares, SHARE_COLUMNS)
+    push.connection.execute(WRITE, [push.device, *charged, unattributed, *shared])

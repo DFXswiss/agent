@@ -3,25 +3,29 @@
 
 - The stored rows are those the items booked one by one, over two prices, two exchange rates and every kind of person.
 - The statements of a push do not grow with its charged items, and these share a part with events.
+- A push holds no row of a person's sum while it waits for the audit lock.
 - A charge the key refuses adds to no sum.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.billing import charges
 from agent_hub.crypto.encoding import format_time
 from agent_hub.outbox import process, runtime
 from agent_hub.outbox.bodies import RawItem
-from tests.platform.hub.billing.support import Bill, package_list, price_list
+from tests.platform.hub.billing.support import FLASH, Bill, package_list, price_list
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.outbox.support import item
+from tests.platform.hub.outbox.support import item, usage_body
 from tests.platform.hub.outbox.test_push_end import WHOLE, Sent, sent
 
 __all__ = ["sent"]
@@ -132,6 +136,34 @@ def test_the_statements_of_a_push_do_not_grow_with_its_charged_items(bill: Bill,
     print(f"statements of a push with 1, 10 and 50 charged runtime items: {found}")
     assert len(set(found.values())) == 1, found
     assert len(bill.charges()) == 1 + 1 + 10 + 50
+
+
+def test_a_push_holds_no_persons_row_while_it_waits_for_the_audit_lock(bill: Bill) -> None:
+    """A charge of tokens is booked by its item, but its share of the person's sum waits for the end of the push: a push
+    of another device that holds the audit lock may write the same row."""
+    outbox, session = bill.meter.outbox, bill.meter.session("platform")[1]
+    bill.platform()
+    bill.add_prices()
+
+    def tokens(seq: int) -> Json:
+        body = {**usage_body(session, input_tokens=1000), "model": FLASH, "access_origin": "platform"}
+        return item(seq, "usage", body)
+
+    outbox.ok(tokens(1))
+    [(once, counted)] = bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_person_daily")
+    alert = outbox.audit(4, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
+    pool = bill.hub.pool
+    with ThreadPoolExecutor(1) as pushing:
+        with pool.connection() as other, other.transaction():
+            other.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+            answer = pushing.submit(outbox.statuses, tokens(2), _held(bill, 3, session), alert, tokens(5))
+            until_waiting(pool, what="the push (for the audit lock)")
+            free = other.execute("SELECT 1 FROM hub.charge_person_daily FOR UPDATE SKIP LOCKED").fetchall()
+        assert [status for _seq, status, _error in answer.result(30)] == ["ok"] * 4
+    assert free == [(1,)], "the push holds the person's row while it waits for the audit lock"
+    held = [row[1] for row in bill.charges() if row[0] == "runtime"]
+    rows = bill.rows("SELECT kind, amount_micro_usd, quantity FROM hub.charge_person_daily ORDER BY kind")
+    assert rows == [("runtime", sum(held), 5000), ("tokens", 3 * once, 3 * counted)]
 
 
 def test_a_charge_the_key_refuses_adds_to_no_sum(bill: Bill) -> None:
