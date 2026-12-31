@@ -3,7 +3,7 @@
 Status: Proposed (2026-12-30).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 5 for a task that works for a subagent on its way or an operation of a resting session, rule 6 with the reason `blocked/model_refused`).
 
-- [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89)
+- [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6) (the state of a task is transparent), [E-89](../KONZEPT.md#e-89) (the runner version, section 4)
 - Deviates from DESIGN.md: no
 - Summary: The hub stores a task as `working` as long as a session of it works, a subagent of it starts or resumes, or an operation of a live session of it runs, and as `idle` only when nothing of it works and nothing pending wakes it.
   A turn the model provider refused leaves the task `idle` with the class of the refusal as `state_reason` and the time of the stop as `state_at`, and the attention record names it as `blocked/model_refused` once the platform continues nothing by itself.
@@ -42,6 +42,7 @@ What the platform does after a refusal (unchanged by this decision):
 
 - A task works (`agent_hub.sessions.derive.works_sql`) while a session of it is `working`, while a subagent of it is in a start-up state or `resuming`, or while an operation of it is `accepted` or `executing` and the session that requested it has not ended.
 - An operation of an ended session wakes nobody and does not count.
+- Neither does anything of a session whose device failed (`session.interrupted_at`, ADR-087): its operations stay `executing` because nothing reports their end, and the task shows the failure (`scheduling` with `device_failed`, record `blocked/device_failed`) as before.
 - The stored `hub.task.state` is `working` then, whatever the main session's state; `idle` without a reason therefore means that nothing works and nothing pending wakes the task.
 - The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner, which the attention record and the CLI's `stop.continues` say (section 2).
 - It stays `idle` and not `working`, because a continuation after a rate limit can be due for days while nothing runs.
@@ -62,6 +63,7 @@ What the platform does after a refusal (unchanged by this decision):
   A refused sign-in and a billing refusal are never continued and are `blocked/model_refused` at once.
 - The attention record is `working/model_retry` (state word `paused`, `wait_until`) while a continuation of the runner is due, as before, and `blocked/model_refused` (state word `failed`) once nothing continues the turn.
 - `blocked/model_refused` is a notification occasion like every record of `blocked`, and the task page shows it with its time.
+- The `since` of that record is the time of the stop (the task's `state_at`), not the time the wait for the runner's report ended or the task came back to the stop after a pause (`agent_hub.attention.store._next`).
 - A session without model access stays as it was: the task is `failed` with `model_access_unavailable` and the record `blocked/model_access_missing`.
 - The CLI names all of them in one field `stop` of `task show` and `task wait`: `{reason, at, retry_at, continues}`.
 - `task wait` goes on while a continuation is due and returns at once for a stop nothing continues.
@@ -85,7 +87,9 @@ What the platform does after a refusal (unchanged by this decision):
 - `agent_hub/attention/derive.py` rule 6: the records of a resting task (`done/idle`, `done/pull_…`, `needs_decision/merge`) appear when the last operation ended, no longer while one runs.
 - `agent_hub/supervision/facts.py` and `rules.py` (ADR-1490): the supervision takes an `idle` with a stop by the model provider for a turn end, as it took the same `idle` without a reason before, and supervises under `blocked/model_refused`; so a task with unfinished pull requests whose refused turn nothing continues is still woken after the grace, at most twice.
 - `agent_hub/attention/jobs.py`: unchanged; a `working/model_retry` record whose time passed is derived again and then becomes `blocked/model_refused` when no new continuation was reported.
-- The hub's own merge (auto-merge) and the coordinator read the attention record and the pull request's facts, not `task.state`; a task with a running operation was already no candidate through rule 6 only after its end, and stays so.
+- The hub's own merge (`agent_hub/automerge`) reads neither `task.state` nor the attention record, only the facts of the pull request, and is unchanged.
+- `agent_hub/earlystop/store.py` `_session_reason`: the check of a turn that ended early answers `paused` for a turn whose `idle` transition carries a reason; a stop by the model provider counts as no such reason there, so the check judges a refused turn as it did while that turn had no reason.
+- `agent_hub/failover/sweep.py`: unchanged; a session it marks interrupted counts in nothing of the derivation, so its task still becomes `scheduling` with `device_failed` while an operation of it stays `executing`.
 - The wake of a main session after a subagent or an operation ended is the runner's and does not read `task.state`.
 - `agent_platform/tasks.py` `task_wait`: it settles on the task state as before, so it now waits through subagents on their way and running operations without a change of its own.
 - `web/src/ui/task-tabs/details/DetailsTab.tsx` and `consumption/ConsumptionTab.tsx` refresh the consumption while `row.state` is `working`: they now also refresh while only an operation or a starting subagent runs.

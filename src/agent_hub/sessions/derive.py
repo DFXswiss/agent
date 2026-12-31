@@ -102,14 +102,18 @@ def works_sql(task: str) -> str:
     """SQL, a boolean: the task whose ID is the SQL expression `task` works (module docstring). Two yes-or-no lookups
     in the caller's statement, never a read per session: the task's sessions, and its running operations in the order
     of the partial index `operation_task_running`, whose predicate names the same literal states (one row in the
-    order of an index, as `agent_hub.attention.store._RUNNING`: the plan reads only the task's running operations)."""
+    order of an index, as `agent_hub.attention.store._RUNNING`: the plan reads only the task's running operations).
+    A session whose device failed (`INTERRUPTED_SQL`) counts in neither: nothing of it runs, and its task shows the
+    failure (`device_failed`) as before."""
     startup = _quoted((*STARTUP, RESUMING))
     return (
         f"(EXISTS (SELECT 1 FROM hub.session WHERE task_id = {task} AND NOT {INTERRUPTED_SQL}"
         f" AND (state = '{WORKING}' OR (depth > 0 AND state IN ({startup}))))"
         f" OR (SELECT true FROM hub.operation o WHERE o.task_id = {task}"
         f" AND o.state IN ({', '.join(repr(state) for state in RUNNING_OPERATIONS)})"
-        f" AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id AND r.state NOT IN ({_quoted(FINAL)}))"
+        f" AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id AND r.state NOT IN ({_quoted(FINAL)})"
+        " AND NOT (r.interrupted_at IS NOT NULL"
+        " AND (r.interruption_ended_at IS NULL OR r.interruption_ended_at < r.interrupted_at)))"
         " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL)"
     )
 

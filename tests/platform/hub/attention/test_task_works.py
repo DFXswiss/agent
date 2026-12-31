@@ -6,8 +6,13 @@ session transitions, the registration of an operation, its reported steps and th
 
 from __future__ import annotations
 
+from datetime import timedelta
+
+from agent_hub.attention import jobs as attention_jobs
 from agent_hub.attention.derive import STOP_REPORT_WAIT, agent_state
 from agent_hub.operations import jobs as operation_jobs
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
 from tests.platform.hub.attention.support import Situation
 
 
@@ -71,6 +76,68 @@ def test_an_operation_of_an_ended_session_wakes_nobody(situation: Situation) -> 
     assert _state(situation, task) == ("idle", None)
 
 
+def test_a_running_operation_of_a_session_on_a_failed_device_does_not_hide_the_failure(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "github.comment")
+    situation.ops.step(operation, "executing")
+    # the device failed while the operation ran: the hub marks the session interrupted and derives the task again
+    # (`agent_hub.failover.sweep`); the operation stays `executing`, since nothing reports its end
+    situation.hub.clock.advance(1)
+    now = situation.hub.clock()
+    situation.desk.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", now, session)
+    effects = Effects()
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, task)
+        assert row is not None
+        refresh_task(connection, row, now, HUB, effects)
+    effects.flush()
+    assert situation.ops.state(operation) == "executing"
+    assert _state(situation, task) == ("scheduling", "device_failed")
+    assert situation.kind(task) == ("blocked", "device_failed")
+
+
+def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(60)
+    situation.step(session, "idle", "model_overloaded")
+    stopped = situation.hub.clock()
+    context = situation.hub.app.state.hub
+    assert situation.kind(task) == ("working", "model_retry")
+    assert attention_jobs.recheck(context) == 0  # the report of the continuation is still expected
+    # the time passes without a report and without another write of the task: the job alone names the stop
+    situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
+    assert attention_jobs.recheck(context) == 1
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("blocked", "model_refused"), stopped)
+    assert _word(situation, task) == "failed"
+    assert attention_jobs.recheck(context) == 0
+
+
+def test_a_continuation_reported_after_the_stop_replaces_the_expected_time(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(60)
+    situation.step(session, "idle", "model_rate_limit")
+    stopped = situation.hub.clock()
+    # the runner's report of its continuation arrives after the transition and sets the session's time
+    # (`agent_hub.models.outbox`, the item `session_wait`): the record names that time, not the expected one
+    due = stopped + timedelta(minutes=3)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
+    assert situation.refresh(task)
+    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [(due,)]
+    # past the expected time the turn still counts as continued, until the reported time passes too
+    situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
+    situation.refresh(task)
+    assert situation.kind(task) == ("working", "model_retry")
+    situation.hub.clock.advance(180)
+    assert attention_jobs.recheck(situation.hub.app.state.hub) == 1
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("blocked", "model_refused"), stopped)
+
+
 def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(60)
@@ -96,6 +163,7 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     record = situation.record(task)
     assert record is not None
     assert (record.kind, record.ref_kind, record.ref_id) == (("blocked", "model_refused"), "session", session)
+    assert record.since == stopped  # the record names the time of the stop, not the time the wait for a report ended
     assert _word(situation, task) == "failed"
     situation.step(session, "resuming", "platform_wake")
     assert _state(situation, task) == ("starting", None)

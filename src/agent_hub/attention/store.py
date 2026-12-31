@@ -23,7 +23,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
-   agent (HOT-53, "Finished today"). A new row starts with `seq` 1 and `since` = the task's last state change. The
+   agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
+   ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
    `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
    step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
    1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
@@ -59,6 +60,7 @@ from agent_hub.attention.derive import (
     CLOSED,
     DONE,
     GITHUB_WAIT,
+    MODEL_REFUSED,
     MODEL_RETRY,
     OCCASIONS,
     QUESTION_TYPES,
@@ -557,6 +559,10 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
     if new:
         seq, since = 1, captured if step else read.state_at
+    elif (derived.category, derived.reason) == MODEL_REFUSED and MODEL_REFUSED != (current.category, current.reason):
+        # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
+        # continuation ended or the task came back to it after a pause
+        seq, since = current.seq + 1, captured if step else read.state_at
     elif derived.category != current.category:
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:

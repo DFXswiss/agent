@@ -32,8 +32,8 @@ turn).
    the case goes on as for every task (ADR-1417 addendum "An early stop no job continues").
 2. **Not paused or stopped**: a session that is `suspended`, held by urgency (`hub.urgency_hold` open) or whose turn
    ended with a reason (a credit, budget or quota pause, a cut of the device: the guest's `Stop` ends a turn without
-   one) is `final` `paused`; a session a person stopped or whose last turn a person interrupted
-   (`agent_hub.sessions.failover.held`) is `final` `stopped`.
+   one, and a stop by the model provider, ADR-4581, counts as none) is `final` `paused`; a session a person stopped
+   or whose last turn a person interrupted (`agent_hub.sessions.failover.held`) is `final` `stopped`.
 3. **No legitimate reason to stop** (`legitimate`): the legitimate reasons of the moved-target check
    (`agent_hub.movedtarget.store.legitimate`: a `task.complete` or `review.verdict` of the task that succeeded since
    the turn began, a `test.run` of the task that has not ended, a subagent of the task at work) and an operation of the
@@ -87,6 +87,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.movedtarget import store as moved
 from agent_hub.operations.types import HUMAN_TYPES
 from agent_hub.sessions import failover, prompts
+from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.supervision.rules import DELIVERY_BOUND, MAX_WAKES
 
 Connection = psycopg.Connection[Any]
@@ -481,7 +482,10 @@ def _session_reason(connection: Connection, case: Case) -> _Session:  # noqa: PL
     if unanswered and handed_job(connection, case):
         return _Session(UNANSWERED, device)
     ended = connection.execute(_TURN_REASON, (case.session_id, case.turn_seq)).fetchone()
-    if state != "idle" or held or (ended is not None and ended[0] is not None):
+    # a stop by the model provider is the reason of a turn end, not a pause (ADR-4581): such a turn had no reason
+    # before, and the case goes on as it did then
+    reason = None if ended is None or ended[0] in MODEL_STOP_REASONS else ended[0]
+    if state != "idle" or held or reason is not None:
         return _Session("paused", device)
     stopped, interrupted = failover.held(connection, case.session_id)
     if stopped or interrupted:
