@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub.http import timing
+
 SCRIPT = Path(__file__).resolve().parents[2] / "docs" / "platform" / "measurements" / "device-load" / "measure.py"
 
 
@@ -102,8 +104,6 @@ def test_only_the_phase_of_the_pulls_tells_its_figures_per_request(
 
 def test_an_owner_keeps_its_longest_single_statement(load: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub keeps the number and the sum of a request's statements; the measurement adds the single maximum."""
-    from agent_hub.http import timing
-
     monkeypatch.setattr(timing.Owner, "add", timing.Owner.add)  # the script's change does not stay
     load.longest_statements(timing)
     owner, other = timing.Owner("POST", "/v1/device/outbox"), timing.Owner("GET", "/v1/device/pull")
