@@ -1212,18 +1212,52 @@ def test_a_displaced_run_and_an_older_one_of_another_workflow_hide_no_failure(
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 2})
 
 
+@pytest.mark.parametrize("state", ["failure", "pending"])
 @pytest.mark.parametrize("kind", ["pull", "branch"])
-def test_an_older_run_takes_no_row_of_a_displaced_failure(writer: Connection, kind: str) -> None:
-    """Review 1 of #4865: neither the failed 40 nor the older pass 39 that GitHub names names its workflow, so 39 took
-    the row, and the CI turned green."""
+def test_an_older_run_takes_no_row_of_a_displaced_one_that_did_not_pass(
+    writer: Connection, kind: str, state: str
+) -> None:
+    """Reviews 1 of #4865: neither 40, which failed or still runs, nor the older pass 39 that GitHub names names its
+    workflow, so 39 took the row, and the CI turned green."""
     repo = branch_too(writer)
     stored_check(writer, repo, ("", "build", "failure", 40))
+    if state == "pending":
+        writer.execute("UPDATE hub.core_check SET status = 'in_progress', conclusion = NULL")
     deliver(writer, 2, 41, "success", TORN, at=1200)
     older = graphql.Check("check_run", "build", "", "completed", "success", 39, None, None)
     for _ in range(2):
         read_head(writer, repo, kind, named=(older,))
-        assert stored_ci(writer, kind)[0] == sync.head_ci(writer, repo, HEAD)[0] == "failure"  # type: ignore[index]
+        assert stored_ci(writer, kind)[0] == sync.head_ci(writer, repo, HEAD)[0] == state  # type: ignore[index]
         assert {item[6] for item in checks(writer)} == {40, 41}
+
+
+@pytest.mark.parametrize("written", [timedelta(seconds=-9), timedelta(seconds=9)], ids=["known", "new"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_pass_the_mirror_proves_hides_no_failure_github_names(
+    writer: Connection, kind: str, written: timedelta
+) -> None:
+    """Review 1 of #4865: run 41 began apart and its end proves it as a pass, whose workflow is not known; it superseded
+    the failed 40 of `CI` that GitHub names, and that one got no row. 43 has the place of 41 and is skipped."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100)
+    deliver(writer, 3, 43, "success", TORN, at=1400)
+    mirrored_end(writer, "success", VENDOR, written=FIXED_NOW + written)
+    for _ in range(2):
+        read_head(writer, repo, kind, ident=40, conclusion="failure")
+        assert stored_ci(writer, kind)[0] == "failure"  # type: ignore[index]
+        assert ("CI", "build", "completed", "failure", 40) in [item[2:] for item in checks(writer)]
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_failure_counts_whose_place_a_skipped_run_left_after_github_was_asked(writer: Connection, kind: str) -> None:
+    """Review 1 of #4865: run 41, which the answer skips, had the place of the failed 40; then a delivery called it
+    `lint`, and the read counted 40 no more."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    deliver(writer, 3, 41, "success", TORN, at=1300, later=1, name="lint")
+    read_head(writer, repo, kind, named=())
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])

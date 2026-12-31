@@ -235,11 +235,11 @@ def _write_checks(
     is a display of the hub - the hub posted it, or its end proves it - gets none and does not count: the answer names
     the App's ID alone, so `parse_checks` cannot tell.
 
-    The CI is that of `checks` (`_ci`), and beside them count the rows of three kinds of runs the answer leaves out
-    (`rollup`): one that stands apart; such a newer run, or one whose end this read took from the mirror and that is a
-    proven check, which supersedes the older ones of the answer; and one whose place in GitHub's list - it holds one run
+    The CI is that of `checks` (`_ci`), and beside them count the rows of four kinds of runs the answer leaves out
+    (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
+    this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
     of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. A row of an earlier read that the answer leaves out for no such reason counts no
+    one that has another name since. The last two supersede none that GitHub names. A row of an earlier read that the answer leaves out for no such reason counts no
     more. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
@@ -290,10 +290,9 @@ def _write_checks(
             if check.github_id not in aside
         )
     ]
-    # the runs a delivery wrote after GitHub was asked, and the proven ones the mirror just ended: no older run of the
-    # answer takes their row, and none without a row gets one beside it, which nothing would end once the later run
-    # loses its proof
-    later = {row[6] for row, _ in unnamed if row[10] > now or ended.get(row[6])}
+    # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
+    # row gets one beside it, which nothing would end once the later run loses its proof
+    later = {row[6] for row, _ in unnamed if row[10] > now}
     past = {
         check.github_id
         for row, places in unnamed
@@ -301,25 +300,27 @@ def _write_checks(
         for check in places
         if check.github_id < row[6] and check.github_id in rowless
     }
-    # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone
-    skipped = [(row[6], row[3]) for row in ran if row[6] in apart and row[6] not in keys]
+    # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone. What
+    # a delivery wrote after GitHub was asked may have another name than the run had in GitHub's list
+    skipped = [(row[6], row[3], row[10] > now) for row in ran if row[6] in apart and row[6] not in keys]
     displaced = {
         row[6]
         for row, places in unnamed
-        if any(run > row[6] and name == row[3] for run, name in skipped)
+        if ended.get(row[6])
+        or any(run > row[6] and (renamed or name == row[3]) for run, name, renamed in skipped)
         or any(
             check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
             for check in places
         )
     }
     _take_out(connection, gone)
-    # nor does an older run of the answer take the row of a displaced one that failed
+    # nor does an older run of the answer take the row of a displaced one that did not pass
     changed, taken = (
         bool(ended or gone),
         {
             (row[2], row[3])
             for row, _ in unnamed
-            if row[6] in later or (row[6] in displaced and row[5] in derive.FAILURE)
+            if row[6] in later or (row[6] in displaced and row[5] not in derive.SUCCESS)
         },
     )
     for check in checks:
@@ -358,7 +359,7 @@ def _write_checks(
         return changed, *_ci(checks, heavy)
     runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
     named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
-    # GitHub's list would name the displaced runs, so they supersede none of the answer's
+    # the displaced runs count like checks of the answer, so they supersede none that GitHub names
     named += derive.newest(row for row in runs if row.github_id in left)
     return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
 
