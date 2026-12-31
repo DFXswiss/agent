@@ -5,7 +5,6 @@
 // - `loadTaskRelease` / `saveTaskRelease`: `GET` / `PUT /v1/tasks/{task}/merge-release`.
 // `review1` releases, `inherit` takes back (the next level decides); an admin of the organization alone may set either.
 import { HubError } from '../net/signedFetch';
-import { hubPullPath } from '../pulls/address';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 
@@ -67,8 +66,10 @@ function taskOf(value: unknown): Release {
   return isRecord(value) ? releaseOf(value) : invalid();
 }
 
-const pullPath = (org: string, repo: string, number: number): string =>
-  `${hubPullPath(org, repo, number)}/merge-release`;
+function pullPath(org: string, repo: string, number: number): string {
+  const [owner, name] = repo.split('/') as [string, string];
+  return `/v1/orgs/${[org, 'pulls', owner, name, String(number), 'merge-release'].map(encodeURIComponent).join('/')}`;
+}
 const taskPath = (task: string): string => `/v1/tasks/${encodeURIComponent(task)}/merge-release`;
 const body = (released: boolean) => ({ body: { merge_after: released ? 'review1' : 'inherit' } });
 
