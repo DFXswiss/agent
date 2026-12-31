@@ -108,7 +108,8 @@ def test_a_wait_beside_something_that_works_is_work_and_alone_a_wait(field: str,
         ("working", {}, waiting),
         ("idle", {}, waiting),
     ):
-        inputs = Inputs(task_state, None, main_id=MAIN, main_state="idle", **{field: AT}, **facts)  # type: ignore[arg-type]
+        given: dict[str, Any] = {field: AT, **facts}
+        inputs = Inputs(task_state, None, main_id=MAIN, main_state="idle", **given)
         record = derive(inputs)
         assert (record.reason, record.wait_until, record.ref_kind) == (reason, AT, None)
         shown = served(record.category, record.reason, owner=MAIN, ref_id=None)

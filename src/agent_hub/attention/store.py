@@ -23,9 +23,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the
    record's present reason began (ADR-4783): it begins again when the reason becomes another one (`question` to
    `approval`, `queued` to `starting`, `quota_wait` to `urgency_hold`) and stays while only the ref changes. Inside
-   `working` a phase of the work changes neither, but a wait begins with itself and so does the work after it (`_waits`),
-   and a silent device names the time it went silent. Inside `done` it is the time the task entered
-   its reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
+   `working` a phase of the work changes neither, but a wait begins with itself and so does the work after it
+   (`_waits`), and a silent device names the time it went silent. Inside `done` it is the time the task entered its
+   reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
    ADR-4581), and of `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last state
