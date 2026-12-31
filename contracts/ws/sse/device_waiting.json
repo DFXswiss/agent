@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/device_waiting.json",
+  "title": "stream frame device_waiting",
+  "description": "Data of the stream frame device_waiting of GET /v1/stream (03-api.md section 5): the operations of a device that wait for their start, as the hub stored them after a change, to the organizations that list the device and to the people who read the platform overview.",
+  "$ref": "objects.json#/$defs/data_device_waiting"
+}

@@ -262,7 +262,11 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           {/* rule E-78 point 6: the device's starts keep failing, the hub places no new session there (`StartFailing.tsx`) */}
           {hub !== null && <StartFailing failures={hub.start_failures} testId="devices.item.start-failing" />}
           {hub !== null && (
-            <OperationsWaiting waiting={hub.operations_waiting} testId="devices.item.operations-waiting" />
+            <OperationsWaiting
+              device={row.id}
+              waiting={hub.operations_waiting}
+              testId="devices.item.operations-waiting"
+            />
           )}
         </div>
         {items.length > 0 && <RowMenu name={name} items={items} testId="devices.item.menu" />}

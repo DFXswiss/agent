@@ -2357,11 +2357,13 @@ the starts that failed on the device in the hub's window - also a start without 
 whose access decision excluded a subscription as `runner_refused` by a refusal of the device's runner for a reason of
 the device (`missing`, `unreadable` or `record_invalid`, §4.6.2 point 8) - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
 while another eligible device fails less); an older hub does not send it.
-They also carry `operations_waiting` `{count, oldest_seconds, limit_seconds}` (`agent_hub.operations.waiting.state_json`):
+They also carry `operations_waiting` `{count, oldest_seconds, limit_seconds, at?}` (`agent_hub.operations.waiting.state_json`):
 the operations the hub accepted for the device more than `limit_seconds` (120) ago whose start it has not reported, and
-the age of the oldest (null without one); an older hub does not send it.
+the age of the oldest in whole minutes (null without one); an older hub does not send it.
+Only the hub's time of the decision counts, never the time the device named.
 The device is the central executor an operation was routed to, else the session's.
-The job `operations.waiting` counts both every 30 s and stores them (`device_presence.operations_waiting`); a request only reads them ([KONZEPT E-101](../KONZEPT.md#e-101)).
+The job `operations.waiting` counts both and stores them with the hub time `at` (`device_presence.operations_waiting`); a request only reads them ([KONZEPT E-101](../KONZEPT.md#e-101)).
+A reported start and the moment a figure changes begin its pass, and each change goes out as the frame `device_waiting` (§5, [KONZEPT E-105](../KONZEPT.md#e-105)).
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device
@@ -6523,6 +6525,9 @@ A refused client waits the
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
+- Frame: `device_waiting`
+  - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
+    Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 

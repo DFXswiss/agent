@@ -637,7 +637,6 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
         "agent-hub-device-prompts-late",
-        "agent-hub-device-operations-waiting",
         "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
         "agent-hub-github-quota-wait",

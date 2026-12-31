@@ -1,0 +1,12 @@
+{
+  "event": "device_waiting",
+  "data": {
+    "device_id": "01a265c4-0000-7000-8000-000000000000",
+    "operations_waiting": {
+      "count": 57,
+      "oldest_seconds": 600,
+      "limit_seconds": 120,
+      "at": "2026-12-31T10:30:00.000Z"
+    }
+  }
+}

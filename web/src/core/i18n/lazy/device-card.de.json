@@ -10,7 +10,7 @@
   "runner-below.detail": "Runner {running}, Mindestversion {expected} – bekommt keine neuen Aufträge",
   "runner-below.unknown": "Runner-Version unbekannt, Mindestversion {expected} – bekommt keine neuen Aufträge",
   "operations-waiting": "Operationen warten",
-  "operations-waiting.detail": "{count} warten auf ihren Start, die älteste seit {minutes} Minuten",
+  "operations-waiting.detail": "Start nicht gemeldet: {count}, längste Wartezeit {minutes} Min.",
   "start-failing": "Starts scheitern",
   "start-failing.detail": "{count} gescheiterte Starts in den letzten {minutes} Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann",
   "features-differ": "Weicht von den anderen Geräten ab",
