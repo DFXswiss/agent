@@ -75,7 +75,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
    (`Inputs.pulls_unfinished`, ADR-1490: a pull request it changed for that input lacks a clean review of its head, and
-   a wake of the session did not finish it) → `blocked/pulls_unfinished` (ref: the main session); a task with a pull
+   a wake of the session did not finish it; or ADR-1517 section 10: the guard's wakes for one of its open pull requests
+   are used up) → `blocked/pulls_unfinished` (ref: the main session); a task with a pull
    request of its own that is neither merged nor closed (HOT-53: `hub.pr_link` with a session and no `outcome`) → what
    the pull request furthest from its merge lacks (`Inputs.pull`, `agent_hub.attention.pulls`): `needs_decision/merge`
    only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,
@@ -302,6 +303,9 @@ PULLS_UNFINISHED: Outcome = (BLOCKED, "pulls_unfinished")
 """Rule 6 (ADR-1490): an idle task whose main session stopped with pull request work of the newest instruction of a
 person unfinished, and which the hub's wake did not get going; it comes before the merge: such a pull request is not
 ready to be merged."""
+LIMIT_ENDS = frozenset({MERGE[1], "pull_hub_merge", "pull_person"})
+"""What the pull requests of a task lack once the used-up wakes of the guard of open pull requests say nothing any more
+(ADR-1517 section 10): no agent has the next step, so the record names who has it instead of `pulls_unfinished`."""
 MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
 """Rule 6 (ADR-4581): an idle task of which a live session ended its last turn because the model provider refused the
 request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
@@ -637,7 +641,8 @@ class Inputs:
     of 2026-12-12, rule 6, `agent_hub.contexts.watch.tasks_untold`)."""
     pulls_unfinished: bool = False
     """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
-    a person (ADR-1490, rule 6)."""
+    a person (ADR-1490, rule 6), or the guard of open pull requests used up its wakes for one of the task's and an agent
+    still has the next step (`agent_hub.openpulls.wakes.limited`, `LIMIT_ENDS`)."""
 
 
 @dataclass(frozen=True)

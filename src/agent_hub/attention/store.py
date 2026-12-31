@@ -60,6 +60,7 @@ from agent_hub.attention.derive import (
     CLOSED,
     DONE,
     GITHUB_WAIT,
+    LIMIT_ENDS,
     MODEL_REFUSED,
     MODEL_RETRY,
     OCCASIONS,
@@ -81,6 +82,7 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
+from agent_hub.openpulls.wakes import limited
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
 from agent_hub.sessions.derive import RESUMING, STARTUP
@@ -212,7 +214,9 @@ _INPUTS = (
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # rule 6 (ADR-1517 section 10): the guard of open pull requests used up its wakes for one of the task's
+    f" {limited('t.id', '{person}')}"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -479,7 +483,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    escalated, order_waits, step_of, created_at, limited_wakes = row[25:30]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -507,7 +511,7 @@ def _read(
         retry_until=retry_until or continuation_expected(state, reason, state_at, now),
         pull=pull,
         conflict_untold=state == "idle" and untold,
-        pulls_unfinished=bool(pulls_unfinished),
+        pulls_unfinished=bool(escalated) or (bool(limited_wakes) and pull not in LIMIT_ENDS),
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 

@@ -35,8 +35,17 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import pulls, store
-from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
+from agent_hub.attention.derive import (
+    GITHUB_WAIT,
+    IDLE,
+    LIMIT_ENDS,
+    MERGE,
+    MODEL_RETRY,
+    PULL_LACKS,
+    PULLS_UNFINISHED,
+)
 from agent_hub.jobs import Job
+from agent_hub.openpulls.wakes import limited
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 
@@ -75,8 +84,12 @@ _RECHECK = (
     " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
+    f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
+    f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
     " ORDER BY 1"
 )
+"""Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
+moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed."""
 
 
 _PULLED = (
@@ -91,14 +104,20 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
     """The idle tasks whose open pull requests lack something else than their record names, and what (module
     docstring)."""
     with connection.transaction():
-        stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *PULL_LACKS],)).fetchall()
+        stored = connection.execute(_PULLED, ([MERGE[1], IDLE, PULLS_UNFINISHED[1], *PULL_LACKS],)).fetchall()
     found: dict[UUID, str] = {}
     for start in range(0, len(stored), PULLED):
         part = stored[start : start + PULLED]
         with connection.transaction():
             lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now, every=True)()
-        found |= {task_id: lacks.get(task_id, IDLE) for task_id, reason in part if lacks.get(task_id, IDLE) != reason}
+        found |= {task_id: lacks.get(task_id, IDLE) for task_id, reason in part if _differs(reason, lacks.get(task_id))}
     return found
+
+
+def _differs(reason: str, lack: str | None) -> bool:
+    """The record's reason no longer says what the pull requests of its task lack; `pulls_unfinished` holds until no
+    agent has the next step any more (`LIMIT_ENDS`)."""
+    return lack in LIMIT_ENDS if reason == PULLS_UNFINISHED[1] else (lack or IDLE) != reason
 
 
 def recheck(context: Any) -> int:

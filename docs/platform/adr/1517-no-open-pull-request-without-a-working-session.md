@@ -9,11 +9,12 @@ Amended by the ADR-1882 amendment of 2026-12-23: a head whose Review 2 names the
 Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a task of the pull request cannot start the preferred model at all, and a Review 2 due for such a pull request names the base's `review2_model` (`openpulls.store._unstartable`).
 Amended on 2026-12-27 (section 8): who a pull request waits for stands only in the hub, never as a label or a text on GitHub, and no session records a wait.
 Amended on 2026-12-28 (section 9): a head with a refused row of the test runs is told at once, with the rows and their reasons.
+Amended on 2026-12-31 (section 10): a wake names the next step, none is given for a step only a person can take or after a person's stop, and two wakes per state are the limit, which the task then shows.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: The hub guarantees for every open pull request of a core repository it links to a task that a session works on it, or that the hub keeps that the pull request waits for a person (section 8).
-  An idle task is woken by the hub's notice, an ended or closed one gets a new main session from the hub, again every hour while nothing changes (section 6; before 2026-12-19 at most once per pull request and head).
+  An idle task is woken by the hub's notice, an ended or closed one gets a new main session from the hub, once more an hour later while nothing changes; then the task shows a person that the wakes changed nothing (sections 6 and 10).
   Behind the switch `open_pull_guard` (`src/agent_hub/features.json`).
   The hosted orchestrator reads which task answers for a pull request (`pr show`, `pr list`), and `task list --org` with a filter applied in the tool reads every task.
 
@@ -54,7 +55,8 @@ The owner answered the orchestrator's finding that open draft pull requests of D
   - `notice`: the newest main session of the open task has ended its turn (`idle`, `suspended`); the device hands the hub's notice to it, which starts its next turn.
   - `start`: the task is closed, or its newest main session ended, or it has none; the hub starts a new main session with the reason `platform_open_pull`, reopening a closed task as a person's prompt does, and the notice goes to that session.
   - `gave_up`: a session the hub started for this head ended again without a new head; recorded once (no second start until section 6 made it hourly), and the task's attention shows the failed session to its owner.
-- A person's stop and the close of the task do not hold the guard back: a person who no longer wants a pull request closes it.
+- The close of the task does not hold the guard back: a person who no longer wants a pull request closes it.
+  A person's stop of an open task does since section 10.
 - Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's row of the pull request).
 - The device that hands the notice reports it delivered, audited `pr.unattended` with the step `delivered` and the device as actor.
 - The reason `platform_open_pull` is one of `prompts.RETRY_REASONS` (the new session takes over the prompts its predecessor did not deliver), and the conflict watch never starts a session after one the guard started.
@@ -149,9 +151,31 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - An entry the hub could not read yet is not told: the hub reads it again.
 - The notice keeps the kind `pull`, so no runner version is raised for it.
 
+### 10. Amendment of 2026-12-31: the next step, a person's stop and the limit (#4684)
+
+Observed on 2026-12-30 and 2026-12-31 in the audit rows `pr.unattended`: a finished release was told five times although only a person may merge it, an unchanged head was told again after each answer, and a head other people moved was told once per head.
+Nobody saw that these wakes changed nothing.
+
+- **The next step**: the guard reads who acts next from the row the hub keeps of every open pull request (`hub.core_pull_shown`, `agent_hub.openpulls.wakes`), only while that row describes the pull request as it is now.
+  The order keeps the first open step (`hub.core_pull_order.next_step`), its audit row names it, and the notice says it in words.
+  Without such a row the notice keeps its general text.
+- **Only a person can take it**: the guard orders nothing; the task already shows the person's merge.
+- **It runs**: while a check, a review, an operation or the hub's own merge runs, the guard orders nothing for at most an hour after the task's last turn; what runs longer counts as lost.
+- **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.
+  A closed task is still taken over (section 2).
+- **The limit**: a state is the open step of a pull request since the newest input of a person to the task or since the task last moved the head, whichever is later.
+  A head somebody else moved starts no new state while the same step is open.
+  One state gets two wakes (`wakes.MAX_WAKES`), the number of ADR-1490; the third time the guard records the order `limit` once, audited `pr.unattended` with the open step.
+- **Shown**: while `limit` is the newest order of an open pull request of the idle task, its attention record is `blocked/pulls_unfinished` ([ADR-076](076-situation-view-and-attention-categories.md) rule 6).
+  It ends with a person's input, a head the task moved, another wake, the end of the pull request, or once no agent has the next step.
+- A refused row the session was not told of (section 9) and the first order of section 7 are given beyond the limit, each once.
+- The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
+- No job is added: the pass of every minute stays, with one indexed read more for a task that may be woken and two more when a wake is due.
+- Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
+
 ## Consequences
 
-- An open pull request linked to a task stands still for at most about ten minutes plus one pass, unless the hub keeps that it waits for a person.
+- An open pull request linked to a task stands still for at most about ten minutes plus one pass, unless the hub keeps that it waits for a person, a person stopped the task, a step of it runs, only a person can take its next step, or the limit of section 10 is reached and shown.
 - The hub deletes nothing (E-66): the orders stay, an overwritten row is kept by `hub.keep_row()`.
 - The release raises the runner version: its runners are released before its hub (`docs/platform/runbooks/platform-release.md` §1.2).
 - Not covered: a pull request of a repository that is no core repository, and one whose task the hub cannot read from a link or its title.
