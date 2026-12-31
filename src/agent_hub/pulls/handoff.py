@@ -91,7 +91,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -596,40 +596,59 @@ whether it has a row. Only a run counts that proves its App (`display.unproven`)
 key of `hub.core_check`."""
 
 
-def _uncover(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> None:
-    """Bring back the run that `check` replaced in the row of `workflow` before its App proved nothing: the newest
-    proven one of its name the mirror holds (`hub.gh_check_run`), unless it has a row. Where the mirror holds none, it
-    stays away: the reader too keeps only the newest run of a name in a workflow."""
+def uncover(
+    connection: Any, repo: Repo, head_sha: str, run: int, left: Collection[tuple[str, str]], now: datetime
+) -> None:
+    """Bring back the runs that `run` had replaced in the rows (`workflow`, `name`) it `left`: for each the newest
+    proven one of the name the mirror holds (`hub.gh_check_run`), unless it has a row. Where the mirror holds none, it
+    stays away: the reader too keeps only the newest run of a name in a workflow. Of a name's rows the one without a
+    workflow counts only where it was the only one."""
     app_id, slug = display.app()
-    asked = {
-        "sha": check.head_sha,
-        "repo": repo.id,
-        "name": check.name,
-        "run": check.github_id,
-        "app": app_id,
-        "slug": slug,
-        "verdict": not display.shown(app_id, slug, check.name),
-        "workflow": workflow,
-    }
-    found = connection.execute(HIDDEN, asked).fetchone()
-    if found is None or found[5]:
-        return
-    run, status, conclusion, suite, at, _ = found
-    ended = at if status == "completed" else None
-    hidden = Check("check_run", check.head_sha, check.name, status, conclusion, run, None, ended, at, suite)
-    _store(connection, repo, hidden, workflow, now)
+    for workflow, name in sorted(left):
+        if not workflow and any(other and named == name for other, named in left):
+            continue
+        asked = {
+            "sha": head_sha,
+            "repo": repo.id,
+            "name": name,
+            "run": run,
+            "app": app_id,
+            "slug": slug,
+            "verdict": not display.shown(app_id, slug, name),
+            "workflow": workflow,
+        }
+        found = connection.execute(HIDDEN, asked).fetchone()
+        if found is None or found[5]:
+            continue
+        ident, status, conclusion, suite, at, _ = found
+        ended = at if status == "completed" else None
+        hidden = Check("check_run", head_sha, name, status, conclusion, ident, None, ended, at, suite)
+        _store(connection, repo, hidden, workflow, now)
 
 
-def _held(connection: Any, repo: Repo, check: Check) -> list[tuple[UUID, str]] | None:
-    """The locked rows (`id`, `workflow`) of the run or suite `check`; None where one of them is newer."""
+def _older(check: Check, status: str, started: datetime | None, at: datetime | None) -> bool:
+    """Whether the delivery `check` is older than the row of its run with this state, start and time. GitHub's times
+    alone do not say it for the start and the end of one run, since the clock of a machine may put the end first: of
+    the two the end is newer, unless the run was opened again after it, which its row's time says then."""
+    if at is None or check.updated_at is None:
+        return False
+    ended = check.status == "completed"
+    if check.kind != "check_run" or started is None or check.started_at != started or ended is (status == "completed"):
+        return at > check.updated_at
+    return not ended or at > max(check.updated_at, started)
+
+
+def _held(connection: Any, repo: Repo, check: Check) -> list[tuple[UUID, str, str]] | None:
+    """The locked rows (`id`, `workflow`, `name`) of the run or suite `check`; None where one of them is newer
+    (`_older`)."""
     rows = connection.execute(
-        "SELECT id, workflow, updated_at FROM hub.core_check WHERE repo_id = %s AND head_sha = %s AND kind = %s"
-        " AND github_id = %s ORDER BY id FOR UPDATE",
+        "SELECT id, workflow, name, status, started_at, updated_at FROM hub.core_check WHERE repo_id = %s"
+        " AND head_sha = %s AND kind = %s AND github_id = %s ORDER BY id FOR UPDATE",
         (repo.id, check.head_sha, check.kind, check.github_id),
     ).fetchall()
-    if check.updated_at is not None and any(at is not None and at > check.updated_at for _, _, at in rows):
+    if any(_older(check, *row[3:]) for row in rows):
         return None
-    return [(ident, workflow) for ident, workflow, _ in rows]
+    return [(ident, workflow, name) for ident, workflow, name, *_ in rows]
 
 
 def retire_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
@@ -662,39 +681,46 @@ def _settled(connection: Any, repo: Repo, check: Check) -> bool:
 
 
 def _release(
-    connection: Any, repo: Repo, check: Check, rows: Sequence[tuple[UUID, str]], now: datetime, *, back: bool
+    connection: Any, repo: Repo, check: Check, rows: Sequence[tuple[UUID, str, str]], now: datetime, *, back: bool
 ) -> None:
-    """Take `check` out of the rows (`id`, `workflow`) it no longer belongs to, with a copy in the history; `back`
-    brings the run back it had replaced in one of them (`_uncover`). The kept facts of its head are from before it,
-    whatever row stands afterwards, so `changed_at` moves (`CHANGED`)."""
-    connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", ([row_id for row_id, _ in rows],))
+    """Take `check` out of the rows (`id`, `workflow`, `name`) it no longer belongs to, with a copy in the history. The
+    run it had replaced in one of them comes back (`uncover`): with `back` in each, else in those of another name. The
+    kept facts of its head are from before it, whatever row stands afterwards, so `changed_at` moves (`CHANGED`)."""
+    connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", ([row_id for row_id, _, _ in rows],))
     connection.execute(
         "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND (changed_at IS NULL OR changed_at < %s)",
         (now, repo.id, check.head_sha, now),
     )
-    taken = {workflow for _, workflow in rows if not workflow.startswith(derive.APART)}
-    if back and taken:
-        for workflow in sorted(taken - {""}) or [""]:
-            _uncover(connection, repo, check, workflow, now)
+    left = {
+        (workflow, name)
+        for _, workflow, name in rows
+        if not workflow.startswith(derive.APART) and (back or name != check.name)
+    }
+    uncover(connection, repo, check.head_sha, check.github_id, left, now)
 
 
 def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
     """Write `check` into `hub.core_check` (module docstring); False when it was older than the stored one. A run whose
-    proof of its App changed leaves its row and is stored like a new one, so it takes or loses the row of its name by
-    the same rule; of two rows of one run the one with its workflow stays. The lock of the head comes before every row
-    (`lock_head`)."""
+    proof of its App or whose name changed leaves its row and is stored like a new one, so it takes or loses the row of
+    its name by the same rule, under a new name in the workflow it had; of two rows of one run the one with its workflow
+    stays. The lock of the head comes before every row (`lock_head`)."""
     lock_head(connection, repo.id, check.head_sha)
-    moved = False
+    moved, known = False, ""
     if check.kind != "status":
         held = _held(connection, repo, check)
         if held is None:
             return False
-        stay = [ident for ident, workflow in held if workflow.startswith(derive.APART) is check.apart]
+        stay = [
+            ident
+            for ident, workflow, name in held
+            if workflow.startswith(derive.APART) is check.apart and (check.kind != "check_run" or name == check.name)
+        ]
         if check.kind == "check_run":
-            named = [ident for ident, workflow in held if ident in stay and workflow]
+            known = max((workflow for _, workflow, _ in held if not workflow.startswith(derive.APART)), default="")
+            named = [ident for ident, workflow, _ in held if ident in stay and workflow]
             stay = (named or stay)[:1]
-            gone = [(ident, workflow) for ident, workflow in held if ident not in stay]
+            gone = [item for item in held if item[0] not in stay]
             if gone:
                 _release(connection, repo, check, gone, now, back=check.apart)
                 moved = True
@@ -707,7 +733,7 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             return True
         if check.apart and not held and _settled(connection, repo, check):
             return False
-    return _store(connection, repo, check, _suite_workflow(connection, repo, check), now) or moved
+    return _store(connection, repo, check, _suite_workflow(connection, repo, check) or known, now) or moved
 
 
 def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> bool:

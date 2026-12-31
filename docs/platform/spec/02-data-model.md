@@ -2655,6 +2655,9 @@ The backup exports none of them: a restored hub projects its audit again.
     Where a later answer proves the App, or takes the proof back, both writers delete the run's row under the other key and store it like a new one, so a run stands in one row; the build touches none written after it began (`DELETE` since migration `20261231023000_core_check_delete`, the row kept by `hub.keep_row()`).
     A run with a row of its own that GitHub's list of the latest runs leaves out keeps it; the build and the reader end it once the mirror holds its end (`agent_hub.pulls.sync.end_apart`), but not where GitHub's answer names it unfinished.
     Where that end proves the App, the run moves to the row of a proven run; where it proves a display, the row goes.
+    A run GitHub names unfinished after an end the hub knows was opened again: `updated_at` then lies one microsecond after that end, so only a later end counts (`agent_hub.pulls.sync.TICK`).
+    Of the start and the end of one run the end is newer, also where its time is the earlier one.
+    A run that has another name leaves its row like one whose proof changed, and the run it had replaced there comes back from the mirror (`agent_hub.pulls.handoff.uncover`), from the webhook route and from the build.
     A run without a proven App gets no row where the hub posted it as a display itself, or where it is unfinished and the mirror holds its end.
     A run that loses its proof on the webhook route gives back the row it had taken: the newest proven run of its name the mirror holds (`gh_check_run`) is stored there again.
     The reader does not see such a contradiction, so it leaves a run in the row a delivery gave it; of a run stored without its workflow it writes the row with the workflow and deletes the other, and `updated_at` goes with the run (its end, else its start, never older than a delivery named it).

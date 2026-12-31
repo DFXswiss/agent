@@ -45,8 +45,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
@@ -143,10 +143,57 @@ END_APART = (
     " AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s AND k.repo_id = r.id"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
     " AND k.status <> 'completed' AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
-    " AND k.github_id <> ALL(%(besides)s::bigint[]) RETURNING k.id, g.app_id, g.app_slug, k.name, g.suite_id"
+    " AND k.github_id <> ALL(%(besides)s::bigint[]) AND (k.updated_at <= g.as_of OR"
+    " ((k.updated_at IS NULL OR k.updated_at = k.started_at) AND g.written_at > k.read_at))"
+    " RETURNING k.id, g.app_id, g.app_slug, k.name, g.suite_id"
 )
 """End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
-`besides`."""
+`besides`. An end from before GitHub opened the run again ends nothing: the row's time then lies after it (`Ended`).
+Where the row has no time but the start's, an end that came after the row was written counts, whatever its time."""
+TICK = timedelta(microseconds=1)
+"""How far the time of a run GitHub opened again lies after its last end: every later end is newer, that one is not."""
+ENDED = (
+    "SELECT g.id, g.app_id, g.app_slug, g.name, g.as_of, g.written_at FROM hub.core_repo r"
+    " JOIN hub.gh_check_run g ON g.repository_id = r.github_id AND g.owner = split_part(r.full_name, '/', 1)"
+    " WHERE r.id = %(repo)s AND g.head_sha = %(sha)s AND g.id = ANY(%(runs)s::bigint[]) AND g.status = 'completed'"
+)
+"""The runs of a commit the mirror holds as ended, by the index `gh_check_run_head`."""
+DISPLAYS = (
+    "SELECT d.check_run_id FROM hub.core_run_check d WHERE d.repo_id = %(repo)s AND d.head_sha = %(sha)s"
+    " AND d.check_run_id = ANY(%(runs)s::bigint[]) UNION ALL SELECT l.check_run_id FROM hub.core_head_light l"
+    " WHERE l.repo_id = %(repo)s AND l.head_sha = %(sha)s AND l.check_run_id = ANY(%(runs)s::bigint[])"
+)
+"""The runs of a commit the hub posted itself as displays."""
+
+
+class Ended(NamedTuple):
+    """What the mirror says of a run that GitHub's answer names unfinished: `again`, the time just after its end where
+    that end came before GitHub was asked, so GitHub has opened the run again; and whether it is a display."""
+
+    again: datetime | None
+    shown: bool
+
+
+def ended_runs(connection: Any, repo_id: UUID, head_sha: str, runs: Collection[int], now: datetime) -> dict[int, Ended]:
+    """`Ended` of each of the `runs` GitHub's answer names unfinished, asked for at `now`, that the mirror holds as
+    ended."""
+    if not runs:
+        return {}
+    found = connection.execute(ENDED, {"repo": repo_id, "sha": head_sha, "runs": list(runs)}).fetchall()
+    return {
+        run: Ended(at + TICK if at is not None and written <= now else None, display.shown(app_id, slug, name))
+        for run, app_id, slug, name, at, written in found
+    }
+
+
+def own_displays(connection: Any, repo_id: UUID, head_sha: str, runs: Collection[int]) -> set[int]:
+    """Which of the `runs` of a commit the hub posted itself as displays."""
+    if not runs:
+        return set()
+    found = connection.execute(DISPLAYS, {"repo": repo_id, "sha": head_sha, "runs": list(runs)}).fetchall()
+    return {run for (run,) in found}
+
+
 PROVE = (
     "INSERT INTO hub.core_check AS c (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
     " github_id, started_at, completed_at, updated_at, read_at)"
@@ -167,9 +214,9 @@ def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, b
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
     (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; True where a row changed. GitHub's
     lists may leave such a run out, and its start may be handed over after its end, so no answer and no delivery would
-    end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run again. The end
-    decides what the run is: one that proves its App moves to the row of a proven run (`PROVE`), and a display of the
-    hub (`display.shown`) is no check and loses its row."""
+    end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run again, which then
+    ends by a later end alone (`END_APART`). The end decides what the run is: one that proves its App moves to the row
+    of a proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended = connection.execute(END_APART, asked).fetchall()
     gone = []

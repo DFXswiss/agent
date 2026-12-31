@@ -279,7 +279,7 @@ from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive, leftovers
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
-from agent_hub.pulls.sync import end_apart, lock_head, new_id
+from agent_hub.pulls.sync import TICK, end_apart, ended_runs, lock_head, new_id
 from agent_hub.pulls.told import TOLD, again
 from agent_hub.records import store as record_store
 from agent_hub.release import text as release_text
@@ -3662,24 +3662,46 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     for each run that does not prove who posted it (`derive.apart`). A row nothing changed on stays as it is, so its
     `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
     decision (`agent_hub.merging.conditions`). A row an earlier build left goes where its run proves now what it did not
-    before or the other way round. A run with a row of its own that is not listed keeps it, since GitHub lists the
-    latest run of a name alone; where it had not ended, the mirror says whether it has (`end_apart`). GitHub's list says
-    nothing of a run whose row was written after this build began (`now`), whichever row that is, since it may be older
-    than the row; a newer run takes the row of an older one all the same."""
+    before or the other way round, or where the run has another name. The run it had replaced there comes back
+    (`handoff.uncover`), unless GitHub lists a proven one of the name. A run with a row of its own that is not listed
+    keeps it, since GitHub lists the latest run of a name alone; where it had not ended, the mirror says whether it has
+    (`end_apart`). GitHub's list says nothing of a run whose row was written after this build began (`now`), whichever
+    row that is, since it may be older than the row; a newer run takes the row of an older one all the same.
+
+    The list names no time. A run it names unfinished that had ended before - by its row or by the mirror - was opened
+    again, so its row's time lies just after that end (`sync.TICK`) and only a later end counts, also for a build whose
+    list leaves the run out."""
+    from agent_hub.pulls import handoff  # noqa: PLC0415 - the hand-off imports auto-merge
+
     sha, runs, statuses = merged
     lock_head(connection, pull.repo_id, sha)
-    listed = {run["id"] for run in runs if run.get("id") is not None}
+    listed = {run["id"]: run["name"] for run in runs if run.get("id") is not None}
     doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
-    end_apart(connection, pull.repo_id, sha, now, besides=listed)  # the list says all about the runs it names
+    # the list says all about the runs it names
+    end_apart(connection, pull.repo_id, sha, now, besides=listed.keys())
     held = connection.execute(
-        "SELECT id, workflow, github_id, read_at > %s FROM hub.core_check"
+        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' ORDER BY id FOR UPDATE",
         (now, pull.repo_id, sha),
     ).fetchall()
-    apart = {row_id for row_id, workflow, _, _ in held if workflow.startswith(derive.APART)}
-    fresh = {ident for _, _, ident, newer in held if newer}
-    judged = listed - fresh
-    gone = [row_id for row_id, _, ident, _ in held if ident in judged and (row_id in apart) is not (ident in doubted)]
+    fresh = {ident for _, _, _, ident, newer, _, _ in held if newer}
+    judged = listed.keys() - fresh
+    unfinished = {run["id"] for run in runs if run.get("id") in judged and run["status"] != "completed"}
+    ends = ended_runs(connection, pull.repo_id, sha, unfinished, now)
+    times = {ident: end.again for ident, end in ends.items() if end.again is not None}
+    gone: list[UUID] = []
+    left: dict[int, set[tuple[str, str]]] = {}
+    for row_id, workflow, name, ident, _, state, at in held:
+        if ident not in judged:
+            continue
+        if at is not None:
+            kept = at + TICK if ident in unfinished and state == "completed" else at
+            times[ident] = max(kept, times.get(ident, kept))
+        apart = workflow.startswith(derive.APART)
+        if apart is not (ident in doubted) or name != listed[ident]:
+            gone.append(row_id)
+            if not apart:
+                left.setdefault(ident, set()).add((workflow, name))
     if gone:
         connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
     rows: dict[tuple[str, str, str], tuple[str, str | None, int]] = {}
@@ -3698,15 +3720,22 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     for (kind, workflow, name), (state, conclusion, ident) in rows.items():
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " github_id, updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
             " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
+            " updated_at = CASE WHEN k.kind = 'check_run' AND k.github_id <> EXCLUDED.github_id"
+            " THEN EXCLUDED.updated_at ELSE GREATEST(k.updated_at, EXCLUDED.updated_at) END,"
             " read_at = GREATEST(k.read_at, EXCLUDED.read_at)"
             " WHERE (k.read_at <= EXCLUDED.read_at OR k.github_id < EXCLUDED.github_id)"
-            " AND (k.status, k.conclusion, k.github_id)"
-            " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
-            (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident, now),
-        )
+            " AND (k.status, k.conclusion, k.github_id, k.updated_at) IS DISTINCT FROM"
+            " (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id, GREATEST(k.updated_at, EXCLUDED.updated_at))",
+            (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident,
+             times.get(ident) if kind == "check_run" else None, now),
+        )  # fmt: skip
+    proven = {name for kind, workflow, name in rows if kind == "check_run" and not workflow}
+    repo = handoff.Repo(pull.repo_id, org_id, None, frozenset())
+    for ident, places in left.items():
+        handoff.uncover(connection, repo, sha, ident, {place for place in places if place[1] not in proven}, now)
 
 
 _NEWER = (
