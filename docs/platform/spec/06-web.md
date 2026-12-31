@@ -5236,7 +5236,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
 [ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md): one list page (`FullListPage`, list `platform.alerts`) with every alert rule of the platform as the hub evaluated it last (`GET /v1/platform/alerts`, `08-monitoring.md` §6.5).
 The hub sends no alert, and the page says so behind its "(i)".
 
-- A row is a rule, or one thing of it that is not in order: its name, what it is about (the device by its name), its state in words with the ring of its tone, since when, and for "No data" the reason in words.
+- A row is a rule, or one thing of it that is not in order: its name, what it is about (the device by its name), its state in words with the ring of its tone, how long ago it took that state with the exact time on demand (§12.3c C7), and for "No data" the reason in words.
 - The order is the hub's: firing critical, firing warning, pending, no data, in order; the reader can also order by the newest change or by name, search, and filter by state (`?state=`).
 - The tones: firing critical is bad, firing warning and pending are a warning, "In order" is good, "No data" is neutral.
 - The time of the evaluation stands once above the list, because one pass evaluates all rules.

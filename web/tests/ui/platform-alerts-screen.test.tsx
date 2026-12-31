@@ -104,7 +104,11 @@ describe('the page of the alert rules', () => {
     // a device by its name, never by its ID
     expect(within(firing!).getByTestId('platform-alerts.about')).toHaveTextContent(/^device-a$/);
     expect(document.body.textContent).not.toContain(DEVICE);
-    expect(within(firing!).getByTestId('platform-alerts.since')).toHaveTextContent(/^since .*\d\d:\d\d/);
+    // the age of the state, its exact time on demand
+    const since = within(firing!).getByTestId('platform-alerts.since');
+    expect(since).toHaveTextContent(/^changed 1 h ago$/);
+    fireEvent.click(within(since).getByTestId('platform-alerts.since.time.toggle'));
+    expect(within(since).getByTestId('platform-alerts.since.time.exact')).toHaveTextContent(/\d\d:\d\d/);
     expect(within(hook!).getByTestId('platform-alerts.about')).toHaveTextContent(
       /^Webhook: app:1 · Reason: failing · plain$/,
     );
@@ -122,6 +126,7 @@ describe('the page of the alert rules', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alarme der Plattform');
     expect(screen.getByTestId('platform-alerts.name')).toHaveTextContent('Agent-Runner nicht mit dem Hub verbunden');
     expect(screen.getByTestId('platform-alerts.about')).toHaveTextContent('Gerät ohne lesbaren Namen');
+    expect(screen.getByTestId('platform-alerts.since')).toHaveTextContent(/^geändert vor 1 Std\.$/);
   });
 
   it('finds a rule by its words, filters by state and orders by the newest change and by name', async () => {

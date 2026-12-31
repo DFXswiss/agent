@@ -1,11 +1,11 @@
 // The alert rules of the platform with their states (`/platform/alerts`, 06-web.md section 7.6a, ADR-4754): one list
 // page (calm pages, ADR-796 C4) in the hub's order, the most urgent first, with a search, a filter by state and further
 // orders. A row is a rule, or one thing of it that is not in order: its name, what it is about, its state in words with
-// the ring of its tone, since when, and for a rule without data the reason in words. The hub evaluates all rules in one
-// pass, so the time of the evaluation stands once, above the list. "In order" is green only while that evaluation
-// counts: from the end the hub names on, every state is shown as not known, in grey, with the last one it had. Read by
-// `useAlerts`, kept current by the live channel. Only for platform admins, whose right the hub's route asks for: for
-// anyone else the neutral "not available" page, and nothing is asked for.
+// the ring of its tone, how long ago it took it (the exact time on demand), and for a rule without data the reason in
+// words. The hub evaluates all rules in one pass, so the time of the evaluation stands once, above the list. "In order"
+// is green only while that evaluation counts: from the end the hub names on, every state is shown as not known, in
+// grey, with the last one it had. Read by `useAlerts`, kept current by the live channel. Only for platform admins,
+// whose right the hub's route asks for: for anyone else the neutral "not available" page, and nothing is asked for.
 import { hasRuleName } from '../../../core/i18n/lazy/platform-alerts';
 import { useCallback, useMemo } from 'react';
 import { type Alert, ALERT_STATES, alertKey } from '../../../core/platform/alerts';
@@ -120,7 +120,6 @@ function AlertRow({ item }: RowProps<Item>) {
           <TimeSentence
             text={(time) => t('platform-alerts.since', { time })}
             at={alert.since}
-            variant="exact"
             testId="platform-alerts.since.time"
           />
         </span>

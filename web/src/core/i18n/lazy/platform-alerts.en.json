@@ -12,7 +12,7 @@
   "loading": "Loading the alerts…",
   "failed": "The alerts could not be loaded: {reason}",
   "empty": "The hub has not checked the alert rules yet.",
-  "since": "since {time}",
+  "since": "changed {time}",
   "about": "{name}: {value}",
   "device.unnamed": "Device without a readable name",
   "state.firing": "Firing",
