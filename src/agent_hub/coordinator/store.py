@@ -752,9 +752,7 @@ class Touches:
         newest = _last(self._all, at if subagent is None else subagent.at)
         if newest is None or not newest.job or (newest.mid and newest.session == session):
             return None  # a job handed into a turn of `session` itself turned it to nothing
-        if subagent is not None and self._unasked(newest, subagent):
-            return None
-        return newest.pull
+        return None if subagent is not None and self._unasked(newest, subagent) else newest.pull
 
     def _unasked(self, job: Touch, review: Subagent) -> bool:
         """Whether the task's newest job `job` did not ask for `review`: it asks for none, or another review started

@@ -1547,14 +1547,8 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         state = _anew(_withdrawn(state), now)
     elif hidden(facts, state):
         state = _hiding(facts, state, now)
-    elif state.waiting and _beside(facts, cast(Order, state.order)):
-        # observed again since the job was ordered: the review that runs holds the run's first job now
-        state = replace(_withdrawn(state), step=OBSERVE, since=cast(Order, state.order).at, tries=0)
-    elif state.waiting and _rows_over(facts, state):
-        state = _step(_withdrawn(state), CHECKS, now)
     elif state.waiting:
-        state = replace(state, order=_renewed(facts, cast(Order, state.order)))
-        state = _unconfirmed(facts, state, now)
+        state = _undelivered(facts, state, now)
     elif facts.gone:
         state = _interrupted(facts, state, now, make_id)
     if not facts.turn_ended and state.wait_reason is not None and not state.waiting:
@@ -1567,6 +1561,17 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if state.step == ASKED and not (_asked_out(facts, state) or _cause_over(facts, state)):
         return _rested(facts, state, now, make_id) or state
     return _head(facts, state, now, make_id)
+
+
+def _undelivered(facts: Facts, state: State, now: datetime) -> State:
+    """The state with a job no session got yet: withdrawn where its cause is over, else offered with today's facts."""
+    order = cast(Order, state.order)
+    if _beside(facts, order):
+        # observed again since the job was ordered: the review that runs holds the run's first job now
+        return replace(_withdrawn(state), step=OBSERVE, since=order.at, tries=0)
+    if _rows_over(facts, state):
+        return _step(_withdrawn(state), CHECKS, now)
+    return _unconfirmed(facts, replace(state, order=_renewed(facts, order)), now)
 
 
 def _started(state: State, why: Why) -> State:
