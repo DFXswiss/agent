@@ -4169,6 +4169,7 @@
    "/properties/entries/maxItems": "answer"
   },
   "contracts/api/device-pr-involvement-post.request.json": {
+   "/$defs/pull/properties/id/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
   },
   "contracts/api/device-pr-outcomes-post.request.json": {
