@@ -10,6 +10,7 @@ import pytest
 
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import plan, read, repositories, routes, settings, store
+from agent_hub.pulls.lists import mark
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -49,7 +50,8 @@ def seed(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Seed:
 def lists(seed: Seed, repo: str, name: str, branch: str = "develop") -> None:
     """The hub holds the list of the branch's head."""
     kept = {"org_id": seed.org, "repo_id": repo, "branch": branch, "list": name, "path": f"docs/{name}.csv"}
-    seed.insert("core_list", {**kept, "seen_sha": BLOB, "seen_at": seed.now, "blob_sha": BLOB, "written_at": seed.now})
+    read = {"seen_sha": BLOB, "seen_at": seed.now, "blob_sha": mark(BLOB), "written_at": seed.now}
+    seed.insert("core_list", {**kept, **read})
 
 
 def planned(desk: Desk) -> int:
@@ -181,6 +183,7 @@ def test_a_repository_that_left_the_file_fails(desk: Desk, seed: Seed, monkeypat
     "gap",
     [
         "blob_sha = repeat('f', 40)",
+        "blob_sha = seen_sha",  # rows of this very file, read by a hub of other rules
         "blob_sha = NULL, written_at = NULL",
         "failed_at = seen_at",
     ],

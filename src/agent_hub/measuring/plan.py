@@ -24,7 +24,7 @@ from agent_hub import vm_size
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import repositories as config
 from agent_hub.measuring import rules, settings, store
-from agent_hub.pulls.lists import LISTS, TESTS, TIMES
+from agent_hub.pulls.lists import LISTS, TESTS, TIMES, mark
 
 BRANCH = "develop"
 TIME_CORES = 2
@@ -239,9 +239,10 @@ class Waiting:
 
 
 def held(connection: store.Connection, repo_id: UUID, lists: list[str]) -> str | None:
-    """Whether the hub holds the rows of these lists of a repository: None when it does, else the reason of a run that
-    waited for them too long, or `LISTS_MOVED`. `lists` lacks a list the hub has not read (`_REPOSITORIES`), which is
-    no change of the lists: `LISTS_NOT_READ`.
+    """Whether the hub holds the rows of these lists of a repository, read by its own rules
+    (`agent_hub.pulls.lists.mark`): None when it does, else the reason of a run that waited for them too long, or
+    `LISTS_MOVED`. `lists` lacks a list the hub has not read (`_REPOSITORIES`), which is no change of the lists:
+    `LISTS_NOT_READ`.
 
     The reader keeps the blob IDs of the lists with the head they belong to, and the rows of a list with its ID in
     another transaction (`agent_hub.pulls.reader`); both write the row of the list. This transaction holds these rows,
@@ -255,7 +256,8 @@ def held(connection: store.Connection, repo_id: UUID, lists: list[str]) -> str |
         return LISTS_NOT_READ
     if [row[0] for row in kept] != lists:
         return LISTS_MOVED
-    return LISTS_NOT_READ if any(seen != blob or failed for seen, blob, failed in kept) else None
+    # every ID is there: they are those of `lists`
+    return LISTS_NOT_READ if any(mark(seen) != blob or failed for seen, blob, failed in kept) else None
 
 
 def _plan(connection: store.Connection, run: Waiting, now: datetime) -> bool:

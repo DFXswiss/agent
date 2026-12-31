@@ -34,7 +34,7 @@ OWNER = "invented"
 RUNS, REPOS, ROWS, PULLS, CHECKS, MARKERS = 15, 8, 300, 3_000, 150, 500
 _FILES = (
     "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
-    " SELECT r.org_id, r.id, b, l, 'docs/' || l || '.csv', %(sha)s, %(now)s, %(sha)s, %(now)s FROM hub.core_repo r"
+    " SELECT r.org_id, r.id, b, l, 'docs/' || l || '.csv', %(sha)s, %(now)s, %(mark)s, %(now)s FROM hub.core_repo r"
     " CROSS JOIN unnest(ARRAY['develop', 'staging']) b CROSS JOIN unnest(%(lists)s::text[]) l"
 )
 _ROWS = (
@@ -92,6 +92,7 @@ def volume(desk: Desk) -> Seed:
     seed = Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
     values = {
         "sha": SHA_A,
+        "mark": lists.mark(SHA_A),
         "now": seed.now,
         "lists": list(lists.LISTS),
         "rows": ROWS,

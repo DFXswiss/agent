@@ -26,8 +26,8 @@ in `SOON`) or `invalid` (its `ignored_until` is no time or too far ahead).
 
 **The state of a list** (`_list_state`): `none` (the branch keeps no such file), `unread` (the hub has not asked for it
 yet), `current`, `failed` (GitHub does not answer for this file), `waiting` (GitHub names a newer file than the rows are
-of), `refused` (that file could not be taken over, `reason` says why) and `gone` (the file is no longer there). The
-counts are null while the hub holds no row of the list, never 0, and stay those of the last file otherwise. `read_at` of
+of, or a hub of other rules read them, `lists.mark`), `refused` (that file could not be taken over, `reason` says why)
+and `gone` (the file is no longer there). The counts are null while the hub holds no row of the list, never 0, and stay those of the last file otherwise. `read_at` of
 the repository says when GitHub was asked last, and `problem` why its facts are not current.
 
 A figure of the head sums the repositories that have it, and is null while none has; `missing` counts the ones whose
@@ -62,7 +62,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.pulls import overview as pull_overview
 from agent_hub.pulls import review_source, skips
-from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES, refusal
+from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES, mark
 from agent_hub.release import exception
 
 Connection = psycopg.Connection[Any]
@@ -255,9 +255,10 @@ def _list_state(row: Sequence[Any]) -> tuple[str, str | None]:
         return "failed", None
     if seen is None:
         return ("none" if blob is None else "gone"), None
-    if seen == blob:
+    own = mark(seen)
+    if own == blob:
         return "current", None
-    return ("refused", str(refused)) if refusal(row[2], seen) == refused_sha else ("waiting", None)
+    return ("refused", str(refused)) if own == refused_sha else ("waiting", None)
 
 
 def _list(row: Sequence[Any] | None, listed: bool) -> dict[str, Any]:
