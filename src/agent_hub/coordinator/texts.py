@@ -198,9 +198,9 @@ HOLD_REPAIR = {
     " github.update_pull_request so that no ring is left. Keep every order the changes need: when this one has to merge"
     " first, correct the line of the pull request that names it as well.",
     machine.MERGE_STOPPED: "Read with github.get_pull_request and github.get_checks why the merge was refused and"
-    " remove the cause on the branch. Then push a new head, for which the hub starts the merge again: bring the base in with"
-    " github.merge_base and commit with merge: true, or commit with allow_empty: true when it answers up_to_date and"
-    " no file needs a change. Record the cause in the pull request.",
+    " remove the cause on the branch. Then push a new head, for which the hub starts the merge again: bring the base in"
+    " with github.merge_base and commit with merge: true, or commit with allow_empty: true when it answers up_to_date"
+    " and no file needs a change. Record the cause in the pull request.",
     machine.NOT_MERGED: "Find what holds it with github.get_pull_request and github.get_checks: a draft, a check that"
     " never ended, a status that is not green, a queue. Remove it. A finished draft you mark ready yourself with"
     " github.update_pull_request. When the hub's own step failed, bring the base in with github.merge_base, commit"

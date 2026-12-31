@@ -380,7 +380,7 @@ def test_stale_facts_use_up_nothing_of_the_hubs_hour(ops: Ops) -> None:
     now = _now(ops)
     task, _session_id, repo = finished(ops)
     _sweep(ops, now)
-    ops.desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '2 days'")
+    ops.desk.execute("UPDATE hub.core_pull_facts SET built_at = %s", now - 60 * MINUTE)  # by the clock of the passes
     for later in (MINUTE, 90 * MINUTE):
         assert _sweep(ops, now + later) == 0
         state = _state(ops, task)
