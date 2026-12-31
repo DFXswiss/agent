@@ -11,7 +11,8 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
-    ["task_combination_fixed", "O", ["row", "before", "update"], "task_combination_fixed"]
+    ["task_combination_fixed", "O", ["row", "before", "update"], "task_combination_fixed"],
+    ["task_combination_program", "O", ["row", "insert", "update"], "task_combination_program"]
   ],
   "notes": {
     "columns": [
@@ -22,7 +23,9 @@
     "triggers": [
       "and the combination of a task that never changes, before every update (ADR-1027, migration",
       "20261212110500_agent_combinations), but one the hub chose for a task that found no access and never worked",
-      "(migration 20261229073033_combination_chosen_again)"
+      "(migration 20261229073033_combination_chosen_again)",
+      "and the program of a combination written into the row of its task after an insert and after an update of the",
+      "program, for every writer (KONZEPT E-101, migration 20261231053644_task_agent_program; 4 = insert, 16 = update)"
     ]
   }
 }

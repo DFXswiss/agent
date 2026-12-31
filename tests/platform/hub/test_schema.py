@@ -440,6 +440,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
             ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
+            # the program of a combination kept in the row of its task (KONZEPT E-101, migration
+            # 20261231053644_task_agent_program)
+            ("task_combination_program",),
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
             ("task_attention_count_mark",),
             ("task_attention_count_unmark",),
@@ -844,6 +847,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_gesture_r",
         "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
         "merge_request_one_rollout_record",  # migration 20261230215100_merge_request_one_rollout_record
+        "task_combination_program",  # migration 20261231053644_task_agent_program
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
