@@ -329,7 +329,7 @@ def test_a_subagent_whose_login_was_refused_is_continued_on_the_ordered_access(s
     async def body(found: FKit) -> None:
         child = await child_of(found)
         await failed(found, child, retry.LOGIN_REFUSED)
-        first = retry.LOGIN_BACKOFF_S[0]
+        first = retry.BACKOFF_S[0]
         assert await row(found, child) == (retry.LOGIN_REFUSED, 0, at(T0 + first), None)
         session = await found.stored(child)
         waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
@@ -347,18 +347,18 @@ def test_a_subagent_whose_login_was_refused_is_continued_on_the_ordered_access(s
     run(store_dsn, body)
 
 
-def test_a_refused_login_has_waits_and_a_count_of_its_own_and_ends(store_dsn: str) -> None:
+def test_a_refused_login_has_a_count_of_its_own_and_ends(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         child = await child_of(found)
         await failed(found, child)
         async with found.env.pool.connection() as conn:  # a rate limit that was waited for a day
             await conn.execute("UPDATE runner.turn_retry SET attempts = 96 WHERE session_id = %s", (child,))
-        for attempt, delay in enumerate(retry.LOGIN_BACKOFF_S):
+        for attempt, delay in enumerate(retry.BACKOFF_S):
             await failed(found, child, retry.LOGIN_REFUSED)
             assert (await row(found, child) or ())[:3] == (retry.LOGIN_REFUSED, attempt, at(found.wall.now + delay))
             found.wall.now += delay
             await retry.run_once(found.deliverer)
-        assert found.guest.texts() == [retry.LOGIN_CONTINUATION] * len(retry.LOGIN_BACKOFF_S)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION] * retry.MAX_ATTEMPTS
         ended: list[str] = []
 
         async def turn_ended(_conn: Any, child_id: str, _at: datetime) -> None:

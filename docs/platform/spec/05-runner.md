@@ -4744,7 +4744,7 @@ what the runner does: it carries the order out and reports facts.
   (`runner.turn_retry`).
   It continues on the same access and ranks nothing (ADR-818 §6).
   A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
-  Its waits and its count are its own (10, 30, 60, 120, 240 and 600 s, `LOGIN_BACKOFF_S`), it follows a wait of its order, and after the last one the subagent fails as before.
+  It takes the same three waits with a count of its own, it follows a wait of its order, and after the last one the subagent fails as before (runner migration `20261231100500_turn_retry_login`).
   Its prompt says "The model provider refused the login of the last request, so your last turn ended early.
   Continue the interrupted work where you stopped."; a main session is left to `model.revocation`.
   A person's waiting prompt or

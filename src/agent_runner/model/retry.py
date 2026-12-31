@@ -20,7 +20,7 @@ idle until a person wrote again, although the instruction was not done.
     waited for by the model pause until the end its order names (`model.fallback`);
   * `idle` with `LOGIN_REFUSED` of a **subagent**: a renewal of a subscription revokes the former access token at once,
     and until the gateway holds the new one, or the hub ordered another access, every request is refused with `401`.
-    Its turn is recorded the same way with waits and a count of its own (`LOGIN_BACKOFF_S`), so the turn stays its
+    Its turn is recorded the same way with the same waits (`BACKOFF_S`) and a count of its own, so the turn stays its
     instruction's turn and the next instructions wait instead of each being used up by the dead token. The hub still
     decides the access: it gets the `401` as an observation (`model.orders.observed`), and a wait its order names is
     followed (`align`). After the last wait the child fails as before. A **main session** is left to
@@ -87,9 +87,6 @@ RETRYABLE = frozenset({"rate_limit", "overloaded", "server_error"})
 RATE_LIMIT = "rate_limit"
 LOGIN_REFUSED = "authentication_failed"
 """The provider refused the login of the access: a turn of a subagent is continued after it (module docstring)."""
-LOGIN_BACKOFF_S = (10.0, 30.0, 60.0, 120.0, 240.0, 600.0)
-"""The waits after a refused login, about 18 minutes together: short first, because the renewed login or the hub's
-order of another access mostly arrives within seconds."""
 BACKOFF_S = (10.0, 180.0, 600.0)
 MAX_ATTEMPTS = len(BACKOFF_S)
 LIMIT_WAIT_S = 8 * 86400.0
@@ -132,8 +129,6 @@ def retryable(error: object, depth: int = 0) -> TypeGuard[str]:
 def backoff(error: str, attempts: int) -> float | None:
     """The wait before the next continuation of a turn that ended with `error` after `attempts` continuations, None
     when the platform gives up (module docstring)."""
-    if error == LOGIN_REFUSED:
-        return LOGIN_BACKOFF_S[attempts] if attempts < len(LOGIN_BACKOFF_S) else None
     if attempts < MAX_ATTEMPTS:
         return BACKOFF_S[attempts]
     if error == RATE_LIMIT and attempts < LIMIT_ATTEMPTS:
@@ -304,7 +299,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         await _drop(env, conn, session.id)
         return
     found = await _row(conn, session.id)
-    # a refused login has its own waits: the count of the other errors, up to days of a rate limit, is none of it
+    # a refused login has its own count: that of the other errors, up to days of a rate limit, is none of it
     counted = found is not None and (found[3] == LOGIN_REFUSED) == (error == LOGIN_REFUSED)
     attempts = found[0] if found is not None and counted else 0
     delay = backoff(error, attempts)
