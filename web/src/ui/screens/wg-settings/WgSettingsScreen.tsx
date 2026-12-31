@@ -163,7 +163,7 @@ function Form({
       );
       // stored without published merge rules is not saved: the notice below the form says what holds and what to do
       setStatus({ kind: saved.publication.published ? 'saved' : 'idle' });
-      await constraints.settled(saved.publication);
+      await constraints.settled(saved);
     } catch (caught) {
       if (caught instanceof SettingsError && caught.code === 'settings_conflict') setStatus({ kind: 'conflict' });
       else setStatus({ kind: 'failed', code: caught instanceof SettingsError ? caught.code : errorCode(caught) });

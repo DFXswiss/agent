@@ -6,19 +6,22 @@
 //   every signal of the live channel, never by an interval: newer settings arrived, the hub reports a change (frame
 //   `merge_constraints`), the channel is back after a gap. While an own save or publication runs (`during`,
 //   `publish`), a signal waits for its end: the hub streams the own settings event before its merge rules are
-//   published. And the outcome of the last publication, of a save (`settled`) or of "publish again" (`publish`, which
-//   writes no new settings event).
-// - `ConstraintsNotice`: nothing while the hub holds the newest merge rules. Otherwise the warning, for a writer with
-//   "publish again" where that can help. It has one place at a time: below the form for the outcome of a save, else at
-//   the top of the card.
+//   published. The state is only ever the hub's answer, also after an own publication, never worked out here (KONZEPT
+//   E-101).
+//   Apart from it, the outcome of the page's own last publication, of a save (`settled`) or of "publish again"
+//   (`publish`, which writes no new settings event), with the settings event it was for; `settle` says how long that
+//   holds.
+// - `ConstraintsNotice`: nothing while the hub holds the newest merge rules. Otherwise the own failure and the hub's
+//   state beside each other, for a writer with "publish again" where that can help; a dispute is never hidden by an own
+//   failure. It has one place at a time: below the form for the outcome of a save, else at the top of the card.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pullEvents } from '../../../core/tasks/pull';
 import {
-  type ConstraintsState,
+  type KeptConstraints,
   KIND,
   loadConstraints,
-  type Publication,
   PUBLICATION_REASONS,
+  type PublicationOf,
   publishNewest,
 } from '../../../core/wg-settings/settings';
 import '../../../core/i18n/lazy/wg-settings';
@@ -42,9 +45,23 @@ export type Place = 'top' | 'save';
 type Kept =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly code: string }
-  | { readonly kind: 'known'; readonly state: ConstraintsState };
+  | ({ readonly kind: 'known' } & KeptConstraints);
 
-type Outcome = { readonly kind: 'published' } | { readonly kind: 'failed'; readonly reason: string } | null;
+/** The page's own last publication; `seq`: the `scope_seq` of its settings event, null when nobody could say it. */
+type Outcome =
+  | { readonly kind: 'published'; readonly seq: number | null }
+  | { readonly kind: 'failed'; readonly seq: number | null; readonly reason: string }
+  | null;
+
+/** What is left of the own last publication once the hub answered: it ends with a newer settings event, and a failure
+ *  also when the hub holds the merge rules of its event after all (only the answer was lost). `current` of another
+ *  event ends no failure. That newer settings overtook an own save stays said until the next own publication: the newer
+ *  event is what it reports. */
+function settle(last: Outcome, { state, newestSeq }: KeptConstraints): Outcome {
+  if (last === null || (last.kind === 'failed' && last.reason === 'settings_stale')) return last;
+  if (last.seq === null || newestSeq > last.seq) return null;
+  return state === 'current' && newestSeq === last.seq ? { kind: 'published', seq: last.seq } : last;
+}
 
 export interface Constraints {
   readonly wg: string;
@@ -57,7 +74,7 @@ export interface Constraints {
   /** Runs a save; a signal that arrives meanwhile is read after it. */
   readonly during: <T>(save: () => Promise<T>) => Promise<T>;
   /** Takes the outcome of the publication a save made. */
-  readonly settled: (publication: Publication) => Promise<void>;
+  readonly settled: (own: PublicationOf) => Promise<void>;
 }
 
 /** The merge rules of `wg` at the hub (module comment); `latest`: the signed order of the newest settings here, null
@@ -80,14 +97,10 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     const show = (found: Kept) => {
       if (turn.current !== own) return; // a newer read or a publication answered since
       setKept(found);
-      // the failure is over once the hub holds the newest merge rules, also where only its answer was lost
-      if (found.kind === 'known' && found.state === 'current') {
-        const over = (last: Outcome) => last?.kind === 'failed' && last.reason !== 'settings_stale';
-        setOutcome((last) => (over(last) ? { kind: 'published' } : last));
-      }
+      if (found.kind === 'known') setOutcome((last) => settle(last, found));
     };
     return loadConstraints(app.tasks, wg).then(
-      ({ state }) => show({ kind: 'known', state }),
+      (found) => show({ kind: 'known', ...found }),
       (caught: unknown) => show({ kind: 'failed', code: errorCode(caught) }),
     );
   }, [app, wg]);
@@ -111,17 +124,16 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
 
   useLiveReload(app.store, signalled);
 
-  const take = async (publication: Publication) => {
-    const signal = missed.current;
+  /** Takes the outcome of an own publication and reads what the hub holds now, which covers every missed signal. */
+  const take = async ({ scopeSeq: seq, publication }: PublicationOf, announced: boolean) => {
     missed.current = false;
     if (publication.published) {
-      turn.current += 1; // an older read must not bring the warning back
-      setKept({ kind: 'known', state: 'current' });
-      setOutcome({ kind: 'published' });
-      if (signal) void read(); // perhaps a dispute or newer settings since
+      setKept({ kind: 'loading' }); // the state from before the publication says nothing any more
+      setOutcome(announced ? { kind: 'published', seq } : null);
+      await read();
       return;
     }
-    setOutcome({ kind: 'failed', reason: publication.reason });
+    setOutcome({ kind: 'failed', seq, reason: publication.reason });
     if (publication.reason === 'settings_stale') {
       // the settings the hub holds as the newest; a failed pull leaves the shown ones, and the read says what holds
       await pullEvents(app.tasks, org, wg, { kinds: [KIND] }).catch(() => undefined);
@@ -148,16 +160,18 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
   const publish = async () => {
     setBusy(true);
     try {
-      await take(await during(() => publishNewest(app.tasks, org, wg)));
+      const own = await during(() => publishNewest(app.tasks, org, wg));
+      // without an answer of the hub: the event whose state this page showed when it was asked to publish
+      const shown = kept.kind === 'known' ? kept.newestSeq : null;
+      await take({ ...own, scopeSeq: own.scopeSeq ?? shown }, true);
     } finally {
       setBusy(false);
     }
   };
 
-  const settled = async (publication: Publication) => {
+  const settled = async (own: PublicationOf) => {
     setPlace('save');
-    await take(publication);
-    if (publication.published) setOutcome(null); // the form itself says that the settings are saved
+    await take(own, false); // the form itself says that the settings are saved
   };
 
   return { wg, kept, outcome, place, busy, read, publish, during, settled };
@@ -189,14 +203,19 @@ export function ConstraintsNotice({
     PUBLICATION_REASONS.some((known) => known === code)
       ? t(`wg-settings.constraints.reason.${code}`)
       : error(code).title;
-  // a failed publication says already that the hub merges nothing; only newer settings leave the state itself to say
+  const unpublished = state === 'stale' || state === 'unpublished';
+  // A failure holds only while its event is the newest, and its text says already that these merge rules are missing at
+  // the hub and why. Everything else the hub says stands beside it, a dispute above all.
   const byState = failure === null || superseded;
-  const warned = byState && state !== null && state !== 'current' ? state : null;
-  const unread = byState && kept.kind === 'failed' ? kept.code : null;
+  const warned = state !== null && state !== 'current' && (byState || !unpublished) ? state : null;
+  const unread =
+    kept.kind === 'failed'
+      ? t('wg-settings.constraints.unread', { reason: error(kept.code).title })
+      : kept.kind === 'known' && state === null
+        ? t('wg-settings.constraints.state-unknown')
+        : null;
   if (failure === null && warned === null && unread === null) return null;
-  const publishable =
-    writer &&
-    (byState ? warned === 'stale' || warned === 'unpublished' : !NEEDS_SAVE.has(failure) && state !== 'disputed');
+  const publishable = writer && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (
     <div
       role="alert"
@@ -225,9 +244,7 @@ export function ConstraintsNotice({
       )}
       {unread !== null && (
         <>
-          <p data-testid="wg-settings.constraints.unread">
-            {t('wg-settings.constraints.unread', { reason: error(unread).title })}
-          </p>
+          <p data-testid="wg-settings.constraints.unread">{unread}</p>
           <button
             type="button"
             className={BUTTON}

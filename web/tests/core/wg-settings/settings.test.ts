@@ -548,24 +548,16 @@ describe('the constraints the hub keeps', () => {
     }
   });
 
-  it('derives the state of an older hub, which names none', () => {
-    for (const [constraints, newest, state] of [
-      [null, 0, 'unpublished'],
-      [null, 4, 'stale'],
-      [kept(3), 4, 'stale'],
-      [kept(3, true), 4, 'stale'],
-      [kept(0, true), 4, 'stale'],
-      [kept(0, true), 0, 'disputed'],
-      [kept(4), 4, 'current'],
-      [kept(0), 0, 'current'],
-      [kept(4, true), 4, 'disputed'],
-    ] as const) {
-      expect(parseConstraints({ constraints, newest_seq: newest })).toEqual({ state, newestSeq: newest });
+  it('works out no state where the hub names none or an unknown one (KONZEPT E-101)', () => {
+    for (const constraints of [null, kept(3), kept(4), kept(4, true)]) {
+      for (const named of [{}, { state: null }, { state: 'paused' }]) {
+        expect(parseConstraints({ constraints, newest_seq: 4, ...named })).toEqual({ state: null, newestSeq: 4 });
+      }
     }
   });
 
   it('refuses an answer of another form', () => {
-    for (const answer of [null, {}, { constraints: null, newest_seq: -1 }, { constraints: {}, newest_seq: 1 }]) {
+    for (const answer of [null, {}, { constraints: null, newest_seq: -1, state: 'current' }, { state: 'current' }]) {
       expect(() => parseConstraints(answer)).toThrow(HubError);
     }
   });
@@ -574,17 +566,19 @@ describe('the constraints the hub keeps', () => {
 describe('publishNewest', () => {
   const path = (t: TaskWorld) => `/v1/workgroups/${t.wg}/merge-constraints`;
   const hub = (t: TaskWorld, newest: number) => {
-    t.client.on(`GET ${path(t)}`, () => ({ constraints: null, newest_seq: newest }));
+    t.client.on(`GET ${path(t)}`, () => ({ constraints: null, newest_seq: newest, state: 'stale' }));
     t.client.on(`PUT ${path(t)}`, () => ({}));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
   };
   const sent = (t: TaskWorld) => t.client.of(`PUT ${path(t)}`).map((call) => call.body);
+  /** The outcome names the settings event it was for. */
+  const published = (scopeSeq: number) => ({ scopeSeq, publication: { published: true } });
 
   it('publishes the settings of exactly the newest event without a new event', async () => {
     const t = await taskWorld();
     hub(t, 5);
     putEvents(t.store, t.wg, [entry(t, 4, DEFAULTS), entry(t, 5, VALID)]);
-    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual({ published: true });
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(published(5));
     expect(sent(t)).toEqual([constraintsBody(VALID, 5, 's5')]);
     expect(t.client.of('POST /v1/events')).toEqual([]);
   });
@@ -592,7 +586,7 @@ describe('publishNewest', () => {
   it('publishes the defaults of a workgroup without settings', async () => {
     const t = await taskWorld();
     hub(t, 0);
-    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual({ published: true });
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(published(0));
     expect(sent(t)).toEqual([constraintsBody(DEFAULTS, 0, null)]);
   });
 
@@ -604,7 +598,7 @@ describe('publishNewest', () => {
       putEvents(t.store, t.wg, [entry(t, 6, VALID)]);
       return { events: [], next_after: null };
     });
-    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual({ published: true });
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(published(6));
     expect(sent(t)).toEqual([constraintsBody(VALID, 6, 's6')]);
   });
 
@@ -612,7 +606,7 @@ describe('publishNewest', () => {
     const t = await taskWorld();
     hub(t, 6);
     putEvents(t.store, t.wg, [entry(t, 5, VALID)]);
-    const unread = { published: false, reason: 'settings_unread' };
+    const unread = { scopeSeq: 6, publication: { published: false, reason: 'settings_unread' } };
     await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(unread);
     putEvents(t.store, t.wg, [entry(t, 6, { junk: true })]);
     await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(unread);
@@ -624,7 +618,10 @@ describe('publishNewest', () => {
     t.client.on(`GET ${path(t)}`, () => {
       throw new HubError('unavailable', 503);
     });
-    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual({ published: false, reason: 'unavailable' });
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual({
+      scopeSeq: null,
+      publication: { published: false, reason: 'unavailable' },
+    });
   });
 });
 

@@ -489,6 +489,7 @@
     "wg-settings.constraints.reason.settings_stale": "error",
     "wg-settings.constraints.reason.settings_unread": "error",
     "wg-settings.constraints.stale": "error",
+    "wg-settings.constraints.state-unknown": "error",
     "wg-settings.constraints.stored": "error",
     "wg-settings.constraints.unpublished": "error",
     "wg-settings.constraints.unread": "error",

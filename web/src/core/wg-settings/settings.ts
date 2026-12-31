@@ -385,11 +385,17 @@ function refuse(code: string): never {
 /** Whether the hub took the merge constraints; if not, why: a reason of `PUBLICATION_REASONS` or a catalog code. */
 export type Publication = { readonly published: true } | { readonly published: false; readonly reason: string };
 
+/** The outcome of a publication with the `scope_seq` of the settings event it was for (0: the defaults of a workgroup
+ *  without one); null when the hub did not even say which event is its newest. */
+export interface PublicationOf {
+  readonly scopeSeq: number | null;
+  readonly publication: Publication;
+}
+
 /** A stored settings event: its signed order (`orderOf`), its position, and whether its constraints are published. */
-export interface Saved {
+export interface Saved extends PublicationOf {
   readonly order: string;
   readonly scopeSeq: number;
-  readonly publication: Publication;
 }
 
 /** Seals and sends the settings and publishes their merge constraints (module comment), and reads the own event into
@@ -552,27 +558,18 @@ export const CONSTRAINTS_STATES = ['current', 'stale', 'disputed', 'unpublished'
 export type ConstraintsState = (typeof CONSTRAINTS_STATES)[number];
 
 export interface KeptConstraints {
-  readonly state: ConstraintsState;
+  /** The state the hub answered; null when it named none this client knows. */
+  readonly state: ConstraintsState | null;
   /** The `scope_seq` of the newest settings event the hub holds, 0 without one. */
   readonly newestSeq: number;
 }
 
-/** The hub's answer about the kept constraints; an older hub names no `state`, which then follows from the rest by the
- *  hub's own rule (`state_of` of `agent_hub.mergepolicy.kept`). */
+/** The hub's answer about the kept constraints. The state is the hub's own value and is never worked out here from the
+ *  rest of the answer (KONZEPT E-101). */
 export function parseConstraints(answer: unknown): KeptConstraints {
-  const malformed = (): never => {
-    throw new HubError('unavailable', 200);
-  };
-  if (!isRecord(answer) || !isCount(answer.newest_seq)) return malformed();
-  const newestSeq = answer.newest_seq as number;
-  const named = CONSTRAINTS_STATES.find((known) => known === answer.state);
-  if (named !== undefined) return { state: named, newestSeq };
-  const kept = answer.constraints;
-  if (kept === null) return { state: newestSeq === 0 ? 'unpublished' : 'stale', newestSeq };
-  if (!isRecord(kept) || !isCount(kept.scope_seq)) return malformed();
-  // a dispute is one of its own event: the constraints of an older event are stale, disputed or not
-  if (kept.scope_seq !== newestSeq) return { state: 'stale', newestSeq };
-  return { state: kept.disputed === true ? 'disputed' : 'current', newestSeq };
+  if (!isRecord(answer) || !isCount(answer.newest_seq)) throw new HubError('unavailable', 200);
+  const state = CONSTRAINTS_STATES.find((known) => known === answer.state) ?? null;
+  return { state, newestSeq: answer.newest_seq as number };
 }
 
 /** What the hub says about the merge constraints it keeps of the workgroup (`wg:read`). */
@@ -584,9 +581,19 @@ export async function loadConstraints(context: TasksContext, wg: string): Promis
  *  for exactly the event the hub holds as the newest, or the defaults for a workgroup without one. Where the newest
  *  settings here (by their signed order) are another event, also after they were pulled again, or are not readable,
  *  nothing is published (`settings_unread`): only a new save settles that. */
-export async function publishNewest(context: TasksContext, org: string, wg: string): Promise<Publication> {
+export async function publishNewest(context: TasksContext, org: string, wg: string): Promise<PublicationOf> {
+  let newestSeq: number;
   try {
-    const { newestSeq } = await loadConstraints(context, wg);
+    newestSeq = (await loadConstraints(context, wg)).newestSeq;
+  } catch (failure) {
+    return { scopeSeq: null, publication: { published: false, reason: publicationReason(failure) } };
+  }
+  return { scopeSeq: newestSeq, publication: await publishHeld(context, org, wg, newestSeq) };
+}
+
+/** Publishes the settings this browser holds of the event `newestSeq` (`publishNewest`). */
+async function publishHeld(context: TasksContext, org: string, wg: string, newestSeq: number): Promise<Publication> {
+  try {
     const read = () => selectCurrent(wg)(context.store.getState());
     const isNewest = (current: Current) => (current.status === 'none' ? 0 : current.seq) === newestSeq;
     if (!isNewest(read())) await pullEvents(context, org, wg, { kinds: [KIND] });

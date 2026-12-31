@@ -42,6 +42,7 @@
   "constraints.reason.not_settings_author": "Eine andere Person hat diese Einstellungen gespeichert, und nur sie kann deren Merge-Regeln veröffentlichen. Bitte sie, das hier zu tun, oder speichere die Einstellungen selbst neu.",
   "constraints.reason.settings_unread": "Dieser Browser kann die Einstellungen nicht verwenden, die beim Hub die neuesten sind. Speichere die Einstellungen neu.",
   "constraints.unread": "Ob der Hub die Merge-Regeln der neuesten Einstellungen hat, liess sich nicht lesen: {reason}",
+  "constraints.state-unknown": "Der Zustand der Merge-Regeln beim Hub liess sich nicht lesen: Seine Antwort nennt keinen Zustand, den diese Seite kennt.",
   "constraints.read-again": "Erneut versuchen",
   "merge.legend": "Regeln für das Mergen (freiwillig)",
   "merge.hint": "Standardmässig aus: dann entscheiden nur die Regeln von GitHub. Die Merges des Hubs müssen jede hier gesetzte Regel erfüllen; kein Agent und keine Session merget.",
