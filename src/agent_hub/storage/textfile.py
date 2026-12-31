@@ -17,7 +17,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_data_volume_free_bytes` | gauge | - (what an unprivileged writer may still use) |
 | `agent_hub_data_volume_used_ratio` | gauge | - (1 - free / size, 0 to 1) |
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
-| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`routes.REFUSALS`, ADR-798 A1) |
+| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`intake.REFUSALS`, ADR-798 A1) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
@@ -63,10 +63,11 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_hook_compared_age_seconds` | gauge | `hook` (since its list of deliveries was compared) |
 | `agent_hub_github_hook_open_gaps` | gauge | `hook`, `reason` (`failed`, `signature`) |
 | `agent_hub_github_delivery_gaps_total` | counter | `hook`, `reason` (listed deliveries the hub did not hold) |
-| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `expired`, `import`) |
+| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `settled`, `expired`, ...) |
 | `agent_hub_github_delivery_lists_total` | counter | `hook`, `outcome` (`ok` or a failure code) |
 | `agent_hub_github_delivery_gaps_beyond_margin_total` | counter | `hook`, `reason` (gaps found below a walk's floor) |
 | `agent_hub_github_redeliveries_total` | counter | `hook`, `outcome` (redeliveries asked, by GitHub's answer, S1c) |
+| `agent_hub_github_delivery_contents_total` | counter | `hook`, `outcome` (reads of a lost delivery's content) |
 | `agent_hub_github_redelivery_seconds_sum`, `_count` | counter | `hook` (listing to stored redelivery, S1c) |
 | `agent_hub_github_redelivery_seconds_max` | gauge | `hook` (the longest of them) |
 | `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
