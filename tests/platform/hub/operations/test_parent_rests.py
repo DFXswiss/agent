@@ -186,12 +186,13 @@ def test_an_interruption_and_an_instruction_that_ended_keep_nothing(ops: Ops) ->
     ],
 )
 @pytest.mark.parametrize(
-    ("pause", "whose"),
+    "paused_by",
     [("credit_exhausted", "parent"), ("model_quota_exhausted", "parent"), ("credit_exhausted", "child")],
 )
 def test_a_pause_keeps_the_child_only_when_it_cut_a_turn(
-    ops: Ops, pause: str, whose: str, before: tuple[str, str | None], seconds: int, rests: bool
+    ops: Ops, paused_by: tuple[str, str], before: tuple[str, str | None], seconds: int, rests: bool
 ) -> None:
+    pause, whose = paused_by
     _task, parent, child = _resting(ops)
     paused = parent if whose == "parent" else child
     [(newest,)] = ops.desk.rows(

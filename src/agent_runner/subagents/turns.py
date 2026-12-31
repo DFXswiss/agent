@@ -104,9 +104,9 @@ def released_ping_id(child_session_id: str, ref: str) -> str:
 
 async def kept_parents(conn: Any) -> set[str]:
     """The sessions that are not ended for a VM move, nor their children (addendum PR-540): those a prompt waits to
-    resume (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn the
-    platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model pause
-    (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
+    resume (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn
+    the platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model
+    pause (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
     `model.retry`)."""
     return {*await queue.sessions_with_open_rows(conn), *await continued(conn)}
 
@@ -383,9 +383,7 @@ class Turns:
         ends); None otherwise, also while a person's terminal is connecting to the child (`terminal.attached`: it is
         being woken for that person, KONZEPT E-56). A parent or an ancestor without a row here - it runs on another
         device, or its row is gone - rests only by the hub's word (`_hub_rests`); the parent is None then."""
-        child = await records.get(conn, child_id)
-        if child_id in kept or child_id in attached.sessions():
-            return None
+        child = None if child_id in kept or child_id in attached.sessions() else await records.get(conn, child_id)
         if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
             return None
         parent = await records.get(conn, child.parent_id)
