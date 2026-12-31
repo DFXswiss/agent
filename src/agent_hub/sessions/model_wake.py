@@ -200,16 +200,18 @@ def ready(connection: Connection, stop: Stop, now: datetime) -> bool:
 
 def chain(connection: Connection, stop: Stop) -> tuple[datetime, int]:
     """When the refusals the stop ends began, and how many came before it: the stops back to the last turn that ended
-    without one, that a person started, or that ran at least `refusals.WORKED` before it was refused."""
-    first, before, ended = stop.at, 0, stop.at
+    without one, that a person started, or that ran at least `refusals.WORKED` before it was refused. An `idle` without
+    a stop is the end of a turn only when the session worked right before it: a session that is resumed after a pause
+    reports the same `idle` once its agent is ready, and that ends nothing."""
+    first, before, ended, answered = stop.at, 0, stop.at, False
     for state, reason, at in connection.execute(_HISTORY, (stop.session, stop.seq, HISTORY_LIMIT)):
         if state == "working":
-            if reason in (None, prompts.TYPED_TURN) or ended - at >= refusals.WORKED:
+            # `ended`: when the next transition ended this turn
+            if answered or reason in (None, prompts.TYPED_TURN) or ended - at >= refusals.WORKED:
                 break
-        elif state == "idle":
-            if reason not in MODEL_STOP_REASONS:
-                break
-            first, before, ended = at, before + 1, at
+        elif state == "idle" and reason in MODEL_STOP_REASONS:
+            first, before = at, before + 1
+        ended, answered = at, state == "idle" and reason not in MODEL_STOP_REASONS
     return first, before
 
 

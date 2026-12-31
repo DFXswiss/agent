@@ -193,13 +193,42 @@ def test_a_new_chain_begins_after_an_answered_or_a_persons_turn(situation: Situa
     assert _wakes(situation, session)[-1][:3] == ("planned", OVERLOAD, 1)
 
 
-def test_a_pause_between_two_refusals_leaves_them_one_chain(situation: Situation) -> None:
-    _task, session = _refused(situation)
+def _paused(situation: Situation, session: str, seconds: float = 0) -> None:
+    """The session rests for `seconds` and comes back without a prompt: its runner reports `idle` without a reason."""
     situation.step(session, "suspended")
+    situation.hub.clock.advance(seconds)
+    situation.step(session, "resuming")
+    situation.step(session, "idle")
+
+
+def test_a_pause_between_two_refusals_leaves_them_one_chain(situation: Situation) -> None:
+    task, session = _refused(situation)
+    _paused(situation, session)
     situation.step(session, "working", "platform_prompt")
     situation.step(session, "idle", RATE)
     _planned(situation, session)
     assert _wakes(situation, session)[-1][:3] == ("planned", RATE, 2)
+    # a pause for hours within the turn is no work, and the bound counts from the first refusal
+    situation.step(session, "working", "platform_prompt")
+    _paused(situation, session, model_wake.BOUNDS[RATE].total_seconds())
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle", RATE)
+    situation.hub.clock.advance(30)
+    assert _run(situation) == {"exhausted": 1}
+    situation.hub.clock.advance(60)
+    attention_jobs.recheck(situation.hub.app.state.hub)
+    assert situation.kind(task) == ("needs_decision", "model_refused")
+
+
+def test_an_answered_turn_before_a_pause_ends_the_chain(situation: Situation) -> None:
+    _task, session = _refused(situation)
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle")
+    _paused(situation, session)
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle", RATE)
+    _planned(situation, session)
+    assert _wakes(situation, session)[-1][:3] == ("planned", RATE, 1)
 
 
 def test_a_stop_another_writer_decided_first_changes_nothing(
