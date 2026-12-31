@@ -7,8 +7,10 @@
 // measured subscription are in `e2e/devices/start-net-free.spec.ts` (the device double logs it in and measures it).
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
-import { axeViolations } from './helpers/layout-checks.ts';
-import { onboard } from './helpers/onboard.ts';
+import type { Page } from '@playwright/test';
+import { choosePeriod } from './helpers/home.ts';
+import { axeViolations, horizontalOverflow, settled } from './helpers/layout-checks.ts';
+import { navigateInApp, onboard } from './helpers/onboard.ts';
 
 test.describe('with the switch on', () => {
   test.use({ startNetFree: true });
@@ -43,8 +45,125 @@ test.describe('with the switch on', () => {
     await page.getByTestId('home.situations').click();
     await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation$`));
     await expect(page.getByTestId('overview')).toBeVisible();
+    // the period belongs to the start page and went with it (ADR-4707)
+    await expect(page.getByTestId('home.filters')).toHaveCount(0);
+  });
+
+  test('the period stands in the header beside a long organization name at every width', async ({ page, baseURL }) => {
+    await addAuthenticator(page);
+    await onboard(page, { origin: baseURL!, name: 'Maximiliana Alexandra von Hohenzollern', code: false });
+    await expect(page.getByTestId('home.netfree')).toBeVisible();
+    for (const width of [1600, 1440, 1280, 1000, 820, 640, 390, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      await settled(page);
+      expect(await headerProblems(page), `${width} px`).toEqual([]);
+      expect(await horizontalOverflow(page), `${width} px`).toBeNull();
+      // all ranges side by side where the header has the room beside the name, else the button with the chosen one
+      await expect(page.getByTestId('home.period.open')).toBeVisible({ visible: width < 1440 });
+      await expect(page.getByTestId('home.period.wide')).toBeVisible({ visible: width >= 1440 });
+    }
+    // with the keyboard: directly after the switcher, the arrow keys choose, Escape closes with the focus back
+    const button = page.getByTestId('home.period.open');
+    await page.getByTestId('org-switcher.current').focus();
+    await page.keyboard.press('Tab');
+    await expect(button).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('home.period.menu.24h')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page).toHaveURL(/[?&]range=7d(&|$)/);
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+    await expect(button).toHaveText('7 days');
+    await choosePeriod(page, '90d');
+    await expect(page).toHaveURL(/[?&]range=90d(&|$)/);
+    await expect(page.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '90d');
+  });
+
+  test('a desktop of 1280 px without a credit shows every range beside a short name in each language', async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await addAuthenticator(page);
+    const user = await onboard(page, { origin: baseURL!, name: 'DFX', code: false });
+    for (const [language, day] of [
+      ['de', '24 Std.'],
+      ['en', '24 h'],
+    ] as const) {
+      await navigateInApp(page, '/settings/preferences');
+      await page.getByTestId('settings.language.select').selectOption(language);
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      await navigateInApp(page, `/o/${user.org}`);
+      await expect(page.getByTestId('home.period.24h')).toHaveText(day);
+      await expect(page.getByTestId('home.period.24h')).toBeVisible();
+      await expect(page.getByTestId('home.period.open')).toBeHidden();
+      // the ranges stand in one line, each at least 44 px wide
+      const boxes = await Promise.all(
+        (await page.getByTestId('home.period.wide').getByRole('radio').all()).map((range) => range.boundingBox()),
+      );
+      expect(new Set(boxes.map((box) => box!.y)).size).toBe(1);
+      expect(Math.min(...boxes.map((box) => box!.width))).toBeGreaterThanOrEqual(44);
+      expect(await headerProblems(page), language).toEqual([]);
+      expect(await horizontalOverflow(page), language).toBeNull();
+    }
+  });
+
+  test('beside the credit the period has the form its balance leaves room for, and the bar one line', async ({
+    page,
+    baseURL,
+  }) => {
+    await addAuthenticator(page);
+    // the test hub has no billing: its answer for a balance, in front of the page
+    let balance = 0;
+    await page.route('**/v1/orgs/*/billing?*', (route) =>
+      route.fulfill({ json: { balance_micro_usd: balance * 1e6, exhausted: false, billing_active: true } }),
+    );
+    const user = await onboard(page, { origin: baseURL!, name: 'DFX', code: false });
+    for (const { language, usd, words, wideAt1280 } of [
+      { language: 'de', usd: 12.34, words: /^Guthaben 12,34\s\$$/, wideAt1280: true },
+      { language: 'de', usd: 123456.78, words: /^Guthaben 123\.456,78\s\$$/, wideAt1280: false },
+      { language: 'en', usd: 123456.78, words: /^Credit \$123,456\.78$/, wideAt1280: true },
+    ]) {
+      balance = usd;
+      await navigateInApp(page, '/settings/preferences');
+      await page.getByTestId('settings.language.select').selectOption(language);
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      // loaded anew, so the header reads this balance
+      await page.goto(`/o/${user.org}`);
+      await expect(page.getByTestId('credit.badge')).toHaveText(words);
+      for (const width of [1440, 1280, 1101, 820, 390, 360]) {
+        await page.setViewportSize({ width, height: 800 });
+        await settled(page);
+        const place = `${language} ${usd} at ${width} px`;
+        expect(await headerProblems(page), place).toEqual([]);
+        expect(await horizontalOverflow(page), place).toBeNull();
+        const wide = width === 1440 || (width === 1280 && wideAt1280);
+        await expect(page.getByTestId('home.period.wide'), place).toBeVisible({ visible: wide });
+        await expect(page.getByTestId('home.period.open'), place).toBeVisible({ visible: !wide });
+      }
+    }
   });
 });
+
+/** What is wrong with the header: its height, a control outside of it, or one that starts before the last one ends. */
+function headerProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>('[data-testid="shell.header"]')!;
+    const bar = header.getBoundingClientRect();
+    const problems = bar.height === 64 ? [] : [`the bar is ${bar.height} px high`];
+    let end = bar.left;
+    for (const control of header.querySelectorAll<HTMLElement>('button, a[href], input')) {
+      const box = control.getBoundingClientRect();
+      if (box.width <= 1 || !control.checkVisibility()) continue;
+      const name = control.dataset.testid ?? control.textContent;
+      if (box.left < end - 0.5) problems.push(`${name} starts at ${box.left}, before ${end}`);
+      const inside = box.right <= bar.right + 0.5 && box.top >= bar.top && box.bottom <= bar.bottom;
+      if (!inside) problems.push(`${name} is outside`);
+      end = box.right;
+    }
+    return problems;
+  });
+}
 
 test.describe('with the switch off', () => {
   test.use({ startNetFree: false });

@@ -214,6 +214,8 @@ class DeviceSocket:
     self_pull: bool = False
     """The device announced `agent_hub.device.features.SELF_PULL` on this connection, kept in memory so a hint's
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
+    run_relay: bool = False
+    """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
     states: dict[str, str] = field(default_factory=dict)
     """The states of the device's sessions as its newest heartbeat frame names them (`receive_loop`)."""
     _hints: deque[str] = field(default_factory=deque)
