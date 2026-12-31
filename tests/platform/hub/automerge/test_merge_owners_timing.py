@@ -107,6 +107,10 @@ PUSHES = 10
 GAPS = 20
 """The pushes of each repository the delivery ledger found the hub never stored (`hub.gh_delivery_gap`), all older than
 the answer, so none voids it and each probe of `hub.core_head_chain` looks past them."""
+STEPPED = heads.ANSWERS_MAX - heads.BASES_PER_READ - 1
+"""The kept answers of a repository the turns of a read (`heads._OPEN`) step over before the `heads.BASES_PER_READ` + 1
+due ones each turn takes (follow-up of #4558): every answer is seeded with its `due_at`, the first `STEPPED` valid or
+not due yet, the rest due last in the order of every turn."""
 HEADS = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
@@ -124,10 +128,14 @@ UPDATE hub.core_repo SET default_branch = 'develop',
   ancestry_tip = md5(id::text) || repeat('0', 8),
   ancestry_doubt_at = %(now)s - interval '1 hour'
 WHERE org_id = %(org)s;
-INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
+INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, named_at, asked_at, contained_at, due_at)
 SELECT r.org_id, r.id, CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END,
-  %(now)s - make_interval(secs => g), %(now)s - interval '1 minute' - make_interval(secs => g %% 7),
-  CASE WHEN g %% 3 <> 0 THEN %(now)s - interval '1 minute' - make_interval(secs => g %% 7) END
+  %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g),
+  %(now)s - interval '1 minute' - make_interval(secs => g %% 7),
+  CASE WHEN g %% 3 <> 0 AND g <= {STEPPED} THEN %(now)s - interval '1 minute' - make_interval(secs => g %% 7) END,
+  CASE WHEN g > {STEPPED} THEN %(now)s - interval '1 second'
+    WHEN g %% 3 <> 0 THEN %(now)s - interval '1 minute' - make_interval(secs => g %% 7)
+    ELSE %(now)s + interval '1 hour' END
 FROM hub.core_repo r CROSS JOIN generate_series(1, {heads.ANSWERS_MAX}) g WHERE r.org_id = %(org)s;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id)
 SELECT 'app:agent', md5(r.id::text || '-gap-' || g), 'push', 502, 'failed', %(now)s - interval '1 day',
@@ -139,7 +147,9 @@ pull request, the first of them created the branch, each further one names the h
 head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`); each measured against a
 head of its repository's default branch `develop`, which GitHub's answer of a read a minute ago names contained,
 among `heads.ANSWERS_MAX` answers kept per repository (ADR-695 addendum of 2026-12-30: two thirds contained, a third
-outside or unanswered), after a doubt an hour ago and `GAPS` pushes the ledger found before it."""
+outside and asked again in an hour, and the last 17 due, each with its `due_at` and `named_at`, so the turns of
+`heads.wanted` step over the contained ones, `STEPPED`), after a doubt an hour ago and `GAPS` pushes the ledger found
+before it."""
 WALK_PULLS = 500
 """The open pull requests of the repository the walk of `heads.wanted` goes over (`WALKED`)."""
 WALK_DEPTH = 200
@@ -184,14 +194,28 @@ WALKED = walked(WALK_PULLS, 0)
 WIDE = walked(heads.PULLS_PER_READ, 3)
 """`walked`: one slice of open pull requests whose heads each name four boundaries, three of them without a row, the
 most probes the walk takes (third analysis of #4457, point 7)."""
-KEPT = f"""
-INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
+
+
+def kept(number: str = "NULL") -> str:
+    """`heads.ANSWERS_MAX` answers kept in the repository of `walked`, the pull request of each `number` (an expression
+    of `g`; NULL: a push's alone), each with its `due_at` and `named_at` (follow-up of #4558): the first `STEPPED`
+    contained, the last 17 outside and due, so every turn of `heads.wanted` steps over all the contained ones first, by
+    their older `due_at` and, where the answers are of pull requests, by their lower numbers (a base never asked or not
+    due yet is no row a turn steps over before a due one: never asked is due, not due yet comes after it)."""
+    return f"""
+INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, named_at, number, asked_at, contained_at, due_at)
 SELECT %(org)s, %(repo)s, md5(%(key)s::text || '-answer-' || g) || repeat('0', 8), %(now)s - make_interval(secs => g),
-  CASE WHEN g %% 2 = 0 THEN %(now)s - interval '1 minute' END,
-  CASE WHEN g %% 4 = 0 THEN %(now)s - interval '1 minute' END
+  %(now)s - interval '3 hours' + make_interval(secs => g), {number},
+  %(now)s - interval '2 hours' + make_interval(secs => g),
+  CASE WHEN g <= {STEPPED} THEN %(now)s - interval '2 hours' + make_interval(secs => g) END,
+  CASE WHEN g <= {STEPPED} THEN %(now)s - interval '2 hours' + make_interval(secs => g)
+    ELSE %(now)s - interval '1 second' END
 FROM generate_series(1, {heads.ANSWERS_MAX}) g
 """
-"""`heads.ANSWERS_MAX` answers kept in the repository of `WALKED`, half never asked, a quarter contained."""
+
+
+KEPT = kept()
+"""`kept` of the bases of pushes alone: the turns `pushed` and `waited` step over the most answers."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -754,6 +778,61 @@ def jit_of(connection: psycopg.Connection[Any], repo: UUID) -> None:
         timing = (top.get("JIT") or {}).get("Timing")
         cost, ms = top["Plan"]["Total Cost"], top["Execution Time"]
         print("R5 walk jit", jit, "available/setting/above", settings, "cost", cost, "ms", ms, "JIT", timing)
+
+
+def scans(plan: dict[str, Any]) -> list[tuple[str, str, int, int]]:
+    """Every node of an EXPLAIN ANALYZE plan that reads a table or an index: its kind, its index (or table), the rows
+    it gave over all its loops and the rows its filter removed."""
+    found: list[tuple[str, str, int, int]] = []
+    name = plan.get("Index Name") or plan.get("Relation Name")
+    if name is not None:
+        loops = int(plan.get("Actual Loops", 1))
+        rows, removed = int(plan["Actual Rows"]) * loops, int(plan.get("Rows Removed by Filter", 0)) * loops
+        found.append((plan["Node Type"], name, rows, removed))
+    for inner in plan.get("Plans", []):
+        found += scans(inner)
+    return found
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("number", ["NULL", "g"], ids=["bases of pushes", "bases of open pull requests"])
+def test_the_turns_of_a_read_step_over_the_kept_answers(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, number: str
+) -> None:
+    """Follow-up of #4558, point (a): ADR-695 put the three turns of a read (`heads._OPEN`) at three ranges of at
+    most 17 rows; but each range steps over every answer that is valid, by the order of its turn, before it finds
+    the due ones, up to every kept answer of the repository. Measured: `heads.wanted` of a repository without open
+    pull requests whose `heads.ANSWERS_MAX` answers are all contained but the last 17 of every turn's order
+    (`kept`), the answers of pushes alone (the turns `pushed` and `waited` step over them) and of pull requests
+    (`waited` and `lowest`); printed per range of `_OPEN`: its index, the rows it gave and the rows its filter
+    removed, and the statement's time."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
+    values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
+    for statement in (*walked(0, 0).split(";"), kept(number)):
+        if statement.strip():
+            owner.execute(statement, values)
+    quiet(migrated_db, "hub.core_repo", "hub.core_default_answer")
+    case = "of pushes" if number == "NULL" else "of open pull requests"
+    with hub.pool.connection() as connection:
+        ask = heads.wanted(connection, UUID(str(repo)), now=now)
+        assert len(ask.bases) == heads.BASES_PER_READ
+        opened = {"repo": UUID(str(repo)), "void": None, "now": now, "n": heads.BASES_PER_READ + 1}
+        with connection.transaction(force_rollback=True):
+            connection.execute(heads.NO_JIT)
+            explain = "EXPLAIN (ANALYZE, FORMAT JSON) " + heads._OPEN
+            explained = psycopg.ClientCursor(connection).execute(explain, opened)
+            [(plan,)] = explained.fetchall()
+        for kind, index, given, removed in scans(plan[0]["Plan"]):
+            print("turns", case, kind, index, "rows", given, "removed by filter", removed)
+        print("turns", case, "_OPEN ms", plan[0]["Execution Time"])
+        report(
+            {
+                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": every_call(
+                    lambda: heads.wanted(connection, UUID(str(repo)), now=now)
+                )
+            }
+        )
 
 
 @pytest.mark.timing

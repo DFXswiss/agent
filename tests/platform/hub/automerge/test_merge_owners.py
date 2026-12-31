@@ -594,6 +594,22 @@ def test_the_sql_of_the_refusals_is_the_link_paths() -> None:
     lasting = {word.strip(" '") for word in unlinked.LASTING.strip("()").split(",")}
     assert lasting == set(store.HEAD_REFUSALS)
     assert int(unlinked._REFUSALS) == store.MAX_REFUSALS
+    passing = {word.strip(" '") for word in unlinked.PASSING.strip("()").split(",")}
+    assert passing == set(merge_requests.PASSING_ENDS)
+
+
+@pytest.mark.parametrize("reason", sorted(merge_requests.PASSING_ENDS))
+def test_a_request_github_gave_no_answer_uses_up_none_of_the_head(checkpoints: Checkpoints, reason: str) -> None:
+    """GitHub fails for a while: every ended request lets the next one follow with a key of its own, also beyond
+    `MAX_REFUSALS` (red before: the third one stopped the head for good)."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 3):
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        ended(checkpoints, "failed", reason)
 
 
 @pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])

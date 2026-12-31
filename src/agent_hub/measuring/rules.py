@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from agent_hub.pulls.derive import storable
-from agent_hub.pulls.lists import MAX_DURATION
+from agent_hub.pulls.lists import MAX_DURATION, one_line
 
 LISTING, MEASURING, ENTERING, PUBLISHING = "listing", "measuring", "entering", "publishing"
 DONE, FAILED, STOPPED = "done", "failed", "stopped"
@@ -28,6 +28,9 @@ NOTHING_MEASURED = "nothing_measured"
 """The reason of a run without a single result: it opens no pull request."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
+DEFAULT_MAXIMUM = 500
+"""The maximum response time of an endpoint in ms where no reason is written down for a higher one: the owner's rule of
+2026-12-30. The scripts of the repositories have the same number (`DEFAULT_MAX_MS`)."""
 MAX_ROWS = 200
 """The most rows of one VM, and of one statement that writes rows: so a report stays within its maximum (ADR-1191)."""
 NOT_STARTED = timedelta(minutes=15)
@@ -79,10 +82,9 @@ def duration(milliseconds: float | None) -> float | None:
 
 
 def replaces(was: str, becomes: str) -> bool:
-    """Whether the hub can keep a line of a list as it was and as it is: one line each, within the bound of a report."""
-    return all(
-        storable(line) and "\n" not in line and 1 <= len(line.encode()) <= MAX_LINE_BYTES for line in (was, becomes)
-    )
+    """Whether the hub can keep a line of a list as it was and as it is: one line each (`lists.one_line`), within the
+    bound of a report."""
+    return all(storable(line) and one_line(line) and len(line.encode()) <= MAX_LINE_BYTES for line in (was, becomes))
 
 
 def following(state: str, jobs: Iterable[tuple[str, str]], *, measured: bool) -> tuple[str, str | None]:

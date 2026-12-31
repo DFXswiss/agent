@@ -156,7 +156,7 @@ def test_the_statements_of_the_watchdog_stay_below_the_maximum(
         """The locked read and decision, in a transaction rolled back (its row locks end with it)."""
         try:
             with connection.transaction():
-                locked = watchdog._locked(connection, UUID(task), UUID(session))
+                locked = watchdog._locked(connection, UUID(task), UUID(session), now)
                 assert locked is not None
                 raise _Decided(watchdog._due(connection, locked[0], locked[1], now))
         except _Decided as decision:
