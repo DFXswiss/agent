@@ -21,9 +21,10 @@ Signals carry identifiers only and no app context: like the other areas' subscri
 pool of a bound hub context and do nothing before one is bound. A process that runs its jobs binds it at its start,
 before its live service takes the first device (`agent_hub.app._live_started`, ADR-4581: the signal of a device that
 connects right after the start finds its subscribers at work), and the job `notifications.bind_context`
-(`agent_hub.notifications.jobs`) binds the same context again later. A subscriber only queues the work on one background thread (the emitter may run on the
-event loop); a failure there is logged and never reaches the emitter. Rows are written in their own transaction,
-frames and hints are published after it committed. `wait` drains the queue (tests, shutdown).
+(`agent_hub.notifications.jobs`) binds the same context again later. A subscriber only queues the work on one
+background thread (the emitter may run on the event loop); a failure there is logged and never reaches the emitter.
+Rows are written in their own transaction, frames and hints are published after it committed. `wait` drains the queue
+(tests, shutdown).
 """
 
 from __future__ import annotations

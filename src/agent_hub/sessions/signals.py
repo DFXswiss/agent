@@ -18,9 +18,11 @@ The worker's queue is bounded by the devices it names, not by how often they are
 `agent_hub.scheduler.signals`): a signal adds its device to `_pending` under `_lock`, and only a device that was not
 pending queues a piece of work. The work takes the device off before it reads, so a signal that comes while it runs
 is pending again and gives one more pass, which reads the device as it is then. A device that flaps while the worker
-waits for the audit lock therefore costs one pass, not one per signal. The wait for the audit lock itself is the one of
-every audited writer of the hub (`agent_hub.audit.chain.wait_audit_lock`), on the worker's thread and outside every
-request.
+waits for the audit lock therefore costs one pass, not one per signal. A signal without a bound context queues nothing
+and leaves nothing pending. Work the worker drops because the pool of its context is closed leaves its device pending:
+that process ends, and the comparison of the job finds its tasks in the process that follows. The wait for the audit
+lock itself is the one of every audited writer of the hub (`agent_hub.audit.chain.wait_audit_lock`), on the worker's
+thread and outside every request.
 """
 
 from __future__ import annotations

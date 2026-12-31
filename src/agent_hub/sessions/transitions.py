@@ -14,13 +14,14 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
    (`state`, `state_reason` - the reported reason, except that an `idle` reported without one keeps the stop by the
    model provider that still holds the session, `_STOP_HELD`, ADR-4581: after a pause and a resume without a turn the
-   row names the refusal of its last turn however long its history is -, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
-   time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
-   `model_id`, each kept while the report leaves it out and `agent_version` and `model_id` cleared by one that names
-   null (`resets`); the first transition that reports a model access binds the session to that access's provider family
-   (`FAMILIES`) and to the model it reports, `bound_family`/`bound_model_id`, which never change afterwards, ADR-791 -
-   also not when the session's model is cleared: they say what its conversation began on, and the device state names
-   the model the hub decides now, `agent_hub.sessions.device_state`;
+   row names the refusal of its last turn however long its history is -, `ready_at` = receive time of the first
+   `prompt_delivering`, `first_working_at` = receive time of the first `working`, `ended_at` for `stopped`/`failed`,
+   reported `agent_version`/`model_access`/`model_id`, each kept while the report leaves it out and `agent_version`
+   and `model_id` cleared by one that names null (`resets`); the first transition that reports a model access binds
+   the session to that access's provider family (`FAMILIES`) and to the model it reports,
+   `bound_family`/`bound_model_id`, which never change afterwards, ADR-791 - also not when the session's model is
+   cleared: they say what its conversation began on, and the device state names the model the hub decides now,
+   `agent_hub.sessions.device_state`;
    a session that ends lists its children on other devices `stopping`, ADR-631 section 7,
    `agent_hub.operations.remote.stopping_children`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended`
    transition with

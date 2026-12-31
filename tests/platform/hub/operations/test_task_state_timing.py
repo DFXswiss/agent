@@ -214,7 +214,8 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
             assert "session_device" not in plan, plan  # never from the sessions the device ever had
         # what the statements find
         found = _lagging(connection)
-        assert len(found) == jobs.BATCH and found == sorted(found)
+        assert len(found) == jobs.BATCH
+        assert found == sorted(found)
         assert len(_device_tasks(connection, device)) == RUNNING
         assert _device_tasks(connection, other) == []
         lagging["a full batch lags"] = _slowest(partial(_lagging, connection))

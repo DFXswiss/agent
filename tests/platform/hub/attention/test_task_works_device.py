@@ -24,6 +24,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import signals as session_signals
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, settle_all
 from agent_hub.stream import presence
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_task_works import _resting_with_operation, _state
@@ -54,13 +55,13 @@ def _batches(monkeypatch: pytest.MonkeyPatch, module: Any, *, failing: int | Non
     """The tasks of every `settle_all` the module calls, in the order of the calls; the call number `failing` (from 0)
     raises before it writes anything."""
     seen: list[list[str]] = []
-    settle_all = module.settle_all
+    real = module.settle_all
 
     def recorded(connection: Any, tasks: Any, now: datetime, actor: Any, effects: Effects) -> list[UUID]:
         seen.append([str(task) for task in tasks])
         if failing is not None and len(seen) == failing + 1:
             raise RuntimeError("batch down")
-        found: list[UUID] = settle_all(connection, tasks, now, actor, effects)
+        found: list[UUID] = real(connection, tasks, now, actor, effects)
         return found
 
     monkeypatch.setattr(module, "settle_all", recorded)
@@ -131,10 +132,8 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_returns_and_sends_a_hea
         # a heartbeat that clears nothing announces no presence and settles nothing
         seen.clear()
         second.heartbeat({**CAPACITY, "pool_ready": 3})
-        assert wait_for(
-            lambda: situation.desk.rows("SELECT capacity ->> 'pool_ready' FROM hub.device WHERE id = %s", device.id)
-            == [("3",)]
-        )
+        ready = "SELECT capacity ->> 'pool_ready' FROM hub.device WHERE id = %s"
+        assert wait_for(lambda: situation.desk.rows(ready, device.id) == [("3",)])
         notification_signals.wait()
         assert seen == []
         assert operation_jobs.settle_lagging(hub.app.state.hub) == 0  # the comparison finds nothing the path lost
@@ -176,6 +175,7 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
     situation: Situation,
     world: World,
     fleet: Fleet,
+    *,
     bound: None,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -356,7 +356,6 @@ def test_a_task_an_event_settled_between_the_search_and_the_lock_is_no_finding(
     _offline_unseen(situation)
     context = situation.hub.app.state.hub
     device = UUID(situation.scene.device.id)
-    try_audit_lock = operation_jobs.try_audit_lock
     stolen: list[str] = []
 
     def after_the_search(connection: Any) -> None:
@@ -365,9 +364,9 @@ def test_a_task_an_event_settled_between_the_search_and_the_lock_is_no_finding(
             effects = Effects()
             with context.pool.connection() as other, other.transaction():
                 chain.wait_audit_lock(other)
-                session_signals.settle_all(other, [UUID(tasks[0])], context.clock(), session_signals.HUB, effects)
+                settle_all(other, [UUID(tasks[0])], context.clock(), HUB, effects)
             effects.flush()
-        try_audit_lock(connection)
+        chain.try_audit_lock(connection)
 
     monkeypatch.setattr(operation_jobs, "try_audit_lock", after_the_search)
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
@@ -396,7 +395,8 @@ def test_the_comparison_logs_after_its_commit_and_outside_the_audit_lock(situati
             with situation.hub.pool.connection() as other, other.transaction():
                 free = other.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
                 stored = other.execute("SELECT state, state_reason FROM hub.task WHERE id = %s", (task,)).fetchone()
-            assert free is not None and stored is not None
+            assert free is not None
+            assert stored is not None
             seen.append((bool(free[0]), (stored[0], stored[1])))
 
     probe = Probe(level=logging.WARNING)

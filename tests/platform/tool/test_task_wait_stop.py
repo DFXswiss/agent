@@ -127,6 +127,7 @@ def test_a_continuation_behind_a_record_that_outranks_it_holds_the_wait(
     hub: HubFake,
     account: User,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     category: str,
     reason: str,
     fields: dict[str, object],
@@ -155,33 +156,29 @@ def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, a
     later = "2026-12-30T09:25:02.000Z"
     record(hub, task, "working", "model_retry", wait_until=RETRY_AT)
     answer["retry_at"] = later
-    assert tasks.provider_stop(answer) == {
-        "reason": "model_rate_limit",
-        "at": STOPPED_AT,
-        "retry_at": RETRY_AT,
-        "continues": True,
-    }
+
+    def stop() -> tuple[object, object]:
+        found = tasks.provider_stop(answer)
+        assert found is not None
+        assert (found["reason"], found["at"]) == (answer["task"]["state_reason"], STOPPED_AT)
+        return found["retry_at"], found["continues"]
+
+    assert stop() == (RETRY_AT, True)
     record(hub, task, "working", "model_retry")  # no time on the record: the task's time stands in
-    assert tasks.provider_stop(answer)["retry_at"] == later
+    assert stop() == (later, True)
     answer["attention"] = None
-    assert tasks.provider_stop(answer)["retry_at"] == later
-    assert tasks.provider_stop(answer)["continues"] is True
+    assert stop() == (later, True)
     for absent in (None, 180):
         answer["retry_at"] = absent
-        assert tasks.provider_stop(answer) == {
-            "reason": "model_rate_limit",
-            "at": STOPPED_AT,
-            "retry_at": None,
-            "continues": False,
-        }
+        assert stop() == (None, False)
     del answer["retry_at"]  # a hub before the field
-    assert tasks.provider_stop(answer)["continues"] is False
+    assert stop() == (None, False)
     record(hub, task, "working", "github_wait")
-    assert tasks.provider_stop(answer)["continues"] is True
+    assert stop() == (None, True)
     # a failed task without a model access never continues, whatever the answer carries
     answer["task"] |= {"state": "failed", "state_reason": "model_access_unavailable"}
     answer["retry_at"] = RETRY_AT
-    assert tasks.provider_stop(answer)["continues"] is False
+    assert stop() == (None, False)
     answer["task"] |= {"state": "working", "state_reason": None}
     assert tasks.provider_stop(answer) is None
 
@@ -224,9 +221,7 @@ def test_main_refused_without_a_main_session(tool: Tool, hub: HubFake, account: 
     assert tasks.main_refused({**answer, "sessions": ["no row", {"session": None}]}) is False
 
 
-def test_main_refused_over_the_transitions_of_a_row_an_older_hub_wrote(
-    tool: Tool, hub: HubFake, account: User
-) -> None:
+def test_main_refused_over_the_transitions_of_a_row_an_older_hub_wrote(tool: Tool, hub: HubFake, account: User) -> None:
     """A row an older hub cleared at a resume without a turn: the newest served transition that is `working` or an
     `idle` with a stop decides. A malformed entry is skipped, transitions that are no list count as none, and a plain
     `idle`, a `suspended` and a `resuming` decide nothing."""
@@ -251,7 +246,8 @@ def test_main_refused_over_the_transitions_of_a_row_an_older_hub_wrote(
     assert tasks.main_refused(answer) is False
     item["transitions"] = _moves(("suspended", None), ("resuming", None), ("idle", None))
     assert tasks.main_refused(answer) is False
-    for nothing in ([], None, "working", {"state": "idle", "reason": "model_overloaded"}):
+    nothings: list[object] = [[], None, "working", {"state": "idle", "reason": "model_overloaded"}]
+    for nothing in nothings:
         item["transitions"] = nothing
         assert tasks.main_refused(answer) is False
 
