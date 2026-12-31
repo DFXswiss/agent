@@ -21,7 +21,7 @@ Otherwise the class is `waiting` and the new field `merge_hold` names the condit
 ## Answers
 
 - `GET /v1/orgs/{org}/pulls` and `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`: `merge_hold` beside `merge_ready`; the filters `class` and `merge_ready` take the same rule.
-- `GET /v1/orgs/{org}/pulls/summary` and `GET /v1/orgs/{org}/github/{owner}`: no new field; the counts of the ones ready to merge leave out the held ones. The page of an owner counts them as `review`.
+- `GET /v1/orgs/{org}/pulls/summary` and `GET /v1/orgs/{org}/github/{owner}`: no new field; the counts of the ones ready to merge leave out the held ones, and the page of an owner counts those as `review`.
 - `GET /v1/orgs/{org}/pulls/open-all`: `merge_hold` beside `state`; a held pull request is `waiting`, never `ready`, and its next actor is `hub` where nobody else has its next step.
 - `GET /v1/tasks/{task}/glance`: `pulls[].merge_hold` beside `merge_ready`.
 

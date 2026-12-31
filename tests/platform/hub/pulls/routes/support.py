@@ -85,7 +85,7 @@ class Seed:
         self.run(f"INSERT INTO hub.{table} ({columns}) VALUES ({values})", row)
 
     def judge(self, repo: str | None = None, number: int | None = None, **values: Any) -> None:
-        """The stored merge decision of the open pull requests (`tests.platform.hub.pulls.decisions`), or of those of
+        """The stored merge decision of the pull requests (`tests.platform.hub.pulls.decisions`), or of those of
         `repo` and `number`."""
         with storing(self.pool) as connection:
             connection.execute(JUDGE, judge(self.now, repo=repo, number=number, **values))

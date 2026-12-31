@@ -28,6 +28,7 @@ from agent_hub.tasks import people
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.decisions import EARLIER, UNJUDGED, UNREAD
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 from tests.platform.hub.pulls.routes.test_pull_overview import people_world, put
 
@@ -103,6 +104,7 @@ def states_world(seed: Seed, name: str = "example-org/app") -> dict[str, str]:
     pull(10, 1, state="closed", closed_at=now)
     unread = seed.repo("example-org/unread")
     seed.pull(unread, 1)
+    seed.judge()  # the hub's merge decision holds none of them
     return {"app": app}
 
 
@@ -171,6 +173,46 @@ def test_every_figure_is_the_number_of_the_rows_of_its_list(desk: Desk, seed: Se
                 assert (found["total"], len(found["pulls"])) == (value, value), (scope, kind, only)
             assert sum(split["states"].values()) == sum(split["next"].values()) == split["open"]
     assert figures["all"]["open"] == 0  # the last scope holds nothing: a real zero, not a dash
+
+
+@pytest.mark.parametrize(
+    ("judged", "hold"),
+    [
+        ({"verdict": "blocked", "blockers": ["checks"], "hold": EARLIER}, EARLIER),
+        ({"built_at": timedelta(seconds=-601)}, UNREAD),
+        (None, UNJUDGED),
+    ],
+    ids=["aggregate_earlier", "stale", "unjudged"],
+)
+def test_a_pull_request_the_hub_holds_is_waiting_and_names_its_condition(
+    desk: Desk, seed: Seed, judged: Json | None, hold: Json
+) -> None:
+    """ADR-1869 section 7: reviews, checks and merge state are clean, and the hub's stored merge decision holds the
+    pull request. Red before: the row said `ready` and that the merge is next, and the figure of the ready ones counted
+    it."""
+    states_world(seed)
+    if judged is None:
+        # the decision is of the head before the last push
+        old = "UPDATE hub.core_pull_decision SET head_sha = %(old)s, assessed_sha = %(old)s WHERE number = 6"
+        seed.run(old, {"old": SHA_B})
+    else:
+        built = {"built_at": seed.now + judged["built_at"]} if "built_at" in judged else {}
+        seed.judge(number=6, **{**judged, **built})
+    put(desk, ["Example-Org/App"])
+    rows = {item["number"]: item for item in read(desk)["pulls"]}
+    assert (rows[6]["state"], rows[6]["blockers"], rows[6]["merge_hold"]) == ("waiting", [], hold)
+    assert rows[6]["next"] == "hub"  # nobody else has its step
+    assert {number for number, row in rows.items() if row["merge_hold"] is not None} == {6}
+    assert (read(desk, state="ready")["total"], read(desk, state="waiting")["total"]) == (0, 2)
+    counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
+    figures = counts["figures"]["feature"]["states"]
+    assert (figures["ready"], figures["waiting"]) == (0, 2)
+    assert {item["number"]: item["state"] for item in former(desk)["pulls"]}[6] == "waiting"
+    # the hub's next decision ends the hold, and the next pass of the job stores it
+    seed.judge(number=6)
+    assert store(desk) == 1
+    rows = {item["number"]: item for item in read(desk)["pulls"]}
+    assert (rows[6]["state"], rows[6]["merge_hold"], rows[6]["next"]) == ("ready", None, "merge")
 
 
 def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(desk: Desk, seed: Seed) -> None:
@@ -593,6 +635,7 @@ def test_the_facts_and_the_step_of_a_row_are_of_one_snapshot(
     )
     ready = {"ci": "success", "merge_ready": True, **CLEAN, **R1_OK, **R2_OK}
     seed.run(f"UPDATE hub.core_pull SET {', '.join(f'{name} = %({name})s' for name in ready)} WHERE number = 8", ready)
+    seed.judge(world["app"], 8)
     real = nextstep.read
     pushed: list[bool] = []
 
@@ -634,9 +677,9 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
             order.append("lock")
             yield
 
-    def overtaken(connection: Any, pulls: Any, *, records: bool) -> Any:
+    def overtaken(connection: Any, pulls: Any, *, records: bool, now: Any) -> Any:
         order.append("facts")
-        found = real(connection, pulls, records=records)
+        found = real(connection, pulls, records=records, now=now)
         if order.count("facts") == 1:  # the other hub read a newer state of number 4 and stored it
             seed.run("UPDATE hub.core_pull SET draft = true WHERE number = 4", {})
             seed.run(
@@ -1327,6 +1370,7 @@ def test_a_pull_request_that_waits_for_a_person_says_so_until_a_person_ends_it(d
     assert works(desk)[8]["step"] == "not_seen"
     ready = {"ci": "success", "merge_ready": True, **CLEAN, **R1_OK, **R2_OK}
     seed.run(f"UPDATE hub.core_pull SET {', '.join(f'{name} = %({name})s' for name in ready)} WHERE number = 8", ready)
+    seed.judge(world["app"], 8)
     since, ended = seed.now - timedelta(minutes=20), seed.now - timedelta(minutes=2)
     state = {"step": "done", "repo": "example-org/app", "number": 8, "head": SHA_A, "since": format_time(since)}
     seed.run(

@@ -178,6 +178,7 @@ def estate(desk: Desk, seed: Seed) -> dict[str, str]:
         merge_ready=True,
         **{"class": "release"},
     )
+    seed.judge()  # the hub's merge decision holds none of them
     return {
         "agent": agent,
         "api": api,
@@ -335,6 +336,7 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
         "class": "merge_ready",
         "counted": True,
         "merge_ready": True,
+        "merge_hold": None,
         "release": False,
         "read_at": "2026-11-21T12:00:00.123Z",
         "written_by": "reconcile",

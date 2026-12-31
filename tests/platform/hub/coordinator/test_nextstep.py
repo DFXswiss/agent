@@ -111,6 +111,11 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
         (Next("waiting", "merge_unknown", "github"), {"task": False}, "ci"),
         (Next("ordered", "fix_review", "hub"), {}, "hub"),
         (Next("idle", "not_led"), {}, "session"),
+        # only a condition of the hub's merge holds it: nobody else has a step, whether a task has it or not
+        (Next("idle", "not_led"), {"held": True}, "hub"),
+        (Next("idle", "no_task"), {"held": True, "task": False}, "hub"),
+        (Next("running", "work", "session", SUB), {"held": True}, "session"),
+        (Next("idle", "person_wait"), {"held": True}, "person"),
         (Next("idle", "no_task"), {"task": False}, "author"),
         # the responsible task is closed, so no open task works on it
         (Next("idle", "no_task"), {}, "author"),

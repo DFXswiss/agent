@@ -3,8 +3,8 @@
 The routes (`agent_hub.pulls.routes`) check the right first and then call one of these functions, which runs exactly
 one statement over the columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`) and only
 formats what it read: the hub answers from no copy in memory, and the client computes no figure (E-58, CONTRIBUTING
-"The frontend shows what the database holds"). A pull request counts and shows as `merge_ready`, and has that class, only
-while the hub's stored merge decision holds it with nothing; else it is `waiting`, and `merge_hold` names the condition
+"The frontend shows what the database holds"). A pull request counts and shows as `merge_ready`, and has that class,
+only while the hub's stored merge decision holds it with nothing; else it is `waiting`, and `merge_hold` names the condition
 (`agent_hub.pulls.review_source.held_by`), in every read, count and filter alike.
 
 - `summary`: per listed repository of the organization its facts, its reader state with its details, its listed
@@ -174,14 +174,9 @@ READY_CLASSES = ("merge_ready", "superseded")
 """The classes of a counted pull request whose stored `merge_ready` can be true (`agent_hub.pulls.derive.derive` writes
 both together: `superseded` and `release` come before `merge_ready`, every class between them excludes it, and a
 release pull request is not counted)."""
-READY: LiteralString = (
-    "p.counted AND p.class IN ('"
-    + "', '".join(READY_CLASSES)
-    + "') AND "
-    + _SHOWN["merge_ready"]
-)
-"""Whether the summary counts `p` as `merge_ready`, over the tests of `READY_JOIN`: the condition every row answers, so a
-pull request the hub holds is none of them. They read the review columns, which no index holds, so the summary counts
+READY: LiteralString = "p.counted AND p.class IN ('" + "', '".join(READY_CLASSES) + "') AND " + _SHOWN["merge_ready"]
+"""Whether the summary counts `p` as `merge_ready`, over the tests of `READY_JOIN`: the condition every row answers, so
+a pull request the hub holds is none of them. They read the review columns, which no index holds, so the summary counts
 these in a read of their own (`m`) over the classes `READY_CLASSES` alone: beside the other counts they made the summary
 read all 50,000 rows of the table instead of the index (ADR-1191). The ignored ones (`x`) are counted by the same
 condition, so the difference never counts a pull request on one side only."""
@@ -469,8 +464,8 @@ def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
 def summary(
     connection: Any, org: UUID, user: UUID, *, now: datetime, records: bool = False, choice: Choice | None = None
 ) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user` at `now`, without what `user` ignores;
-    `records` is the switch `records_decide` (`review_source.params`). `choice` picks the repositories out of the rows
+    """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user` at `now`, without what `user`
+    ignores; `records` is the switch `records_decide` (`review_source.params`). `choice` picks the repositories out of the rows
     the statement reads anyway: the totals need every one of them."""
     connection.execute(NO_JIT)
     params = {"org": org, "user": user, **review_source.params(records, now)}
@@ -609,7 +604,7 @@ def _filtered(
     return source, pulls_of + " WHERE " + " AND ".join(clauses), params
 
 
-def _total(connection: Any, org: UUID, user: UUID, found: Filter, records: bool, now: datetime) -> int:
+def _total(connection: Any, org: UUID, user: UUID, found: Filter, *, records: bool, now: datetime) -> int:
     """The pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`). The pull requests of a repository are counted
     in no order on purpose: they come from its range of an index either way, and with one the planner sorted all of
     them first (measured with 90,000 in one repository: 39 instead of 5 ms)."""
@@ -669,7 +664,7 @@ def pulls(
     more = len(rows) > limit
     answer: dict[str, Any] = {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
     if total and found.after is None:
-        answer["total"] = _total(connection, org, user, found, records, now) if more else len(items)
+        answer["total"] = _total(connection, org, user, found, records=records, now=now) if more else len(items)
     return answer
 
 

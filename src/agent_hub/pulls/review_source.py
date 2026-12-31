@@ -48,7 +48,8 @@ FACTS_MAX_AGE_S = 600
 
 def _held_as(kind: str, code: str) -> str:
     """A hold the stored decision does not name itself, as the statement writes it: the form of `tree.held`."""
-    return f"jsonb_build_object('kind', '{kind}', 'found', jsonb_build_object('code', '{code}', 'values', '{{}}'::jsonb))"
+    found = f"jsonb_build_object('code', '{code}', 'values', '{{}}'::jsonb)"
+    return f"jsonb_build_object('kind', '{kind}', 'found', {found})"
 
 
 UNJUDGED = _held_as("same_commit", "new_commit")

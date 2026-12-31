@@ -113,7 +113,7 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
         opened = "SELECT id FROM hub.core_pull WHERE org_id = %s AND state = 'open' ORDER BY id"
         pulls = [row[0] for row in owner.execute(opened, (org,)).fetchall()]
         for start in range(0, len(pulls), BATCH):
-            facts = shown.facts(owner, pulls[start : start + BATCH], records=True)
+            facts = shown.facts(owner, pulls[start : start + BATCH], records=True, now=now)
             work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
             step = shown.Step(actor="author", work=work, outside=work, wgs=())
             shown.store(owner, facts, dict.fromkeys(facts, step), now)

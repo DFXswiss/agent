@@ -92,7 +92,8 @@ def test_the_statement_off_is_the_one_before_and_on_adds_only_the_join_by_key() 
     assert review_source.held_by() in read.PULL
     assert read.PULL == read.PULL_SELECT + read.PULL_FROM + read.PULL_WHERE
     with_decision = (read.PULL_SELECT, ", ", read.DECISION_COLUMNS, read.PULL_FROM, JOIN, read.PULL_WHERE)
-    assert read.PULL_DECISION == "".join(with_decision)
+    composed = "".join(with_decision)
+    assert composed == read.PULL_DECISION
     for decision, statement in ((False, read.PULL), (True, read.PULL_DECISION)):
         connection = Recorder()
         with pytest.raises(HubError):

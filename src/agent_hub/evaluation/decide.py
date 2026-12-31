@@ -367,8 +367,8 @@ def _hold(
     repo: str,
     base: str,
     row: Sequence[Any],
-    now: datetime,
     *,
+    now: datetime,
     classes: bool,
 ) -> dict[str, Any] | None:
     """The condition that holds the head, as every page and the command line name it (`tree.held`), from the same row
@@ -434,7 +434,7 @@ def decision_of(
         blockers = (*hub_gates, *blockers)
         verdict = "blocked" if verdict in ("merge", "person") else verdict
     method = found.provenance.get("merge_method") if verdict in ("merge", "person") else None
-    hold = _hold(rules, blockers, repo, base, row, now, classes=classes)
+    hold = _hold(rules, blockers, repo, base, row, now=now, classes=classes)
     if hold is not None:
         rules[tree.HOLD] = hold
     return Decision(
