@@ -141,12 +141,14 @@ def _creation_of(value: object, at: object, sent: object) -> Creation | None:
     """A creation of the file. One from before the hub decided about them has no ID: `value` is then true (or, for one
     given up, its time) with its time and report beside it, and it gets an ID now, so the hub waits for it anew."""
     if isinstance(value, dict):
-        ident, first, attempts, known = (value.get(key) for key in ("id", "at", "attempts", "known"))
-        since = _time_of(first)
+        entry: dict[str, Any] = value
+        ident, attempts, known = entry.get("id"), entry.get("attempts"), entry.get("known")
+        since = _time_of(entry.get("at"))
         counted = type(attempts) is int and attempts > 0 and type(known) is int and known >= 0
-        if is_uuid7(ident) and since is not None and counted:
-            return Creation(ident, since, attempts, known, _word_of(value.get("sent")), value.get("unproven") is True)
-        value, at, sent = True, first, value.get("sent")  # without its ID the hub cannot know it: as from before
+        if counted and since is not None and is_uuid7(ident):
+            word, unproven = _word_of(entry.get("sent")), entry.get("unproven") is True
+            return Creation(str(ident), since, entry["attempts"], entry["known"], word, unproven)
+        value, at, sent = True, entry.get("at"), entry.get("sent")  # the hub cannot know it: as from before
     since = _time_of(at) if value is True else _time_of(value)
     if value is not True and since is None:
         return None
