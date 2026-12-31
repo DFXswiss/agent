@@ -314,11 +314,14 @@ def _write_checks(
     }
     _take_out(connection, gone)
     # nor does an older run of the answer take the row of a displaced one that failed
-    changed, taken = bool(ended or gone), {
-        (row[2], row[3])
-        for row, _ in unnamed
-        if row[6] in later or (row[6] in displaced and row[5] in derive.FAILURE)
-    }
+    changed, taken = (
+        bool(ended or gone),
+        {
+            (row[2], row[3])
+            for row, _ in unnamed
+            if row[6] in later or (row[6] in displaced and row[5] in derive.FAILURE)
+        },
+    )
     for check in checks:
         key = (check.workflow, check.name)
         if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
