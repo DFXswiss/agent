@@ -147,6 +147,14 @@ def estate(
         return (*_load(keys, owner, migrated_db, VOLUMES[name]), name)
 
 
+@pytest.fixture
+def small(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> tuple[str, list[str], datetime]:
+    """The volume `PLANS`, loaded as the fixture's setup like `estate`: a measuring run judges every statement of a
+    test's call, also its own load."""
+    with statement_budget.fixture_setup("small"):
+        return _load(keys, owner, migrated_db, PLANS)
+
+
 def _load(
     keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase, volume: Volume
 ) -> tuple[str, list[str], datetime]:
@@ -308,9 +316,9 @@ def _report(name: str, found: Measured, decided: list[timing.StatementFigures]) 
 
 @AFTER_ONLY
 def test_the_count_reads_the_live_sessions_alone_and_sends_one_row_per_subscription(
-    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    keys: Keys, small: tuple[str, list[str], datetime]
 ) -> None:
-    session, records, now = _load(keys, owner, migrated_db, PLANS)
+    session, records, now = small
     statement, params = _statements(session, records, now)[COUNT]
     with keys.hub.pool.connection() as connection:
         rows = connection.execute(statement, params).fetchall()
