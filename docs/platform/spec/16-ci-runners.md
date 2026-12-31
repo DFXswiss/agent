@@ -2637,7 +2637,8 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    It goes to a device nothing waits for when one has room, else to one that is waited for.
    The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).
    So the measuring VMs of a device that is waited for leave it together, and what waits has that time to take it; a device nothing waits for is refilled at once.
-   The first loss of a job's VM leaves no such pause, and after a stop it counts from the stop.
+   The first loss of a job's VM, whoever reports it, leaves no such pause while rows of the job are open.
+   When the hub gives up a VM that may still run, by a stop or a second loss, the pause counts from then, not from the end of the VM.
    Every other rule of this point holds for it too: room, the free share, the bounds, the device that stays for the CI and the low load for endpoints.
    A measuring VM that runs already is never ended for a check.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
@@ -2669,6 +2670,15 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
    A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone, with the commit and the text the run kept and without a read of GitHub.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
+6. **Standstill**: the hub's job `measuring.night` (every 60 s, `agent_hub.measuring.standstill`) also notices a run under way that nothing moved for 2 hours and 15 minutes (ADR-2852 point 20).
+   A VM of the run that is there, is lost or ends moves it, and while it waits for VMs one of any run of its organization does as well, a loss from its own time.
+   A VM is there once its device asked for its source; the claim before it moves nothing, since the device can still refuse the VM.
+   A run that waits for its pull request counts from the end of its last VM, also of one given up without a start.
+   The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification` after the commit.
+   That the job finds the begin by its timer has no event to replace it: a standstill is that no event came.
+   The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net, which logs each end it still finds 15 seconds after the movement or later as a defect of the event path.
+   A begin and an end send the frame `pulls` with `measuring` to the organization's browsers.
+   Both looks read without a lock and write only when a standstill begins or is over.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
 
@@ -2733,6 +2743,9 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
   keeps at most one open pull request per head and base (`422` "A pull request already exists"), so a restart (the
   controller reads GitHub's open pull requests first), a list read just before another controller opened it, or a
   second controller opens no second one; that refusal is counted and logged like every failed call.
+  **Registered at the hub** ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): the controller hands what it opened to the runner with its head (op `release` of the CI area), so the hub keeps its state as that of every other pull request the platform created.
+  Until the hub has it (`ci.release_registered number=<n>`), a poll asks again after 5 seconds, doubled with each failure up to an hour (`ci.release_unregistered number=<n> error=<code>`); the ledger keeps it under `opened`.
+  One a person opened is not registered.
   Failures are
   `agent_ci_github_errors_total{call="release_compare"|"release_open"}` with the log line `ci.github_failed
   call=<call> error=<kind>` (`forbidden` while the app holds Pull requests: read only); an opened pull request is
@@ -2903,7 +2916,9 @@ names exactly this repository and number, and is not sealed as adopted (04-crypt
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12).
 A session that asks again for a pull request it created itself (`existing` with a
-succeeded creation of the same session, repository and number) adopts nothing: its runner settles that operation
+succeeded creation of the same session, repository and number, where the two do not name differing pull request IDs or
+differing head repository IDs: `contexts.store.OWN_CREATION`, so a repository made anew under the same name is never
+taken for the old one) adopts nothing: its runner settles that operation
 without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created.
 `existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same

@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.attention import derive
 from agent_hub.attention.derive import Attention, Inputs, Operation
+from agent_hub.orchestration.events import kind_of
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS
 from tests.platform.contracts.harness import CONTRACTS
@@ -216,6 +217,21 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "question", "operation", OP),
         ),
         (_inputs("working", main_state="working", pulls_unfinished=True), Attention("working", "working")),
+        # ADR-1517 section 10: a device that takes no notice says nothing about the agent, so it has a record of its
+        # own, after everything the hub knows of the pull requests
+        (
+            _inputs("idle", main_state="idle", pull="pull_review_missing", pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "pulls_unheard", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", pulls_unfinished=True, pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "pulls_unfinished", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", conflict_untold=True, pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "conflict_untold", "session", MAIN),
+        ),
+        (_inputs("working", main_state="working", pulls_unheard=WAIT_UNTIL), Attention("working", "working")),
         # ... and never a closed task
         (
             _inputs("closed", main_state="stopped", asked=_op("human.question", "succeeded")),
@@ -592,6 +608,43 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     asked = _inputs("idle", main_state="idle", task_reason="model_overloaded", asked=_op("human.question", "succeeded"))
     assert derive.derive(asked) == Attention("needs_decision", "question", "operation", OP)
     assert derive.derive(_inputs("idle", main_state="idle")) == Attention("done", "idle")
+
+
+def test_a_wake_the_hub_gave_up_is_shown_while_the_task_rests() -> None:
+    """ADR-4685: a step the task waited for ended and the hub could not wake its agent for it. The idle task is
+    `blocked/wake_undelivered`, before what its pull requests lack and after a stop by the model provider."""
+    found = Attention("blocked", "wake_undelivered", "session", MAIN)
+    assert derive.derive(_inputs("idle", main_state="idle", wake_undelivered=True)) == found
+    lacking = _inputs("idle", main_state="idle", wake_undelivered=True, pull="pull_review_missing")
+    assert derive.derive(lacking) == found
+    refused = _inputs("idle", main_state="idle", wake_undelivered=True, task_reason="model_overloaded")
+    assert derive.derive(refused).reason == "model_refused"
+    assert derive.derive(_inputs("working", main_state="working", wake_undelivered=True)).category == "working"
+    assert derive.agent_state("blocked", "wake_undelivered") == "failed"
+
+
+def test_the_wait_for_a_wake_is_neither_work_nor_an_end() -> None:
+    """KONZEPT E-106: while the hub wakes the agent for the end of a step, the idle task has a record of that wait -
+    unknown while the agent's device is away, never `working` and never `done`. Only a live main session is woken."""
+    since = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
+    waits = {"main_state": "idle", "wake_since": since}
+    pending = Attention("blocked", "wake_pending", "session", MAIN)
+    unknown = Attention("blocked", "wake_unknown", "session", MAIN)
+    assert derive.derive(_inputs("idle", **waits)) == pending
+    assert derive.derive(_inputs("idle", **waits, main_device_away=True)) == unknown
+    assert derive.derive(_inputs("idle", **waits, pull="pull_review_missing", conflict_untold=True)) == pending
+    assert derive.derive(_inputs("idle", **waits, wake_undelivered=True)).reason == "wake_undelivered"
+    assert derive.derive(_inputs("idle", **waits, task_reason="model_overloaded")).reason == "model_refused"
+    assert derive.derive(_inputs("working", main_state="working", wake_since=since)).category == "working"
+    assert derive.derive(_inputs("closed", **waits)) == Attention("done", "closed")
+    assert derive.derive(_inputs("idle", main_state="stopped", wake_since=since)) == Attention("done", "idle")
+    # a device that is away changes nothing for a task that waits for no wake
+    assert derive.derive(_inputs("idle", main_state="idle", main_device_away=True)) == Attention("done", "idle")
+    for outcome in derive.QUIET_WAITS:
+        assert outcome[1] in derive.CATEGORIES[outcome[0]][1]
+        assert derive.situation_of(*outcome) == derive.SITUATION_PAUSED
+        assert derive.agent_state(*outcome) == "paused"
+        assert kind_of(*outcome) is None
 
 
 def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> None:

@@ -116,6 +116,13 @@ The mission text, the repository list and the standing instructions of a user ar
 - Before: complete; the report is the session's own answer.
 - Closed by: nothing to close.
 
+### D16: Pass on a release of rules documents
+
+- Duty: on the user's own word for exactly one pull request at one head, pass on the user's release of a pull request that changes rules documents, never from a standing order.
+- Needs: `op github.release_rules`, `op github.get_pull_request`, `tool pr release-rules`
+- Before: nothing; the rule on rules documents did not exist.
+- Closed by: [ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md).
+
 ## Rights the mission does not need
 
 - Production reads (`dfx.debug`, `loki.query`) stay with tasks.

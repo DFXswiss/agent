@@ -4,15 +4,16 @@
   measured one; `joined` true names the run that was under way already.
 - `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest] [--given-from PLACE]`:
   the newest runs with their state and the counts of their VMs and rows, and the repositories a run can be started for;
-  `next_before` is the `--before` of the next page. `nights` are the nights in which a measured repository got no run,
-  the newest first or in the order of `--nights-sort`, each with its `reason`; `next_nights_before` is the
-  `--nights-before` of their next page, which needs the same `--nights-sort` as the page before. `given_up` are the rows
-  of develop that are too old soon or already (`due_at`) and that need a person: their `total` and ten a page, the first
-  that is too old first. With the `reason` `to_merge` the new result waits in the open pull request `number`, to be
-  merged by `due_at`; for the others the hub starts no further run after the `tries`, and `reason` is that of the last
-  one. `next_given_from` is the `--given-from` of their next page. A run with neither `night` nor `started_by` renews
-  rows before they are too old. `note` says that no run starts while the organization has measured repositories and no
-  setting.
+  `stands` of a run that makes no progress says since when (`since`), when the hub noticed (`at`) and why as of that
+  time (`reason`), else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in which a
+  measured repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
+  `next_nights_before` is the `--nights-before` of their next page, which needs the same `--nights-sort` as the page
+  before. `given_up` are the rows of develop that are too old soon or already (`due_at`) and that need a person: their
+  `total` and ten a page, the first that is too old first. With the `reason` `to_merge` the new result waits in the open
+  pull request `number`, to be merged by `due_at`; for the others the hub starts no further run after the `tries`, and
+  `reason` is that of the last one. `next_given_from` is the `--given-from` of their next page. A run with neither
+  `night` nor `started_by` renews rows before they are too old. `note` says that no run starts while the organization
+  has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.
@@ -151,7 +152,7 @@ def register(tree: Tree) -> None:
         ),
         "the measuring runs with state and counts, the nights without one, and the repositories that can be measured",
         example="agent-platform measure list --org <org_id>",
-        words="messläufe messlauf stand fortschritt ergebnis nacht ohne grund measuring runs progress result night",
+        words="messläufe messlauf stand stillstand ergebnis nacht ohne grund measuring runs progress standstill night",
         then="agent-platform measure stop --org <org_id> <run_id>",
     )
     sub.add_argument("--org", required=True)

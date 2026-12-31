@@ -284,6 +284,8 @@ SPA_ROUTES = (
     "/platform/fleet/{device}",
     "/platform/fleet/{device}/orgs",
     "/platform/fleet/{device}/vms",
+    # the results of the registered operations sources (ADR-4755)
+    "/platform/operations/sources",
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
     "/offers",

@@ -47,3 +47,5 @@ derives them).
 > any more, and nothing of the record depends on the task's chosen device.
 
 > Extended by [PULL-LACKS.md](PULL-LACKS.md): `agent_state`, `since_kind` and `situation` add the word `pull`.
+
+> Extended by [ADR-1517.md](ADR-1517.md): `agent_state` and `since_kind` add the word `unknown`.

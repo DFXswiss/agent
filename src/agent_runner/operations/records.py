@@ -393,7 +393,10 @@ RESULT_KEYS = {
         frozenset({"branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url"}),
         frozenset({"written"}),
     ),
-    "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
+    "github.create_pull_request": (
+        frozenset({"number", "url", "id", "draft"}),
+        frozenset({"existing", "fork", "fork_notice"}),
+    ),
     "review.verdict": (
         frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),
         frozenset({"review_record"}),

@@ -44,6 +44,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
@@ -510,6 +511,7 @@ def publish_waiting(context: Any) -> int:
                     connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
                 )
                 renewal.keep(connection, run.org_id, now)
+            signals.emit(rules.MOVED, run_id=run.id)
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
             continue
         LOG.warning("measuring.publish run=%s not_written=%s", run.id, code)
@@ -519,5 +521,6 @@ def publish_waiting(context: Any) -> int:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
                 renewal.keep(connection, run.org_id, now)
+            signals.emit(rules.MOVED, run_id=run.id)
     _refresh_conflicts(context)
     return count

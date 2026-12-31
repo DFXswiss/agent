@@ -1108,6 +1108,21 @@ def _display(check: Mapping) -> bool:
     return own and (name == LIGHT_STATUS or not name.startswith("agent/"))
 
 
+def _poster(check: Mapping) -> tuple:
+    """Whose run of its name a newer one replaces: the runs of one App. A run that does not prove its App (the ID or the
+    slug of the one App beside another, or no ID at all, `agent_hub.dfx_app.display.apart`) stands for itself."""
+    app, suite = check.get("app"), check.get("check_suite")
+    of_suite = suite.get("app") if isinstance(suite, Mapping) else None
+    named = [(part.get("id"), part.get("slug")) for part in (app, of_suite) if isinstance(part, Mapping) and part]
+    if any(ident == DISPLAY_APP or slug == DISPLAY_SLUG for ident, slug in named):
+        proven = all(ident in (None, DISPLAY_APP) and slug in (None, DISPLAY_SLUG) for ident, slug in named)
+    else:
+        proven = any(ident is not None for ident, _ in named)
+    if not proven:
+        return ("run", check.get("id"))
+    return ("app", next((ident for ident, _ in named if ident is not None), DISPLAY_APP))
+
+
 def _skipped_run(run: Mapping) -> bool:
     """A completed workflow run that GitHub concluded `skipped`: no job of it ran."""
     return run.get("status") == "completed" and run.get("conclusion") == "skipped"
@@ -1258,7 +1273,7 @@ def ci_state(
                 check_name = candidate.get("name")
                 if not isinstance(check_name, str):
                     continue
-                key = (_field(candidate, "app", "id"), check_name)
+                key = (_poster(candidate), check_name)
                 previous = latest_by_name.get(key)
                 if previous is None or candidate.get("id", 0) > previous.get("id", 0):
                     latest_by_name[key] = candidate
@@ -1284,7 +1299,7 @@ def ci_state(
         for check in sha_checks:
             if _field(check, "check_suite", "id") in excluded:
                 continue
-            key = (_field(check, "app", "id"), check.get("name"))
+            key = (_poster(check), check.get("name"))
             if key not in newest or check["id"] > newest[key]["id"]:
                 newest[key] = check
         for check in newest.values():

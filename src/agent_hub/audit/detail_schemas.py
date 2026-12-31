@@ -1508,6 +1508,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id"],
     },
+    "measuring_run.standstill": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "not_planned",
+                        "not_published",
+                        "no_task",
+                        "no_device",
+                        "not_started",
+                        "not_placed",
+                        "vm_silent",
+                        "unknown",
+                    ],
+                }
+            ],
+            "told": [{"type": "boolean"}],
+        },
+        "required": ["reason", "told"],
+    },
+    "measuring_run.standstill_over": {"properties": {}, "required": []},
     "measuring_run.start": {
         "properties": {
             "reason": [{"type": "string", "enum": ["renewal"]}],
@@ -2667,6 +2689,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "ops_source.create": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
+    "ops_source.retire": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
     "orchestration.claim": {
         "properties": {
             "step": [{"type": "string", "enum": ["take", "renew", "handover", "release"]}],
@@ -3228,6 +3258,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "pr_text",
                         "merge_criteria",
                         "protected_path",
+                        "rules_mixed",
+                        "rules_release",
                         "merge_method",
                         "approvals",
                         "named_checks",
@@ -3612,6 +3644,31 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "outcome",
         ],
     },
+    "pr.rules_release": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "role_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+            ],
+            "agent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
+    },
     "pr.release_approval": {
         "properties": {
             "event": [
@@ -3691,7 +3748,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "step": [{"type": "string", "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task"]}],
+            "step": [
+                {
+                    "type": "string",
+                    "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task", "limit", "unheard"],
+                }
+            ],
+            "next_step": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
         },
         "required": ["pull_id", "number", "step"],
     },
@@ -3943,6 +4006,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
+    "read.platform.ops_sources": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},
@@ -4933,6 +4997,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.wake": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["operation", "subagent"]}],
+            "step_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["ended", "carried", "missed", "again"]}],
+            "attempt": [{"type": "integer", "minimum": 0}],
+            "attempts": [{"type": "integer", "minimum": 1}],
+        },
+        "required": ["step", "step_id", "cause", "attempt", "attempts"],
+    },
+    "session.wake_undelivered": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["operation", "subagent"]}],
+            "step_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [{"type": "string", "enum": ["undelivered", "device_offline"]}],
+            "attempts": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["step", "step_id", "reason", "attempts"],
+    },
     "session.working": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
@@ -5421,6 +5508,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
             "number": [{"type": "integer", "minimum": 1}],
+            "begun": [{"type": "boolean", "enum": [True]}],
             "mid": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["mode", "step"],

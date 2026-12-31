@@ -107,6 +107,8 @@ CATEGORIES: dict[str, str] = {
     "names and bodies sealed",
     "webhooks": "GitHub's webhooks (ADR-798 addendum 1, ADR-1937): every accepted delivery in the clear (rule E-94), "
     "the hub's own hook secret, counts, and the mirror the hub derives from the deliveries (ADR-2032)",
+    "opssources": "Operations sources (ADR-4755): name and public origin of each hub environment a platform operator "
+    "registered, the digest of its report token, and the newest state, colour and measured values of each",
     "workflows": "Workflows and statuses (ADR-906 section 1): structure, positions, conditions, resolutions, boards; "
     "names sealed",
     "issuetypes": "Issue types, the hierarchy and keys (ADR-906 section 2): level, icon code, colour name, parents, "
@@ -463,7 +465,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
-  delivered_at:time
+  delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid ready_since:time
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
@@ -708,7 +710,7 @@ core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code au
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code rank:number
   blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid created_at:time
-  changed_at:time wgs:uuids work:json outside:json stored_at:time
+  changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
@@ -724,13 +726,14 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
   complete:flag unattributed:number older_24h:number older_3d:number older_7d:number
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
-  refused:codes
+  refused:codes next_step:code silent_since:time
+core_pull_wait: corepulls | pull_id:uuid org_id:uuid head_sha:code awaited:code since:time outdated_since:time
 core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
 core_pull_task: corepulls | id:uuid org_id:uuid repo_id:uuid number:number task_id:uuid session_id:uuid
-  operation_id:uuid role:code source:code at:time
+  operation_id:uuid role:code source:code at:time pull_id:number
 covered_cursor: coveredpulls | org_id:uuid seq:number unreadable_total:number pending_total:number unreadable:json
   pending:json
 covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag
@@ -741,7 +744,7 @@ covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number titl
   platform:flag
 covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
   rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
-  created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time
+  created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time
@@ -874,6 +877,10 @@ github_held_total: metrics | resource:code seconds:number start:time held:number
 github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_by:uuid retired_at:time kind:code
   app_id:number
 github_hook_delivered: webhooks | hook_id:uuid deliveries:number last_received_at:time
+ops_source: opssources | id:uuid kind:code name:code origin:code token_sha256:bytes created_by:uuid created_at:time
+  retired_at:time
+ops_report: opssources | source_id:uuid kind:code state:code colour:code value:json measured_at:time received_at:time
+  stale_at:time changed_at:time
 github_hub_word: metrics | identity:code resource:code rate_limit:number remaining:number reset_at:time
   written_at:time
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
@@ -929,6 +936,7 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
   beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear text_again_at:time
+  stands_since:time stands_at:time stands_why:code
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
   device_cores:number total_vms:number total_cores:number renew_hours:number given_up:clear
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
@@ -1098,6 +1106,8 @@ person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number ask
 github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time proven_account:number
   proof_account:number proof_record:uuid proof_sig:bytes
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
+rules_release: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code person_id:uuid
+  account_id:number role_read_at:time agent_id:uuid session_id:uuid released_at:time
 release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
   conditions_total:number
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number

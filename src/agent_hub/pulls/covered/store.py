@@ -60,6 +60,8 @@ class Repo:
 _REPO: LiteralString = (
     "c.id, c.org_id, c.full_name, c.default_branch, c.state, c.interval_seconds, c.due_at, c.only_created"
 )
+REPO_COLUMNS: LiteralString = _REPO
+"""The columns of `hub.covered_repo c` in the order of `Repo`."""
 READ_STATES: LiteralString = "c.state IN ('covered', 'forbidden')"
 """The states the reader reads: a refused repository is asked again, so a lifted refusal shows."""
 READABLE: LiteralString = (
@@ -86,11 +88,13 @@ FACTS: LiteralString = (
     + shown.PERSON
     + ", jsonb_build_object('draft', p.draft, 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current,"
     " 'ci', p.ci, 'release', p.release, 'title', p.title, 'labels', p.labels, 'merge_ready', p.merge_ready,"
-    " 'review1_result', p.review1_result, 'review1_on_head', p.review1_on_head, 'review2_result', p.review2_result,"
-    " 'review2_on_head', p.review2_on_head) FROM hub.covered_pull p LEFT JOIN hub.task tt ON tt.id = p.responsible_task"
+    " 'merge_hold', NULL::jsonb, 'review1_result', p.review1_result, 'review1_on_head', p.review1_on_head,"
+    " 'review2_result', p.review2_result, 'review2_on_head', p.review2_on_head)"
+    " FROM hub.covered_pull p LEFT JOIN hub.task tt ON tt.id = p.responsible_task"
     " WHERE p.id = ANY(%(ids)s) AND p.state = 'open'"
 )
-"""The open ones among the pull requests, in the column order of `agent_hub.pulls.shown.FACTS`."""
+"""The open ones among the pull requests, in the column order of `agent_hub.pulls.shown.FACTS`. The hub merges none of
+them and stores no merge decision, so nothing of the hub holds one (`merge_hold`)."""
 
 
 def facts(connection: Any, ids: Collection[UUID]) -> list[tuple[Any, ...]]:
