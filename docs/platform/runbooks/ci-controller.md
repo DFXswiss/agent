@@ -832,7 +832,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   Its `reason` is `new_key` when a member's later start or rerun gave the check a new key, and `restart` when the controller restarted.
   `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
   When it does so with every such start, the hub or the runner is one from before the age of a start (`age_ms`): deploy the hub first, then the runner with or before the controller.
-  A single one may also be a start given right before the hub started again: the new process does not know its age, and the admin gives it again.
+  A single one may also be a start given right before the hub started again, or before the hub's wall clock was set back behind it: the hub then says no age, and the admin gives it again.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.
   Only a release rule's pull request is not held (`rule=release_rule`).
@@ -914,6 +914,7 @@ A newer head or a closed pull request drops the waiting decision and cancels not
 head posts `error` "superseded by a newer head" on the old head's statuses.
 A draft without `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts nothing.
 Where the controller started again and only starts of ADR-4463 had ordered the check, such a draft is not followed: once the schedule is known, or after the 300 s, the check ends with its own error under the same log line and does not run again; a new start runs it.
+Nothing is read at GitHub for that, so an older unfinished check run may stay beside the newer one that says the end; it ends once the poll follows the head again.
 A restart of the controller keeps the waiting decision in the ledger (`ended` with `pending`) and judges it for the
 rest of its 300 s - it never starts the check afresh.
 It follows the pull request for that also when it is a draft without `ci` now, but only for a decision of the base's

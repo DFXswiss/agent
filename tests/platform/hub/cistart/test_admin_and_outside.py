@@ -22,7 +22,6 @@ request outside the core repositories."""
 
 from __future__ import annotations
 
-import time
 from datetime import timedelta
 from typing import Any
 
@@ -95,12 +94,13 @@ def test_the_age_of_a_start_does_not_go_back_with_the_hubs_clock(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #4562, a security defect at `48174130`: the hub's clock was set back between the start and the
-    answer, and the age was too low by as much. The process that took the start says its age by its monotonic clock:
-    here the wall clock says that no time passed, and twenty seconds did. A hub that started again says none."""
+    answer, and the age was too low by as much. The process that took the start says its age by a clock nobody sets
+    back: here the wall clock says that no time passed, and twenty seconds did. A hub that started again says none."""
     pull(checkpoints, 48)
     status, made = ask(checkpoints, checkpoints.scene.admin, 48, past_review=True)
     assert (status, made["past_review"]) == (200, True), made
-    monkeypatch.setattr(age.TAKEN, "monotonic", lambda: time.monotonic() + 20.0)
+    before = age.TAKEN.clock
+    monkeypatch.setattr(age.TAKEN, "clock", lambda: before() + 20.0)
     [item] = device_open(checkpoints)[1]["past_review"]
     assert 20_000 <= item["age_ms"] < 80_000
     monkeypatch.setattr(store, "TAKEN", age.Taken())

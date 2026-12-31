@@ -74,9 +74,9 @@ class Scene:
             raise httpx.ReadError("the connection broke")
         return httpx.Response(status, headers=headers, content=body)
 
-    def start(self, reports: str = "check_runs") -> None:
-        """A new process of the controller."""
-        entry = {**config_data()["repositories"][0], "reports": reports}
+    def start(self, reports: str = "check_runs", **changes: Any) -> None:
+        """A new process of the controller; `changes` of the repository's entry in its configuration."""
+        entry = {**config_data()["repositories"][0], "reports": reports, **changes}
         control, _link, _github, clock, logs = _controller(self.tmp_path, repositories=[entry])
 
         async def sleep(_seconds: float) -> None:
@@ -583,8 +583,9 @@ def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> N
 def _book(tmp_path: Path, log: Callable[[str], None]) -> Book:
     book = Book.at(tmp_path / FILE, log)
     word = Word("pending", stamped("0123456789ab", "running"), "https://agent.test/t/1")
-    book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], True)
+    book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], True, True)
     book.standing[(REPO, SHA)] = {UNIT: word}
+    book.unread = {(REPO, SHA)}
     book.save()
     return book
 
@@ -594,6 +595,7 @@ def test_the_book_reads_back_what_it_wrote(tmp_path: Path) -> None:
     written = _book(tmp_path, logs.append)
     read = Book.at(tmp_path / FILE, logs.append)
     assert (read.places, read.standing, read.found) == (written.places, written.standing, True)
+    assert read.unread == written.unread == {(REPO, SHA)}
     assert (tmp_path / FILE).stat().st_mode & 0o777 == 0o600
     assert not Book.at(tmp_path / "none.json", logs.append).found
     assert logs == []
@@ -625,8 +627,10 @@ def test_an_entry_that_does_not_fit_is_left_out(tmp_path: Path, change: dict[str
     data = json.loads((tmp_path / FILE).read_text(encoding="utf-8"))
     data["places"] += [{**data["places"][0], "at": [REPO, NEW, UNIT], **change}, 5]
     data["standing"] += [5, [REPO, 1, {}], [REPO, NEW, {UNIT: ["pending"]}]]
+    data["unread"] += [5, [REPO], [REPO, 1]]
     (tmp_path / FILE).write_text(json.dumps(data), encoding="utf-8")
     book = Book.at(tmp_path / FILE, print)
+    assert book.unread == {(REPO, SHA)}
     assert list(book.places) == [(REPO, SHA, UNIT)]
     assert book.standing[(REPO, NEW)] == {}
 

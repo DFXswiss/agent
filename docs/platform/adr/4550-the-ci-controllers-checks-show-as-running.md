@@ -50,6 +50,7 @@ It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-379
    That a run is asked for is written before the request is sent.
    After a request without an answer the controller reads its App's runs of that name first and takes up what it finds, so it never creates a second run blindly.
    Without the file, as after its loss, the App's runs on a commit are read once and the unfinished ones of the names reported there are ended.
+   Since #4658 neither read is made for a commit that only starts of [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) concern: a new run says the end there, and what the lost request may have made is ended once the head is followed again.
 5. **Every check run is ended by the controller that wrote it** (the tables below).
    The hub's sweep of displays leaves out every name that begins with `agent/`.
    What a device's controller left behind when it stopped, the hub ends once it leads.

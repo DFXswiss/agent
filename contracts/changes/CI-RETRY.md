@@ -99,3 +99,5 @@ No heavy check runs in the CI any more, so nothing above that starts or repeats 
 - A restarted controller does not follow a draft without the label `ci` for a waiting decision of a check that only starts of ADR-4463 had ordered: it would read GitHub for such a start.
   It decides it from the ledger once the schedule is known, or after the same 300 s: the check ends with its own error on its status and the aggregate, and is not run again.
   The ledger then keeps it as an end judged for good (`final`), without `pending`, once GitHub took the statuses.
+- A waiting decision in the ledger says with `whole` that the aggregate `agent/ci` waited with it, as `own` says it of the check's own status.
+  So both get their last word also where the repository's `statuses` changed meanwhile; an older controller reads past the word.

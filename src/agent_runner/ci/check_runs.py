@@ -9,8 +9,10 @@ reader has to see (waiting, running) and has to know, also after a restart, whic
 commits (`Book.standing`). It is one file in the controller's spool (`FILE`), beside the ledger: written atomically
 (mode 0600) after every change and also before a creation is sent (`Place.asked`), so a creation whose answer never came
 is looked for at GitHub and never repeated blindly. A file that is missing or does not read is an empty book
-(`Book.found` False): the runs of the open heads are then read from GitHub once per commit. This module calls nothing;
-`ci.github` does."""
+(`Book.found` False): the runs of the open heads are then read from GitHub once per commit. A commit of `Book.unread`
+is the exception: only starts of ADR-4463 concern it, so nothing is read for it (KONZEPT E-93), and what a read would
+have found is looked for once the commit is followed again (`Place.lost`). This module calls nothing; `ci.github`
+does."""
 
 from __future__ import annotations
 
@@ -65,6 +67,9 @@ class Place:
     it."""
     asked: bool = False
     """A creation was sent and its answer is not known."""
+    lost: bool = False
+    """GitHub may have an unfinished run of the name whose ID nobody knows, older than `run`: the commit was `unread`
+    when its end was reported. The next report or poll that may read looks for it; until then nothing waits for it."""
 
     @property
     def open(self) -> bool:
@@ -86,6 +91,8 @@ class Place:
             found["older"] = self.older
         if self.asked:
             found["asked"] = True
+        if self.lost:
+            found["lost"] = True
         return found
 
 
@@ -114,8 +121,9 @@ def place_of(value: object) -> tuple[Key, Place] | None:
     if not isinstance(older, list) or not all(type(number) is int for number in older):
         return None
     repo, sha, name = value["at"]
-    asked = value.get("asked") is True
-    return (repo, sha, name), Place(_word_of(value.get("word")), run, phase, _word_of(value.get("shown")), older, asked)
+    word, shown = _word_of(value.get("word")), _word_of(value.get("shown"))
+    asked, lost = value.get("asked") is True, value.get("lost") is True
+    return (repo, sha, name), Place(word, run, phase, shown, older, asked, lost)
 
 
 @dataclass
@@ -129,6 +137,9 @@ class Book:
     standing: dict[Commit, dict[str, Word]] = field(default_factory=dict)
     """Commit -> the newest commit status of the App per context there, for a repository that reports check runs only:
     posted before it did, or in place of a check run GitHub refused. A commit is in here once its statuses were read."""
+    unread: set[Commit] = field(default_factory=set)
+    """The commits no report reads GitHub for (module docstring, `AppGitHub.leave_unread`); kept in the file, so a last
+    word a restart held up reads nothing either."""
     found: bool = False
     """The file was there and read."""
     text: str | None = None
@@ -159,6 +170,8 @@ class Book:
             words = entry[2] if isinstance(entry[2], dict) else {}
             read = {str(name): _word_of(word) for name, word in words.items()}
             book.standing[(entry[0], entry[1])] = {name: word for name, word in read.items() if word is not None}
+        unread = data.get("unread")
+        book.unread = {(at[0], at[1]) for at in (unread if isinstance(unread, list) else []) if _texts(at, 2)}
         book.found = True
         return book
 
@@ -183,6 +196,7 @@ class Book:
         used = {key[:2] for key in self.places} | {(repo, sha) for sha in shas}
         for commit in [commit for commit in self.standing if commit[0] == repo and commit not in used]:
             del self.standing[commit]
+        self.unread = {commit for commit in self.unread if commit[0] != repo or commit in used}
 
     def save(self) -> None:
         """Write the file when the book changed. A write that fails is logged and tried again with the next change:
@@ -192,7 +206,12 @@ class Book:
         standing = [
             [*commit, {name: word.entry() for name, word in words.items()}] for commit, words in self.standing.items()
         ]
-        data = {"places": [place.entry(key) for key, place in self.places.items()], "standing": standing}
+        data: dict[str, Any] = {
+            "places": [place.entry(key) for key, place in self.places.items()],
+            "standing": standing,
+        }
+        if self.unread:
+            data["unread"] = sorted([*commit] for commit in self.unread)
         text = json.dumps(data, sort_keys=True)
         if text == self.text:
             return

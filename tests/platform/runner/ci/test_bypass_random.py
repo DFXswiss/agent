@@ -100,7 +100,7 @@ class Rows(Hub):
 
     def begin(self) -> None:
         """The hub's process starts: what the one before noted of the starts it took is gone."""
-        self.ages = Taken(monotonic=lambda: self.world.now)
+        self.ages = Taken(clock=lambda: self.world.now)
 
     def wall(self) -> float:
         return self.world.now + self.off

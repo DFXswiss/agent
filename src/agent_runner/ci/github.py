@@ -33,7 +33,8 @@ written anywhere and never leave the controller.
   the result's text (Checks: write). A new phase that is no end is a new run (`POST /repos/{repo}/check-runs`), and the
   run before it is ended `cancelled`; a new text or the end updates the run (`PATCH …/check-runs/{id}`; `_show`). Which
   runs are the controller's own is kept over a restart (`runs`, `ci.check_runs`); a creation without an answer is
-  looked for (`GET /repos/{repo}/commits/{sha}/check-runs`) before another one is sent. Where GitHub refuses check
+  looked for (`GET /repos/{repo}/commits/{sha}/check-runs`) before another one is sent, but not on a commit only starts
+  of ADR-4463 concern (`leave_unread`): there a new run says the end without any read. Where GitHub refuses check
   runs (`forbidden`), the result goes out as a commit status and `ci.check_run_forbidden` says so;
 - `tidy_runs` (ADR-4550): once per poll and repository, what is left to do at its check runs; it reads the statuses of
   each new head once (`GET /repos/{repo}/commits/{sha}/statuses`), since a status of the app that already stands on a
@@ -902,9 +903,12 @@ class AppGitHub:
     async def _beside(self, repository: Repository, key: Key, word: Word) -> None:
         """Post `word` as a commit status as well where one of the App stands on the commit and says something else: a
         status can never be deleted, so one posted before the repository reported check runs only would stay `pending`,
-        or red after the check passed. A commit without one, every new head, gets check runs only."""
-        there = self.runs.standing.get(key[:2], {}).get(key[2])
-        if there is not None and not word.says(there):
+        or red after the check passed. A commit without one, every new head, gets check runs only. On one whose statuses
+        nobody read and nothing may read now (`Book.unread`) one may stand, so `word` is posted beside it."""
+        known = self.runs.standing.get(key[:2])
+        there = {} if known is None else known
+        unknown = known is None and key[:2] in self.runs.unread
+        if unknown or (key[2] in there and not word.says(there[key[2]])):
             await self._post_status(repository, key, word)
 
     async def check_run(
@@ -935,8 +939,15 @@ class AppGitHub:
         run: GitHub never moves a completed one back, and it tells the hub of a creation and an end only, so the run
         that says "running" is created `in_progress` (ADR-3794 point 4). The run before it, still `queued` (or
         `in_progress`, of a check that waits again), is ended right after as `cancelled`, no result - after, so the
-        newest run of the name is never an ended one that says nothing. The same report again writes nothing."""
-        if place.asked:
+        newest run of the name is never an ended one that says nothing. The same report again writes nothing.
+
+        On a commit nothing may read (`Book.unread`) a creation without an answer is not looked for: a new run says
+        `word`, and as the newest of its name it is the one every reader takes."""
+        if key[:2] in self.runs.unread:
+            place.lost = place.lost or place.asked or not self.runs.found
+            if place.asked:
+                self._set_aside(place)
+        elif place.asked or place.lost:
             await self._find_asked(repository, key, place)
             await self._end_older(repository, key, place)
         phase, conclusion = self._phase(key, place, word)
@@ -966,6 +977,14 @@ class AppGitHub:
         self.runs.save()
         await self._end_older(repository, key, place)
         return number
+
+    @staticmethod
+    def _set_aside(place: Place) -> None:
+        """The newest known run of the name is no longer the one a report goes to; an unfinished one is ended later
+        (`_end_older`)."""
+        if place.run is not None and place.phase != "completed":
+            place.older.append(place.run)
+        place.run = place.phase = place.shown = None
 
     @staticmethod
     def _phase(key: Key, place: Place, word: Word) -> tuple[str, str | None]:
@@ -1026,18 +1045,19 @@ class AppGitHub:
 
     async def _find_asked(self, repository: Repository, key: Key, place: Place) -> None:
         """Whether GitHub made the check run whose creation got no answer (`Place.asked`): the newest run of the App on
-        this name that is younger than every run known here is taken up, and what was unfinished before it is ended;
-        without one the creation never arrived. A failed read leaves the question open, so nothing is created."""
+        this name that is younger than every run known here is taken up, and what was unfinished before it is ended, a
+        run a report without a read left behind (`Place.lost`) as well; without one the creation never arrived. A failed
+        read leaves the question open, so nothing is created."""
         known = [number for number in (place.run, *place.older) if number is not None]
         found = await self._own_runs(repository, key[1], key[2])
         newer = [run for run in found if run.number > max(known, default=0)]
         if newer:
-            if place.run is not None and place.phase != "completed":
-                place.older.append(place.run)
-            place.older += [run.number for run in newer[1:] if run.phase != "completed"]
+            self._set_aside(place)
             place.run, place.phase, word = newer[0].number, newer[0].phase, place.word
             place.shown = word if word is not None and word.description == newer[0].summary else None
-        place.asked = False
+        behind = [run.number for run in found if run.phase != "completed" and run.number != place.run]
+        place.older += [number for number in behind if number not in place.older]
+        place.asked = place.lost = False
         self.runs.save()
 
     async def _own_runs(self, repository: Repository, sha: str, name: str | None = None) -> list[OwnRun]:
@@ -1099,16 +1119,35 @@ class AppGitHub:
 
     async def _leave_runs(self, repository: Repository, key: Key) -> None:
         """The repository reports commit statuses again: end what its check runs left unfinished on `key`, before the
-        status is posted, so the status is the newer report."""
+        status is posted, so the status is the newer report. A creation without an answer is looked for first; on a
+        commit nothing may read (`Book.unread`) a run that ended without a result becomes the newest of the name."""
         place = self.runs.places.get(key)
-        if place is None or place.settled:
+        unread = key[:2] in self.runs.unread
+        if place is None or (place.settled and (unread or not place.lost)):
             return
-        if place.asked:
+        if not unread and (place.asked or place.lost):
             await self._find_asked(repository, key, place)
-        if place.run is not None and place.phase != "completed":
-            place.older.append(place.run)
-        place.run = place.phase = place.shown = None
+        self._set_aside(place)
+        if place.asked:
+            place.lost = True
+            version = None if place.word is None else version_in(place.word.description)
+            text = REPLACED if version is None else stamped(version, REPLACED)
+            body = self._run_body(key[2], Word("error", text), "completed", "cancelled")
+            await self._create_run(repository, key, place, body)
+            place.asked = False
         await self._end_older(repository, key, place)
+
+    def leave_unread(self, repository: Repository, sha: str) -> None:
+        """No report on the commit reads GitHub from now on (`Book.unread`): only starts of ADR-4463 concern it."""
+        if (repository.key, sha) not in self.runs.unread:
+            self.runs.unread.add((repository.key, sha))
+            self.runs.save()
+
+    def read_again(self, repository: Repository, sha: str) -> None:
+        """The controller follows a head at the commit: its reports read what they need."""
+        if (repository.key, sha) in self.runs.unread:
+            self.runs.unread.remove((repository.key, sha))
+            self.runs.save()
 
     def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]:
         """Commit, name and last text of every check run of the repository that is not ended."""
@@ -1127,7 +1166,8 @@ class AppGitHub:
         """What a poll owes the check runs of a repository, with the heads of its open pull requests (`shas`):
 
         - the statuses of a commit reported on for the first time are read once (`Book.standing`), and its check runs as
-          well while no file of an earlier start was there (`Book.found`);
+          well while no file of an earlier start was there (`Book.found`) - never those of a commit of `Book.unread`;
+        - what a report without a read may have left behind (`Place.lost`) is looked for once the commit is read again;
         - an earlier run GitHub did not let end is ended, an unfinished run behind its last report is brought up to it
           (GitHub had refused it, `forbidden`), and a status that stands beside it as well (`_beside`);
         - commits with nothing left to do are forgotten.
@@ -1152,6 +1192,8 @@ class AppGitHub:
         if not repository.as_check_runs:
             await self._leave_runs(repository, key)
             return
+        if place.lost and not place.asked and key[:2] not in self.runs.unread:
+            await self._find_asked(repository, key, place)  # nothing new may be reported for the name
         if place.older:
             await self._end_older(repository, key, place)
         word = place.word
@@ -1162,6 +1204,8 @@ class AppGitHub:
         if repository.as_statuses or key[1] not in shas:
             return
         if key[:2] not in self.runs.standing:
+            if key[:2] in self.runs.unread:
+                return  # the last word there goes out as a status as well (`_beside`)
             await self._read_commit(repository, key[1])
             await self._end_older(repository, key, place)  # what the read found; the names after this one end theirs
         await self._beside(repository, key, word)

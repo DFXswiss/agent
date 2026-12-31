@@ -663,6 +663,10 @@ class CheckRuns(Protocol):
 
     async def tidy_runs(self, repository: Repository, shas: set[str]) -> None: ...
 
+    def leave_unread(self, repository: Repository, sha: str) -> None: ...
+
+    def read_again(self, repository: Repository, sha: str) -> None: ...
+
 
 RUN_ENDED = "no result: this head is no longer checked"
 """The text of a check run that no followed pull request reports any more (`Controller._tidy_runs`)."""
@@ -1134,13 +1138,15 @@ def orphan_of(value: object) -> Orphan | None:
 EndedKey = tuple[str, int, str, str, str]
 """An ended run of the ledger (`Controller.ended_runs`): repository key, pull request number, head SHA, digest of the
 definition and check name."""
-Ended = tuple[int, str, int, bool, str | None, str | None, float | None, bool, bool]
+Ended = tuple[int, str, int, bool, str | None, str | None, float | None, bool, bool, bool]
 """What the ledger keeps of an ended run: its attempt (`Run.attempt`), end state, the schedule's count (`Run.tries`),
 whether its `error` was judged for good (`Run.final`), the reason of the end (`Run.reason`), the description of
 the status the end owes (`Run.want`, whether GitHub took it or not; of an end whose retry decision waits, the status of
 the end) and, while that decision waits for the hub's schedule, when the end came on the wall clock (`pending`,
-`Run.awaiting`), whether a command had ordered the check (`Run.ordered`) and whether its own status goes to GitHub
-(`Repository.per_check`; an older controller posted a heavy check's in every setting)."""
+`Run.awaiting`), whether a command had ordered the check (`Run.ordered`), whether its own status goes to GitHub
+(`Repository.per_check`; an older controller posted a heavy check's in every setting) and whether the aggregate that
+waits for the decision does (`Repository.aggregated`). Both are those of the time of the end, so a status a repository
+no longer asks for gets its last word all the same."""
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
@@ -1999,6 +2005,7 @@ class Controller:
                 continue
             listed.append((repository, pulls))
             self._note_heads(repository, pulls)
+            self._spare_reads(repository)  # while it is still known what only such starts concern
             self._revoke_left(repository, pulls)  # first: whatever follows finds no release of a head that left
             await self._close_gone(repository, {pull.number for pull in pulls})
             await self._orders(repository, pulls)
@@ -2007,6 +2014,7 @@ class Controller:
                 await self._supersede(repository, pull)
             await self._settle(repository, pulls)
         for repository, pulls in listed:
+            self._spare_reads(repository)  # the starts read in this poll as well
             for pull in pulls:
                 await self._pull(repository, pull)
                 self._note_unfollowed(repository, pull)
@@ -2378,6 +2386,7 @@ class Controller:
                     status = None if shown is None else shown[1]
                     pending = None if waits is None else waits.wall
                     own = waits is not None and head.repository.per_check
+                    whole = waits is not None and head.repository.aggregated
                     ordered = waits is not None and run.ordered
                     found[key] = (
                         run.attempt,
@@ -2389,6 +2398,7 @@ class Controller:
                         pending,
                         ordered,
                         own,
+                        whole,
                     )
         return [
             {
@@ -2408,6 +2418,7 @@ class Controller:
                 **({"pending": pending} if pending is not None else {}),
                 **({"ordered": True} if ordered else {}),  # with `pending`: the run again starts on a draft as well
                 **({"own": True} if own else {}),  # with `pending`: its own status waits for a last word
+                **({"whole": True} if whole else {}),  # with `pending`: the aggregate waits for one
             }
             for (repo, number, sha, version, name), (
                 attempt,
@@ -2419,6 +2430,7 @@ class Controller:
                 pending,
                 ordered,
                 own,
+                whole,
             ) in sorted(found.items(), key=lambda item: item[0])
         ]
 
@@ -2435,7 +2447,7 @@ class Controller:
             # bounds of `_attempts_of`: a positive count
             tries, final, reason = entry.get("tries"), entry.get("final", False), entry.get("reason")
             status, pending = entry.get("status"), entry.get("pending")
-            ordered, own = entry.get("ordered", False), entry.get("own", False)
+            ordered, own, whole = (entry.get(flag, False) for flag in ("ordered", "own", "whole"))
             waits = pending is None or (
                 isinstance(pending, (int, float))
                 and not isinstance(pending, bool)
@@ -2452,7 +2464,7 @@ class Controller:
                 and named
                 and described
                 and waits
-                and all(isinstance(flag, bool) for flag in (final, ordered, own))
+                and all(isinstance(flag, bool) for flag in (final, ordered, own, whole))
                 and isinstance(repo, str)
                 and self.config.repository(repo) is not None
                 and isinstance(number, int)
@@ -2480,6 +2492,7 @@ class Controller:
                     None if pending is None else float(pending),
                     ordered,
                     own,
+                    whole,
                 )
                 self.ended_runs[(repo.lower(), number, sha, version, name)] = ended
 
@@ -2599,9 +2612,10 @@ class Controller:
         """Forget the ended runs of an earlier start for this head (except those of the definition `keep`, with `names`
         those of its checks alone), and give each whose retry decision still waited its last word: `error` with `note`,
         stamped with its definition's digest, on its own status and the aggregate, as the repository's `statuses` names
-        them, the own status of a heavy check of an older controller always (kept as `own`), again on later ticks until
-        GitHub takes it (`_leave`)."""
+        them, and on those it named when the check ended (kept as `own` and `whole`), as the own status of a heavy check
+        of an older controller, again on later ticks until GitHub takes it (`_leave`)."""
         ended: dict[str, list[str]] = {}
+        whole: set[str] = set()
         for key in [
             key
             for key in self.ended_runs
@@ -2614,13 +2628,27 @@ class Controller:
                 own = ended.setdefault(key[3], [])
                 if repository.per_check or found[8]:
                     own.append(key[4])
+                if repository.aggregated or found[9]:
+                    whole.add(key[3])
         for version, posted in sorted(ended.items()):
             contexts = [f"agent/{name}" for name in sorted(posted)]
-            contexts += [aggregate.CONTEXT] if repository.aggregated else []
+            contexts += [aggregate.CONTEXT] if version in whole else []
             for context in contexts:
                 item = Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock())
                 if not self._reported(item, number) and not self._yields(item, number):
                     self._leave(item)
+
+    def _spare_reads(self, repository: Repository) -> None:
+        """No report on the head of a pull request reads GitHub while only starts of ADR-4463 concern it (`PollOnly`)
+        and the controller does not follow it (KONZEPT E-93): neither the last word of a check nor what a poll tidies,
+        however the results reach GitHub (`AppGitHub.leave_unread`), also once the pull request closed or has another
+        head. A followed head reads again (`_store`)."""
+        if self.runs is None:
+            return
+        followed = {head.sha for head in self.heads.values() if head.repository.key == repository.key}
+        for (repo, _number), marks in self.poll_only.items():
+            if repo == repository.key and marks.sha not in followed:
+                self.runs.leave_unread(repository, marks.sha)
 
     async def _judge_left(self, repository: Repository, pull: Pull) -> None:
         """Decide the waiting retry decisions of a head that is not followed for them: only starts of ADR-4463 asked for
@@ -2651,20 +2679,23 @@ class Controller:
                 continue
             for name, (attempt, state, tries, _final, reason, status, *_waited) in ended.items():
                 place = (*key, pull.head_sha, version, name)
-                self.ended_runs[place] = (attempt, state, tries, True, reason, status, None, False, False)
+                self.ended_runs[place] = (attempt, state, tries, True, reason, status, None, False, False, False)
                 self.unjudged_since.pop(place, None)
                 self.log(f"ci.check_unjudged_ended number={pull.number} check={name}")
 
     async def _post_left(self, repository: Repository, pull: Pull, version: str, ended: Mapping[str, Ended]) -> bool:
-        """Post the own error of each check of `ended` and the aggregate, as the repository's `statuses` names them
-        (`_judge_left`). The aggregate names the checks of this head the ledger knows as not passed. False when GitHub
-        did not take one of them now."""
+        """Post the own error of each check of `ended` and the aggregate, as the repository's `statuses` names them or
+        named them when the check ended (`_judge_left`). The aggregate names the checks of this head the ledger knows as
+        not passed. No way a result reaches GitHub reads anything there for it (`_spare_reads`). False when GitHub did
+        not take one of them now."""
         words: list[tuple[str, str, str]] = []
-        for name, (_attempt, state, _tries, _final, reason, status, _pending, _ordered, own) in sorted(ended.items()):
+        for name, (_attempt, state, _tries, _final, reason, status, _pending, _ordered, own, _whole) in sorted(
+            ended.items()
+        ):
             if repository.per_check or own:
                 text = describe(state, reason, 0, None) if status is None else status
                 words.append((f"agent/{name}", STATUS_OF[state], text))
-        if repository.aggregated:
+        if repository.aggregated or any(end[9] for end in ended.values()):
             place = (repository.key, pull.number, pull.head_sha, version)
             known = {key[4]: end[1] for key, end in self.ended_runs.items() if key[:4] == place and end[6] is None}
             known |= {name: end[1] for name, end in ended.items()}
@@ -2744,7 +2775,7 @@ class Controller:
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found, left = self.ended_runs.pop(key, None), self.left_runs.get(key)
         if found is not None:
-            attempt, state, tries, final, reason, status, pending, was_ordered, _own = found
+            attempt, state, tries, final, reason, status, pending, was_ordered, *_posted = found
             # a person's new command after a restart runs a check again only after an `error` - whether the command was
             # read before or after the head was accepted again (Review 1 round 11) - under the next key so the runner
             # never joins the old end (a `cancelled` end has the status `error` too)
@@ -4108,6 +4139,8 @@ class Controller:
         """Follow `head`; one that comes back, or whose base changed the definition, is followed anew. A last word of
         its earlier turn (a leftover) goes with the first status the head posts on the same context (`_overtake`)."""
         self.heads[(head.repository.key, head.number)] = head
+        if self.runs is not None:
+            self.runs.read_again(head.repository, head.sha)
 
     def _overtake(self, head: Head, context: str, state: str) -> None:
         """Drop the leftovers of the head's commit on `context`, on which the head posts a status now (`_status`): an

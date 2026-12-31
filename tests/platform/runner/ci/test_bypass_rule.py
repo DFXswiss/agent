@@ -60,24 +60,24 @@ LINT_ALONE = DEFINITION.replace(b'"unit", "kind": "light"', b'"unit", "kind": "h
 
 
 class Paged(Hub):
-    """A hub whose page is full: it does not show the starts of `displaced`, which are open all the same. Its monotonic
-    clock is `clock`, which goes on beside the controller's, and its wall clock is `off` seconds from it; the age of a
-    start is the hub's own (`agent_hub.cistart.age.Taken`)."""
+    """A hub whose page is full: it does not show the starts of `displaced`, which are open all the same. `clock` goes
+    on beside the controller's; the clock the hub notes a start by stood still for `paused` seconds of it, and its wall
+    clock is `off` seconds from it. The age of a start is the hub's own (`agent_hub.cistart.age.Taken`)."""
 
     def __init__(self) -> None:
         super().__init__()
         self.displaced: set[str] = set()
         self.clock = [0.0]
-        self.off = 0.0
+        self.off = self.paused = 0.0
         self.taken: dict[str, datetime] = {}
-        self.ages = Taken(monotonic=lambda: self.clock[0])
+        self.ages = Taken(clock=lambda: self.clock[0] - self.paused)
 
     def wall(self) -> datetime:
         return datetime.fromtimestamp(1_000_000.0 + self.clock[0] + self.off, UTC)
 
     def takes(self, ident: str, *, ago: float = 0.0) -> dict[str, Any]:
         """An admin's start past the review rule the hub took `ago` seconds before now."""
-        self.ages.note(UUID(ident), self.clock[0] - ago)
+        self.ages.note(UUID(ident), self.ages.clock() - ago)
         self.taken[ident] = self.wall() - timedelta(seconds=ago)
         return {**past_start(ident), "created_at": _iso(self.taken[ident])}
 
@@ -472,6 +472,35 @@ def test_a_hub_clock_set_back_makes_no_start_younger(tmp_path: Path, back: float
     assert _started(link) == LINT
 
 
+@pytest.mark.parametrize(
+    ("paused", "back"),
+    [(30.0, 45.0), (0.0, 45.0), (0.0, 35.0)],
+    ids=["the clock stood still", "the clock went on", "the clock went on, wall ahead of the start"],
+)
+def test_a_hub_that_slept_and_was_set_back_makes_no_start_younger(tmp_path: Path, paused: float, back: float) -> None:
+    """Review 2 of #4658, a security defect at `17e738b9`: a full page hid the start, the hub slept for thirty seconds,
+    the pull request closed and opened again meanwhile, and the hub's wall clock was then set back by 45 seconds. The
+    wall clock stood behind the start and the other clock had stood still, so its ten seconds were the age: the start
+    looked given after the closure, and its check ran without the Review 1. A wall clock behind the start gives no age,
+    and the hub's clock goes on while it sleeps."""
+    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=DEFINITION)
+    hub, link.first[SHA] = link.hub, False
+    assert isinstance(hub, Paged)
+    hub.clock = clock
+    _ticks(control, clock, 2)
+    began = clock[0]
+    hub.starts[OTHER], link.past, hub.displaced = hub.takes(OTHER), {OTHER}, {OTHER}
+    _ticks(control, clock, 1)
+    before, github.open = github.open, []
+    _ticks(control, clock, 1)  # the closure, ten seconds after the start
+    github.open, hub.displaced = before, set()
+    clock[0], hub.paused, hub.off = began + 40.0, paused, -back
+    _ticks(control, clock, 3)
+    assert (hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
+    assert _pass_over(control, link, clock, hub.takes(FOURTH, ago=2.0)) == ("taken", None)
+    assert _started(link) == LINT
+
+
 def test_a_start_a_hub_that_began_again_no_longer_places_is_over(tmp_path: Path) -> None:
     """What the hub noted went with its process: the start has no age, so it is over, and a new one runs the check."""
     control, link, _github, clock, _logs = _setup(tmp_path, Paged(), definition=DEFINITION)
@@ -480,7 +509,7 @@ def test_a_start_a_hub_that_began_again_no_longer_places_is_over(tmp_path: Path)
     hub.clock = clock
     _ticks(control, clock, 2)
     given = hub.takes(OTHER)
-    hub.ages = Taken(monotonic=lambda: clock[0])
+    hub.ages = Taken(clock=lambda: clock[0])
     assert _pass_over(control, link, clock, given) == ("refused", PULL_LEFT)
     assert _pass_over(control, link, clock, hub.takes(FOURTH)) == ("taken", None)
     assert _started(link) == LINT

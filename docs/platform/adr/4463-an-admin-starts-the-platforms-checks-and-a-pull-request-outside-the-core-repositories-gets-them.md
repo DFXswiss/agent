@@ -96,9 +96,12 @@ The hub does not know which repositories a controller serves.
     - The start is older than what this controller itself saw of the head without a break (`_stands`).
       It may have been given before the controller ran, or a failed read or a full page had hidden it, and the pull request may have left and come back by then.
       The hub says how old the start is (`age_ms`), by its own clocks alone.
-      The hub process that took the start noted the moment by its monotonic clock, which nobody sets back (`agent_hub.cistart.age`).
-      The age is the larger of what that clock and the wall clock say, so no step of the wall clock back makes a start younger.
+      The hub process that took the start noted the moment by a clock nobody sets back (`agent_hub.cistart.age`).
+      On Linux that is the time since the host booted (`CLOCK_BOOTTIME`), which goes on while the host is suspended, elsewhere the monotonic clock.
+      The age is the larger of what that clock and the wall clock say, so a step of the wall clock back alone makes no start younger.
       A process that did not take the start, as after a restart of the hub, says no age.
+      It says none either while its wall clock stands behind the start: that one was surely set back, whatever the other clock says.
+      What remains is under "Limits".
       The controller counts that back from the moment it asked, by its monotonic clock, which gives the earliest moment the start can have been given.
       It takes the age as 0.2 % longer (`CLOCK_DRIFT`): each of the two clocks may be slewed by 0.05 % while it is set right, in opposite directions, and the rest is margin.
       Only a start given after the last list without the head, or after the controller's own first poll, stands.
@@ -159,7 +162,8 @@ Every call of the controller at GitHub (`src/agent_runner/ci/github.py`) and wha
 | `ahead`, `open_release` | every poll, per release rule | the same |
 | `series`, `listing`, `changes`, `blob`, `released` | every poll, the migration numbers | the same |
 | `app_slug`, `token` | by the clock | the same |
-| `status`, `check_run` | a write: the result of a check | the results of its checks |
+| `status`, `check_run` | a write: the result of a check; after a creation without an answer the App's check runs are read first | the results of its checks; nothing is read on a head nobody follows |
+| `tidy_runs` | the statuses of each new head once, and its check runs after the file was lost | nothing on a head nobody follows |
 
 After a restart the gate reads the Review 1 of a followed head once more, with or without such a start.
 Where such a start left no check held, the gate counts the Review 1 instead of the tick and begins with the next poll, as without the start.
@@ -168,6 +172,14 @@ Where that check had ended in an error whose retry still waited for the hub's sc
 Once the schedule is known, or after the five minutes every such decision waits, the check ends with its own error, on its status and on `agent/ci`.
 A check that a restart of the runner cut waits for the schedule without that limit, as everywhere.
 It is not run again: a run needs the head followed, which is a read, and a new start runs it.
+However the results reach GitHub, nothing is read for that end, nor for the end of such a head that closed or was replaced (`Controller._spare_reads`, `AppGitHub.leave_unread`):
+
+- Where the creation of a check run had no answer, a new run says the end instead of a look for the first one, and it counts as the newest of its name.
+- Where nobody read which commit statuses stand on the commit, the end goes out as a status as well.
+- Where `statuses` changed meanwhile, the statuses the earlier setting left `pending` get the end too, the aggregate as well as the one of the check.
+
+The file of the check runs names such commits, so a further restart reads nothing either.
+Once the poll follows the head for another reason, the reports read again and end what the lost creation may have left.
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.
 The facts read are those without the start, and the transfers those of an ordinary start of the same checks.
 
@@ -211,7 +223,7 @@ A session's `ci.rerun` stays as it was: its task's own pull requests alone conce
 A start past the review rule lives at the controller as a noted start, and from the hub's confirmation on as a release.
 Each cell names what happens; the last column names the tests that hold the row, listed below the tables.
 "Revoked" is point 13: nothing is released, and the hub gets `pull_request_left`.
-Every row but S8, S9, S11, S15, R11 and the missing download link is also an event of the random courses (T).
+Every row but S8, S9, S11, S15, S29, R11 and the missing download link is also an event of the random courses (T).
 
 The start (`StartIntent`):
 
@@ -226,7 +238,8 @@ The start (`StartIntent`):
 | an hour passes | the hub ends it `expired`; the note goes after two hours | the hub took it before, or refuses the end | S3, S15 |
 | the device's wall clock is off, or jumps | nothing: no note and no age depends on it | the same | S24, S25 |
 | the hub's answer takes long | its age counts from the moment it was asked for | the same | S26 |
-| the hub's wall clock is set back | nothing: its age counts by the hub's monotonic clock | the same | S27 |
+| the hub's wall clock is set back | behind the start: revoked on its first read; else nothing, its age counts by the clock nobody sets | the same end is asked again | S27 |
+| the hub's host is suspended | nothing: the clock its age counts by goes on | the same | S29 |
 | the hub starts again | revoked on its first read; one noted before stands | the same end is asked again | S28 |
 | the answer names no age | revoked on its first read | not reached | S22, S28 |
 | the ledger takes no write | `taken` is not asked; judged again on the next poll | written before it was asked | S4 |
@@ -324,8 +337,11 @@ The tests are in `tests/platform/runner/ci/`, in `test_starts_controller.py`, `t
 - S27: `test_a_hub_clock_set_back_makes_no_start_younger`, and at the hub
   `test_the_age_of_a_start_does_not_go_back_with_the_hubs_clock` (`test_admin_and_outside.py`)
 - S28: `test_a_start_a_hub_that_began_again_no_longer_places_is_over`
+- S29: `test_a_hub_that_slept_and_was_set_back_makes_no_start_younger`, and
+  `test_the_noted_clock_goes_on_while_the_host_is_suspended` (`test_view.py`)
 - The retry decision of a draft nobody follows: `test_a_retry_decision_of_a_draft_not_followed_ends_its_check`,
-  `test_a_retry_decision_github_did_not_hear_of_outlives_a_restart`
+  `test_a_retry_decision_github_did_not_hear_of_outlives_a_restart`, and with every request to GitHub counted
+  `test_a_left_decision_reads_nothing_at_github` and the tests after it (`test_left_reports.py`)
 - R1: `test_a_spent_release_starts_one_check_whatever_the_runner_forgot`, against the runner's real area
 - R2: `test_a_start_that_never_left_keeps_its_release`
 - R3: `test_a_restart_ends_the_release_that_waits_and_follows_the_check_that_runs`,
@@ -408,6 +424,15 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
   The admin gives it again.
   That counts on the one hub process a database has ([hub-operation.md](../runbooks/hub-operation.md)); with a second one a start the other took is over as well.
 - A step of the hub's wall clock ahead makes the open starts older, so one of the minutes before may be over although its head stayed.
+- A step back behind a start ends that start if no poll had read it yet; the admin gives it again.
+- Two cases can still make a start too young, so that one given before a closure is taken for a later one.
+  - Every clock of the hub's host stands still for a while, as when a hypervisor stops the whole guest, and the wall clock is then behind the true time by more than it stood still or was never put right.
+    Then no clock of the hub knows the true age.
+    The same holds without a hypervisor on a system without `CLOCK_BOOTTIME` whose host was suspended.
+    A wall clock behind the start is noticed; one set back by less than the start's true age is not.
+  - The clocks of the hub and of the device run apart by more than the 0.2 % of `CLOCK_DRIFT`.
+- A check run whose creation had no answer, on a head nobody follows, may stay unfinished beside the newer one that says the end.
+  Every reader takes the newest; the older one ends once the head is followed again, else GitHub gives it up after 14 days.
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.
@@ -438,6 +463,9 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 - Add those two minutes to the comparison as a margin: every start given within two minutes after a push or a reopening would be refused.
   An admin gives one exactly then, and a clock that jumps further would still let one through.
 - Count the age by the hub's wall clock alone, as #4562 did: that clock set back by some seconds let a start given before a closure run.
+- Count the noted moment by the monotonic clock everywhere: on Linux it stands still while the host is suspended, and a wall clock set right afterwards then hid that time.
+- Trust the noted clock also while the wall clock is behind the start: where the noted one had stood still, the age was too low.
+- Look for the check run of a creation without an answer before the end of a head nobody follows is posted: a read for such a start alone.
 - Keep the hub's boot and its boot clock in the row of the start: a migration that gains only the starts of the last poll before a restart of the hub.
   A hub on another host, or one that booted, has no use for them.
 - Take the time of the database: that is a wall clock as well, and PostgreSQL offers no other one.

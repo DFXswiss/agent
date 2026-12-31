@@ -645,10 +645,10 @@ def create(
     comment otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module
     docstring). `past_review`: an admin's start that a missing Review 1 does not hold (module docstring, "An admin").
     `beyond`: the hub keeps pull requests outside the core repositories (`pull`). `by`: the operation of a session that
-    orders the rerun for `user`; its ID is the start's, and only write rights let it. The start is noted by the
-    process's monotonic clock before it is stored, so no answer names one past the review rule without its age
+    orders the rerun for `user`; its ID is the start's, and only write rights let it. The start is noted by a
+    clock nobody sets back before it is stored, so no answer names one past the review rule without its age
     (`TAKEN`)."""
-    asked_at = TAKEN.monotonic()
+    asked_at = TAKEN.clock()
     if by is not None:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     org, by_admin = _writable(connection, user, wg, admin=past_review)
@@ -829,15 +829,14 @@ def open_starts(connection: Connection, found: DeviceView, clock: Callable[[], d
     past_review, poll_only, cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or,
     when a session asked, in `session_reruns` of the same form and no other list, an admin's past the review rule in
     `past_review` of the same form with `age_ms` (`agent_hub.cistart.age.Taken.age_ms`, read after the starts, so the
-    controller needs no clock of its device to tell what came first; None for one this hub process did not take), and
-    every other one the hub refused before ADR-4463, a rerun as well, in `poll_only`
-    of the same form with `rerun`, `outside` (the pull request is outside the core repositories, so the controller
-    compares the workgroup) and `by_admin` (an admin gave it for a core repository by the role of the organization
-    alone, so the hub judged the workgroup), each in no other list; the page takes the members' first, then the
-    hub's own and those of `past_review` and `poll_only` (`_page`). A start of the hub's own stands in
-    both lists and takes a place in each, so all six
-    together hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from
-    `automatic` alone."""
+    controller needs no clock of its device to tell what came first; None for one this hub process did not take and
+    while the hub's wall clock is behind it), and every other one the hub refused before ADR-4463, a rerun as well, in
+    `poll_only` of the same form with `rerun`, `outside` (the pull request is outside the core repositories, so the
+    controller compares the workgroup) and `by_admin` (an admin gave it for a core repository by the role of the
+    organization alone, so the hub judged the workgroup), each in no other list; the page takes the members' first, then
+    the hub's own and those of `past_review` and `poll_only` (`_page`). A start of the hub's own stands in both lists
+    and takes a place in each, so all six together hold at most `DEVICE_SHOWN` entries and the runner, which bounds them
+    the same way, never cuts one from `automatic` alone."""
     wgs = _wgs(found)
     if not wgs:
         empty = ("starts", "automatic", "reruns", "session_reruns", "past_review", "poll_only")
