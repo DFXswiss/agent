@@ -450,7 +450,7 @@ def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
         return said(scene, in_line(scene)[0])
 
     def line(device: str, reason: str) -> str:
-        return f"- {device[:8]}…{device[-4:]}: {reason}"
+        return f"- {reason}: {device[:8]}…{device[-4:]}"
 
     scene.desk.execute(
         "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s,"

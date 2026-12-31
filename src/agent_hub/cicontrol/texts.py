@@ -155,15 +155,22 @@ def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> s
 
 
 def devices(waits: Mapping[str, Any] | None) -> str:
-    """One line for each device the job judged, with what keeps it from taking the check; empty without a judgement.
-    What does not fit is counted, never left out silently."""
+    """One line for each reason that keeps devices from taking the check, with every device it holds for; empty without a
+    judgement. Every reason is named: where the IDs do not fit, the rest of them is counted under its reason."""
     if waits is None or waits.get("why") != "room":
         return ""
-    lines = [f"- {_short(device)}: {POINTS.get(point, point)}" for device, point in sorted(waits["devices"].items())]
-    found: list[str] = []
-    for index, line in enumerate(lines):
-        more = f"- and {len(lines) - index} more"
-        if len("\n".join([*found, line, more])) > DEVICES_MAX:
-            return "\n".join([*found, more])
-        found.append(line)
-    return "\n".join(found)
+    found: dict[str, list[str]] = {}
+    for device, point in sorted(waits["devices"].items()):
+        found.setdefault(POINTS.get(point, point), []).append(_short(device))
+    shown = min(max(map(len, found.values()), default=0), DEVICES_MAX)
+    while shown > 1 and len(_by_reason(found, shown)) > DEVICES_MAX:
+        shown -= 1
+    return _by_reason(found, shown)
+
+
+def _by_reason(found: Mapping[str, Sequence[str]], shown: int) -> str:
+    """The lines of `devices` with at most `shown` IDs each."""
+    return "\n".join(
+        f"- {reason}: {', '.join(ids[:shown])}" + (f" and {len(ids) - shown} more" if len(ids) > shown else "")
+        for reason, ids in sorted(found.items())
+    )

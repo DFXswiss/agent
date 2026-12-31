@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -99,14 +100,27 @@ def test_a_waiting_check_says_no_room_only_after_a_judgement_of_the_devices() ->
 
 def test_the_devices_of_a_waiting_check_fit_the_check_run_and_none_is_left_out_silently() -> None:
     """The list and the description together keep the bound of a check run's text (`display.form_holds`)."""
-    every = {f"01a2{index:04x}-0000-7000-8000-00000000{index:04x}": "organization" for index in range(300)}
-    found = texts.devices({"why": "room", "devices": every}).splitlines()
-    assert found[0] == "- 01a20000…0000: not assigned to this workgroup itself"
-    assert found[-1] == f"- and {300 - len(found) + 1} more"
-    words = checkruns.Words("agent/checks", "pending", "x" * texts.DESCRIPTION_MAX, detail="\n".join(found))
-    assert len(words.summary) <= display.TEXT_MAX
-    few = {"why": "room", "devices": {"01a20903-1862-76b0-a250-af0dd250377a": "cpu"}}
-    assert texts.devices(few) == "- 01a20903…377a: not enough free CPU"
+
+    def fleet(count: int, points: Sequence[str]) -> dict[str, str]:
+        return {
+            f"01a2{index:04x}-0000-7000-8000-00000000{index:04x}": points[index % len(points)] for index in range(count)
+        }
+
+    def listed(devices: dict[str, str]) -> str:
+        found = texts.devices({"why": "room", "devices": devices})
+        words = checkruns.Words("agent/checks", "pending", "x" * texts.DESCRIPTION_MAX, detail=found)
+        assert len(words.summary) <= display.TEXT_MAX
+        return found
+
+    few = {"01a20903-1862-76b0-a250-af0dd250377a": "cpu", **fleet(2, ["disk"])}
+    assert listed(few) == "- not enough free CPU: 01a20903…377a\n- not enough free disk: 01a20000…0000, 01a20001…0001"
+    forty = fleet(40, ["cpu", "memory", "organization"])
+    assert listed(forty).count("…") == 40
+    points = sorted(texts.POINTS)
+    lines = listed(fleet(100 * len(points), points)).splitlines()
+    assert {line.removeprefix("- ").partition(":")[0] for line in lines} == set(texts.POINTS.values())
+    for line in lines:  # every reason counts all of its devices
+        assert line.count("…") + int(line.rpartition(" and ")[2].removesuffix(" more")) == 100
 
 
 def test_every_point_a_device_fails_on_has_its_words() -> None:

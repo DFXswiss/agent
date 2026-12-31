@@ -2679,6 +2679,7 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
    A check a device has room for is placed by the next round of the job, however many writers wait for the global audit lock; only a placement lock held for longer, an earlier check that waits, or a round that is full leaves it to a later one.
    A check without a device for a minute says why in its check run: that the devices were judged and none has room, with the reason of each device assigned to the workgroup (its ID, no name, since a check run is public); that it stands behind an earlier check; or that no device was judged for it.
+   The devices of one reason stand on one line; every reason is named, and where the IDs of a very large workgroup do not fit, the rest is counted under its reason.
    While it goes on waiting for room, the devices in the check run are renewed at most every 10 minutes, and the text names the time they were judged, since all writes of the hub to GitHub share one budget.
    So these words stay until the device that gets the check claims it.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
