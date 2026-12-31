@@ -152,7 +152,9 @@ function Form({
     }
     setStatus({ kind: 'saving' });
     try {
-      const saved = await saveSettings(app.tasks, { org, wg, settings: parsed.settings, base: from, overwrite });
+      const saved = await constraints.during(() =>
+        saveSettings(app.tasks, { org, wg, settings: parsed.settings, base: from, overwrite }),
+      );
       // what was typed while the save ran stays, now on top of the saved settings
       setDraft((last) =>
         last === null || last === draft

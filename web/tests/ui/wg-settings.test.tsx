@@ -4,6 +4,7 @@
 // rules of the newest settings: never "saved" while it does not, publishing them again, and the warning on opening.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { blockOrg, setLog } from '../../src/core/store/slices/orgs';
@@ -487,18 +488,62 @@ describe('the merge rules of the workgroup at the hub', () => {
     await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints')).toBeNull());
   });
 
-  it('reads the state again after newer settings arrived', async () => {
+  const reads = (t: TaskWorld) => t.client.of(`GET ${constraintsOf(t)}`);
+  /** A frame of the live channel, as the stream hands it to the store. */
+  const frame = (t: TaskWorld, type: string, data: unknown) =>
+    act(() => applyFrame(t.store, type, data, 0, frameHandlers()));
+  const changed = (t: TaskWorld, wg = t.wg) => frame(t, 'merge_constraints', { org_id: t.org, wg_id: wg });
+  /** The open page with the settings at 5, whose merge rules the hub holds. */
+  const opened = async () => {
     const t = await taskWorld();
     serve(t);
     putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
     open(t);
     await screen.findByTestId('wg-settings.form');
+    await waitFor(() => expect(reads(t)).toHaveLength(1));
+    return t;
+  };
+
+  it('reads the state at once when newer settings arrive', async () => {
+    const t = await opened();
     answer(t, stale(6));
     act(() => putEvents(t.store, t.wg, [settingsEvent(t, 6, SAVED)]));
-    expect(screen.queryByTestId('wg-settings.constraints')).toBeNull();
-    expect(await screen.findByTestId('wg-settings.constraints', {}, { timeout: 4000 })).toHaveAttribute(
-      'data-state',
-      'stale',
-    );
+    expect(reads(t)).toHaveLength(2); // in the same step, without a wait
+    expect(await notice()).toHaveAttribute('data-state', 'stale');
+  });
+
+  it('follows a dispute and a publication of somebody else on the frame of the hub', async () => {
+    const t = await opened();
+    answer(t, { constraints: null, newest_seq: 5, state: 'disputed' });
+    changed(t, '0190f000-0000-7000-8000-00000000000f');
+    frame(t, 'merge_constraints', { org_id: t.org });
+    expect(reads(t)).toHaveLength(1); // another workgroup, and a frame without one
+    changed(t);
+    expect(reads(t)).toHaveLength(2);
+    expect(await notice()).toHaveAttribute('data-state', 'disputed');
+    answer(t, { constraints: null, newest_seq: 5, state: 'current' });
+    changed(t);
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints')).toBeNull());
+    expect(reads(t)).toHaveLength(3);
+  });
+
+  it('reads the state again when the live channel is back', async () => {
+    const t = await opened();
+    answer(t, stale(5));
+    frame(t, 'resync', { reason: 'overflow' });
+    expect(await notice()).toHaveAttribute('data-state', 'stale');
+  });
+
+  it('keeps a signal that arrives during an own save until its end', async () => {
+    const t = await opened();
+    t.client.on(`PUT ${constraintsOf(t)}`, () => {
+      answer(t, { constraints: null, newest_seq: 41, state: 'disputed' });
+      changed(t);
+      expect(reads(t)).toHaveLength(1);
+      return {};
+    });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await notice()).toHaveAttribute('data-state', 'disputed');
+    expect(reads(t)).toHaveLength(2);
   });
 });

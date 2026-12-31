@@ -2,9 +2,12 @@
 // does not, it merges nothing for the workgroup, so the settings page says so as soon as it opens, with the cause and
 // the step that repairs it, and never calls settings saved whose merge rules were not published.
 //
-// - `useConstraints`: the state as the hub answers it, read when the page opens, after a publication that failed and
-//   when newer settings arrive; and the outcome of the last publication, of a save (`settled`) or of "publish again"
-//   (`publish`, which writes no new settings event).
+// - `useConstraints`: the state as the hub answers it, read when the page opens, after a publication that failed and on
+//   every signal of the live channel, never by an interval: newer settings arrived, the hub reports a change (frame
+//   `merge_constraints`), the channel is back after a gap. While an own save or publication runs (`during`,
+//   `publish`), a signal waits for its end: the hub streams the own settings event before its merge rules are
+//   published. And the outcome of the last publication, of a save (`settled`) or of "publish again" (`publish`, which
+//   writes no new settings event).
 // - `ConstraintsNotice`: nothing while the hub holds the newest merge rules. Otherwise the warning, for a writer with
 //   "publish again" where that can help. It has one place at a time: below the form for the outcome of a save, else at
 //   the top of the card.
@@ -19,6 +22,8 @@ import {
   publishNewest,
 } from '../../../core/wg-settings/settings';
 import '../../../core/i18n/lazy/wg-settings';
+import { useLiveReload } from '../../hooks/useLiveReload';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
@@ -28,10 +33,6 @@ const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 
 /** The command of the agent tool that publishes the merge rules of `wg` again. */
 const commandOf = (wg: string): string => `agent-platform wg settings publish --wg ${wg}`;
-
-/** The wait before the state is read again after newer settings arrived, in ms: whoever saved them publishes their merge
- *  rules in a second request right after the event, so a read at once would warn of a publication still on its way. */
-export const FOLLOW_MS = 2000;
 
 /** Failures publishing again cannot repair: a new save by this person does. */
 const NEEDS_SAVE: ReadonlySet<string> = new Set(['constraints_mismatch', 'not_settings_author', 'settings_unread']);
@@ -53,6 +54,8 @@ export interface Constraints {
   readonly busy: boolean;
   readonly read: () => Promise<void>;
   readonly publish: () => Promise<void>;
+  /** Runs a save; a signal that arrives meanwhile is read after it. */
+  readonly during: <T>(save: () => Promise<T>) => Promise<T>;
   /** Takes the outcome of the publication a save made. */
   readonly settled: (publication: Publication) => Promise<void>;
 }
@@ -66,7 +69,10 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
   const [place, setPlace] = useState<Place>('top');
   const [busy, setBusy] = useState(false);
   const turn = useRef(0);
-  const followed = useRef<string | null>(null);
+  const changes = useStore((state) => state.mergeConstraints.changes[wg] ?? 0, app.store);
+  const followed = useRef({ latest, changes });
+  const running = useRef(false); // an own save or publication
+  const missed = useRef(false); // a signal arrived while it ran
 
   const read = useCallback((): Promise<void> => {
     turn.current += 1;
@@ -90,20 +96,29 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     void read();
   }, [read]);
 
+  const signalled = useCallback(() => {
+    if (running.current) missed.current = true;
+    else void read();
+  }, [read]);
+
   useEffect(() => {
-    if (latest === null) return undefined;
     const before = followed.current;
-    followed.current = latest;
-    if (before === null || before === latest) return undefined;
-    const timer = setTimeout(() => void read(), FOLLOW_MS);
-    return () => clearTimeout(timer);
-  }, [latest, read]);
+    followed.current = { latest, changes };
+    // the first loaded settings are no newer ones
+    const newer = before.latest !== null && latest !== null && before.latest !== latest;
+    if (newer || before.changes !== changes) signalled();
+  }, [latest, changes, signalled]);
+
+  useLiveReload(app.store, signalled);
 
   const take = async (publication: Publication) => {
+    const signal = missed.current;
+    missed.current = false;
     if (publication.published) {
       turn.current += 1; // an older read must not bring the warning back
       setKept({ kind: 'known', state: 'current' });
       setOutcome({ kind: 'published' });
+      if (signal) void read(); // perhaps a dispute or newer settings since
       return;
     }
     setOutcome({ kind: 'failed', reason: publication.reason });
@@ -114,10 +129,26 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     await read();
   };
 
+  const during = async <T,>(work: () => Promise<T>): Promise<T> => {
+    running.current = true;
+    try {
+      const done = await work();
+      running.current = false;
+      return done; // `take` reads what was missed
+    } catch (caught) {
+      running.current = false;
+      if (missed.current) {
+        missed.current = false;
+        void read();
+      }
+      throw caught;
+    }
+  };
+
   const publish = async () => {
     setBusy(true);
     try {
-      await take(await publishNewest(app.tasks, org, wg));
+      await take(await during(() => publishNewest(app.tasks, org, wg)));
     } finally {
       setBusy(false);
     }
@@ -129,7 +160,7 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     if (publication.published) setOutcome(null); // the form itself says that the settings are saved
   };
 
-  return { wg, kept, outcome, place, busy, read, publish, settled };
+  return { wg, kept, outcome, place, busy, read, publish, during, settled };
 }
 
 export function ConstraintsNotice({
