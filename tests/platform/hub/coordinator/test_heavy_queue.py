@@ -1,8 +1,8 @@
 """U-HUB-coordinator: one pull request of a task runs its heavy runs at a time, migrations are repaired before the next
-review, and a head waits while its base is red too (ADR-3486, amendment of 2026-12-31; `agent_hub.coordinator.heavyqueue`,
-`agent_hub.coordinator.basered`), through the pass of the job `coordinator.sweep` against a real PostgreSQL. Red on the
-old state: every green head had a job for its rows, the migrations came after both reviews, and a red base gave one job
-`fix_checks` per pull request."""
+review, and a head waits while its base is red too (ADR-3486, amendment of 2026-12-31;
+`agent_hub.coordinator.heavyqueue`, `agent_hub.coordinator.basered`), through the pass of the job `coordinator.sweep`
+against a real PostgreSQL. Red on the old state: every green head had a job for its rows, the migrations
+came after both reviews, and a red base gave one job `fix_checks` per pull request."""
 
 from __future__ import annotations
 
@@ -157,9 +157,8 @@ def test_a_job_stale_facts_hide_keeps_its_turn_only_for_a_while(ops: Ops) -> Non
 
 def test_the_queue_orders_its_pull_requests_by_the_rule() -> None:
     def asks(number: int, *, rested: int = 0, since: datetime | None = None) -> tuple[machine.State, machine.State]:
-        before = machine.State(number=number, head=HEAD, queued_since=since, heavy_rested=rested)
         after = replace(step(led(number=number, **ROWS), machine.State()), queued_since=since, heavy_rested=rested)
-        return before, after
+        return machine.State(number=number, head=after.head, queued_since=since, heavy_rested=rested), after
 
     def order(*entries: heavyqueue.Entry) -> list[int | None]:
         found = heavyqueue.turns(entries, NOW)
@@ -266,7 +265,7 @@ def test_migrations_the_hub_could_not_read_hold_no_review(ops: Ops) -> None:
     ids=["no lead", "unknown", "findings", "unread", "author", "review", "no change", "conflict"],
 )
 def test_other_work_of_the_head_goes_before_its_migrations(holds: dict[str, Any]) -> None:
-    after = step(led(**{"unfit": True, **holds}), machine.State())
+    after = step(replace(led(unfit=True), **holds), machine.State())
     assert after.order is None or after.order.reason != machine.MIGRATIONS
 
 
@@ -298,8 +297,9 @@ def test_a_job_for_the_rows_gives_way_to_the_migrations() -> None:
     rows = step(led(**whole), machine.State())
     assert step(led(**whole, unfit=True), rows, MINUTE).order == rows.order
     # nor a job of another kind
-    closing = step(led(review1=clean(1), review2=clean(2), ci="success"), machine.State())
-    assert step(led(review1=clean(1), review2=clean(2), ci="success", unfit=True), closing, MINUTE).order == closing.order
+    done = {"review1": clean(1), "review2": clean(2), "ci": "success"}
+    closing = step(led(**done), machine.State())
+    assert step(led(**done, unfit=True), closing, MINUTE).order == closing.order
 
 
 def _check(ops: Ops, repo: str, head: str, name: str, conclusion: str | None, **more: Any) -> None:

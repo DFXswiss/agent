@@ -1578,11 +1578,9 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if not facts.turn_ended and state.wait_reason is not None and not state.waiting:
         # a wait without a job whose session's turn runs: nothing is decided now, so the reason before may not hold
         state = _waiting(state, (TURN_OPEN, None, ()), _turn_until(facts, state))
-    if state.waiting and _overtakes(facts, state):
-        return _head(facts, _withdrawn(state), now, make_id)  # the conflict never waits behind the head's own job
-    unfit = _unfit_first(facts, state, now)
-    if unfit is not None:
-        return _head(facts, unfit, now, make_id)
+    freed = _freed(facts, state, now)
+    if freed is not None:
+        return _head(facts, freed, now, make_id)
     if state.waiting or not (facts.turn_ended or _urgent(facts, state)):
         return state
     if state.step == ASKED and not (_asked_out(facts, state) or _cause_over(facts, state)):
@@ -1666,6 +1664,15 @@ def _overtakes(facts: Facts, state: State) -> bool:
     return not (facts.unchanged or facts.fix_open) and _urgent(facts, state)
 
 
+def _freed(facts: Facts, state: State, now: datetime) -> State | None:
+    """The state without the head's own job no session got yet, where another job takes its place: a conflict, which
+    never waits behind it (`_overtakes`), or migrations that do not fit the base (`_unfit_first`). None where the job
+    stays, and for a state without one."""
+    if state.waiting and _overtakes(facts, state):
+        return _withdrawn(state)
+    return _unfit_first(facts, state, now)
+
+
 def _before_reviews(order: Order) -> bool:
     """The job for migrations that do not fit the base, given before the review run it names (`_unfit`)."""
     return order.reason == MIGRATIONS and order.run is not None
@@ -1687,9 +1694,9 @@ def _unfit(facts: Facts, state: State, reviews: Mapping[int, Review | None], now
         return None
     kept = state.step == (REVIEW_1 if run == 1 else REVIEW_2)
     began = _began(state) if kept else state.running_since if state.running == run else None
-    if began is not None and (review is None or review.at < began):
-        if now - began <= REVIEW_WAIT and not _run_ended(facts, began, now):
-            return None
+    runs = began is not None and (review is None or review.at < began) and now - began <= REVIEW_WAIT
+    if runs and not _run_ended(facts, cast(datetime, began), now):
+        return None
     return None if _review_running(facts, state, now) or (run == 1 and _authored(facts, state, now)) else run
 
 
@@ -2110,7 +2117,12 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     back = _given_back(facts, state, now, make_id)
     if back is not None:
         return back
-    state, reviews = _reviews_of(facts, state, now)
+    return _judged(facts, *_reviews_of(facts, state, now), now, make_id)
+
+
+def _judged(facts: Facts, state: State, reviews: dict[int, Review | None], now: datetime, make_id: MakeId) -> State:
+    """The steps of the head by the reviews it counts (`_reviews_of`): its migrations first (`_unfit`), then its
+    checks, then its reviews."""
     unfit = _unfit(facts, state, reviews, now)
     if unfit is not None:
         return _ask(state, now, make_id, MIGRATIONS, run=unfit)
@@ -2716,16 +2728,10 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
             return _waiting(state, facts.wait, _checked_until(facts, state, now))
         if not (facts.leads and _rows_over(facts, state)):
             return _unpushed(facts, state, now, make_id)
-    if state.step == CHECKS and state.base_since is not None:
-        until, unread = state.base_since + CHECKS_WAIT, facts.leads and facts.checks_stale
-        if unread and now <= until:
-            return _waiting(state, (BASE_RED, None, ()), until)  # a push to the base alone: its next facts decide
-        if unread:
-            state = replace(state, since=max(cast(datetime, state.since), until))
-        else:
-            state = replace(state, since=now, base_since=None, base_names=())  # the checks run again
-    if state.queue_place is not None:
-        state = replace(state, since=now, queue_place=None)  # the wait for its turn was none for its checks
+    until = _base_until(facts, state)
+    if until is not None and now <= until:
+        return _waiting(state, (BASE_RED, None, ()), until)  # a push to the base alone: its next facts decide
+    state = _checks_begin(state, now, until)
     entered = state.step != CHECKS
     if entered:
         state = _step(state, CHECKS, now)
@@ -2738,6 +2744,25 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     if state.step != CHECKS:
         return state
     return _waiting(state, facts.wait, _checked_until(facts, state, now))
+
+
+def _base_until(facts: Facts, state: State) -> datetime | None:
+    """The end of the head's wait for its red base (`_on_red_base`) while the hub's facts of its checks are stale: they
+    say neither that the base is red still nor that it is not. None in every other case."""
+    if state.step != CHECKS or state.base_since is None or not (facts.leads and facts.checks_stale):
+        return None
+    return state.base_since + CHECKS_WAIT
+
+
+def _checks_begin(state: State, now: datetime, until: datetime | None) -> State:
+    """The state whose wait for its red base or for its turn in the queue of the heavy runs is over: neither was one
+    for its checks, so that wait begins after it; `until` the end of the wait for a base nobody could read
+    (`_base_until`), which stays the head's one."""
+    if until is not None:
+        state = replace(state, since=max(cast(datetime, state.since), until))
+    elif state.step == CHECKS and state.base_since is not None:
+        state = replace(state, since=now, base_since=None, base_names=())  # the checks run again
+    return state if state.queue_place is None else replace(state, since=now, queue_place=None)
 
 
 def _checked_until(facts: Facts, state: State, now: datetime) -> datetime | None:

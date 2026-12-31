@@ -1,5 +1,5 @@
-"""The queue for the heavy runs of a task's pull requests while the hub leads (ADR-3486, amendment "One pull request runs
-its heavy runs at a time").
+"""The queue for the heavy runs of a task's pull requests while the hub leads (ADR-3486, amendment "One pull request
+runs its heavy runs at a time").
 
 Only one test run of a task goes on at a time, so the job for the rows of the heavy runs (`machine.rows_job`) is given
 to one pull request of the task at a time. `turns` is pure: it takes what `machine.decide` decided for each pull request

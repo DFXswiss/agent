@@ -1895,28 +1895,10 @@ def step(
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
-    own = Decision(None, {}, before, after)
-    if read is not None:
-        own = replace(own, hidden=machine.hidden(read[0], after), distance=machine.distance(read[0], after))
-    decisions = [own]
+    decisions = [_decision(None, before, after, None if read is None else read[0])]
     # every other open pull request of the task: decided with its own state, its rows naming its number
-    for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
-        key = key_of(found.repo, found.number)
-        was = machine.State.of(kept.get(key))
-        decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
-        if key not in kept:
-            decided = first_seen(cast(machine.State, decided), found)
-        if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
-            decisions.append(
-                Decision(
-                    key,
-                    {"number": found.number},
-                    was,
-                    decided,
-                    hidden=machine.hidden(found, decided),
-                    distance=machine.distance(found, decided),
-                )
-            )
+    if read is not None:
+        decisions += _decided(others(connection, task_id, switches, now, read[0], leads=leads), kept, now)
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
     decisions += hand_backs(connection, task_id, handed, now, main, leads=leads)
@@ -1934,8 +1916,8 @@ def step(
     # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
     # them whose new job must wait keeps its state, it is never dropped
     busy_keys = busy | {cast(str, item.key) for item in held}
-    turn = now if leads else None
-    decisions = _followed(_one_job(decisions, set(kept) | set(handed), running, busy_keys, turn=turn))
+    keys = set(kept) | set(handed)
+    decisions = _followed(_one_job(decisions, keys, running, busy_keys, turn=now if leads else None))
     ended: list[Decision | None] = [
         Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
         if key in busy
@@ -1966,6 +1948,29 @@ def step(
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _decision(key: str | None, before: machine.State, after: machine.State, read: machine.Facts | None) -> Decision:
+    """The decision of one pull request with what its facts say of it (`Decision.hidden`, `Decision.distance`)."""
+    if read is None:
+        return Decision(key, {}, before, after)
+    extra = {} if key is None else {"number": read.number}
+    hidden, distance = machine.hidden(read, after), machine.distance(read, after)
+    return Decision(key, extra, before, after, hidden=hidden, distance=distance)
+
+
+def _decided(read: Sequence[machine.Facts], kept: Mapping[str, Any], now: datetime) -> list[Decision]:
+    """The decisions of the task's other open pull requests by their facts `read`, each from its kept state."""
+    found: list[Decision] = []
+    for item in read:
+        key = key_of(item.repo, item.number)
+        was = machine.State.of(kept.get(key))
+        after: machine.State | None = machine.decide(item, was, now, lambda: UUID(uuid7()))
+        if key not in kept:
+            after = first_seen(cast(machine.State, after), item)
+        if after is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
+            found.append(_decision(key, was, after, item))
+    return found
 
 
 def _log_silent(task_id: UUID, decisions: list[Decision]) -> None:
