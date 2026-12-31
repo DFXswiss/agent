@@ -160,6 +160,16 @@ def test_a_refresh_is_not_finished_onto_a_commit_of_somebody_else() -> None:
     assert github.pulls[0]["body"] == "newer: []"
 
 
+def test_a_refresh_the_hub_did_not_record_is_not_finished() -> None:
+    github = GitHub(FILES)
+    first = write(github, A).commit
+    write(github, A, B)
+    github.asked.clear()
+    with pytest.raises(DfxAppError) as raised:
+        github.repository("org", CORE).finish(7, first, "a title", "another text")
+    assert (raised.value.code, github.asked) == ("recovery_refused", [])
+
+
 @pytest.mark.parametrize("step", ["POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"])
 def test_a_pass_that_broke_off_is_taken_up_without_a_second_commit_or_pull_request(step: str) -> None:
     github = GitHub(FILES)
