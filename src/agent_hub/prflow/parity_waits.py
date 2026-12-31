@@ -87,8 +87,10 @@ LET_GO = frozenset({machine.HANDED_BACK, OFF})
 """Those by which it let go of a pull request that may still be open; the row of the close comes with the end itself."""
 ABOUT_JOB = frozenset({"undelivered", "session_ended", *machine.JOB_REASONS})
 """The reasons that say something of the job that stands (`coordinator.store._rows`)."""
-BESIDE = frozenset({"review_late", "light_late", *machine.REPEATS})
-"""The errors and what repeats without an end, named beside the reason of a wait, which goes on."""
+BESIDE = frozenset({"review_late", "light_late", "step_failed", *machine.REPEATS})
+"""The errors and what repeats without an end, named beside the reason of a wait, which goes on. A decision that fails
+(`coordinator.failing`) is no excuse for an order that did not come: the state before it stands, and the missing order
+counts."""
 
 RETRY = "ci_rerun"
 """The re-run of a red light check, which a session gets as the coordinator's job `rerun` where the hub does not send

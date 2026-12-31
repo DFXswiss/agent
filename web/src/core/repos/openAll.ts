@@ -118,6 +118,7 @@ export const WORK_STEPS = [
   'not_led',
   'not_seen',
   'head_unread',
+  'step_failed',
   'unknown',
 ] as const;
 export type WorkStep = (typeof WORK_STEPS)[number];
@@ -139,7 +140,7 @@ export interface OpenWork {
   readonly kind: WorkKind;
   /** Null only for `hidden`. */
   readonly step: WorkStep | null;
-  /** The hub's own word of a step that is `unknown`. */
+  /** The hub's own word of a step that is `unknown`, the class of the error of `step_failed`. */
   readonly unknown: string | null;
   readonly by: { readonly kind: WorkActor; readonly id: string | null } | null;
   readonly since: string | null;

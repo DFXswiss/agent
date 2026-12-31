@@ -1,0 +1,184 @@
+"""One failing pull request stops no other of its task (ADR-1417, addendum "One failing pull request stops no other").
+
+`store.step` decides every pull request of a task in one transaction, which holds the mode's row. `Failures.each` runs
+one part of that decision for every pull request it concerns: all of them in one savepoint, and only where one of them
+raises each again in a savepoint of its own. So one that raises - an unreadable kept state, a statement that timed out -
+keeps its old state while the others go on. A pass without a failure costs two statements for each of these parts that
+has something to do, however many pull requests the task has: the decisions, the hand-backs, the kept pull requests
+that are no longer open (one part for those whose delivered job may still run, one for their end), the turns of the
+delivered jobs, the closing records and, while the hub leads, the reviews that gave their verdict (`given`: one part to
+find them, one to end them). The start of a session is tried for one job after the other, so it costs two statements
+for each job that waits for its delivery.
+
+What failed is counted in the driver state under `FAILED`, by the pull request's key (`store.key_of`, `store.hand_key`;
+the end of the reviews by `given.KEY`), with the class of its error, never its text, which may hold data. A pass writes
+only the failures it met, so the first success clears an entry by itself. From `LIMIT` failures in a row on an entry is
+shown as the pull request's next step (`nextstep`) and is audited once. The count stops there, so a failure that stays
+writes nothing more.
+
+A kept state the machine cannot read does not recover by itself. It stays as it is stored for `UNREAD_WAIT` after its
+first failure, so a hub that can read it again finds it whole, and until then it counts as one with a job
+(`store._holding`). Then the next pass goes on without it (`Failures.over`): an open pull request from the state
+`machine.rebuilt`, which waits for the review that may be running instead of ordering one, and a closed one from the
+same state straight to `closed`. One the task no longer has is dropped, and a hand-back is given once more.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.supervision.rules import DELIVERY_BOUND
+
+from .machine import State
+
+LOG = logging.getLogger("agent_hub.coordinator")
+FAILED = "failed"
+"""The key of the driver state that keeps the failures, beside the state of the task's newest pull request."""
+SHARED = "*"
+"""The key of a failure of what all pull requests of the task share: it stops the whole decision (`store.failed`)."""
+NEWEST = "newest"
+"""The key of the task's newest pull request while the hub keeps none, so its state has no other name."""
+LIMIT = 3
+"""The failures in a row from which on one is shown and audited: one or two may be a moment of the database."""
+UNREAD_WAIT = DELIVERY_BOUND
+"""How long a kept state the machine cannot read stays before the hub goes on without it: as long as the turn of a job
+it may hold can still be about to begin (`store._running`)."""
+STEP_FAILED = "step_failed"
+"""The reason in the audit and the next step of a pull request whose decision fails."""
+NAME_MAX = 64
+"""The longest name of an error's class (`audit/task.mode_driver.json`, `error`)."""
+
+
+def readable(value: Mapping[str, Any] | None) -> State | None:
+    """The kept state `value`, None for one the machine cannot read: whoever reads the states of several pull requests
+    or tasks leaves such a one out and goes on; `store.step` counts it."""
+    try:
+        return State.of(value)
+    except Exception:  # whatever is wrong with it, it is one state of many
+        return None
+
+
+@dataclass(frozen=True)
+class Shown:
+    """A failure that is shown: the class of the error, and since when it lasts."""
+
+    error: str
+    since: str | None
+
+
+def shown(kept: object, keys: Iterable[str]) -> Shown | None:
+    """The first failure under one of `keys` in what the driver state keeps under `FAILED` that reached `LIMIT`."""
+    entries = kept if isinstance(kept, Mapping) else {}
+    for key in keys:
+        entry = entries.get(key)
+        if isinstance(entry, Mapping) and _count(entry) >= LIMIT:
+            since = entry.get("since")
+            return Shown(str(entry.get("error"))[:NAME_MAX], since if isinstance(since, str) else None)
+    return None
+
+
+def _count(entry: Mapping[str, Any]) -> int:
+    found = entry.get("count")
+    return found if isinstance(found, int) else 0
+
+
+@dataclass
+class Failures:
+    """The failures of one pass (module docstring): `kept` is what the driver state holds under `FAILED` before it,
+    `found` what it holds after it."""
+
+    connection: psycopg.Connection[Any]
+    task_id: UUID
+    kept: Mapping[str, Any]
+    now: datetime
+    found: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    @staticmethod
+    def of(connection: psycopg.Connection[Any], task_id: UUID, kept: object, now: datetime) -> Failures:
+        entries = kept if isinstance(kept, Mapping) else {}
+        return Failures(
+            connection, task_id, {key: entry for key, entry in entries.items() if isinstance(entry, dict)}, now
+        )
+
+    @property
+    def reached(self) -> list[str]:
+        """The keys whose failure reached `LIMIT` with this pass, which audits them."""
+        return [key for key, entry in self.found.items() if _count(entry) >= LIMIT > self.times(key)]
+
+    def times(self, key: str) -> int:
+        """How often in a row `key` failed before this pass, at most `LIMIT`."""
+        return _count(self.kept.get(key, {}))
+
+    def over(self, key: str) -> bool:
+        """`key` fails for longer than `UNREAD_WAIT`: a kept state of it that cannot be read is given up."""
+        entry = self.kept.get(key)
+        if entry is None:
+            return False
+        try:
+            since = parse_time(entry.get("since"))
+        except Exception:  # an entry nobody can read tells no time to wait for
+            return True
+        return self.now - since > UNREAD_WAIT
+
+    def keep(self, key: str) -> None:
+        """What failed for `key` before stays counted: this pass did not try it again."""
+        if key in self.kept:
+            self.found.setdefault(key, self.kept[key])
+
+    def count(self, key: str, error: Exception) -> None:
+        """Count the failure `error` of `key`, once a pass."""
+        before = self.kept.get(key, {})
+        self.found[key] = {
+            "count": min(_count(before) + 1, LIMIT),
+            "error": type(error).__name__[:NAME_MAX],
+            "since": before.get("since") or format_time(self.now),
+        }
+
+    def _met(self, key: str, error: Exception) -> None:
+        LOG.error("coordinator task=%s pull=%s failed", self.task_id, key, exc_info=error)
+        self.count(key, error)
+
+    def read(self, values: Mapping[str, dict[str, Any]]) -> dict[str, State]:
+        """The kept states `values` by key; one the machine cannot read is left out, and counted until it is given up
+        (`over`)."""
+        found: dict[str, State] = {}
+        for key, value in values.items():
+            try:
+                found[key] = State.of(value)
+            except Exception as error:
+                if not self.over(key):
+                    self._met(key, error)
+        return found
+
+    def each[T](self, actions: Mapping[str, Callable[[], T]]) -> dict[str, T]:
+        """What the `actions` answer, by key; one that raises is undone, counted and left out. An action may run twice,
+        the first time undone, so it changes nothing but rows. The log names the error of the first time too: a
+        deadlock or a statement that ran into its limit there may not come again. A lost connection ends the pass."""
+        if not actions:
+            return {}
+        if len(actions) > 1 and not actions.keys() & self.kept.keys():
+            try:
+                with self.connection.transaction():
+                    return {key: action() for key, action in actions.items()}
+            except Exception as error:
+                if self.connection.broken or self.connection.closed:
+                    raise
+                LOG.warning("coordinator task=%s each pull request again by itself", self.task_id, exc_info=error)
+        found: dict[str, T] = {}
+        for key, action in actions.items():
+            try:
+                with self.connection.transaction():
+                    found[key] = action()
+            except Exception as error:
+                if self.connection.broken or self.connection.closed:
+                    raise
+                self._met(key, error)
+        return found

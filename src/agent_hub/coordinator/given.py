@@ -28,6 +28,8 @@ from agent_hub.supervision.rules import DELIVERY_BOUND
 
 Connection = psycopg.Connection[Any]
 RESTS = ("idle", "suspended")
+KEY = "reviews"
+"""The key of a failure of this part in the driver state (`agent_hub.coordinator.failing`); no key of a pull request."""
 LIMIT = 5
 """How many reviews one pass of a task ends at most; the next pass goes on."""
 _FINISHED = (

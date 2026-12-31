@@ -111,11 +111,12 @@ WAITS_FOR = "waits_for"
 GAVE_UP, LINK_HOLDS = "gave_up", "link_holds"
 """What the hub's own merge of the link says of the head (`Pull.attempt`)."""
 OUTSIDE_PERSON = frozenset(
-    f"held:{code}" for code in ("person", "not_admin", "release_base", "asked", *sorted(BY_A_PERSON))
+    f"held:{code}" for code in ("person", "not_admin", "release_base", "asked", "opt_out", *sorted(BY_A_PERSON))
 )
 """The holds of a build outside the core repositories that leave the merge to a person; one of `BY_A_PERSON` and
 `release_base` are named only while nothing else is open (`agent_hub.records.outside_merge.named`, `open_to_a_person`),
-`asked` once the hub asked for the merge of the head and asks no second time."""
+`asked` once the hub asked for the merge of the head and asks no second time, `opt_out` while a link of it is set
+`off`, also only once nothing else is open."""
 
 
 def only_a_person(hold: str) -> bool:

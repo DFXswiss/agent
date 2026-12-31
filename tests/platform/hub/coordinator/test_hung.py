@@ -10,7 +10,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.coordinator import given, machine, store
+from agent_hub.coordinator import failing, given, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.stream.publish import MemoryPublisher
@@ -20,6 +20,7 @@ from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
+    _driver,
     _ended,
     _helper,
     _hinted,
@@ -278,6 +279,34 @@ def test_a_finished_review_another_writer_holds_is_left_to_the_next_pass(ops: Op
         assert states() == {held: "idle", free: "stopping"}
     _sweep(ops, later + MINUTE)
     assert states()[held] == "stopping"
+
+
+@pytest.mark.parametrize("part", ["finished", "end"])
+def test_a_failure_to_end_the_reviews_undoes_no_decision(ops: Ops, monkeypatch: pytest.MonkeyPatch, part: str) -> None:
+    """It belongs to no pull request (`given.KEY`, `failing`): the job of the pass is kept, the next pass ends them."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    helper = _gave_verdict(ops, session, now)
+    _session(ops, session, "idle")
+    later = now + 2 * MINUTE + DELIVERY_BOUND + MINUTE
+    _online(ops, later)
+
+    def broken(*_args: Any, **_values: Any) -> Any:
+        raise RuntimeError("an invented failure")
+
+    def state() -> str:
+        return str(ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", helper)[0][0])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(given, part, broken)
+        _sweep(ops, later)
+    order, failed = _order(ops, task), _driver(ops, task)[failing.FAILED]
+    assert (order.kind, state()) == ("review_1", "idle")
+    assert {key: (entry["count"], entry["error"]) for key, entry in failed.items()} == {given.KEY: (1, "RuntimeError")}
+    _sweep(ops, later + MINUTE)
+    assert (_order(ops, task).id, state()) == (order.id, "stopping")
+    assert failing.FAILED not in _driver(ops, task)
 
 
 @pytest.mark.parametrize("open_", [True, False], ids=["open", "just ended"])
