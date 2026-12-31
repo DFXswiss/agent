@@ -19,6 +19,7 @@ times, its freeze revision, its repository's revision or, of the same inputs, it
 stored decision's times or revisions are newer (#2383). The reads of the switch `finding_classes` count the merge
 blockers of the review records at the head they read (`engine.HEAD_BLOCKERS`, #2383) over two review records of every
 open pull request at its head and two at an older head, on the index `pull_record_review`.
+The ageing step has a test of its own: it walks every live decision, so it is measured over all of them.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import engine, tree
@@ -276,6 +278,60 @@ def _reviews_of_an_ended_one(writer: psycopg.Connection[Any], repo: UUID) -> Non
         assert kept[0] == LARGEST.obj
 
     _each_call("reviews of an ended one", read)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_ageing_step_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    """`decide.age` and `decide._expires_in` over `OPEN` open pull requests and `ENDED_LIVE` that wait for their end:
+    while every view is of facts that decide, while every one aged and is marked already (the longest walk, which reads
+    each view and finds none), and while a batch is found and marked."""
+    repo = _seed(owner, clock)
+    unmarked = Jsonb(tree.view(OUTCOMES, "develop"))
+    everything = "UPDATE hub.core_pull_decision SET shown_rules = %s, source_changed_at = %s"
+    owner.execute(everything, (unmarked, clock()))
+    owner.execute("UPDATE hub.core_pull_facts SET source_read_at = %s", (clock(),))
+    owner.execute("UPDATE hub.core_pull SET changed_at = %s WHERE state = 'open'", (clock() - timedelta(seconds=1),))
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    now, late = clock(), clock() + timedelta(seconds=hubfacts.MAX_AGE_S + 1)
+
+    def keys(at: Any, number: int = CLOSED) -> dict[str, Any]:
+        oldest = at - timedelta(seconds=hubfacts.MAX_AGE_S)
+        return {"oldest": oldest, "repo": repo, "number": number, "most": decide.AGED_BATCH}
+
+    def aged(at: Any, number: int = CLOSED) -> list[tuple[Any, ...]]:
+        with writer.transaction():
+            return writer.execute(decide._AGED, keys(at, number)).fetchall()
+
+    def next_built() -> object:
+        return writer.execute(decide._NEXT_BUILT, (keys(now)["oldest"],)).fetchone()
+
+    assert "core_pull_decision_live" in _plan(writer, decide._AGED, keys(now))
+    assert aged(now) == []
+    _each_call("aged, none", lambda: aged(now))
+    assert next_built() == (now,)
+    _each_call("next expiry", next_built)
+    found = aged(late)
+    assert [row[1] for row in found] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
+    _each_call("aged, a batch", lambda: aged(late))
+    marked: list[int] = []
+
+    def mark() -> None:
+        rows = [[row[at] for row in found] for at in (0, 1, 2)]
+        views = [Jsonb(tree.refreshed(row[3])) for row in found]
+        with writer.transaction():
+            marked.append(writer.execute(decide._MARK_AGED, (*rows, views)).rowcount)
+
+    _each_call("mark aged", mark)
+    assert set(marked) == {decide.AGED_BATCH}
+    owner.execute(everything, (VIEW, clock()))
+    quiet(migrated_db, *SEEDED)
+    assert aged(late, 0) == []
+    _each_call("aged, all marked", lambda: aged(late, 0))
+    assert next_built() == (None,)
+    _each_call("next expiry, all marked", next_built)
 
 
 @pytest.mark.timing

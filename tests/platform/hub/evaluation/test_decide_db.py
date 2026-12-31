@@ -13,7 +13,7 @@ import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
@@ -22,7 +22,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.rules.policy import SHIPPED, load
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -54,7 +54,7 @@ def fresh_position() -> Iterator[None]:
     decide._after[0] = decide.FIRST
     decide._ASKED.clear()
     yield
-    decide._after[0] = decide.FIRST
+    decide._after[0], decide._OUTDATED[0] = decide.FIRST, False
     decide._ASKED.clear()
 
 
@@ -351,6 +351,170 @@ def test_the_stored_reviews_of_a_release_follow_each_record_also_after_the_end(
     after, read_at = passed()
     assert after["review2"] == [tree.MET, "review_clean"]
     assert (after["review1"], read_at) == (blocked["review1"], format_time(clock()))
+
+
+FIRST_COPY, LAST = 100, 230
+"""More open pull requests than one batch, the last of them outside the first one."""
+THROTTLED = (
+    "UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = now(), reconcile_seconds = NULL WHERE id = %s"
+)
+
+
+def _many(owner: psycopg.Connection[Any], pool: ConnectionPool[psycopg.Connection[Any]]) -> UUID:
+    """`_seed` with a stored decision on fresh facts, and copies of its pull request, facts and decision up to `LAST`,
+    a draft."""
+    repo = _seed(owner)
+    assert _view(owner, pool, repo, NOW)[1]["refreshing"] is False
+    keys = (FIRST_COPY, LAST, repo, OPEN_WITH_FACTS)
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, changed_at)"
+        " SELECT gen_random_uuid(), org_id, repo_id, n, title, author, draft, state, base, head, head_sha, created_at,"
+        " updated_at, class, counted, merge_ready, release, read_at, written_by, changed_at FROM hub.core_pull,"
+        " generate_series(%s::integer, %s::integer) AS n WHERE repo_id = %s AND number = %s",
+        keys,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, n, org_id, head_sha, base_ref, facts, checks_read, built_at, source_read_at"
+        " FROM hub.core_pull_facts, generate_series(%s::integer, %s::integer) AS n WHERE repo_id = %s AND number = %s",
+        keys,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
+        " rule_version, assessed_at, facts_built_at, source_changed_at, rules, shown_rules, shown_facts_built_at)"
+        " SELECT repo_id, n, org_id, head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at,"
+        " facts_built_at, source_changed_at, rules, shown_rules, shown_facts_built_at FROM hub.core_pull_decision,"
+        " generate_series(%s::integer, %s::integer) AS n WHERE repo_id = %s AND number = %s",
+        keys,
+    )
+    owner.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = %s AND number = %s", (repo, LAST))
+    owner.execute(  # the draft is what the facts were built with: no change since
+        "UPDATE hub.core_pull_facts f SET source_read_at = p.changed_at FROM hub.core_pull p"
+        " WHERE p.repo_id = f.repo_id AND p.number = f.number AND f.repo_id = %s",
+        (repo,),
+    )
+    return repo
+
+
+def _marks(owner: psycopg.Connection[Any]) -> dict[int, bool]:
+    rows = owner.execute(
+        "SELECT number, (shown_rules -> 'refreshing')::boolean FROM hub.core_pull_decision"
+        " WHERE shown_facts_built_at IS NOT NULL"
+    ).fetchall()
+    return {int(row[0]): bool(row[1]) for row in rows}
+
+
+@pytest.mark.parametrize("why", ["aged", "changed", "throttled"])
+def test_the_ageing_step_alone_marks_a_view_outside_the_batch_and_lets_no_merge_pass(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], why: str
+) -> None:
+    """Red before: the flag turned only when the cycle reached the pull request again. The pass here decides the first
+    batch, which `LAST` is not in; its decision stays the one stored before, only its view is marked."""
+    repo, clock = _many(owner, hub_pool), FixedClock(NOW)
+    clock.advance(1)
+    decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    assert not any(_marks(owner).values()), "views of facts that decide stay as they are"
+    decide._after[0] = decide.FIRST
+    before, versions = _rows(owner, repo)[LAST], _versions(owner, LAST)
+    if why == "aged":
+        old = NOW - timedelta(seconds=hubfacts.MAX_AGE_S)
+        for table, column in (("core_pull_facts", "built_at"), ("core_pull_decision", "shown_facts_built_at")):
+            update = sql.SQL("UPDATE hub.{} SET {} = %s WHERE repo_id = %s AND number = %s")
+            owner.execute(update.format(sql.Identifier(table), sql.Identifier(column)), (old, repo, LAST))
+    elif why == "changed":
+        owner.execute(
+            "UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s AND number = %s",
+            (repo, LAST),
+        )
+    else:
+        owner.execute(THROTTLED, (repo,))
+    counted = decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    marks = _marks(owner)
+    assert marks[LAST] is True
+    assert counted[decide.AGED] == (len(marks) if why == "throttled" else 1)
+    assert sum(marks.values()) == counted[decide.AGED], "a view of facts that decide stays unmarked"
+    assert (_rows(owner, repo)[LAST], _versions(owner, LAST)) == (before, versions)
+    stored = "SELECT shown_rules FROM hub.core_pull_decision ORDER BY repo_id, number"
+    views = owner.execute(stored).fetchall()
+    assert decide.age(hub_pool, clock()) == (0, []), "the step finds nothing twice"
+    assert owner.execute(stored).fetchall() == views
+    with hub_pool.connection() as connection, connection.transaction():
+        found = decide.decided(connection, repo, LAST, clock(), Switches("dev", frozenset(ALL_ON)))
+    assert found == decide.Decision("unknown", None, ("facts",))
+
+
+def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_own(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """More views than `decide.AGED_BATCH`; the view of a decision written after the step read it is left alone."""
+    repo = _many(owner, hub_pool)
+    late = NOW + timedelta(seconds=hubfacts.MAX_AGE_S)
+    built = NOW - timedelta(minutes=1)
+    expires = decide._expires_in(hub_pool, NOW)
+    assert expires == hubfacts.MAX_AGE_S - 60
+    with hub_pool.connection() as connection, connection.transaction():
+        keys = {"oldest": NOW, "repo": repo, "number": LAST - 1, "most": 5}
+        [(_repo, number, read_at, view, newer)] = connection.execute(decide._AGED, keys).fetchall()
+        assert (number, newer) == (LAST, False)
+        params = ([repo], [number], [read_at - timedelta(seconds=1)], [Jsonb(tree.refreshed(view))])
+        assert connection.execute(decide._MARK_AGED, params).rowcount == 0
+    owner.execute(  # the hub built newer facts of one of them, which a pass then decides at once
+        "UPDATE hub.core_pull_facts SET built_at = %s WHERE repo_id = %s AND number = %s", (late, repo, LAST)
+    )
+    assert decide.age(hub_pool, late) == (LAST - FIRST_COPY + 2, [(repo, LAST)])
+    assert set(_marks(owner).values()) == {True}
+    assert decide._expires_in(hub_pool, late) is None
+    counted = decide.sweep(_context(hub_pool, FixedClock(built), *ALL_ON), batch=False)
+    assert counted == {}
+
+
+REPO_SET, PULL_SET, FACTS_SET = (
+    "UPDATE hub.core_repo SET {} WHERE id = %s",
+    "UPDATE hub.core_pull SET {} WHERE repo_id = %s AND number = 7",
+    "UPDATE hub.core_pull_facts SET {} WHERE repo_id = %s",
+)
+
+
+@pytest.mark.parametrize(
+    ("statement", "seconds"),
+    [
+        (None, 0),
+        (None, 540),
+        (None, 541),
+        (PULL_SET.format("changed_at = changed_at + interval '1 day'"), 0),
+        (PULL_SET.format("head_sha = repeat('b', 40)"), 0),
+        (FACTS_SET.format("failure = 'timeout'"), 0),
+        (FACTS_SET.format("source_read_at = source_read_at - interval '1 day'"), 0),
+        (THROTTLED, 0),
+        (REPO_SET.format("reader = 'not_configured', reconcile_seconds = NULL"), 0),
+        (REPO_SET.format("read_error = 'forbidden'"), 0),
+        (REPO_SET.format("read_failure = 'timeout', read_failure_at = now()"), 0),
+        (REPO_SET.format("read_failure = 'rate_limited', read_failure_at = now()"), 0),
+    ],
+)
+def test_the_ageing_step_finds_exactly_the_facts_a_decision_refuses(
+    owner: psycopg.Connection[Any],
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    statement: LiteralString | None,
+    seconds: int,
+) -> None:
+    """`decide._STALE` is `hubfacts.current` in SQL: whatever one of them refuses, the other does."""
+    repo = _seed(owner)
+    _view(owner, hub_pool, repo, NOW)
+    if statement is not None:
+        owner.execute(statement, (repo,))
+    now = NOW + timedelta(seconds=seconds)
+    row = owner.execute(
+        "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+        " r.read_error, r.read_failure FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number WHERE p.repo_id = %s",
+        (repo,),
+    ).fetchone()
+    assert row is not None
+    stale = not hubfacts.current(row, now)
+    assert decide.age(hub_pool, now)[0] == int(stale)
+    assert _marks(owner) == {OPEN_WITH_FACTS: stale}
 
 
 def _check(owner: psycopg.Connection[Any], repo: UUID, ident: int, conclusion: str, *, head: str, at: Any) -> None:

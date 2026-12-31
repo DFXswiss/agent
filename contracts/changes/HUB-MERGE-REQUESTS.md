@@ -34,7 +34,10 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - What only the kept facts hold comes from one view the hub's background stored with its decision (`hub.core_pull_decision.shown_rules`, KONZEPT E-101): the outcomes on the newest facts of exactly this head and base, and the flag that the hub reads these facts again.
   With that flag the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition; the approvals say how many these facts counted (`approvals_read`) and are not judged.
   `facts_built_at` is the stored time of these facts (null: the hub never read any of this head for this base) and `facts_outdated` the stored flag; the client always shows this time.
-  The answer turns to `facts_outdated` with the next pass of the job after the facts grew too old, at most a few minutes later, while the merge itself refuses them at once.
+  The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
+  It begins at most 0.5 s after that, or right after a pass that still runs; after a lost wake or a restart of the hub, within 60 s.
+  Until then the answer may still call these facts current, while the merge itself refuses them at once.
+  The flag turns off with the next decision on newer facts.
 - Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
   For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
   The view names every excused check, without a bound.

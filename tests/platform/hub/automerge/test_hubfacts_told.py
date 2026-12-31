@@ -33,6 +33,7 @@ from agent_hub.prflow import live
 from agent_hub.pulls import handoff
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import ready as ready_job
+from agent_hub.pulls import told as told_area
 from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.told import AGAIN_S, KEYS_MAX, TOLD, Told
@@ -810,6 +811,51 @@ def test_a_wake_begins_the_next_pass_at_once() -> None:
         assert not job_runner.wake("test.woken")
 
     asyncio.run(run())
+
+
+def test_a_pass_asks_for_an_earlier_next_one_once() -> None:
+    """`next_pass`: the loop waits as long as its pass asked for, once and never beyond the interval, and a pass that
+    asks for nothing is followed after the interval."""
+    passes: list[float] = []
+
+    def one(_context: object) -> None:
+        passes.append(time.monotonic())
+        if len(passes) == 1:
+            job_runner.next_pass("test.woken", 9000)
+            job_runner.next_pass("test.woken", 0.1)
+
+    async def run() -> None:
+        job_runner.next_pass("test.woken", 0.0)
+        assert "test.woken" not in job_runner._NEXT, "no loop, nothing kept"
+        job = job_runner.Job("test.woken", 3600, one, wakeable=True)
+        jobs = job_runner.JobRunner([job], None, workers=1, start_offsets=job_runner.no_offsets)
+        jobs.start()
+        async with asyncio.timeout(MERGE_SECONDS):
+            while len(passes) < 2:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.3)
+        await jobs.stop()
+
+    asyncio.run(run())
+    assert len(passes) == 2
+    assert passes[1] - passes[0] >= 0.05
+
+
+def test_a_change_and_an_unreadable_repository_name_the_outdated_views_to_the_decision_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """KONZEPT E-105: `told.announce` and `told.outdated` begin the pass that marks the stored views; in the mirror
+    process they tell the hub, whose own announcement does it."""
+    woken: list[str] = []
+    monkeypatch.setattr("agent_hub.evaluation.decide.outdated", lambda: woken.append("decide"))
+    monkeypatch.setattr("agent_hub.pulls.told.wake", lambda _job: True)
+    told_area.announce([])
+    told_area.outdated()
+    assert woken == ["decide"] * 2
+    relayed: list[object] = []
+    monkeypatch.setattr(told_area, "_RELAY", [relayed.append])
+    told_area.outdated()
+    assert (relayed, woken) == ([()], ["decide"] * 2)
 
 
 @pytest.mark.parametrize("after", [0.0, 0.2])

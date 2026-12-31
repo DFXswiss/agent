@@ -46,8 +46,8 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    (`_EXCUSED`), the approvals, whether the hub reads these facts again, and their time, and, while the switch
    `records_decide` is on, the entries of Review 1, Review 2 and the reviews of a release by the review columns with the
    time they were read (`tree.reviewed`). It changes nothing of the decision, and an error while it is built costs only
-   the view (`page_view`). So no request works any of it out, and the view turns to "read again" with the decision that
-   finds the facts too old, at most one cycle after they are.
+   the view (`page_view`). So no request works any of it out, and the view turns to "read again" with the ageing step
+   (below) or with a decision that finds the facts too old, whichever comes first.
    A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as `unknown`
    with `decision_contradictory` first (fail closed).
    While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
@@ -65,15 +65,41 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    by its key each of their views that still says its facts are current as being read again (`end`): a pull request
    opened again at the same head then never shows old outcomes as current.
 
+**The ageing step** (`age`) begins every pass, before any decision, over all live decisions and not only the batch: it
+finds each stored view that still says its facts are current although they can no longer decide (`_STALE`, the
+conditions of `hubfacts.current` in SQL: older than `hubfacts.MAX_AGE_S`, a newer change of the pull request or its
+checks, another head, a failed build, a repository that is throttled or cannot be read) and stores it as being read again
+with the transformation `end` uses (`_marked`, `tree.refreshed`). A view that is marked already is not found, so the
+step repeats without an effect. It changes the view alone: neither the verdict nor the blockers nor their history, and
+nothing that merges reads the view. A pull request whose view aged while the hub had built newer facts already is decided
+in the same pass, at most `BATCH` of them, so its page does not wait for its turn. What depends on the content of the
+facts and not on a time or a state (`hubfacts.evidenced`, `checks.ROWS`, `review_columns.comment_decided`) changes only
+with a deployment and stays with the next decision.
+
+**When a pass begins** (`run`): the batch and the end of the ended decisions run once per `INTERVAL_SECONDS`, whatever
+woke the job. Between them a pass runs the ageing step and what `again` named alone: when the next stored view reaches
+`hubfacts.MAX_AGE_S` (`_expires_in`, handed to the job's loop with `jobs.next_pass`, so there is no second timer), and
+when an event outdated kept facts (`outdated`, from `agent_hub.pulls.told` after the commit), at most one per
+`SPACING_SECONDS`. So the flag turns within `SPACING_SECONDS` and the rest of a running pass; after a lost wake or a
+restart the interval finds it within `INTERVAL_SECONDS`.
+
 A review record that was stored changes what the page says of the reviews. Its signal after the commit
 (`agent_hub.pulls.signals.on_recorded`) names the pull request to the job (`again`), which begins its next pass at once
 and decides that pull request first, so the view follows the record without waiting for the pull request's turn in the
 cycle. For a pull request that is not open any more nothing is decided; the pass writes the entries of its reviews alone
-into the view it kept (`review_after_end`). The names are kept in memory only: after a restart, or a write of the review
-columns that sends no signal, the cycle finds an open pull request as before.
+into the view it kept (`review_after_end`). The names are kept in memory only, at most `ASKED_MAX`: after a restart, or a
+write of the review columns that sends no signal, the cycle finds an open pull request as before.
 
-Every statement is a point read or write by a key, or bounded by `LIMIT` on an index, and runs in a transaction of its
-own pull request (ADR-1191). While the switches `records_decide` and `e93_agent_db_authority` are on, the merge executor
+Every statement stays within 100 ms on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
+Most are a point read or write by a key, or bounded by `LIMIT` on an index, in a transaction of their own pull request.
+These are not:
+- `_KEPT_VIEW` reads by the key without a `LIMIT`: one row always;
+- `_EXCUSED` reads by the unique key of `hub.core_check` every check of two commits that did not succeed, without a
+  `LIMIT`, since a cut would show an excused check as open;
+- `_AGED` and `_NEXT_BUILT` walk the live decisions on the partial index `core_pull_decision_live`: `_AGED` returns at
+  most `AGED_BATCH`, `_NEXT_BUILT` one value, but both grow with the number of live decisions.
+
+While the switches `records_decide` and `e93_agent_db_authority` are on, the merge executor
 reads the decision instead of assessing on its own: right before its write it decides the request's pull request
 through `decided` in its own transaction, stores that decision as the pass does and passes on it (ADR-2363,
 `engine.HubAssessor`); otherwise the executor assesses every request itself right before its write (ADR-1688), and the
@@ -86,9 +112,10 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from itertools import dropwhile
 from typing import Any, cast
@@ -96,7 +123,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge import holds, hubfacts, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import (
@@ -107,7 +134,7 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
-from agent_hub.jobs import wake
+from agent_hub.jobs import next_pass, wake
 from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess, branch_rules
 from agent_hub.merging import policy
@@ -122,11 +149,20 @@ BATCH = 100
 """The most open pull requests one pass assesses (step 1)."""
 ENDED_BATCH = 100
 """The most decisions one pass ends (step 4)."""
+AGED_BATCH = 100
+"""The most views one statement of the ageing step finds and marks (`age`); the step repeats it until none is left."""
+SPACING_SECONDS = 0.5
+"""The least time between two passes an event or an ageing view begins (`outdated`, `run`)."""
+ASKED_MAX = 4096
+"""The most pull requests `again` keeps for the next pass (`tests/platform/fixed_limits.json`), the oldest dropped
+first: a process without the job's loop never takes them, and the cycle finds a dropped one."""
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
 ORIGIN = "evaluation"
 """The origin the assessment is given: no merge order, no person's request (`engine.inputs_of`)."""
 ENDED = "ended"
+AGED = "aged"
+"""The count of the views a pass stored as being read again (`sweep`), beside the outcomes of its decisions."""
 SUPERSEDED = "superseded"
 """The outcome of a computation whose write stored nothing: its inputs moved on, or a decision of newer inputs is stored
 (`_WRITE_GUARDED` while the switch `records_decide` is on, `decide_switched`)."""
@@ -359,6 +395,45 @@ _END = (
 that one still says that its facts are current (`end`)."""
 _MARK = "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s"
 """The view of one ended decision, by its key (`end`, `review_after_end`)."""
+_STALE = (
+    "d.shown_facts_built_at < %(oldest)s OR f.head_sha IS DISTINCT FROM p.head_sha OR f.facts IS NULL"
+    " OR f.failure IS NOT NULL OR r.reader IN ('throttled', 'not_configured') OR r.read_error IS NOT NULL"
+    " OR (r.read_failure IS NOT NULL AND r.read_failure <> 'rate_limited')"
+    " OR CASE WHEN f.built_at = d.shown_facts_built_at THEN p.changed_at > f.source_read_at"
+    " ELSE p.changed_at IS DISTINCT FROM d.source_changed_at END"
+)
+"""Whether the facts behind a stored view can no longer decide, as `hubfacts.current` says it of a decision's
+(`tests/platform/hub/evaluation/test_decide_db.py` holds the two equal). When the kept facts are a newer build than the
+view's, the time at which the view's own were read is gone; the pull request then changed since when its `changed_at` is
+no longer the one the decision read."""
+_UNMARKED = "d.shown_rules -> 'refreshing' = 'false'::jsonb"
+_LIVE = "d.verdict <> 'ended' AND d.shown_facts_built_at IS NOT NULL"
+_AGED = (
+    "SELECT d.repo_id, d.number, d.assessed_at, d.shown_rules,"
+    " f.failure IS NULL AND f.head_sha = p.head_sha AND f.built_at > d.shown_facts_built_at"
+    " FROM hub.core_pull_decision d JOIN hub.core_pull p ON p.repo_id = d.repo_id AND p.number = d.number"
+    " JOIN hub.core_repo r ON r.id = d.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = d.repo_id AND f.number = d.number"
+    f" WHERE {_LIVE} AND (d.repo_id, d.number) > (%(repo)s, %(number)s)"
+    f" AND CASE WHEN {_STALE} THEN {_UNMARKED} ELSE false END"
+    " ORDER BY d.repo_id, d.number LIMIT %(most)s"
+)
+"""The ageing step: the next stored views after a key that say their facts are current although these can no longer
+decide, each with the time of its decision and whether the hub keeps newer facts of the head, on
+`core_pull_decision_live`. The `CASE` reads the view, which is stored apart from its row when it is large, only where the
+facts are stale. A view without a time of facts holds what the branches alone answer, which does not age."""
+_MARK_AGED = (
+    "UPDATE hub.core_pull_decision d SET shown_rules = v.view"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::timestamptz[], %s::jsonb[]) AS v (repo_id, number, assessed_at, view)"
+    " WHERE d.repo_id = v.repo_id AND d.number = v.number AND d.assessed_at = v.assessed_at"
+)
+"""The marked views of one batch of `_AGED`, by their keys, each only while the decision it was read with is still the
+stored one: the merge executor writes decisions too, and the view of a newer one stays."""
+_NEXT_BUILT = (
+    f"SELECT min(d.shown_facts_built_at) FROM hub.core_pull_decision d WHERE {_LIVE}"
+    f" AND CASE WHEN d.shown_facts_built_at >= %s THEN {_UNMARKED} ELSE false END"
+)
+"""The time of the oldest facts a stored view still calls current (`_expires_in`), on `core_pull_decision_live`."""
 _ENDED_REVIEWS = (
     "SELECT d.shown_rules, "
     + review_columns.COLUMNS
@@ -371,9 +446,19 @@ _ENDED_REVIEWS = (
 
 _after: list[tuple[UUID, int]] = [FIRST]
 """The position of the cycle (step 1), in this process's memory: a restart starts a new cycle."""
-_ASKED: set[tuple[UUID, int]] = set()
-"""The pull requests the next pass decides before its batch (`again`), in this process's memory."""
+_ASKED: dict[tuple[UUID, int], None] = {}
+"""The pull requests the next pass decides before its batch (`again`), in this process's memory, the oldest first."""
 _ASKED_LOCK = threading.Lock()
+_monotonic = time.monotonic
+"""The clock of the spacing and of the batch (a test replaces it)."""
+_OUTDATED = [False]
+"""Whether `outdated` woke the job and no pass began since (under `_ASKED_LOCK`)."""
+_BEGAN = [-SPACING_SECONDS]
+"""When the last pass began, by `_monotonic` (under `_ASKED_LOCK`)."""
+_BATCH_AT = [0.0]
+"""When the next batch is due, by `_monotonic` (`run`): at once after a start."""
+_EARLY = 0.05
+"""A batch this near is run at once instead of in a pass of its own."""
 
 
 @dataclass(frozen=True)
@@ -696,6 +781,41 @@ def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, 
     return found.verdict if found.stored else SUPERSEDED
 
 
+def _marked(what: str, repo_id: UUID, number: int, view: Mapping[str, Any]) -> Jsonb | None:
+    """The stored `view` as being read again (`tree.refreshed`), for `end` and `age`; None, which drops it, when it
+    cannot be marked, so no view says that its facts are current when they are not."""
+    marked = _for_page(what, str(repo_id), number, partial(tree.refreshed, view))
+    return None if marked is None else Jsonb(marked)
+
+
+def age(pool: Any, now: datetime) -> tuple[int, list[tuple[UUID, int]]]:
+    """The ageing step (module docstring): the number of views it stored as being read again, and the pull requests
+    among them whose newer facts the hub already keeps. `AGED_BATCH` views per transaction, which reads them, marks them
+    in one statement and ends; each batch begins after the key of the one before, so the step always ends."""
+    oldest, after, count = now - timedelta(seconds=hubfacts.MAX_AGE_S), FIRST, 0
+    renewed: list[tuple[UUID, int]] = []
+    while True:
+        keys = {"oldest": oldest, "repo": after[0], "number": after[1], "most": AGED_BATCH}
+        with transaction(pool) as connection:
+            rows = connection.execute(_AGED, keys).fetchall()
+            if rows:
+                views = [_marked("aged view", row[0], row[1], row[3]) for row in rows]
+                params = ([row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows], views)
+                count += connection.execute(_MARK_AGED, params).rowcount
+        renewed += [(row[0], row[1]) for row in rows if row[4]]
+        if len(rows) < AGED_BATCH:
+            return count, renewed
+        after = (rows[-1][0], rows[-1][1])
+
+
+def _expires_in(pool: Any, now: datetime) -> float | None:
+    """The seconds from `now` until the next stored view reaches `hubfacts.MAX_AGE_S`; None without one."""
+    valid = timedelta(seconds=hubfacts.MAX_AGE_S)
+    with transaction(pool) as connection:
+        [(built,)] = connection.execute(_NEXT_BUILT, (now - valid,)).fetchall()
+    return None if built is None else float((built + valid - now).total_seconds())
+
+
 def end(connection: Any, now: datetime) -> int:
     """Step 4 in `connection`'s transaction; the number of decisions it ended. A view that says its facts are current is
     stored as being read again (`tree.refreshed`), so a pull request opened again at the same head never shows old
@@ -704,8 +824,7 @@ def end(connection: Any, now: datetime) -> int:
     ended = connection.execute(_END, (now, ENDED_BATCH)).fetchall()
     for repo_id, number, view in ended:
         if view is not None:
-            marked = _for_page("ended view", str(repo_id), number, partial(tree.refreshed, view))
-            connection.execute(_MARK, (None if marked is None else Jsonb(marked), repo_id, number))
+            connection.execute(_MARK, (_marked("ended view", repo_id, number, view), repo_id, number))
     return len(ended)
 
 
@@ -726,31 +845,75 @@ def again(repo_id: UUID, number: int) -> None:
     """After the commit of a review record of the pull request: the next pass begins at once and decides it first
     (module docstring). Memory only, no statement, so it costs the request that recorded nothing (ADR-1191)."""
     with _ASKED_LOCK:
-        _ASKED.add((repo_id, number))
+        _ASKED[(repo_id, number)] = None
+        if len(_ASKED) > ASKED_MAX:
+            del _ASKED[next(iter(_ASKED))]
     wake(JOB)
 
 
+def outdated() -> None:
+    """After the commit of what makes kept facts undecidable: a pass begins at once, or `SPACING_SECONDS` after the last
+    one began, and marks the views that rest on them (`age`). It takes no names, since the step looks at every view, and
+    until that pass begins any further call only finds that it is coming. Memory only, no statement, so neither a
+    request nor the reader waits for it."""
+    with _ASKED_LOCK:
+        if _OUTDATED[0]:
+            return
+        _OUTDATED[0] = True
+        after = max(0.0, _BEGAN[0] + SPACING_SECONDS - _monotonic())
+    if not wake(JOB, after=after):
+        with _ASKED_LOCK:
+            _OUTDATED[0] = False
+
+
 def _asked() -> list[tuple[UUID, int]]:
-    """The pull requests `again` named since the last pass, taken."""
+    """A pass begins: the pull requests `again` named since the last one, taken."""
     with _ASKED_LOCK:
         found = sorted(_ASKED)
         _ASKED.clear()
+        _OUTDATED[0] = False
+        _BEGAN[0] = _monotonic()
     return found
 
 
-def sweep(context: Any) -> dict[str, int]:
-    """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. Every
-    pull request is decided through `decide_switched`, those named by a new review record first (`again`)."""
+def run(context: Any) -> dict[str, int]:
+    """The pass of the job (module docstring, "When a pass begins"): `sweep`, with its batch when that is due, and the
+    wait until the next pass: until the next stored view ages or the next batch, whichever comes first, and at least
+    `SPACING_SECONDS`."""
+    batch = _monotonic() >= _BATCH_AT[0] - _EARLY
+    counted = sweep(context, batch=batch)
+    if batch:
+        _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
+    if context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
+        expires, due = _expires_in(context.pool, context.clock()), _BATCH_AT[0] - _monotonic()
+        next_pass(JOB, max(SPACING_SECONDS, due if expires is None else min(due, expires)))
+    return counted
+
+
+def sweep(context: Any, *, batch: bool = True) -> dict[str, int]:
+    """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. It ages
+    the stored views first (`age`), whose failure never stops the decisions. Every pull request is decided through
+    `decide_switched`, those named by a new review record first (`again`), then those whose view aged beside newer
+    facts, then the batch; without `batch` neither the batch nor the end of the ended ones follows."""
     switches, asked = context.config.features, _asked()
     if not switches.enabled(E93_AGENT_DB_AUTHORITY):
         return {}
     now = context.clock()
-    with transaction(context.pool) as connection:
-        rows = connection.execute(_OPEN, (*_after[0], BATCH)).fetchall()
-    found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
-    _after[0] = found[-1] if len(found) == BATCH else FIRST
     counted: dict[str, int] = {}
-    for repo_id, number in (*asked, *(one for one in found if one not in asked)):
+    renewed: list[tuple[UUID, int]] = []
+    try:
+        aged, renewed = age(context.pool, now)
+        if aged:
+            counted[AGED] = aged
+    except Exception:
+        LOG.exception("evaluation.decide ageing of the stored views failed")
+    found: list[tuple[UUID, int]] = []
+    if batch:
+        with transaction(context.pool) as connection:
+            rows = connection.execute(_OPEN, (*_after[0], BATCH)).fetchall()
+        found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
+        _after[0] = found[-1] if len(found) == BATCH else FIRST
+    for repo_id, number in dict.fromkeys((*asked, *renewed[:BATCH], *found)):
         try:
             with transaction(context.pool) as connection:
                 outcome = decide_switched(connection, repo_id, number, now, switches)
@@ -760,6 +923,8 @@ def sweep(context: Any) -> dict[str, int]:
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome = "failed"
         counted[outcome] = counted.get(outcome, 0) + 1
+    if not batch:
+        return counted
     with transaction(context.pool) as connection:
         ended = end(connection, now)
     if ended:

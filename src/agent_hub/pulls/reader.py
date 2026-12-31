@@ -236,6 +236,8 @@ class Reader:
             heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        if changed:  # a throttled reader makes the kept facts of its repositories undecidable
+            told.outdated()
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
@@ -354,6 +356,7 @@ class Reader:
         try:
             if await work:
                 changed.add(repo.org_id)
+                told.outdated()  # also a read error, which no pull request's own announcement names
             return True
         except GitHubAppError as error:
             self.reconciling.pop(repo.id, None)
@@ -400,6 +403,7 @@ class Reader:
         )
         with transaction(context.pool) as connection:
             store.set_read_failure(connection, repo, failure, now)
+        told.outdated()
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     def _stored(

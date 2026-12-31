@@ -491,6 +491,33 @@ def test_the_request_shows_the_stored_flag_and_compares_no_time(checkpoints: Che
     assert (entry(fresh, "text")["state"], fresh["facts_outdated"], fresh["facts_built_at"]) == ("met", False, built)
 
 
+def test_the_ageing_step_alone_turns_the_answer_and_the_time_of_a_request_never_does(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the same rows give the same answer at any time; what turns it is the row the background stores,
+    without a decision of this pull request."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    built = hub.clock()
+    fresh = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    desk.execute(fresh, Jsonb(tree.view(rules(), "develop")), built, NUMBER)
+
+    def answer() -> tuple[Any, ...]:
+        found = read(checkpoints)
+        text = entry(found, "text")
+        return text["state"], text["refreshing"], text["read_at"], found["facts_outdated"], found["facts_built_at"]
+
+    at = format_time(built)
+    assert answer() == ("met", False, at, False, at)
+    assert decide.age(hub.pool, hub.clock()) == (0, [])
+    hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert answer() == ("met", False, at, False, at), "the request compares no time"
+    assert decide.age(hub.pool, hub.clock()) == (1, [])
+    assert answer() == ("running", True, at, True, at)
+    hub.clock.advance(3600)
+    assert answer() == ("running", True, at, True, at)
+
+
 @pytest.mark.parametrize("key", [tree.BEFORE, tree.BEFORE_FORMER])
 def test_an_ended_pull_request_shows_its_last_state_and_says_that_it_has_ended(
     checkpoints: Checkpoints, key: str

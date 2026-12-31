@@ -163,7 +163,8 @@ def relay(to: Callable[[Iterable[Key]], object] | None) -> None:
 def announce(keys: Iterable[Key]) -> None:
     """The pull requests `keys` changed: keep them and begin the next pass of `JOB` now; without `keys` only the pass
     begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
-    now as well: a new head, a review or a new definition changes their checks. After the commit of the change."""
+    now as well: a new head, a review or a new definition changes their checks. So does the job of the stored decisions,
+    whose views of the merge conditions now rest on outdated facts (`outdated`). After the commit of the change."""
     to = _RELAY[0]
     if to is not None:
         to(keys)
@@ -171,6 +172,20 @@ def announce(keys: Iterable[Key]) -> None:
     TOLD.tell(keys)
     wake(JOB)
     wake(PLAN_JOB)
+    outdated()
+
+
+def outdated() -> None:
+    """Something made kept facts undecidable, a change of a pull request or a repository that cannot be read any more:
+    the job `evaluation.decide` marks the stored views that rest on them (`agent_hub.evaluation.decide.outdated`). In
+    the mirror process the hub is told. Memory only, after the commit."""
+    to = _RELAY[0]
+    if to is not None:
+        to(())
+        return
+    from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports auto-merge, which imports this area
+
+    decide.outdated()
 
 
 def again(key: Key, *, steady: bool = False) -> None:
