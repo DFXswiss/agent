@@ -329,6 +329,22 @@ def test_a_report_that_waited_is_dropped_when_its_phase_opened_again() -> None:
     run(body)
 
 
+def test_reports_that_waited_are_dropped_when_two_phases_open_again_at_once() -> None:
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        async with hub.pair("workspace"), hub.pair("result"):
+            channel._older_hub = True
+        hub.frames.clear()
+        ends = [hub.end(role, phase) for phase in ("workspace", "result") for role in DEVICES]
+        await asyncio.gather(*(end.__aenter__() for end in ends))
+        assert [kind for kind, _ in hub.kinds() if kind == "run.ended"] == []  # none behind the new `run.open`
+        await asyncio.gather(*(end.__aexit__(None, None, None) for end in ends))
+        ended = [frame["phase"] for frame in hub.frames if frame["type"] == "run.ended"]
+        assert sorted(ended) == ["result", "workspace"]
+
+    run(body)
+
+
 def test_a_frame_that_was_not_sent_counts_as_none_the_hub_could_refuse() -> None:
     async def body(hub: Hub) -> None:
         channel = hub.channels["source"]

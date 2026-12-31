@@ -15,7 +15,7 @@ The tickets alone make no stream: an end may never reach the relay. So the sourc
 the end (`run.ended`), and the hub records only what it reported. It reports a pairing only after the relay's own word
 and an end only of a paired stream, so the hub does not ask whether it saw both ends open: a target that waits at the
 relay stays there while the source opens again, or while the hub restarts, and opens nothing anew. All frames of the
-source come in the order of its streams (`agent_runner.runplace.stream.Channel.deliver`), so its report always means the
+source come in the order of its streams (`agent_runner.runplace.stream.Channel.report`), so its report always means the
 stream it opened last, also when the target opened the phase again meanwhile.
 
 A device that is revoked can renew no more. The hub also tells the other end of each of its streams at once (`peers`),
@@ -91,7 +91,9 @@ class Paths:
         if renewing is not None:
             choice.devices[PEER[role]] = renewing
         else:
-            if role in choice.opened:
+            if role in choice.opened or (role == "target" and choice.source == "paired"):
+                # a target that opens after the pairing opens the next stream, also when it waited through a second
+                # opening of the source and so is not named for the present one
                 choice.opened.clear()
             choice.opened.add(role)
             if role == "source":

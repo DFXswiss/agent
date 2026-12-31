@@ -104,6 +104,19 @@ def test_a_source_that_opens_again_meets_the_target_that_still_waits_at_the_rela
     assert _ended(way) == paths.Ended(unrecorded=not heard)
 
 
+def test_a_target_that_waited_for_a_source_that_opened_again_keeps_its_next_stream() -> None:
+    way, _ = made()
+    _open(way, "source")
+    _open(way, "target")
+    _open(way, "source")
+    assert _began(way)
+    _open(way, "target")  # the next stream, before the hub hears that the present one ended
+    assert _ended(way) == paths.Ended(unrecorded=False)
+    _open(way, "source")
+    assert way.peers(TARGET) == [(SOURCE, PLACEMENT, "calls", "source")]
+    assert way.peers(SOURCE) == [(TARGET, PLACEMENT, "calls", "target")]
+
+
 def test_a_target_alone_makes_no_stream() -> None:
     way, _ = made()
     _open(way, "target")

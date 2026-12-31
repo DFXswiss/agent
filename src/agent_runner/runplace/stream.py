@@ -227,7 +227,7 @@ class End:
             if message == relay.PAIRED and not self.paired.is_set():
                 self.began = time.monotonic()
                 if self.role == "source":
-                    self.channel.post_report(self._frame("run.began"))
+                    self.channel.post_report(self, self._frame("run.began"))
                 self.paired.set()
         elif message[:1] == relay.CREDIT and len(message) == 2:
             self._credited(message[1])
@@ -273,7 +273,7 @@ class End:
             return
         reason = "source_left" if self.broken == LEFT else self.broken if self.broken in END_REASONS else "broken"
         seconds = int(time.monotonic() - self.began)
-        await self.channel.report(self._frame("run.ended", reason=reason, seconds=seconds, bytes=self.bytes))
+        await self.channel.report(self, self._frame("run.ended", reason=reason, seconds=seconds, bytes=self.bytes))
 
     def fail(self, reason: str) -> None:
         if self.broken is None:
@@ -331,8 +331,8 @@ class Channel:
         self._send: Callable[[str], Awaitable[None]] | None = None
         self.ends: dict[tuple[str, str, str], End] = {}
         self._posted: set[asyncio.Task[None]] = set()
-        self._unsent: deque[dict[str, Any]] = deque(maxlen=UNSENT)
-        """The reports of relayed streams the hub has not got yet."""
+        self._unsent: deque[tuple[End, dict[str, Any]]] = deque(maxlen=UNSENT)
+        """The reports of relayed streams the hub has not got yet, each with its end."""
         self._told: float | None = None
         """When a `run.renew`, `run.began` or `run.ended` went out that nothing has answered since."""
         self._refused = False
@@ -349,8 +349,8 @@ class Channel:
     def _report_waiting(self) -> None:
         waiting = list(self._unsent)
         self._unsent.clear()
-        for frame in waiting:
-            self.post_report(frame)
+        for end, frame in waiting:
+            self.post_report(end, frame)
 
     def detach(self, *, refused: bool = False) -> None:
         """The device socket ended: every end on it breaks (the caller begins its phase again); one that is paired over
@@ -372,12 +372,6 @@ class Channel:
         """A `run.*` frame of the hub (`agent_runner.sync.ws`); a frame for no open end is dropped."""
         if frame.get("type") == "run.relay" and self._older_hub:
             self._older_hub = False
-            # Its end sent `run.open` before the reports that waited. One of an earlier stream of the same phase would
-            # now be taken for the new one, so it is dropped.
-            opened = (frame.get("placement"), frame.get("phase"))
-            kept = [item for item in self._unsent if (item["placement"], item["phase"]) != opened]
-            self._unsent.clear()
-            self._unsent.extend(kept)
             self._report_waiting()
         end = self.ends.get((str(frame.get("placement")), str(frame.get("phase")), str(frame.get("role"))))
         # a hub from before the relay closes streams on the device sockets too: only a word about a relayed one counts
@@ -410,17 +404,20 @@ class Channel:
                 self._told = before
             raise
 
-    async def report(self, frame: dict[str, Any]) -> None:
+    async def report(self, end: End, frame: dict[str, Any]) -> None:
         """Tell the hub that a relayed stream began or how it ended; what cannot be sent now waits
-        for the next device socket."""
+        for the next device socket. Once the source opened the phase again, a report of its earlier `end` is dropped:
+        behind the new `run.open` the hub would take it for the new stream."""
+        if self.ends.get((end.placement, end.phase, end.role), end) is not end:
+            return
         try:
             await self.tell(frame)
         except StreamBroken:
-            self._unsent.append(frame)
+            self._unsent.append((end, frame))
 
-    def post_report(self, frame: dict[str, Any]) -> None:
+    def post_report(self, end: End, frame: dict[str, Any]) -> None:
         """`report` without waiting for it."""
-        self._post(self.report(frame))
+        self._post(self.report(end, frame))
 
     def post(self, end: End, frame: Mapping[str, Any]) -> None:
         """Send a small frame of `end` (a credit) without waiting for it; a failure breaks nothing here (the socket's
