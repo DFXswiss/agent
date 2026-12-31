@@ -85,6 +85,9 @@ BY_RECORD = {
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
     "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
+    "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
+    "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
+    "blocked/wake_unknown": "paused",  # the same while its device is away: never working
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",

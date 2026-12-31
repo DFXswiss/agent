@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-ops-sources-retire.request.json",
+  "title": "POST /v1/platform/ops-sources/{id}/retire request",
+  "description": "An empty body.",
+  "$ref": "../common.json#/$defs/empty"
+}

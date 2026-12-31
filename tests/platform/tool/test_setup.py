@@ -15,7 +15,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import account as account_module
-from agent_platform import claude, orgs, subscriptions
+from agent_platform import claude, diagnose, orgs, subscriptions
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -1249,6 +1249,8 @@ def test_diagnose_a_prompt_that_does_not_reach_the_agent(
         ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
         ({"reason": "idle", "ref_kind": None, "ref_id": None}, "prompt_undelivered"),
         (None, "prompt_undelivered"),
+        # a step ended and the agent is being woken for it: neither running nor finished (KONZEPT E-106)
+        ({"reason": "wake_pending", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
     ],
 )
 def test_diagnose_a_prompt_held_by_a_quota_wait(
@@ -1291,6 +1293,40 @@ def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
     document = tool.run("diagnose", "--task", task_id)[1]
     assert document["findings"][-1]["reason"] == reason
     if reason != "task_running":
+        assert document["healthy"] is False
+
+
+@pytest.mark.usefixtures("account")
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("wake_pending", "task_waking", "is waking its agent"),
+        ("wake_unknown", "task_wake_unknown", "whether the agent works is unknown"),
+        # the hub gave the wake up: page and API show the task as stuck, and so does diagnose
+        ("wake_undelivered", "task_wake_undelivered", "The task is stuck: a step it waited for has ended"),
+    ],
+)
+@pytest.mark.parametrize("since", ["2026-12-31T10:00:00.000Z", "garbage", None])
+def test_diagnose_a_task_whose_agent_is_woken_for_a_step(
+    tool: Tool, hub: HubFake, case: tuple[str, str, str], since: str | None
+) -> None:
+    """KONZEPT E-106: a task whose step ended and whose agent is being woken neither runs nor is it finished, whether
+    its agent works is unknown while its device is away, and it is stuck once the hub gave the wake up. The finding
+    names the cause and the beginning, a malformed time never."""
+    record, found, says = case
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    sessions = [{"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}}]
+    attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE, "since": since}
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": attention}
+    answer = {"task_id": task_id, "withdrawals": [], "prompts": []}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    document = tool.run("diagnose", "--task", task_id)[1]
+    finding = document["findings"][-1]
+    assert finding["reason"] == found
+    assert says in finding["next"]
+    assert finding.get("since") == (since if since != "garbage" else None)
+    assert (found in diagnose.GOES_ON) is (record == "wake_pending")
+    if record != "wake_pending":
         assert document["healthy"] is False
 
 

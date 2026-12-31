@@ -38,6 +38,7 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 - A failed run whose annotation says, in either form of the section "Context" and compared without case, that the branch moved after the gate's check from another commit `<old>` to the current head is `stale`.
 - Another failure of the gate's first step or of ADR-692's hold is `gate`: the titles `ci after review 1` and `review 1`, or under any title the texts "the branch moved after the gate's check", "Not a release pull request" and "light checks start only after Review 1".
 - Every other failed run is `plain`; a run whose annotations do not read is `unread`.
+  Amended on 2026-12-31 (#4824): so is one that would be `plain` while its annotations fill the one page of 50 the hub reads, because the rest may say more.
 - A gate whose first step words a stale head in a third form is not recognised: its runs are `plain`, so the coordinator re-runs them once before `fix_checks`, as without the triage it would give `fix_checks` at once.
 - `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head), `rerun` and `going` (section 2).
 - The hub keeps only the counts, the states and the run IDs with their attempts, never an annotation's text (E-67).
@@ -54,7 +55,7 @@ Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process
 Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or of GitHub as well, still once per head.
 
 - Proof is GitHub's own word on every red check run of the head: the conclusion `startup_failure`, or an annotation that the runner was lost, never came or was shut down, or that a job was stopped with no word of who cancelled it (`coordinator.checks.ended_outside`, the kept fact `runner`).
-- A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read are no proof: the head gets `fix_checks` as before.
+- A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read or fill the page read are no proof: the head gets `fix_checks` as before.
 - DFXswiss/backend gets no such start: its CI controller already repeats a check that an infrastructure error ended (`capacity.ci_retry`), and the platform's CI start takes only heads whose checks never began or stopped (`cistart.jobs`).
 - For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
   A later job leaves out another head only when the branch has a commit after the named SHA, because a session can stop between the text and its push.

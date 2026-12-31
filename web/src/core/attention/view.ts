@@ -65,6 +65,13 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
     // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
     'pulls_unheard',
+    // a step the task waited for ended and the platform could not wake its agent for it (ADR-4685): a person looks at
+    // the task; the next prompt starts the next turn
+    'wake_undelivered',
+    // the platform is waking the agent for the end of a step (ADR-4685): it has not begun its turn yet; it ends by
+    // itself. `wake_unknown`: its computer is away, so whether it works is unknown
+    'wake_pending',
+    'wake_unknown',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
