@@ -498,12 +498,20 @@ def test_figures_another_settlement_held_are_settled_by_the_relay_s_next_pass(
         assert get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable_total"] == 1
         relay.run_job(context)  # held still: kept again
         assert (relay.BEHIND, woken, sent) == ({org: None}, [relay.RELAY_JOB] * 2, told * 2)
+    # Review 1 at `e50980e8`: a settlement that fails, as with a lost connection, keeps the organization too
+    settle = nextstore.settle_between
+    monkeypatch.setattr(nextstore, "settle_between", lambda _context, _orgs: 1 / 0)
+    relay.run_job(context)
+    assert (relay.BEHIND, woken, sent) == ({org: None}, [relay.RELAY_JOB] * 3, told * 3)
+    monkeypatch.setattr(nextstore, "settle_between", settle)
+    woken.clear()
+    sent.clear()
     relay.run_job(context)  # no delivery waits: the pass settles what is behind
-    assert (relay.BEHIND, woken, sent) == ({}, [relay.RELAY_JOB] * 2, told * 3)
+    assert (relay.BEHIND, woken, sent) == ({}, [], told)
     counts = get(desk, counts_path(desk), actor=desk.scene.admin)
     assert (counts["total"], [one["repo"] for one in counts["repos"]]) == (1, ["example-org/kept"])
     relay.run_job(context)  # nothing is behind: nobody is told again
-    assert (woken, sent) == ([relay.RELAY_JOB] * 2, told * 3)
+    assert (woken, sent) == ([], told)
 
 
 def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reason(

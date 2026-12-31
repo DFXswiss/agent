@@ -230,8 +230,8 @@ def _tell(context: Any, orgs: list[UUID]) -> None:
     The job `pulls.covered_created` is woken for the delivery too: where the hub reads a repository no more, the end a
     device reported of a pull request the platform created counts from now on (`covered.created.ENDED`).
 
-    Guarded: a failure is logged and never reaches the relay, whose steps are committed; the next pass of
-    `coordinator.next_steps` settles the figures then."""
+    Guarded: a failure is logged and never reaches the relay, whose steps are committed; the organizations stay in
+    `BEHIND` then, and the next pass settles them."""
     if orgs:
         try:
             created.wake()
@@ -242,11 +242,14 @@ def _tell(context: Any, orgs: list[UUID]) -> None:
         return
     from agent_hub.coordinator import nextstore  # noqa: PLC0415 - only this rare step needs the coordinator's store
 
-    BEHIND.clear()
+    BEHIND.update(dict.fromkeys(orgs))  # behind until settled: a failure below keeps every one for the next pass
     try:
-        BEHIND.update(dict.fromkeys(nextstore.settle_between(context, orgs)))
+        behind = nextstore.settle_between(context, orgs)
     except Exception as error:
         LOG.warning("webhooks.relay figures of a repository delivery failed (%s)", type(error).__name__)
+    else:
+        BEHIND.clear()
+        BEHIND.update(dict.fromkeys(behind))
     try:
         frames.send(orgs)
     except Exception as error:

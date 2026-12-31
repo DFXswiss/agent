@@ -325,7 +325,8 @@ def test_a_writer_that_counted_before_a_delivery_never_stores_its_older_answer_a
     the delivery committed at once and the reader's row, without the archived repository, was the last one."""
     opened(covered)
     at = covered.clock()
-    covered.writer.execute("UPDATE hub.covered_repo SET reconciled_at = %s, read_at = %s, due_at = 'infinity'", (at, at))
+    settled = "UPDATE hub.covered_repo SET reconciled_at = %s, read_at = %s, due_at = 'infinity'"
+    covered.writer.execute(settled, (at, at))
     org, pending = UUID(ORG), repos.pending
     done = threading.Event()
     told_of: list[list[UUID]] = []

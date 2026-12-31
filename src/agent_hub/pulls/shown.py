@@ -755,7 +755,7 @@ def keep_outside(connection: Connection, org_id: UUID) -> None:
     reader that counted before the relay's commit would store its older answer after it, and the page's frame would
     read a repository as it was before the delivery until a timed pass (rule E-105).
 
-    The wait is that of the four statements of this function in the other writer's transaction and of its commit: the
+    The wait is that of the statements of this function in the other writer's transaction and of its commit: the
     job and the reader call it in a transaction of its own, and the relay as the last write of a delivery's step. No
     request takes the turn, and unlike `held` no transaction of one snapshot does, so none holds it for long."""
     from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
