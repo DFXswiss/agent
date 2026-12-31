@@ -456,37 +456,6 @@ def test_a_state_of_before_the_stale_times_were_kept_apart_is_read() -> None:
     assert State.of({**stored, "stale_span": span}) == kept
 
 
-def test_a_merge_request_that_starts_takes_back_the_job_no_session_got() -> None:
-    """Review 2 of #4711. Red before: the job stayed, and its session pushed a new head under the running merge."""
-    late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
-    assert (order_of(late).reason, order_of(late).hub_since) == ("not_merged", NOW)
-    assert State.of(late.json(NOW)) == late
-    running = ended(draft=False, merging=True)
-    back = step(running, late, HOUR + 2 * MINUTE)
-    assert (back.step, back.order, back.wait_reason) == ("done", None, "merge_pending")
-    # the six hours go on from where they began
-    assert (back.hub_since, back.wait_until) == (NOW, NOW + machine.CHECKS_WAIT)
-    assert State.of(back.json(NOW)) == back
-    assert step(running, back, machine.CHECKS_WAIT).order is None
-    assert order_of(step(running, back, machine.CHECKS_WAIT + MINUTE)).reason == "not_merged"
-    # its end gives the hub its hour again, within the same bound
-    over = step(ended(draft=False, merge_ended=NOW + 80 * MINUTE), back, 81 * MINUTE)
-    assert (over.order, over.wait_until) == (None, NOW + 140 * MINUTE)
-    # also while the session's turn runs
-    turn = step(replace(running, turn_ended=False), late, HOUR + 2 * MINUTE)
-    assert (turn.step, turn.order, turn.hub_since) == ("done", None, NOW)
-
-
-def test_a_merge_request_takes_back_no_job_after_the_six_hours_or_one_a_session_got() -> None:
-    late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
-    running = ended(draft=False, merging=True)
-    assert step(running, late, machine.CHECKS_WAIT).order is None
-    kept = step(running, late, machine.CHECKS_WAIT + MINUTE)
-    assert (order_of(kept).id, order_of(kept).merging) == (order_of(late).id, True)
-    given = replace(late, order=replace(order_of(delivered(late)), delivered_at=NOW + HOUR + MINUTE))
-    assert step(running, given, HOUR + 2 * MINUTE).order == given.order
-
-
 def test_a_merge_request_that_ended_between_two_passes_takes_back_the_job_as_well() -> None:
     """Review 2 of #4844. Red before: no pass saw the request run, so the job stayed and the hub got no further hour."""
     late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
@@ -524,6 +493,37 @@ def test_a_job_stored_before_it_kept_the_hubs_time_is_taken_back(merge: dict[str
     # a job for another reason has no such time
     old["order"]["reason"] = "pr_text"
     assert order_of(State.of(old)).hub_since is None
+
+
+def test_a_merge_request_that_starts_takes_back_the_job_no_session_got() -> None:
+    """Review 2 of #4711. Red before: the job stayed, and its session pushed a new head under the running merge."""
+    late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
+    assert (order_of(late).reason, order_of(late).hub_since) == ("not_merged", NOW)
+    assert State.of(late.json(NOW)) == late
+    running = ended(draft=False, merging=True)
+    back = step(running, late, HOUR + 2 * MINUTE)
+    assert (back.step, back.order, back.wait_reason) == ("done", None, "merge_pending")
+    # the six hours go on from where they began
+    assert (back.hub_since, back.wait_until) == (NOW, NOW + machine.CHECKS_WAIT)
+    assert State.of(back.json(NOW)) == back
+    assert step(running, back, machine.CHECKS_WAIT).order is None
+    assert order_of(step(running, back, machine.CHECKS_WAIT + MINUTE)).reason == "not_merged"
+    # its end gives the hub its hour again, within the same bound
+    over = step(ended(draft=False, merge_ended=NOW + 80 * MINUTE), back, 81 * MINUTE)
+    assert (over.order, over.wait_until) == (None, NOW + 140 * MINUTE)
+    # also while the session's turn runs
+    turn = step(replace(running, turn_ended=False), late, HOUR + 2 * MINUTE)
+    assert (turn.step, turn.order, turn.hub_since) == ("done", None, NOW)
+
+
+def test_a_merge_request_takes_back_no_job_after_the_six_hours_or_one_a_session_got() -> None:
+    late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
+    running = ended(draft=False, merging=True)
+    assert step(running, late, machine.CHECKS_WAIT).order is None
+    kept = step(running, late, machine.CHECKS_WAIT + MINUTE)
+    assert (order_of(kept).id, order_of(kept).merging) == (order_of(late).id, True)
+    given = replace(late, order=replace(order_of(delivered(late)), delivered_at=NOW + HOUR + MINUTE))
+    assert step(running, given, HOUR + 2 * MINUTE).order == given.order
 
 
 @pytest.mark.parametrize("hold", sorted(machine.PERSON_HOLDS))
@@ -820,7 +820,7 @@ def test_the_pages_of_a_wide_ring_are_measured_at_volume(
 ) -> None:
     """Every statement of `finish._named_by` (`finish._NAMED_BY`) for a ring of `FULL_PAGES` full pages, each pull
     request with task links of its own, beside `LINKS` merged pull requests of the repository: the row
-    `WORK coordinator.ring_page` takes the slowest one (ADR-1191 section 6, `measured-work.csv`)."""
+    `WORK finish.named_page` takes the slowest one (ADR-1191 section 6, `measured-work.csv`)."""
     size = FULL_PAGES * finish.RING_MAX
     _task, _session, repo = rows.finished(ops, after_pulls=rows.WIDE)
     rows.wide_ring(ops, repo, size)
@@ -847,4 +847,4 @@ def test_the_pages_of_a_wide_ring_are_measured_at_volume(
         assert len(pages.took) >= FULL_PAGES
         took += pages.took
     volume = f"{size} open and {LINKS} merged pull requests, {LINKS} task links, slowest of {len(took)} statements"
-    measured_work("coordinator.ring_page", max(took), volume)
+    measured_work("finish.named_page", max(took), volume)

@@ -15,7 +15,6 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import holds
 from agent_hub.coordinator import finish, machine, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -429,6 +428,20 @@ def test_the_hour_begins_again_with_the_end_of_a_merge_request(ops: Ops) -> None
     assert (order.reason, order.code) == ("not_merged", "unclear")
 
 
+def test_a_merge_request_that_ended_before_the_next_pass_takes_back_the_job_as_well(ops: Ops) -> None:
+    """Review 2 of #4844. Red before: no pass saw the request run, so the job was still listed."""
+    now = store.in_ms(_now(ops))
+    task, _session_id, _repo = linked(ops)
+    _sweep(ops, now)
+    assert _sweep(ops, now + 61 * MINUTE) == 1
+    request(ops, "failed", "unclear", now + 62 * MINUTE)
+    _sweep(ops, now + 63 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
+    assert state.wait_until == now + 122 * MINUTE
+    assert _jobs(ops) == []
+
+
 def test_a_merge_request_that_starts_late_takes_back_the_job_no_session_got(ops: Ops) -> None:
     """Review 2 of #4711. Red before: the job was still listed, and its session pushed a new head under the merge."""
     now = store.in_ms(_now(ops))
@@ -441,20 +454,6 @@ def test_a_merge_request_that_starts_late_takes_back_the_job_no_session_got(ops:
     state = _state(ops, task)
     assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
     assert state.wait_until == now + machine.CHECKS_WAIT
-    assert _jobs(ops) == []
-
-
-def test_a_merge_request_that_ended_before_the_next_pass_takes_back_the_job_as_well(ops: Ops) -> None:
-    """Review 2 of #4844. Red before: no pass saw the request run, so the job was still listed."""
-    now = store.in_ms(_now(ops))
-    task, _session_id, _repo = linked(ops)
-    _sweep(ops, now)
-    assert _sweep(ops, now + 61 * MINUTE) == 1
-    request(ops, "failed", "unclear", now + 62 * MINUTE)
-    _sweep(ops, now + 63 * MINUTE)
-    state = _state(ops, task)
-    assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
-    assert state.wait_until == now + 122 * MINUTE
     assert _jobs(ops) == []
 
 
@@ -666,13 +665,15 @@ def test_a_ring_of_more_than_one_page_has_its_one_as_well(ops: Ops, size: int) -
     assert (order.kind, order.reason) == ("ask", "merge_order_ring")
 
 
-WIDE = list(range(NUMBER + 1, NUMBER + holds.NUMBERS_MAX + 1))
+WIDTH = 20
+"""The most numbers a text names as earlier ones (`agent_hub.automerge.holds.NUMBERS_MAX`)."""
+WIDE = list(range(NUMBER + 1, NUMBER + WIDTH + 1))
 """The earlier ones the text of the finished pull request names in a wide ring (`wide_ring`)."""
 
 
 def wide_ring(ops: Ops, repo: str, size: int) -> None:
     """The other `size - 1` open pull requests of a ring as wide as the texts allow: each names the next
-    `holds.NUMBERS_MAX` no text named yet, as the finished one does (`WIDE`), and the last ones name the finished one.
+    `WIDTH` no text named yet, as the finished one does (`WIDE`), and the last ones name the finished one.
     So a page leaves many more unread numbers than it read."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -686,8 +687,7 @@ def wide_ring(ops: Ops, repo: str, size: int) -> None:
         " source_read_at) SELECT %s, %s + n, %s, %s, 'develop', jsonb_build_object('after_pulls', COALESCE((SELECT"
         " jsonb_agg(%s + m) FROM generate_series(%s * n + 1, least(%s * (n + 1), %s)) m),"
         " jsonb_build_array(%s::integer))), true, now(), now() FROM generate_series(1, %s) n",
-        *(repo, NUMBER, ops.desk.org, "e" * 40, NUMBER, holds.NUMBERS_MAX, holds.NUMBERS_MAX, size - 1, NUMBER),
-        size - 1,
+        *(repo, NUMBER, ops.desk.org, "e" * 40, NUMBER, WIDTH, WIDTH, size - 1, NUMBER, size - 1),
     )
 
 
