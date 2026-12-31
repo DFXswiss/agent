@@ -19,7 +19,8 @@ import pytest
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.sync.http import HubRefusal
-from agent_runner.workvm import reconcile, records
+from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.workvm import jobs, reconcile, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
@@ -146,6 +147,31 @@ def test_a_stopped_placement_keeps_its_disk_and_starts_from_it(world: World) -> 
             assert attempts(reports, event) == [None, FIRST]
         assert attempts(reports, "ended") == [FIRST]
         assert target.kept == set()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("code", [jobs.CRYPT_FAILED, EXIT_TIMEOUT])
+def test_a_resume_whose_volume_does_not_open_is_heard_by_the_session(world: World, code: int) -> None:
+    """The resume is not refused, so the session hears the code of this device's own call at its first one, and the
+    next one opens the volume of the same disk."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        opened = len(world.volumes)
+        world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
+        await runs_again(target, reports)
+        del world.helper_fail["crypt"]
+        assert (reports.life(), len(world.volumes)) == (SERVED * 2, opened)
+        shell = target.calls.placed[PLACEMENT].shell
+        for expected in (code, 0):
+            argv = jobs.crypt_argv(vm.disk_gib)
+            assert (await shell(argv, stdin=bytes(64), timeout=10.0, limit=4096)).returncode == expected
+        assert world.volumes[opened:] == [world.volumes[0]]
+        assert (await row(vms, vm)).state == "running"
+        await told(target)
         await nothing_left(world, target, vm)
 
     world.run(body)
