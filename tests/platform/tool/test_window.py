@@ -1361,6 +1361,13 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          "The task waits for a decision of a person (github_connection); the browser shows which."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "operation_refused"},
          "The task is stuck (operation_refused): somebody must push it; the browser shows what."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "wake_pending"},
+         "A step the session waited for has ended; the platform is waking the session, which goes on by itself."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "wake_unknown"},
+         "A step the session waited for has ended, but the session's device is not reachable: whether the session"
+         " works is unknown."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "wake_undelivered"},
+         "The task is stuck: a step the session waited for has ended, but the platform could not wake the session"),
         # the record of another task, and a record that needs nobody, say nothing of their own
         ({"state": "idle"}, {"task_id": uuid7(), "category": "needs_decision", "reason": "question"},
          "The session finished its turn and waits for the next prompt."),

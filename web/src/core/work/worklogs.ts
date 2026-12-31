@@ -11,6 +11,7 @@
 //   its note.
 import { uuid7 } from '../encoding/ids';
 import { parseTime } from '../encoding/time';
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type EventEntry, type ScopeEvents } from '../store/slices/events';
@@ -99,7 +100,7 @@ export function isWorkLog(value: unknown): value is WorkLog {
   );
 }
 
-/** One page of the list: the logs newest first, the cursor of the next page and the task's time. */
+/** One page of the list: the logs in the order asked for, the cursor of the next page and the task's time. */
 export interface WorkLogPage {
   readonly logs: readonly WorkLog[];
   readonly next: string | null;
@@ -115,18 +116,23 @@ export function parseWorkLogPage(body: unknown): WorkLogPage | null {
   return { logs: body.worklogs, next: body.next_before, time };
 }
 
-/** Reads a page of the logs of `task` (module comment). */
+/** Reads a page of the logs of `task` (module comment); with `view` in its order, where the hub takes one
+ *  (`core/lists/view.ts`). */
 export async function loadWorkLogs(
   context: Pick<TasksContext, 'client'>,
   task: string,
   before: string | null,
   limit: number,
-): Promise<WorkLogPage> {
-  const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
-  const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/worklogs?${query}`);
-  const page = parseWorkLogPage(body);
-  if (page === null) throw new HubError('unavailable', 200);
-  return page;
+  view?: HubView,
+): Promise<WorkLogPage & { readonly viewed?: boolean }> {
+  return readViewed(context.client, `worklogs ${task}`, view, before, async (asked) => {
+    const order = asked !== null && { sort: asked.sort };
+    const query = new URLSearchParams({ limit: String(limit), ...order, ...(before !== null && { before }) });
+    const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/worklogs?${query}`);
+    const page = parseWorkLogPage(body);
+    if (page === null) throw new HubError('unavailable', 200);
+    return page;
+  });
 }
 
 /** What a log does to the remaining estimate (`worklog_adjust`). */
@@ -334,13 +340,14 @@ export async function loadNotes(
 
 /**
  * The logs of a list after the hub answered a change of one of them (`logWork`, `voidWorkLog`): the answered log takes
- * its place, or stands first when it is new (the list is newest first), and a log the answered one replaces is voided
- * as the hub voided it in the same transaction (`replaces_id`; WM-16b). Every other log of the pages read so far stays
- * as it is: a change never drops the pages read.
+ * its place, or stands first when it is new (the list is newest first; last with `oldest`), and a log the answered one
+ * replaces is voided as the hub voided it in the same transaction (`replaces_id`; WM-16b). Every other log of the pages
+ * read so far stays as it is: a change never drops the pages read.
  */
-export function applyLogChange(logs: readonly WorkLog[], log: WorkLog): WorkLog[] {
+export function applyLogChange(logs: readonly WorkLog[], log: WorkLog, oldest = false): WorkLog[] {
   const known = logs.some((item) => item.worklog_id === log.worklog_id);
-  const next = known ? logs.map((item) => (item.worklog_id === log.worklog_id ? log : item)) : [log, ...logs];
+  const added = oldest ? [...logs, log] : [log, ...logs];
+  const next = known ? logs.map((item) => (item.worklog_id === log.worklog_id ? log : item)) : added;
   if (log.replaces_id === null) return next;
   return next.map((item) =>
     item.worklog_id === log.replaces_id && item.voided_at === null

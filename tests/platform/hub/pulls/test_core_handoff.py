@@ -1653,6 +1653,66 @@ def test_a_push_to_a_listed_branch_marks_the_merge_state_of_its_pull_requests_no
     assert branch == (DEVELOP_NEXT, "none", FIXED_NOW, None)  # the push names no list of the new head
 
 
+READY = (
+    "UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true, ci = 'success',"
+    " review1_result = 'no_defect', review1_head_sha = head_sha, review1_on_head = true, review2_result = 'no_defect',"
+    " review2_head_sha = head_sha, review2_on_head = true, merge_ready = true, class = 'merge_ready'"
+    " WHERE number = ANY(%s)"
+)
+
+
+class Counting:
+    """A connection that counts the statements it runs."""
+
+    def __init__(self, connection: Connection) -> None:
+        self.connection, self.count = connection, 0
+
+    def execute(self, *args: Any) -> Any:
+        self.count += 1
+        return self.connection.execute(*args)
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+@pytest.mark.parametrize("base", ["develop", "release/next"], ids=["a listed base", "an unlisted base"])
+def test_a_push_writes_the_pull_requests_into_its_base_in_the_same_few_statements_however_many(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, base: str, *, platform: bool
+) -> None:
+    """The push holds the rows of these pull requests until its end, and a device's report or the close of a task waits
+    for them in a request (`agent_hub.pulls.locks`). Each of them is still judged by itself: one that was ready loses
+    its class, a draft keeps its own, one whose merge state was not current only grows old."""
+    monkeypatch.setattr(light, "platform_runs", lambda repo: platform)
+    listed(writer)
+    for seq, number in enumerate(range(12, 20), start=1):
+        opened(writer, number, seq=seq, base=base, draft=number == 18)
+
+    def push(seq: int, ready: list[int]) -> int:
+        writer.execute("UPDATE hub.core_pull SET mergeable_current = false")
+        writer.execute(READY, (ready,))
+        writer.execute("UPDATE hub.core_pull SET merge_ready = false, class = 'draft' WHERE number = 18")
+        payload = gh.push(double(), f"refs/heads/{base}", DEVELOP, DEVELOP_NEXT, 1000 + seq)
+        with writer.transaction():
+            counting = Counting(writer)
+            reads = handoff.hand_off(counting, "push", payload, seq, FIXED_NOW + timedelta(seconds=seq))
+        assert [read.key.number for read in reads if read.reason == "base_moved"] == list(range(12, 20))
+        return counting.count
+
+    one = push(100, [12])
+    assert push(200, [12, 13, 14, 15, 16, 18]) == one
+    for number in (12, 13, 14, 15, 16):
+        found = row(writer, number)
+        assert (found["mergeable_current"], found["merge_ready"], found["class"]) == (False, False, "waiting")
+        assert (found["review1_on_head"], found["review2_on_head"], found["counted"]) == (True, True, base == "develop")
+        assert changes(writer, number)[-1] == ("class", "merge_ready", "waiting", "delivery", 200)
+    assert row(writer, 18, "mergeable_current, class") == {"mergeable_current": False, "class": "draft"}
+    assert all(item[4] != 200 for number in (17, 18, 19) for item in changes(writer, number))
+    pushed = FIXED_NOW + timedelta(seconds=200)
+    outdated = pushed + timedelta(microseconds=1)
+    assert row(writer, 12)["changed_at"] == (outdated if platform else pushed)
+    # not current before: what the push does to it is the outdating alone, if any
+    later = row(writer, 19)["changed_at"]
+    assert later == outdated if platform or base != "develop" else later < pushed
+
+
 def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(
     writer: Connection,
 ) -> None:
@@ -1732,9 +1792,10 @@ def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_liste
     assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
     assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
     assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
-    # the merge state is not current any more: only the outdating itself is left to do, and only where it decides
+    # the merge state is not current any more: only the outdating itself is left to do. It tells a read under way of the
+    # push in every repository, since the hub keeps no row of the branch that could (Review 2 of #4601)
     hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
-    assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform
+    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:

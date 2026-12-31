@@ -181,7 +181,7 @@ def test_a_later_head_is_due_with_its_reviewed_head_and_findings(ops: Ops) -> No
         assert scope.due(connection, 1) == ([item], UUID(task))
     carried = machine.Carry(1, "carried", OLD, 301, store.in_ms(now), "tree", "1" * 40)
     with ops.hub.pool.connection() as connection, connection.transaction():
-        assert carry.keep(connection, UUID(task), HEAD, [carried], now)
+        assert carry.keep(connection, UUID(task), (REPO, NUMBER, HEAD), [carried], now)
         # a carried Review 1 is scoped too: its head may yet need its own Review 1 (`own_review1`)
         assert scope.due(connection) == ([item], store.FIRST)
     _reviewed(ops, repo, 1, "no_defect", comment=305, head=HEAD, at=now, author="dev-four")

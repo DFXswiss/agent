@@ -1,9 +1,10 @@
 // The full lists of the platform's own checks of a task (ADR-691, 06-web.md section 5.6a; calm pages C4), sub-pages of
 // the task page, whose tab "CI" shows the ten newest runs and of each its first ten checks. The runs,
-// `/o/:org/t/:task/ci`: every run in the hub's one order, newest first, ten a page while scrolling
-// (`useCiRuns`), with a search over the pull request, the commit and the names of the checks. The checks of one run,
-// `/o/:org/t/:task/ci/checks?run=<run>`: every check (at most 20) with the same cells as in the tab and its memory and
-// CPU timeline across the row (ADR-3757), in the order they were first reported or by name (`useCiRun`).
+// `/o/:org/t/:task/ci`: every run, the newest or the oldest first as the hub orders them (`useHubView`), ten a page
+// while scrolling (`useCiRuns`), with a search over the pull request, the commit and the names of the checks. The
+// checks of one run, `/o/:org/t/:task/ci/checks?run=<run>`: every check (at most 20) with the same cells as in the tab
+// and its memory and CPU timeline across the row (ADR-3757), in the order they were first reported or by name
+// (`useCiRun`).
 import { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import '../../../core/i18n/lazy/ci';
@@ -11,6 +12,7 @@ import { type CiCheck, type CiRun, runParam } from '../../../core/ci/checks';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { ColumnRow } from '../../calm/ColumnRow';
 import { FullListPage } from '../../calm/FullListPage';
+import { useHubView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import {
@@ -42,7 +44,8 @@ const runText = ({ run }: RunItem): string =>
 function RunsPage({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const task = useTaskWords(row);
-  const { load, runs, unreadable, paging, again } = useCiRuns(row.org_id, row.task_id);
+  const hub = useHubView<RunItem>();
+  const { load, runs, unreadable, paging, again } = useCiRuns(row.org_id, row.task_id, hub);
   const tab = taskPath(row);
   const items = useMemo(
     () => runs.map((item): RunItem => ({ ...item, org: row.org_id, tab })),
@@ -55,6 +58,8 @@ function RunsPage({ row }: { readonly row: TaskRow }) {
       searchLabel={t('ci.runs.all.search')}
       searchPlaceholder={t('ci.runs.all.search')}
       text={runText}
+      {...(hub.controls.sorts !== undefined && { sorts: hub.controls.sorts })}
+      sortStays
       listId="task.ci"
       items={items}
       getKey={runKey}
