@@ -49,9 +49,13 @@ class Two:
 @pytest.fixture
 def two(scene: Scene) -> Iterator[Two]:
     told.TOLD.clear()
+    pair = Two(scene)
+    loops = (pair.job.loop, scene.reader.loop)
     try:
-        yield Two(scene)
+        yield pair
     finally:
+        for loop in loops:  # the threads of a test that ran one reader while the other one waited
+            loop.run_until_complete(loop.shutdown_default_executor())
         reconciler.reset()
         reader._state["reader"] = None
         told.TOLD.clear()
@@ -350,7 +354,7 @@ def test_an_error_of_an_earlier_read_is_not_kept_over_a_later_success(two: Two) 
 
 def test_a_hold_of_either_reader_stops_both_and_every_repository_follows_it_at_once(two: Two) -> None:
     """Both read under one guard. A refusal of GitHub ends the reconciliation's pass, no pass asks while it lasts, and
-    then every repository is due."""
+    then every repository is due, before what they queue."""
     scene = two.scene
     scene.github.answers.append(httpx.Response(429, headers={"retry-after": "30"}))
     assert reconciler.reconcile(scene.context) == set()
@@ -361,7 +365,7 @@ def test_a_hold_of_either_reader_stops_both_and_every_repository_follows_it_at_o
     assert scene.operations()[count:] == []
     scene.clock.advance(30)
     reconciler.reconcile(scene.context)
-    assert scene.operations()[count:] == ["reconcile", "reconcile"]
+    assert scene.operations()[count:] == ["reconcile", "reconcile", "pull", "pull", "pull"]
     assert two.job.app is not None
     assert scene.reader.app is not None
     assert two.job.app.guard is scene.reader.app.guard
@@ -388,7 +392,7 @@ def test_the_mirror_process_takes_the_reached_repositories_from_the_database(
     two.job.scope = github_access.Scope(ORG, ask)
     two.job.kept_scope = True
     reconciler.reconcile(scene.context)
-    assert (len(asks), scene.operations()) == (1, ["reconcile"])
+    assert (len(asks), scene.operations()) == (1, ["reconcile", "pull", "pull", "pull"])
 
     def keep(repos: list[str], age: float) -> None:
         with writer.transaction():
