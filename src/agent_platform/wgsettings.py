@@ -20,24 +20,36 @@ verified log, and again by the hub). Repositories are `owner/name` (stored lower
   `--separate-duties true|false`; whether a task may leave a commit unsigned on request (FIX-03, off by default) with
   `--unsigned-commits true|false`; the fixed task of a repository (CI-04, spec 16 sections 17.3 and 17.9, none by
   default) with `--fixed-task owner/name=<task_id>` (repeatable; an empty task ID removes the repository's entry);
+- `wg settings publish --wg`: publishes the merge constraints of the newest settings again, without a new event;
 - `wg rename --wg --name`: the workgroup's name, a `wg.profile` event of the org scope sealed with the org key (admins).
+
+**A save and its publication.** The hub cannot open the settings, so every save is followed by a second request that
+publishes their merge constraints in the clear (`publish_constraints`, ADR-1316 D-7), and the hub merges nothing for the
+workgroup until it holds those of the newest settings event. The publication is the same for the same event, so a
+failure that may pass is repeated (`PUBLISH_RETRIES`). One that stays is the failure of the command
+(`constraints_unpublished`): it names the stored event (`seq`, `event_id`) and why (`reason`), and `wg settings publish`
+is the step after it. No command answers `ok` for a save whose constraints are not published. `wg settings` shows the
+hub's state of them (`constraints_state`).
 """
 
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError, unanswered
 from agent_platform.eventio import open_all, post_event, pull, seal, uuid_argument
 from agent_platform.orgs import display_name, find_org
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import ORG, WG
+from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import TIME_WINDOW_S
 
 KIND = "settings.workgroup"
@@ -55,6 +67,21 @@ KEYS = frozenset({"pr_draft_default", "protected_branches", "repositories"})
 OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits", "fixed_tasks"})
 CRITERIA_KEYS = frozenset({"passed_verdicts", "verdict_profile", "checks_green", "github_approvals"})
 PROFILE_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
+CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+UNPUBLISHED = "constraints_unpublished"
+"""The code of a command whose settings are stored while their merge constraints are not published."""
+MISMATCH = "constraints_mismatch"
+INVALID = "settings_invalid"
+CURRENT, STALE, DISPUTED, NONE_KEPT = "current", "stale", "disputed", "unpublished"
+KEPT_STATES = (CURRENT, STALE, DISPUTED, NONE_KEPT)
+"""The hub's states of a workgroup's merge constraints: those of the newest settings event; of an older one; contested
+for that event, so never set again for it; none kept."""
+PUBLISH_RETRIES = 3
+"""How often a publication is repeated after a failure that may pass (`_may_pass`)."""
+PUBLISH_BACKOFF_CAP_S = 8.0
+"""The longest wait before one repetition; without a `Retry-After` of the hub about 1, 2 and 4 seconds."""
+SLEEP: Callable[[float], None] = time.sleep
+"""The wait between them (tests replace it)."""
 
 
 def _count(value: object) -> bool:
@@ -127,8 +154,8 @@ def signed_in_time(ts: object, received_at: object) -> bool:
 
 
 def current(account: Account, wg: str) -> dict[str, Any]:
-    """`{status: none|set|invalid, seq, ts, settings, author}` of the newest readable verified settings event signed
-    in time (module docstring), and `newest_ts`, the latest signed time of every such event, also of one sealed under
+    """`{status: none|set|invalid, seq, event_id, ts, settings, author}` of the newest readable verified settings event
+    signed in time (module docstring), and `newest_ts`, the latest signed time of every such event, also of one sealed under
     an epoch this user holds no key of: a new event is signed after it. `unverified` counts the events left out, also
     those signed out of time."""
     org = _place(account, wg)
@@ -138,7 +165,14 @@ def current(account: Account, wg: str) -> dict[str, Any]:
     events = [event for event in opened if signed_in_time(event["ts"], received.get(event["seq"]))]
     skipped += len(opened) - len(events)
     newest_ts = max((str(event["ts"]) for event in events), default=None)
-    found: dict[str, Any] = {"status": "none", "seq": 0, "ts": None, "settings": DEFAULTS, "author": None}
+    found: dict[str, Any] = {
+        "status": "none",
+        "seq": 0,
+        "event_id": None,
+        "ts": None,
+        "settings": DEFAULTS,
+        "author": None,
+    }
     readable = [event for event in events if not event.get("locked")]
     if readable:
         event = max(readable, key=lambda item: (str(item["ts"]), str(item["id"])))
@@ -146,6 +180,7 @@ def current(account: Account, wg: str) -> dict[str, Any]:
         found = {
             "status": "invalid" if settings is None else "set",
             "seq": event["seq"],
+            "event_id": event["id"],
             "ts": event["ts"],
             "settings": settings or DEFAULTS,
             "author": event["author"],
@@ -192,38 +227,143 @@ def constraints_body(settings: dict[str, Any], seq: int, event_id: str | None) -
     }
 
 
-def publish_constraints(account: Account, wg: str, settings: dict[str, Any], seq: int, event_id: str) -> str:
-    """Publish the merge constraints of the settings just saved to the hub, which keeps them for its own merges
-    (ADR-1316 D-7): `published`, or the hub's refusal (`settings_stale` when a newer settings event arrived meanwhile,
-    or the code of another refusal, also of an older hub without the route). A refusal never undoes the save; until a
-    person saves the settings again, the workgroup has no current kept constraints and its finished links wait
-    `constraints_unjudged` (ADR-1660, amendment of 2026-12-19; WP-29a). No device publishes them (KONZEPT E-88)."""
+def _constraints_path(wg: str) -> str:
+    return f"/v1/workgroups/{wg}/merge-constraints"
+
+
+def _may_pass(error: PlatformError) -> bool:
+    """Whether the same publication may succeed a moment later: no answer (`unanswered`), an answer that does not verify
+    (such as one of a proxy before the hub) or a `5xx`. The limit of the key is waited out by the client itself
+    (`agent_platform.hub`); every other refusal is the hub's decision."""
+    if error.code == "hub_refused" and not isinstance(error.fields.get("hub_error"), str):
+        return True
+    status = error.fields.get("status")
+    return unanswered(error) or (isinstance(status, int) and status >= 500)
+
+
+def _put_constraints(account: Account, wg: str, body: dict[str, Any]) -> None:
+    """The publication, repeated at most `PUBLISH_RETRIES` times while its failure may pass: after the hub's
+    `Retry-After`, else after the shared backoff, both at most `PUBLISH_BACKOFF_CAP_S`. The hub answers the repetition
+    of one it already took with the constraints it keeps, so a lost answer does no harm."""
+    backoff = Backoff(cap=PUBLISH_BACKOFF_CAP_S)
+    for _ in range(PUBLISH_RETRIES):
+        try:
+            account.call("PUT", _constraints_path(wg), body)
+        except PlatformError as error:
+            if not _may_pass(error):
+                raise
+            after = error.fields.get("retry_after")
+            SLEEP(min(float(after), backoff.cap) if isinstance(after, int) else backoff.next())
+        else:
+            return
+    account.call("PUT", _constraints_path(wg), body)
+
+
+def refusal_reason(error: PlatformError) -> str:
+    """Why the hub did not take or show the constraints, always a code: the reason of its refusal (`settings_stale`,
+    `constraints_mismatch`, `not_settings_author` ...), else the refusal's own code, else the tool's."""
+    for value in (error.detail.get("reason"), error.fields.get("hub_error"), error.fields.get("reason")):
+        if isinstance(value, str) and CODE_RE.fullmatch(value):
+            return value
+    return error.code
+
+
+def unpublished(shown: dict[str, Any], reason: str, **extra: object) -> PlatformError:
+    """The failure of a command whose settings event is stored while its merge constraints are not published: `shown`
+    names the event (`org_id`, `wg_id`, `seq`, `event_id`), `stored` is false only for a workgroup without one."""
+    place = {name: shown[name] for name in ("org_id", "wg_id", "seq", "event_id")}
+    return PlatformError(UNPUBLISHED, reason=reason, stored=shown["seq"] > 0, **place, **extra)
+
+
+def publish_constraints(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
+    """Publish the merge constraints of the settings `shown` (`settings` with the place and the event, as `current` and
+    `save` name them) to the hub, which keeps them for its own merges (ADR-1316 D-7): the state it keeps now, or
+    `constraints_unpublished` (module docstring). `settings_stale` is no success either: a newer settings event took the
+    place of this one, whose own author publishes it. A failure never undoes the save. No device publishes them
+    (KONZEPT E-88)."""
+    seq = shown["seq"]
     try:
-        account.call("PUT", f"/v1/workgroups/{wg}/merge-constraints", constraints_body(settings, seq, event_id))
+        _put_constraints(account, shown["wg_id"], constraints_body(shown["settings"], seq, shown["event_id"]))
     except PlatformError as error:
-        reason = error.detail.get("reason")
-        return str(reason if isinstance(reason, str) else error.fields.get("hub_error") or error.code)
-    return "published"
+        told = {name: error.fields[name] for name in ("hub_error", "status") if name in error.fields}
+        raise unpublished(shown, refusal_reason(error), **told) from None
+    return {"state": CURRENT, "scope_seq": seq, "newest_seq": seq}
+
+
+def _kept_state(answer: dict[str, Any]) -> str | None:
+    """The state the hub names, else (a hub from before the field) the one its other fields say; None for an answer that
+    says neither. Constraints of an older event count as stale also when they were disputed: publishing the newest ones
+    replaces them."""
+    named, kept = answer.get("state"), answer.get("constraints")
+    if named in KEPT_STATES:
+        return str(named)
+    if not isinstance(kept, dict):
+        return NONE_KEPT if "constraints" in answer and kept is None else None
+    if kept.get("current") is not True:
+        return STALE
+    return CURRENT if kept.get("disputed") is False else DISPUTED
+
+
+def constraints_state(account: Account, wg: str) -> dict[str, Any]:
+    """`{state, scope_seq, newest_seq}` of the merge constraints the hub keeps (`KEPT_STATES`; the settings event they
+    are of, null for none, and the newest one), with the `next` step while the state is not `current`. One request, and
+    it never fails the read it belongs to: `state` is null with the `reason` when the hub does not say."""
+    try:
+        answer = account.call("GET", _constraints_path(wg))
+    except PlatformError as error:
+        if error.code != "hub_refused" and not unanswered(error):
+            raise
+        return {"state": None, "reason": refusal_reason(error)}
+    state = _kept_state(answer)
+    if state is None:
+        return {"state": None, "reason": "response_invalid"}
+    kept = answer.get("constraints")
+    found = {
+        "state": state,
+        "scope_seq": kept.get("scope_seq") if isinstance(kept, dict) else None,
+        "newest_seq": answer.get("newest_seq"),
+    }
+    if state == CURRENT:
+        return found
+    return {**found, "next": NEXT_FOR_REASON[(UNPUBLISHED, MISMATCH)] if state == DISPUTED else NEXT[UNPUBLISHED]}
 
 
 def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None = None) -> dict[str, Any]:
     """Seal and send new settings, signed after `newest`, the latest signed time of the scope's settings events
-    (`current`'s `newest_ts`; `no_write_access` without `wg:write`), and publish their merge constraints to the hub
-    (`publish_constraints`; `merge_constraints` names the outcome)."""
+    (`current`'s `newest_ts`; `no_write_access` without `wg:write`), and publish their merge constraints to the hub: the
+    result only when both are done, else the failure of `publish_constraints`, which names the stored event."""
     org = _place(account, wg)
     if not account.org_log(org).state.can_write_wg(account.user_id, wg):
         raise PlatformError("no_write_access")
     event = seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg)
     seq = post_event(account, event)
-    published = publish_constraints(account, wg, settings, seq, str(event["header"]["id"]))  # type: ignore[index]
-    return {
+    saved = {
         "org_id": org,
         "wg_id": wg,
         "status": "set",
         "seq": seq,
+        "event_id": str(event["header"]["id"]),  # type: ignore[index]
         "settings": settings,
         "author": account.user_id,
-        "merge_constraints": published,
+    }
+    return {**saved, "merge_constraints": publish_constraints(account, saved)}
+
+
+def publish_again(account: Account, wg: str) -> dict[str, Any]:
+    """`wg settings publish`: the merge constraints of the newest settings to the hub once more, without a new settings
+    event (`scope_seq` 0 and no event for a workgroup without one: the defaults). Settings that do not fit the contract
+    are not published as the defaults readers apply: those may be weaker than what was meant (`settings_invalid`)."""
+    shown = current(account, wg)
+    if not shown["writable"]:
+        raise PlatformError("no_write_access")
+    if shown["status"] == "invalid":
+        raise unpublished(shown, INVALID)
+    kept = publish_constraints(account, shown)
+    body = constraints_body(shown["settings"], shown["seq"], shown["event_id"])
+    return {
+        **{name: shown[name] for name in ("org_id", "wg_id", "status", "seq", "event_id")},
+        **{name: body[name] for name in ("merge_criteria", "separate_duties", "protected_branches")},
+        "merge_constraints": kept,
     }
 
 
@@ -237,17 +377,28 @@ def repository(text: str) -> str:
 
 def _repos_result(result: dict[str, Any]) -> dict[str, Any]:
     repositories = result["settings"]["repositories"]
-    return {
+    found = {
         "org_id": result["org_id"],
         "wg_id": result["wg_id"],
         "repositories": repositories,
         "all_repositories_allowed": not repositories,
         "seq": result["seq"],
     }
+    return {**found, "merge_constraints": result["merge_constraints"]} if "merge_constraints" in result else found
 
 
 def repos_list(account: Account, wg: str) -> dict[str, Any]:
     return _repos_result(current(account, wg))
+
+
+def _unchanged(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a change that changes nothing. It may be the repetition of a command whose save was stored and not
+    published, so it is no success while the constraints of a stored event are not published."""
+    kept = constraints_state(account, shown["wg_id"])
+    if shown["seq"] > 0 and kept["state"] in (STALE, DISPUTED, NONE_KEPT):
+        reason = MISMATCH if kept["state"] == DISPUTED else kept["state"]
+        raise unpublished(shown, reason, changed=False)
+    return {**_repos_result({**shown, "merge_constraints": kept}), "changed": False}
 
 
 def repos_change(account: Account, wg: str, names: list[str], allow: bool) -> dict[str, Any]:
@@ -263,7 +414,7 @@ def repos_change(account: Account, wg: str, names: list[str], allow: bool) -> di
         if not allow and name in repositories:
             repositories.remove(name)
     if repositories == settings["repositories"]:
-        return {**_repos_result(shown), "changed": False}
+        return _unchanged(account, shown)
     if len(repositories) > MAX_REPOSITORIES:
         raise PlatformError("invalid_argument", reason="too_many")
     saved = save(account, wg, {**settings, "repositories": repositories}, shown["newest_ts"])
@@ -323,7 +474,7 @@ def wg_settings(
     shown = current(account, wg)
     wanted = {name: value for name, value in (merge or {}).items() if value is not None}
     if patterns is None and draft is None and not wanted and not fixed:
-        return shown
+        return {**shown, "merge_constraints": constraints_state(account, wg)}
     settings = merge_settings(dict(shown["settings"]), wanted)
     if fixed:
         settings = fixed_task_settings(settings, fixed)
@@ -376,6 +527,11 @@ def _settings(account: Account, args: Any, context: Context) -> dict[str, Any]:
         "separate_duties": args.separate_duties,
         "unsigned_commits": args.unsigned_commits,
     }
+    if args.step is not None:
+        given = (args.protected_branch, args.pr_draft_default, args.fixed_task, *merge.values())
+        if any(value is not None for value in given):
+            raise PlatformError("invalid_argument", reason="publish_options")
+        return publish_again(account, args.wg)
     return wg_settings(account, args.wg, args.protected_branch, args.pr_draft_default, merge, fixed=args.fixed_task)
 
 
@@ -419,10 +575,17 @@ def register(tree: Tree) -> None:
         group,
         "settings",
         _settings,
-        "show or set the workgroup settings",
+        "show or set the workgroup settings, or publish their merge constraints to the hub again",
         writes=True,
         example="agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]",
-        words="geschützt zweig entwurf einstellungen arbeitsgruppe protected branch draft configure",
+        words="geschützt zweig entwurf einstellungen arbeitsgruppe protected branch draft configure publish constraints",
+    )
+    sub.add_argument(
+        "step",
+        nargs="?",
+        choices=["publish"],
+        help="publish: send the merge constraints of the newest settings to the hub again, without a new save (after"
+        " `constraints_unpublished`, or while `merge_constraints` is not `current`); takes only --wg",
     )
     sub.add_argument("--wg", required=True)
     sub.add_argument("--protected-branch", action="append", help="branch or pattern, repeatable (replaces the list)")

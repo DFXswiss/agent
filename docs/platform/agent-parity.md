@@ -830,7 +830,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: wg-settings
   - Screen: screens/wg-settings
-  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`
+  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`, `wg settings publish --wg`
   - State: done
 - Action: devices-list
   - Screen: screens/devices
@@ -1295,7 +1295,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: wg-merge-criteria
   - Screen: screens/wg-settings (merge criteria and separate duties, ADR-094 sections 5 and 6)
-  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`
+  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`, `wg settings publish --wg`
   - State: done
 - Action: review-verdicts
   - Screen: task-tabs/operations (review verdicts and security reports of a task)
