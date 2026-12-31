@@ -735,6 +735,9 @@
   "src/agent_hub/coordinator/nextstore.py": {
    "COVERED_MAX": "page"
   },
+  "src/agent_hub/coordinator/noted.py": {
+   "NOTES_MAX": "size"
+  },
   "src/agent_hub/coordinator/scope.py": {
    "FILES_MAX": "size",
    "FINDINGS_MAX": "answer"

@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from agent_hub.automerge import hubdecide, hubfacts, ignores, mirrored, readied, review_columns, standing, unchanged
-from agent_hub.coordinator import jobs as coordinator_jobs
+from agent_hub.coordinator import noted
 from agent_hub.merging import requests
 from agent_hub.pulls import derive, handoff
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
@@ -1075,7 +1075,7 @@ def test_the_reader_decides_each_finished_pull_request_right_after_its_build(
 
 @pytest.mark.parametrize("told", [True, False], ids=["event", "reader"])
 def test_the_coordinator_steps_after_the_decision(lane: Lane, monkeypatch: pytest.MonkeyPatch, told: bool) -> None:
-    monkeypatch.setattr(hubfacts, "_step", lambda _context, job, **_: lane.decided.append(("step", job.pull.number)))
+    monkeypatch.setattr(hubfacts, "_step", lambda job, **_: lane.decided.append(("step", job.pull.number)))
     lane.due()
     TOLD.tell([(lane.stored.repo, NUMBER)])
     lane.build(told=told)
@@ -1090,11 +1090,11 @@ def test_only_news_of_a_coordinators_pull_request_is_a_step(
     monkeypatch: pytest.MonkeyPatch, coordinated: bool, changed: bool, repaired: bool, steps: int
 ) -> None:
     stepped: list[Any] = []
-    monkeypatch.setattr(coordinator_jobs, "step_pull", lambda _context, key: stepped.append(key))
+    monkeypatch.setattr(noted, "note_pull", stepped.append)
     repo = UUID(int=3)
     pull = SimpleNamespace(coordinated=coordinated, changed=changed, repo_id=repo, number=7)
     job: Any = SimpleNamespace(pull=pull)
-    hubfacts._step(None, job, repaired=repaired)
+    hubfacts._step(job, repaired=repaired)
     assert stepped == [(repo, 7)] * steps
 
 
@@ -1107,8 +1107,8 @@ def test_a_build_that_succeeds_only_on_its_repeat_is_a_step(
     stepped: list[Any] = []
     plain_step, plain_build, failures = hubfacts._step, hubfacts.build, [True, True]
 
-    def step(context: Any, job: Any, *, repaired: bool) -> None:
-        plain_step(context, replace(job, pull=replace(job.pull, coordinated=True)), repaired=repaired)
+    def step(job: Any, *, repaired: bool) -> None:
+        plain_step(replace(job, pull=replace(job.pull, coordinated=True)), repaired=repaired)
 
     async def build(*args: Any, **named: Any) -> Any:
         if failures:
@@ -1116,7 +1116,7 @@ def test_a_build_that_succeeds_only_on_its_repeat_is_a_step(
             raise GitHubAppError("unavailable")
         return await plain_build(*args, **named)
 
-    monkeypatch.setattr(coordinator_jobs, "step_pull", lambda _context, key: stepped.append(key))
+    monkeypatch.setattr(noted, "note_pull", stepped.append)
     monkeypatch.setattr(hubfacts, "_step", step)
     monkeypatch.setattr(hubfacts, "build", build)
     monkeypatch.setattr("agent_hub.pulls.told.AGAIN_S", (0.0, 0.0, 0.0, 0.0))

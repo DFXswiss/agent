@@ -238,6 +238,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G9**: The step costs too much beside the work of the whole platform.
   - One push to the base decides every pull request of a task once per pull request, inside the workers that build the facts.
   - Closed pull requests are read again in every pass, and the time of a pass is recorded nowhere.
+  - Repaired after this investigation by the job `coordinator.step` and the figures of `passes.py` ([ADR-3487](adr/3487-a-finished-pull-request-is-decided-at-once.md) point 5); the effect under load is not measured yet.
 - **G10**: Nothing tests the whole way or many tasks at once.
   - Each test sets up its own start, at most five pull requests of one task are tested together, and no test measures the time of a pass over a hundred tasks.
 

@@ -137,6 +137,9 @@ SESSION_FAILURE_REASONS = frozenset(
 MODEL_ACCESS = frozenset({"subscription", "api_key", "platform"})
 MODEL_QUOTA = "model_quota_exhausted"
 """The reason of a session paused because no allowed model access is left (ADR-081 section 4)."""
+RESTED_SIGNAL = "session.rested"
+"""The signal (`agent_hub.signals`, after the commit) that the turn of a session of the task `task_id` ended, or the
+session did; once per task of a call (`record_all`)."""
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
 Details = dict[str, str | None]
 """What a transition reports of the program, access and model of its session: a name left out is unchanged, None clears
@@ -378,6 +381,8 @@ def record_all(
 
     ended = [each.session.id for each, ending in zip(steps, ends, strict=True) if ending]
     mac_store.end_holds(connection, sessions=ended, reason=mac_store.SESSION_ENDED, at=steps[-1].received_at)
+    for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
+        effects.signal(RESTED_SIGNAL, task_id=task_id)
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]

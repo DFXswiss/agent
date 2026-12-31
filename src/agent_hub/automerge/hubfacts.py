@@ -264,6 +264,7 @@ from agent_hub.automerge.rules.visual_copy import APP_LOGINS
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.coordinator import light as platform_light
+from agent_hub.coordinator import noted
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import ci_checks, display
@@ -3839,15 +3840,14 @@ REPEATS = frozenset({buildhours.RETRY, buildhours.ASKED})
 """The words of `Due.trigger` for a build that only repeats the last one, which failed or left facts missing."""
 
 
-def _step(context: Any, job: _Job, *, repaired: bool) -> None:
-    """The coordinator's step of the tasks that drive the pull request, right after the facts of its change were kept
-    and decided: its sweep comes only once a minute (`agent_hub.coordinator.jobs.step_pull`, ADR-3487). `repaired`: the
-    build repeated one that left them missing and has them now; the change itself is no news any more then
-    (`Due.changed`), but the step after the first build did not know its facts."""
-    from agent_hub.coordinator import jobs as coordinator_jobs  # noqa: PLC0415 - the coordinator imports auto-merge
-
+def _step(job: _Job, *, repaired: bool) -> None:
+    """The pull request noted for the coordinator's step of the tasks that drive it, right after the facts of its change
+    were kept and decided: the job `coordinator.step` takes it, no build waits for it, and the sweep comes only once a
+    minute (`agent_hub.coordinator.noted`, ADR-3487). `repaired`: the build repeated one that left them missing and has
+    them now; the change itself is no news any more then (`Due.changed`), but the step after the first build did not
+    know its facts."""
     if job.pull.coordinated and (job.pull.changed or repaired):
-        coordinator_jobs.step_pull(context, (job.pull.repo_id, job.pull.number))
+        noted.note_pull((job.pull.repo_id, job.pull.number))
 
 
 def _note_uncomputed(state: _Pass, key: tuple[UUID, int], built: Built | None) -> None:
@@ -3894,16 +3894,16 @@ def _ended(state: _Pass) -> int:
 
 def _follow(context: Any, state: _Pass, job: _Job) -> None:
     """What follows one build of the reader at once (`build_due`): facts that are missing are asked for once more
-    (`_missed`), a finished pull request is decided, not at a device's next report (`_decide`), and the coordinator
-    takes its step (`_step`). All of it asks the hub's own database alone. The decision waits for no lock here
-    (`hubdecide._decide_one`); a step that changes a task's state writes its audit row (`audit.chain.append_audit`) and
-    waits for the global audit lock, as in the coordinator's sweep, and the builds of the call wait with it."""
+    (`_missed`), a finished pull request is decided, not at a device's next report (`_decide`), and the coordinator's
+    job is told to take its step (`_step`). All of it asks the hub's own database alone. The decision waits for no lock
+    here (`hubdecide._decide_one`), and the step runs in a job of its own, so the builds of the call never wait for the
+    global audit lock it takes."""
     key = (job.pull.repo_id, job.pull.number)
     missed = _missed(state, key)
     if key in state.finished:
         state.finished.remove(key)
         _decide(context, state, job)
-    _step(context, job, repaired=not missed and job.pull.trigger in REPEATS)
+    _step(job, repaired=not missed and job.pull.trigger in REPEATS)
 
 
 @dataclass(frozen=True)
@@ -4619,7 +4619,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             if key in state.asked:
                 wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
             _decide(context, state, job, patient=True)
-            _step(context, job, repaired=not missed and (key in state.asked or job.pull.trigger in REPEATS))
+            _step(job, repaired=not missed and (key in state.asked or job.pull.trigger in REPEATS))
 
     async def builder(first: bool) -> None:
         def going() -> bool:

@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts, reads
-from agent_hub.coordinator import carry, jobs, light, machine, store, texts
+from agent_hub.coordinator import carry, jobs, light, machine, noted, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
@@ -32,7 +32,6 @@ from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import store as openpulls
 from agent_hub.prflow import live
 from agent_hub.records import store as record_store
-from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
@@ -1372,11 +1371,11 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     second = _second_repo(ops)
     _another(ops, task, second, NUMBER + 5, "e" * 40)  # the newest one
     events: list[str] = []
-    recorded_audit, recorded_start, recorded_facts = taskstate.audit, openpulls.start_main, store._facts_of
+    recorded_audit, recorded_start, recorded_facts = store.append_audits, openpulls.start_main, store._facts_of
 
-    def audit(*args: Any, **kwargs: Any) -> None:
-        events.append(f"audit {kwargs['detail']['step']}")
-        recorded_audit(*args, **kwargs)
+    def audit(connection: Any, rows: Any) -> Any:
+        events.extend(f"audit {row.detail['step']}" for row in rows)
+        return recorded_audit(connection, rows)
 
     def start_main(*args: Any, **kwargs: Any) -> Any:
         events.append("start")
@@ -1386,7 +1385,7 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
         events.append("read")
         return recorded_facts(*args, **kwargs)
 
-    monkeypatch.setattr(store, "audit", audit)
+    monkeypatch.setattr(store, "append_audits", audit)
     monkeypatch.setattr(openpulls, "start_main", start_main)
     monkeypatch.setattr(store, "_facts_of", facts_of)
     # the newest one's job starts the session after both reads, and the older one's job goes to the same session
@@ -2263,9 +2262,14 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
 
 
 def _step_pull(ops: Ops, repo: str, now: datetime, number: int = NUMBER) -> int:
+    """The pass of `coordinator.step` after a build noted the pull request alone, no task decided just before."""
     config = ops.hub.app.state.hub.config
     context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config)
-    return jobs.step_pull(context, (UUID(repo), number))
+    noted.NOTED.take()
+    jobs._stepped.clear()
+    jobs._waiting.clear()
+    noted.note_pull((UUID(repo), number))
+    return jobs.step_noted(context)
 
 
 def test_the_tasks_of_a_changed_pull_request_are_stepped_without_the_sweep(ops: Ops) -> None:
@@ -2338,10 +2342,10 @@ def test_a_step_that_fails_is_logged_and_left_to_the_sweep(
     with monkeypatch.context() as patched:
         patched.setattr(store, "step", broken)
         assert _step_pull(ops, repo, now) == 0
-        assert f"coordinator.sweep task={task} failed" in caplog.text
+        assert f"coordinator.step task={task} failed" in caplog.text
         patched.setattr(jobs, "transaction", broken)
         assert _step_pull(ops, repo, now) == 0
-        assert f"coordinator.step_pull pull={repo}#{NUMBER} failed" in caplog.text
+        assert "coordinator.step reading the tasks failed" in caplog.text
     assert _sweep(ops, now) == 1
 
 
