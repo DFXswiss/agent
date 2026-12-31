@@ -117,6 +117,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import retention as prompt_retention
 from agent_runner.prompts.resume import requested as requested_model
+from agent_runner.selfcheck.check import ending
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.events import session_event
@@ -1131,6 +1132,9 @@ class Remote:
             if named:
                 await instructions.starts_on(conn, first.operation_id, starts_on)  # recorded before its placement
         try:
+            if ending(self.env.context):  # decided while the request was read: the next daemon starts it
+                self.line(f"start_left child_session_id={item.session_id} reason=daemon_ends")
+                return
             # a start already scheduled is the same start; an ended one has left no task
             with contextlib.suppress(Exception):
                 self.c.service.schedule_start(desired)
