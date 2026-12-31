@@ -126,6 +126,33 @@ def merge_request(stage: Stage) -> None:
 
 
 @case("admin")
+def merge_settings(stage: Stage) -> None:
+    """What the hub merges and repairs by itself: rules, owners, orders, the hub's lead, and one pull request."""
+    checkpoints, client, scene = _checkpoints(stage), stage.actor.browser, stage.scene
+    organization, workgroup = f"/v1/orgs/{scene.org}", f"/v1/workgroups/{scene.wg}"
+    ident = scene.new_task()
+    merging.pull(checkpoints, 7, task=ident)
+    link = merging.own(checkpoints, 7, ident)
+    rule = {"repo": merging.REPO, "base": "develop", "merge_after": "both", "pulls": "all"}
+    client.put(f"{organization}/merge-rules", json=rule)
+    client.put(f"{organization}/merge-owners", json={"person_id": stage.person.id, "merges": True})
+    client.put(f"{workgroup}/hub-leads", json={"enabled": True})
+    order = client.post(f"{workgroup}/merge-orders", json={"person_id": stage.person.id, "repo": merging.REPO}).json()
+    client.post(f"{workgroup}/merge-orders/{order.get('id')}/end", json={})
+    for setting in ("off", "on"):
+        client.put(f"{workgroup}/pr-links/1/{link}/auto-merge", json={"setting": setting})
+        client.put(f"{organization}/pulls/{merging.REPO}/7/auto-fix", json={"setting": setting})
+
+
+@case("writer")
+def github_account(stage: Stage) -> None:
+    """The account of the person's own GitHub record, and a pull request the person names to the hub."""
+    client = stage.actor.browser
+    client.put("/v1/me/github-account", json={"account_id": 101})
+    client.post(f"/v1/orgs/{stage.scene.org}/person-pulls", json={"repo": "DFXswiss/example", "number": 41})
+
+
+@case("admin")
 def milestone(stage: Stage) -> None:
     board, actor = Board(stage.scene), stage.actor
     ident, item, base = new_id(), new_id(), board.base()
@@ -320,6 +347,17 @@ def community_member(stage: Stage) -> None:
     member.request()
     assert founder.serve().status_code == 200
     member.open_request()
+
+
+@case("writer")
+def community_read(stage: Stage) -> None:
+    """The messages of the community the person joined, marked as read."""
+    founder, member = Member(stage.hub, stage.scene.stranger), Member(stage.hub, stage.person)
+    founder.join()
+    assert founder.create_epoch().status_code == 200
+    assert founder.post().status_code == 200
+    member.join()
+    stage.actor.browser.put("/v1/community/read", json={"seq": 1})
 
 
 @case("writer")

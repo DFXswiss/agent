@@ -8,8 +8,8 @@ Every route of the hub's own registry with a writing method and an authenticatio
 (`PERSON_AUTH`) has exactly one entry here:
 
 - `CASES`: a parity case of `route_parity_cases.py`. It plays the same steps on two fresh hubs, once as the person and
-  once as the person's own agent, and compares every answer and every stored row. A route that takes something its caller
-  signed needs one, since there the hub sees who the author is.
+  once as the person's own agent, and compares every answer and every stored row. A route that takes something its
+  caller signed needs one, since there the hub sees who the author is.
 - `EXCEPTIONS`: the routes where a written decision treats the agent differently, with the exact refusal.
 - `BASELINE`: the generic comparison alone. It sends the same request as the person and as the agent and requires the
   same status and error code. Every route of `CASES` passes it as well.
@@ -155,7 +155,15 @@ LIMITS: tuple[Limit, ...] = (
         ("POST /v1/orgs/{org}/kas/reveal",),
         "the organization holds its login",
         REVEAL,
-        "tests/platform/hub/subscriptions/test_org_kas.py::test_a_reveal_is_audited_without_the_value_and_only_for_the_person",
+        "tests/platform/hub/subscriptions/test_org_kas.py::"
+        "test_a_reveal_is_audited_without_the_value_and_only_for_the_person",
+    ),
+    Limit(
+        ("POST /v1/orgs/{org}/log",),
+        "the batch holds the confirmation of an organization by its name (`trust`)",
+        G1,
+        "tests/platform/hub/stepconfirm/test_step_confirmation.py::"
+        "test_the_trust_of_an_organization_needs_the_persons_confirmation",
     ),
     Limit(
         ("POST /v1/tasks",),
@@ -171,7 +179,7 @@ LIMITS: tuple[Limit, ...] = (
     ),
     Limit(
         ("POST /v1/tasks/{task}/prompts", "POST /v1/tasks/{task}/close"),
-        "another named orchestrator of the person leads the task (and the other routes of `orchestration.gate.GUARDED`)",
+        "another named orchestrator of the person leads the task (also the other routes of `orchestration.gate`)",
         LEAD,
         "tests/platform/hub/orchestration/test_gate.py::"
         "test_each_write_of_another_orchestrator_is_refused_while_the_task_is_led",
@@ -203,6 +211,16 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "POST /v1/workgroups/{wg}/merge-requests",
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel",
     ),
+    "merge_settings": (
+        "PUT /v1/orgs/{org}/merge-rules",
+        "PUT /v1/orgs/{org}/merge-owners",
+        "PUT /v1/workgroups/{wg}/hub-leads",
+        "POST /v1/workgroups/{wg}/merge-orders",
+        "POST /v1/workgroups/{wg}/merge-orders/{order}/end",
+        "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
+        "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
+    ),
+    "github_account": ("PUT /v1/me/github-account", "POST /v1/orgs/{org}/person-pulls"),
     "milestone": (
         "POST /v1/orgs/{org}/milestones",
         "PUT /v1/orgs/{org}/milestones/{milestone}",
@@ -257,12 +275,14 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "DELETE /v1/community/messages/{id}",
     ),
     "community_member": ("POST /v1/community/join", "PUT /v1/community/request", "POST /v1/community/wraps"),
+    "community_read": ("PUT /v1/community/read",),
     "direct_messages": ("POST /v1/direct-messages", "PUT /v1/direct-messages/read"),
 }
 """The parity cases and the routes each of them calls as the person and as the agent."""
 
 PENDING: Mapping[str, str] = {
     "merge_constraints": "#4743 repairs it",
+    "community_read": "#4749 repairs it (docs/platform/agent-parity-inventory/hub-identity.md, U2)",
 }
 """The cases whose difference is known and not repaired yet, with the repair: strict expected failures, so the repair
 takes the entry out."""
@@ -303,7 +323,6 @@ BASELINE = frozenset(
         "POST /v1/orgs/{org}/merge-managers/{manager}/end",
         "POST /v1/orgs/{org}/milestones/{milestone}/prs",
         "POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end",
-        "POST /v1/orgs/{org}/person-pulls",
         "POST /v1/orgs/{org}/pulls/ignores",
         "POST /v1/orgs/{org}/pulls/ignores/{id}/remove",
         "POST /v1/orgs/{org}/repo-watches",
@@ -344,22 +363,18 @@ BASELINE = frozenset(
         "POST /v1/workgroups/{wg}/logs/search",
         "POST /v1/workgroups/{wg}/mac-booking",
         "POST /v1/workgroups/{wg}/mac-booking/end",
-        "POST /v1/workgroups/{wg}/merge-orders",
-        "POST /v1/workgroups/{wg}/merge-orders/{order}/end",
         "POST /v1/workgroups/{wg}/pr-involvement",
         "POST /v1/workgroups/{wg}/pr-links",
         "POST /v1/workgroups/{wg}/pr-links/pulls",
         "POST /v1/workgroups/{wg}/pr-links/same",
         "POST /v1/workgroups/{wg}/vms/{vm}/switch",
         "PUT /v1/community/mutes/{user}",
-        "PUT /v1/community/read",
         "PUT /v1/deploy-targets/{id}/ask",
         "PUT /v1/github-defaults/{scope}/{scope_id}",
         "PUT /v1/github-identities/{id}/head-read-installation",
         "PUT /v1/github-identities/{id}/installation",
         "PUT /v1/github-identities/{id}/primary",
         "PUT /v1/github-identities/{id}/workgroups",
-        "PUT /v1/me/github-account",
         "PUT /v1/me/settings",
         "PUT /v1/orgs/{org}/agent-profiles/{name}",
         "PUT /v1/orgs/{org}/boards/{board}",
@@ -369,10 +384,7 @@ BASELINE = frozenset(
         "PUT /v1/orgs/{org}/issue-types/{type_id}",
         "PUT /v1/orgs/{org}/measuring-setting",
         "PUT /v1/orgs/{org}/merge-freeze",
-        "PUT /v1/orgs/{org}/merge-owners",
-        "PUT /v1/orgs/{org}/merge-rules",
         "PUT /v1/orgs/{org}/pull-overview",
-        "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
         "PUT /v1/orgs/{org}/release-branches",
         "PUT /v1/orgs/{org}/resolutions/{resolution}",
         "PUT /v1/orgs/{org}/rules/{rule}",
@@ -399,12 +411,10 @@ BASELINE = frozenset(
         "PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}",
         "PUT /v1/workgroups/{wg}/auto-merge",
         "PUT /v1/workgroups/{wg}/host",
-        "PUT /v1/workgroups/{wg}/hub-leads",
         "PUT /v1/workgroups/{wg}/logs",
         "PUT /v1/workgroups/{wg}/mac-booking/holder",
         "PUT /v1/workgroups/{wg}/placement",
         "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee",
-        "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
     }
 )
 """The routes whose outcome depends on nobody's signature: the generic comparison is their guard."""
