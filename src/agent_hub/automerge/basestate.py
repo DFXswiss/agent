@@ -30,7 +30,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, LiteralString
 from uuid import UUID
 
-from agent_hub.automerge import owners
+from agent_hub.automerge import admins, owners
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.coordinator.basemerge import changed_paths
 from agent_hub.dfx_app import identity
@@ -47,7 +47,8 @@ APP = (SLUG, f"{SLUG}[bot]")
 `COVERED`."""
 COVERED: LiteralString = (
     "((EXISTS (SELECT 1 FROM hub.core_pull_task made WHERE made.repo_id = p.repo_id AND made.number = p.number"
-    " AND made.role = 'created') OR lower(p.author) = ANY(%(app)s::text[]) OR " + owners.ACCOUNT + ")"
+    " AND made.role = 'created' AND " + admins.creation_counts("made") + ")"
+    " OR lower(p.author) = ANY(%(app)s::text[]) OR " + owners.ACCOUNT + ")"
     " AND COALESCE((SELECT NOT lower(p.base) = ANY(rb.branches) FROM hub.org_release_branches rb"
     " WHERE rb.org_id = p.org_id), false))"
 )
@@ -55,12 +56,14 @@ COVERED: LiteralString = (
 no name in the code (CONTRIBUTING.md, "A rule about a repository, branch or person is a setting"; ADR-1660 section 4):
 
 - the platform opened it: a task did (its row of the role `created`, whatever account the session acted with, so another
-  account changes nothing), or the App; or its author is the confirmed account of a merge owner (`owners.ACCOUNT`);
+  account changes nothing), or the App; or its author is the confirmed account of a merge owner (`owners.ACCOUNT`). The
+  row counts only while it is proven to be the creation of the present pull request (`admins.creation_counts`), so a
+  foreign author stays foreign when the repository was replaced under the same name;
 - its base is no release branch of the organization (`hub.org_release_branches`; without that row every branch is one).
   `staging` and `main` are none of the hub's in any case (`merging.is_release`, `basetake.applies`).
 
-Every other author keeps the rules of before. The keys `core_pull_task_created`, those of `owners.ACCOUNT` and the
-primary key of the setting."""
+Every other author keeps the rules of before. The keys `core_pull_task_created`, those of `admins.creation_counts` and
+`owners.ACCOUNT` and the primary key of the setting."""
 _ONE: LiteralString = "SELECT " + COVERED + " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 KEPT = 20
 """The common paths kept and named at most; `total` counts all."""

@@ -343,6 +343,7 @@ What existed before this decision:
 - **For which requests**: those of the hub's own paths in the core repositories, for pull requests the platform itself or a merge owner opened, never into `staging`, `main` or another release branch of the organization.
   What the hub keeps says which those are (`basestate.COVERED`), so no account and no branch is named in the code and nobody fills in a setting for it:
   - a task created the pull request (its row of the role `created`), whatever GitHub account its session acted with, so another account changes nothing;
+    the row counts only while it is proven to be the creation of the present pull request (`admins.creation_counts`), so a foreign author stays foreign when the repository was replaced under the same name;
   - or its author is the platform's own App (`dfx_app.json`), or the confirmed account of a merge owner ([ADR-695](695-auto-merge-per-task-and-pull-request.md), `owners.ACCOUNT`);
   - and its base is no release branch of the organization (`hub.org_release_branches`; without that row the rule reaches nothing).
 

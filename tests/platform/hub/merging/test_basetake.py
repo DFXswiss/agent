@@ -1208,6 +1208,19 @@ def test_whose_pull_requests_the_rule_reaches_is_what_the_hub_keeps(world_: Worl
     assert _covered(world_)
 
 
+def test_a_foreign_author_stays_foreign_after_the_repository_was_replaced(world_: World) -> None:
+    """The creation of the old pull request of the number says nothing about the new one under the same name."""
+    world_.open(1, "a.py", author="dev-one")
+    task, _session = world_.checkpoints.outbox.session()
+    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    assert _covered(world_)
+    [(created,)] = world_.desk.rows("SELECT created_at FROM hub.core_pull WHERE number = 1")
+    set_pull(world_.checkpoints, 1, created_at=created + timedelta(hours=1))  # somebody else's, opened later
+    assert not _covered(world_)
+    set_pull(world_.checkpoints, 1, author=AUTHOR)
+    assert _covered(world_)
+
+
 def test_the_pull_request_of_a_merge_owner_s_own_account_is_reached(world_: World) -> None:
     world_.open(1, "a.py", author="dev-one")
     desk, person = world_.desk, world_.checkpoints.scene.admin.id
