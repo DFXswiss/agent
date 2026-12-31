@@ -172,7 +172,7 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         notification_signals.wait()
         assert announced == []
         assert seen == []
-        assert _states(situation, tasks) == [IDLE] * TASKS
+        assert _states(situation, tasks) == [SILENT] * TASKS
         # the comparison of the job follows the tasks of such a device, as before the heartbeat announced anything
         # and one line for the pass names both causes: for this one there is no event by decision
         _corrects_and_names_both_causes(hub.app.state.hub, caplog, tasks)
@@ -791,7 +791,8 @@ def test_the_stop_of_a_subagent_and_an_ended_main_session_are_no_refused_last_tu
     situation.step(session, "idle")
     situation.step(child, "idle", "model_overloaded")
     body = _get(situation, task)
-    assert (body["task"]["state"], body["task"]["state_reason"]) == ("idle", "model_overloaded")
+    # the runner's report of the continuation is still expected, so the task waits for the model provider
+    assert (body["task"]["state"], body["task"]["state_reason"]) == ("pending", "model_retry")
     assert body["main_stop"] is None
     # the main session's own refusal is named, and its end takes it away
     situation.step(session, "working")

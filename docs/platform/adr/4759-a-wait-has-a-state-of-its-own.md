@@ -158,6 +158,8 @@ The job of the operations compares the stored states every 30 seconds beside thi
 Only the known end of a wait for GitHub or for a continued turn passes without an event, so the same job ends that wait without the log entry.
 It leaves the entry out only when that passed end is the whole difference: the same rows, derived just before it, give exactly what is stored.
 A lost change beside a passed end is logged.
+A heartbeat that clears an offline time left on the row of its device sends no signal (ADR-4581 section 1), so the comparison brings the tasks of that device along, with the log entry.
+The return of a device alone makes no task work: its parts are derived again, so an operation the runner carries out right now works again, and one that is only `accepted` or waits for its VM is a wait as before.
 An attempt whose lease ends before its start sends no signal either; the comparison brings its task along, which matters only for a runner that does not say itself that its test waits.
 A switch-off of the placement of test runs cancels attempts in a job that sends no signal; the comparison brings their tasks along.
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
