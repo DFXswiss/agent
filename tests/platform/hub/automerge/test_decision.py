@@ -134,6 +134,11 @@ PASSING: dict[str, Any] = {
     "red_checks": False,
 }
 """Every condition holds, in a class (ADR-1276: only a head in a class merges, whatever wants the link)."""
+READ: dict[str, Any] = {
+    "ready_hold": {"state": "none", "holder": None, "else": "none", "ready": None},
+    "review2_model_read": True,
+}
+"""What the hub's Ready rule reads besides: no person holds the draft, and the approval policy loaded."""
 UNCLASSED: dict[str, Any] = {name: value for name, value in PASSING.items() if name != "change_class"}
 """The facts of a runner before the classes: no `change_class`, so in no class."""
 FLAGS = {
@@ -2143,9 +2148,8 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
 
     monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
-    draft = facts(
-        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
-    )
+    unchecked = {"checks": "none", "light_missing": True, "guard": "missing", "guard_source": "approval"}
+    draft = facts(draft=True, mergeable=False, **unchecked, **READ)
     [first] = full(checkpoints, merge_item(draft))
     assert (first["state"], first["reason"], first["attempt"], first["dispatch"]) == ("waiting", "draft", None, None)
     assert first["ready"] is None
@@ -2195,9 +2199,8 @@ def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
 
     monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
-    draft = facts(
-        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
-    )
+    unchecked = {"checks": "none", "light_missing": True, "guard": "missing", "guard_source": "approval"}
+    draft = facts(draft=True, mergeable=False, **unchecked, **READ)
     [first] = full(checkpoints, merge_item(draft))
     assert (first["reason"], first["ready"]) == ("draft", None)
     assert first["tell"] is None or first["tell"]["event"] != "readied"
@@ -2281,7 +2284,7 @@ def test_a_runner_from_gate_work_keeps_its_ready_order(
         ({"review2": "missing"}, "review2"),
         ({"draft_hold": "held"}, "draft_hold"),  # a person holds the draft
         ({"draft_hold": "pending"}, "draft_hold"),
-        ({"draft_hold": "unavailable"}, "draft_hold"),
+        ({"draft_hold": "unavailable"}, "ready_unread"),  # nobody knows whether a person holds it
         ({"checks": "failure", "red_checks": True}, "checks"),  # a red check
         ({"red_checks": ...}, "checks"),  # absent: a device that does not tell red checks from the verdicts on A38
         ({"protected": True}, "protected_path"),  # a protected path stays with a person

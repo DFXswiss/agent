@@ -190,6 +190,11 @@ def test_auto_merge_line_names_what_comes_next_and_who_does_it() -> None:
         "Auto-merge: waiting - ready_writer_unavailable (next: a person marks it ready, or the hub once it can write"
         " again)"
     )
+    # the hub refuses its Ready until it has read them, so the step does not promise it
+    assert pulls.auto_merge_line({**MERGE, "reason": "ready_unread"}) == (
+        "Auto-merge: waiting - ready_unread (next: the hub reads the draft hold and the approval rules again, or a"
+        " person marks it ready)"
+    )
     # one reason for a review that is missing and one that found defects: the step is true of both
     for reason in ("review1", "review2"):
         assert re.search(r"repairs what a \w+ review found, if there is one, and gets", pulls.AUTO_MERGE_NEXT[reason])

@@ -67,6 +67,7 @@ export const AUTO_MERGE_REASONS = [
   'summary_missing',
   'ready_writer_unavailable',
   'ready_stopped',
+  'ready_unread',
   'executor_unavailable',
   'out_of_scope',
   'constraints_unjudged',
@@ -90,6 +91,7 @@ export const AUTO_MERGE_NEXT = [
   'summary_missing',
   'ready_writer_unavailable',
   'ready_stopped',
+  'ready_unread',
   'stopped',
 ] as const;
 

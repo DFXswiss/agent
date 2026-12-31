@@ -28,6 +28,7 @@ from tests.platform.hub.automerge.test_decision import (
     HEAD,
     NEW_HEAD,
     OTHER_FACTS,
+    READ,
     THIRD_FACTS,
     events,
     facts,
@@ -37,7 +38,7 @@ from tests.platform.hub.automerge.test_decision import (
     setting,
     shown,
 )
-from tests.platform.hub.automerge.test_executor_handover import core_repo, kept
+from tests.platform.hub.automerge.test_executor_handover import core_repo, counted_decisions, kept
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
 from tests.platform.hub.automerge.test_hubdecide_again import end, handed, untold
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import Scene
@@ -77,7 +78,7 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def draft(checkpoints: Checkpoints, **changes: Any) -> None:
     """The hub's facts of the link's head: a draft with both reviews clean and these changes."""
-    finished(checkpoints, facts(draft=True, **changes))
+    finished(checkpoints, facts(draft=True, **{**READ, **changes}))
 
 
 def name(checkpoints: Checkpoints, **options: Any) -> int:
@@ -190,11 +191,44 @@ def test_a_finished_draft_the_hub_does_not_mark_ready_says_why(
     if marked:
         checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET readied = head_key WHERE tag = %s", TAG)
     hold = {hubfacts.READY_HOLD: {"state": "held", "holder": 7, "else": "none", "ready": None}}
-    found = facts(draft=True, **(hold if case == "held" else {}))
+    found = facts(draft=True, **{**READ, **(hold if case == "held" else {})})
     finished(checkpoints, found)
     assert reason_by(checkpoints, way, found) == reason
     assert shown(checkpoints)["reason"] == reason
     assert ("waiting", reason, None) in events(checkpoints)
+
+
+UNREAD: dict[str, dict[str, Any]] = {
+    "ready hold": {hubfacts.READY_HOLD: {"state": "unavailable", "holder": None, "else": "unavailable"}},
+    "ready hold of an older build": {hubfacts.READY_HOLD: None},
+    "draft hold": {"draft_hold": "unavailable"},
+    # without its policy every base counts as one of a release rule (`hubfacts`)
+    "approval policy": {hubfacts.REVIEW2_MODEL_READ: False, "base_release_rule": True},
+}
+"""What the hub could not read, on which its Ready rule refuses (`readying.refusal_of`)."""
+
+
+@pytest.mark.parametrize("way", ["pass", "build", "report"])
+@pytest.mark.parametrize("unread", UNREAD)
+def test_a_draft_whose_hold_or_policy_does_not_read_promises_no_ready(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, unread: str, way: str
+) -> None:
+    """Red before: `draft`, whose next step says that the hub marks it ready, or a hold or release nobody named. What
+    else holds the draft is shown first; once everything reads it is `draft` again."""
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_options: readying.NOT_NOW)
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
+    ready(checkpoints)
+    core_repo(checkpoints)
+    steps = [
+        ("heavy_rows", {**UNREAD[unread], **ROWS_OPEN}, FACTS),
+        ("ready_unread", UNREAD[unread], OTHER_FACTS),
+        ("draft", {}, THIRD_FACTS),
+    ]
+    for reason, changes, key in steps:
+        found = facts(draft=True, facts_key=key, **{**READ, **changes})
+        finished(checkpoints, found)
+        assert reason_by(checkpoints, way, found) == reason
+        assert shown(checkpoints)["reason"] == reason
 
 
 @pytest.mark.parametrize("way", ["pass", "build", "report"])
@@ -290,7 +324,7 @@ def test_a_ready_the_pass_keeps_is_pushed_when_the_link_shows_something_new(
 ) -> None:
     monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", lambda *_args, **_options: readying.RECORDED)
-    switched(checkpoints, facts(**UNCLASSED, draft=True))
+    switched(checkpoints, facts(**UNCLASSED, **READ, draft=True))
     woken.clear()
     linkstates.TELL.take()
     for _ in range(2):
@@ -298,7 +332,7 @@ def test_a_ready_the_pass_keeps_is_pushed_when_the_link_shows_something_new(
         assert hub_pass(checkpoints) == 0
         assert state_of(checkpoints)[:2] == ("waiting", "draft")
     assert woken == [linkstates.JOB]
-    assert linkstates.TELL.take() == {UUID(str(checkpoints.scene.org))}
+    assert linkstates.TELL.take() == {(UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg)))}
 
 
 def test_a_kept_decision_shows_something_new_only_with_another_state_or_reason() -> None:
@@ -319,7 +353,7 @@ def test_an_error_keeps_the_names_for_the_next_sweep_and_tells_of_those_it_has(
     woken.clear()
     real, seen = hubdecide._name_one, []
 
-    def fails(connection: Any, key: Any, now: Any) -> UUID | None:
+    def fails(connection: Any, key: Any, now: Any) -> hubdecide.Told | None:
         seen.append(key)
         if len(seen) == 2:
             raise psycopg.errors.QueryCanceled("invented")
@@ -564,6 +598,219 @@ def test_what_held_the_draft_stays_shown_until_its_facts_are_built_again(checkpo
     assert (same["reason"], state_of(checkpoints)) == ("heavy_rows", before)
     [other] = full(checkpoints, merge_item(None))  # another head, without facts
     assert other["reason"] == "draft"
+
+
+# --------------------------------------------------------------------------------------------- an order taken back
+
+RED: dict[str, Any] = facts(checks="failure", red_checks=True, facts_key=OTHER_FACTS)
+"""The finished head with a check that failed since: a report tells the task of it."""
+RED_TOLD = {"event": "waiting", "reason": "checks", "code": None, "head_key": HEAD}
+
+
+def freeze(checkpoints: Checkpoints, *, frozen: bool = True) -> None:
+    """The organization's merges are frozen, or not any more."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, now())"
+        " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen",
+        checkpoints.outbox.desk.org,
+        frozen,
+        checkpoints.scene.admin.id,
+    )
+
+
+def taken_back(checkpoints: Checkpoints) -> None:
+    """A device's report ordered the finished head during a freeze, and the hub took the order back."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    freeze(checkpoints)
+    found = facts()
+    finished(checkpoints, found)
+    [answer] = full(checkpoints, merge_item(found))
+    assert (answer["state"], answer["reason"], answer["tell"]) == ("waiting", "outdated", None)
+
+
+def key_of(checkpoints: Checkpoints) -> store.Key:
+    return str(checkpoints.outbox.desk.wg), 1, TAG
+
+
+def row_of(checkpoints: Checkpoints) -> store.State:
+    """The link's state as a decision locks it."""
+    with checkpoints.outbox.desk.hub.pool.connection() as connection, connection.transaction():
+        found = store._locked(connection, key_of(checkpoints))
+    assert found is not None
+    return found
+
+
+def said_of(checkpoints: Checkpoints, found: dict[str, Any]) -> tuple[Any, Any]:
+    """The reason and the notice of a device's report on the facts `found`."""
+    [answer] = full(checkpoints, merge_item(found))
+    return answer["reason"], answer["tell"]
+
+
+@pytest.mark.parametrize("way", ["pass", "build"])
+def test_the_name_moves_no_decision_out_of_a_freeze(checkpoints: Checkpoints, way: str) -> None:
+    """A link whose order the hub took back rests during the freeze: no report decides or tells anything, the first one
+    after it does. Red before: the hub named the red check, so the next report decided and told during the freeze."""
+    taken_back(checkpoints)
+    before, audited = state_of(checkpoints), events(checkpoints)
+    finished(checkpoints, RED)
+    assert reason_by(checkpoints, way, RED) == "outdated"
+    assert state_of(checkpoints) == before
+    assert said_of(checkpoints, RED) == ("outdated", None)
+    assert (state_of(checkpoints), events(checkpoints)) == (before, audited)
+    freeze(checkpoints, frozen=False)
+    assert said_of(checkpoints, RED) == ("checks", RED_TOLD)
+    assert said_of(checkpoints, RED) == ("checks", None)
+    assert events(checkpoints) == [*audited, ("waiting", "checks", None)]
+
+
+@pytest.mark.parametrize("way", ["pass", "build"])
+def test_a_reason_named_before_the_next_freeze_moves_no_decision_into_it(checkpoints: Checkpoints, way: str) -> None:
+    """The hub names the red check between two freezes: the row still says that the last decision took an order back, so
+    the second freeze holds the reports as it would have held them without the name."""
+    taken_back(checkpoints)
+    freeze(checkpoints, frozen=False)
+    finished(checkpoints, RED)
+    assert reason_by(checkpoints, way, RED) == "checks"
+    assert noted(checkpoints) == ["guard", "checks", store.OUTDATED]
+    freeze(checkpoints)
+    assert said_of(checkpoints, RED) == ("checks", None)
+    assert state_of(checkpoints)[6] is None
+    freeze(checkpoints, frozen=False)
+    assert said_of(checkpoints, RED) == ("checks", RED_TOLD)
+    assert noted(checkpoints) == ["guard", "checks"]
+    assert events(checkpoints) == [("waiting", "guard", None), ("waiting", "checks", None)]
+
+
+@pytest.mark.parametrize("way", ["pass", "build"])
+def test_a_new_head_is_decided_and_named_during_the_freeze(checkpoints: Checkpoints, way: str) -> None:
+    taken_back(checkpoints)
+    found = {**RED, "head_key": NEW_HEAD, "facts_key": THIRD_FACTS}
+    finished(checkpoints, found)
+    assert reason_by(checkpoints, way, found) == "checks"
+    assert not store._taken_back(row_of(checkpoints))
+    assert said_of(checkpoints, found) == ("checks", {**RED_TOLD, "head_key": NEW_HEAD})
+
+
+@pytest.mark.parametrize("held", ["frozen", "busy"])
+def test_a_reason_that_no_longer_holds_goes_although_nothing_is_ordered(checkpoints: Checkpoints, held: str) -> None:
+    """The check of the head passed, and a freeze or a busy pull request keeps the order: red before, the old reason
+    stayed for as long as that lasted. No audit row, since no attempt ended, and the next pass writes nothing; the link
+    is no order taken back for that, so a report during the freeze decides as before."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    assert said_of(checkpoints, RED) == ("checks", RED_TOLD)
+    audited = events(checkpoints)
+    finished(checkpoints, facts(facts_key=THIRD_FACTS))
+    desk = checkpoints.outbox.desk
+    if held == "frozen":
+        freeze(checkpoints)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        if held == "busy":
+            lock = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))"
+            holder.execute(lock, (f"{desk.org}:dfxswiss/agent#{NUMBER}",))
+        assert hub_pass(checkpoints) == 0
+        found = state_of(checkpoints)
+        assert found[:2] == ("waiting", "outdated")
+        desk.hub.clock.advance(1)
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0
+        assert state_of(checkpoints) == found
+    assert (events(checkpoints), requests(checkpoints)) == (audited, 0)
+    assert store.OUTDATED in (noted(checkpoints) or [])
+    if held == "frozen":
+        assert said_of(checkpoints, facts(changes_requested=True))[0] == "changes_requested"
+        return
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 1
+    assert store.OUTDATED not in (noted(checkpoints) or [])
+
+
+@pytest.mark.parametrize("back", [False, True], ids=["a wait", "an order taken back"])
+def test_no_name_changes_whether_an_order_was_taken_back(checkpoints: Checkpoints, *, back: bool) -> None:
+    """Over the hub's names one after the other: the only question a decision asks of the stored reason
+    (`store._taken_back`) is answered as after the last decision, whatever is shown."""
+    if back:
+        taken_back(checkpoints)
+        freeze(checkpoints, frozen=False)
+    else:
+        ready(checkpoints)
+        core_repo(checkpoints)
+    for reason in ("checks", "outdated", "executor_unavailable", "outdated", "checks", "executor_unavailable"):
+        checkpoints.outbox.desk.hub.clock.advance(1)
+        freeze(checkpoints, frozen=reason == "outdated")
+        if reason == "executor_unavailable":
+            policy.set_hand_over(True, writable=frozenset[str])
+        else:
+            policy.set_hand_over(True)
+        finished(checkpoints, RED if reason == "checks" else facts())
+        assert reason_by(checkpoints, "pass", {}) == reason
+        found = row_of(checkpoints)
+        assert store._taken_back(found) is back
+        assert (store.OUTDATED in (found.noted or ())) is ((reason == "outdated") is not back)
+
+
+def test_a_named_obstacle_of_the_hand_over_is_decided_in_full_by_the_next_report(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The writer cannot write for the organization: the pass names it with one audit row. The decision it undid is
+    remembered nowhere, although the named row has its time and its reason (`store.SETTLED`)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    policy.set_hand_over(True, writable=frozenset[str])
+    finished(checkpoints, facts())
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:2] == ("waiting", "executor_unavailable")
+    assert hub_rows(checkpoints) == [("waiting", "hub", None, None)]
+    assert key_of(checkpoints) not in store.SETTLED
+    decisions = counted_decisions(monkeypatch)
+    assert said_of(checkpoints, facts()) == ("executor_unavailable", None)
+    assert len(decisions) == 1
+    assert len(hub_rows(checkpoints)) == 1
+
+
+def test_what_held_a_draft_stays_shown_without_the_mark_of_its_name(checkpoints: Checkpoints) -> None:
+    """A report without facts decides, so the order taken back before the hub's name is used up."""
+    taken_back(checkpoints)
+    freeze(checkpoints, frozen=False)
+    draft(checkpoints, facts_key=OTHER_FACTS, **ROWS_OPEN)
+    assert name(checkpoints) == 1
+    assert noted(checkpoints) == ["guard", "heavy_rows", store.OUTDATED]
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_pull SET draft = true WHERE number = %s", NUMBER)
+    desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day'")
+    selfmerge._BOUND[0] = True
+    [answer] = full(checkpoints, {**merge_item(None), "auto_merge": {"attempt": None}})
+    assert answer["reason"] == "heavy_rows"
+    assert noted(checkpoints) == ["guard", "heavy_rows"]
+
+
+@pytest.mark.parametrize(
+    ("shows", "reason", "left"),
+    [
+        ("checks", "draft", ["checks", "draft"]),
+        ("draft", "draft", ["checks"]),
+        ("checks", "not_read_yet", ["checks"]),
+        ("checks", "read_failed", ["checks"]),
+    ],
+)
+def test_a_decision_without_facts_drops_the_mark(shows: str, reason: str, left: list[str]) -> None:
+    state = store.State(store.WAITING, shows, noted=["checks", store.OUTDATED])
+    decision = store.Decision(state, [])
+    store._without_facts(decision, state, reason, {})
+    assert decision.state is not None
+    assert (decision.state.reason, decision.state.noted) == (reason, left)
+
+
+def test_a_marked_wait_for_the_hand_over_is_never_remembered(checkpoints: Checkpoints) -> None:
+    """During a freeze a report leaves the marked row as it is: that is no decision to skip the next one by."""
+    now, key = checkpoints.outbox.desk.hub.clock(), key_of(checkpoints)
+    state = store.State(store.WAITING, "out_of_scope", noted=["out_of_scope", store.OUTDATED])
+    store.SETTLED[key] = ("an earlier one",)
+    built: Any = SimpleNamespace(built_at=now)
+    link: Any = None
+    store._settle(key, state, now, link, built)
+    assert key not in store.SETTLED
 
 
 # ----------------------------------------------------------------------------------------------- right after a build

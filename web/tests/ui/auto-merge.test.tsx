@@ -276,6 +276,7 @@ describe('the auto-merge of a linked pull request', () => {
         'Next: the task resolves the conflict with the base, if GitHub reports one',
         'still a draft: the hub cannot write for this organization right now. Next: a person marks it ready, or the hub once it can write again',
         'in three tries. Next: a person marks it ready',
+        'which approval rules apply. Next: the hub reads it again, or a person marks it ready',
       ],
     ],
     [
@@ -288,6 +289,7 @@ describe('the auto-merge of a linked pull request', () => {
         'Als Nächstes: der Task löst den Konflikt mit der Basis, falls GitHub einen meldet',
         'der Hub kann für diese Organisation gerade nicht schreiben. Als Nächstes: eine Person nimmt ihn aus dem Entwurf, oder der Hub, sobald er wieder schreiben kann',
         'nicht aus dem Entwurf nehmen. Als Nächstes: eine Person nimmt ihn aus dem Entwurf',
+        'welche Freigaberegeln gelten. Als Nächstes: der Hub liest es erneut, oder eine Person nimmt ihn aus dem Entwurf',
       ],
     ],
   ] as const)(
@@ -299,7 +301,7 @@ describe('the auto-merge of a linked pull request', () => {
         { ...MERGE, reason: 'summary_missing' },
         { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 },
         { ...MERGE, reason: 'refused', refusals: 1 },
-        ...['review1', 'not_mergeable', 'ready_writer_unavailable', 'ready_stopped'].map((reason) => ({
+        ...['review1', 'not_mergeable', 'ready_writer_unavailable', 'ready_stopped', 'ready_unread'].map((reason) => ({
           ...MERGE,
           reason,
         })),

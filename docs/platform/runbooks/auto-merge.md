@@ -402,6 +402,9 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Shown: `ready_stopped`
   - Meaning: nothing else holds the draft, but the hub's three tries to mark this head ready ended without the write (`not_ready` with `stopped`)
   - Remedy: a person marks it ready; a new head starts anew
+- Shown: `ready_unread`
+  - Meaning: nothing else holds the draft, but the hub could not read the timeline that names a person's hold, or its approval policy did not load, so its Ready rule refuses (`facts_unavailable`, `review_unreadable`)
+  - Remedy: nothing to do, the hub reads both again with the next build of the facts; when it stays, a person marks it ready, and an operator reads why the approval policy does not load
 - Shown: `draft`
   - Meaning: nothing the hub knows holds the draft any more, and the hub can mark it ready (ADR-695, addendum of 2026-12-31)
   - Remedy: nothing to do, the hub marks it ready; when it stays, read the log line `ready not recorded` or `ready dropped` above

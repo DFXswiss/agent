@@ -26,6 +26,7 @@ from agent_hub.automerge.conditions import (
     NO_READY_WRITER,
     OUTCOMES,
     READY_ENDED,
+    READY_UNREAD,
     REASONS,
     Conditions,
     Facts,
@@ -39,7 +40,6 @@ from agent_hub.automerge.conditions import (
     holding,
     method_of,
     ready_wanted,
-    shown_reason,
 )
 from agent_hub.automerge.reads import READ_REASONS
 
@@ -516,16 +516,15 @@ HOLDS: list[tuple[str, dict[str, Any]]] = [
 
 
 def test_every_hold_of_a_draft_names_itself() -> None:
-    """Red before: every one of them showed `draft`, whatever held it. The two that say why the hub does not mark a
-    draft ready although nothing on its head holds it are the database's (`store._not_marked`, `test_name_wait.py`)."""
-    assert {name for name, _changes in HOLDS} | {NO_READY_WRITER, READY_ENDED} == DRAFT_NAMED
+    """Red before: every one of them showed `draft`, whatever held it. The three that say why the hub does not mark a
+    draft ready although nothing on its head holds it are the store's (`store._not_marked`, `test_name_wait.py`)."""
+    assert {name for name, _changes in HOLDS} | {NO_READY_WRITER, READY_ENDED, READY_UNREAD} == DRAFT_NAMED
     assert draft_reason(DRAFT, NONE, NOW) == "draft"
     for name, changes in HOLDS:
         held = replace(DRAFT, **changes)
         assert missing(held) == "draft", name
         assert ready_wanted(held, NONE, NOW, "draft") is False, name
         assert draft_reason(held, NONE, NOW) == name
-        assert shown_reason(held, NONE, NOW, "draft") == name
 
 
 def test_of_several_holds_the_first_one_is_named() -> None:
@@ -569,12 +568,6 @@ def test_the_checks_come_before_what_waits_for_them(changes: dict[str, Any], aft
     assert draft_reason(replace(DRAFT, **changes), given, NOW) == named
 
 
-def test_another_first_missing_condition_is_shown_as_it_is() -> None:
-    for reason in REASONS:
-        if reason != "draft":
-            assert shown_reason(replace(DRAFT, rows_open=True), NONE, NOW, reason) == reason
-
-
 def _decisions(facts: Facts, given: Conditions) -> tuple[Any, ...]:
     """Every decision auto-merge takes on the facts of a head."""
     first = missing(facts, given)
@@ -604,14 +597,14 @@ def test_the_shown_reason_changes_no_decision() -> None:
         for given in (NONE, Conditions(review2_after=True)):
             first = missing(facts, given)
             assert first == "draft"
-            shown = shown_reason(facts, given, NOW, first)
+            shown = draft_reason(facts, given, NOW)
             assert (shown == "draft") is ready_wanted(facts, given, NOW, first), facts
             assert shown == "draft" or shown in DRAFT_NAMED, facts
             assert _decisions(facts, given) == _decisions(replace(facts, light_open=not facts.light_open), given)
             conflict = replace(facts, conflict=True)
             assert _decisions(facts, given) == _decisions(conflict, given)
             named = shown if shown in ("draft", "draft_hold") else "not_mergeable"
-            assert shown_reason(conflict, given, NOW, first) == named, facts
+            assert draft_reason(conflict, given, NOW) == named, facts
             seen.add(shown)
     assert seen == {
         "draft", "draft_hold", "review1", "review2", "checks", "heavy_rows", "changes_requested", "summary_missing",

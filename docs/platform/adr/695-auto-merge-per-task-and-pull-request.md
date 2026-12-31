@@ -1181,21 +1181,27 @@ Then it names why instead of `draft` (`agent_hub.automerge.store._not_marked`):
 
 - `draft_hold`: a person's hold as the Ready rule of [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) reads it;
 - `ready_writer_unavailable`: the hub has no writer for the organization now;
-- `ready_stopped`: the three tries of the hub to mark this head ready ended without the write.
+- `ready_stopped`: the three tries of the hub to mark this head ready ended without the write;
+- `ready_unread`: the hub could not read whether a person holds the draft, or which approval policy applies, so its Ready rule refuses until it has read them.
+  What could not be read names no person and no release base: anything else that holds the draft is shown first.
 
-`heavy_rows`, `summary_missing`, `ready_writer_unavailable` and `ready_stopped` are new words for holds that had none; they are no condition of a merge.
+`heavy_rows`, `summary_missing`, `ready_writer_unavailable`, `ready_stopped` and `ready_unread` are new words for holds that had none; they are no condition of a merge.
 What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`, `earlier_open`, `no_change_yet`) is shown as before.
 
 - Only what is stored and shown changes: Ready, the start of the light checks, the notices to the task and the merge are still decided on the first missing condition.
 - The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
   It writes nothing while the reason stays, marks no notice as told and orders nothing.
+- A shown reason never changes a decision.
+  The one decision that rests on a stored reason is an order taken back (`outdated`): during a merge freeze such a link is left alone (`agent_hub.automerge.store._rests`), and the hub names nothing there either.
+  Outside a freeze the hub names what is missing now, and `outdated`, or why it cannot hand the merge over, when nothing is; the mark `outdated` in `noted` then keeps what the last decision left (`_taken_back`).
 - After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake`).
   The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
+  While the rows of a workgroup cannot be stored, its frame waits for the first pass that stores them; the passes keep their interval, and no frame goes out meanwhile.
 - Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
 - The page and the agent tool add what comes next and who does it: the hub, the task or a person.
   A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again.
 
-Data: hub migration `20261231064218_auto_merge_draft_holds` adds the four reasons and the column `noted`; no row changes.
+Data: hub migration `20261231064218_auto_merge_draft_holds` adds the five reasons and the column `noted`; no row changes.
 
 ## Consequences
 

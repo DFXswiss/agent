@@ -3229,6 +3229,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "summary_missing",
                         "ready_writer_unavailable",
                         "ready_stopped",
+                        "ready_unread",
                         "executor_unavailable",
                         "out_of_scope",
                         "constraints_unjudged",

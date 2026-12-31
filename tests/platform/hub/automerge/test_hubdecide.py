@@ -25,7 +25,7 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from tests.platform.hub.automerge.support import NUMBER, by_admin, kept_facts
-from tests.platform.hub.automerge.test_decision import facts, full, merge_item, ready, setting, switch
+from tests.platform.hub.automerge.test_decision import READ, facts, full, merge_item, ready, setting, switch
 from tests.platform.hub.automerge.test_executor_handover import core_repo, kept, request_of
 from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, Scene, built
@@ -258,7 +258,7 @@ def test_a_finished_draft_is_left_to_the_devices_report_for_its_ready(
     monkeypatch.setattr(readying, "ordered", ordered)
     ready(checkpoints)
     core_repo(checkpoints)
-    finished(checkpoints, facts(draft=True, checks="pending"))
+    finished(checkpoints, facts(draft=True, checks="pending", **READ))
     assert hub_pass(checkpoints) == 0
     assert state_of(checkpoints)[:7] == ("waiting", "draft", False, False, None, None, None)  # nothing readied or told
     recorded.clear()
@@ -294,6 +294,8 @@ def test_every_rule_of_the_report_holds(checkpoints: Checkpoints, held: str) -> 
     assert requests(checkpoints) == 0
     # the head in no class waits for another reason than the report before named: said once, and nothing ordered
     assert hub_rows(checkpoints) == ([("waiting", "hub", None, None)] if held == "no_class" else [])
+    if held == "frozen":  # nothing is missing: the order was taken back, which no audit row says
+        assert state_of(checkpoints)[1] == "outdated"
 
 
 def test_an_off_of_another_link_of_the_pull_request_holds_the_hubs_path(checkpoints: Checkpoints) -> None:

@@ -156,6 +156,7 @@ AUTO_MERGE_REASONS = (
     "summary_missing",
     "ready_writer_unavailable",
     "ready_stopped",
+    "ready_unread",
     "executor_unavailable",
     "out_of_scope",
     "constraints_unjudged",
@@ -207,6 +208,7 @@ AUTO_MERGE_NEXT = {
     "summary_missing": "the task adds the summary to the text",
     "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
     "ready_stopped": "a person marks it ready",
+    "ready_unread": "the hub reads the draft hold and the approval rules again, or a person marks it ready",
     "refused": "the hub tries again when the pull request changes",
     "stopped": "a person sets auto-merge again (pr auto-merge)",
 }

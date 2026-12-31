@@ -987,7 +987,7 @@ SPEC_AUTO_MERGE_REASONS = (
     " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
     " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
     " protected_path merge_method approvals named_checks quiet_time heavy_rows summary_missing"
-    " ready_writer_unavailable ready_stopped executor_unavailable out_of_scope constraints_unjudged"
+    " ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope constraints_unjudged"
     " refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the

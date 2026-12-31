@@ -82,7 +82,7 @@ hat keine inteligenz, der kann nicht die art von einem pr erkennen" - and merges
 `not_eligible` holds: both reviews clean at the head, the checks green, no conflict, no protected path, no release, no
 draft, not set off.
 
-**What a draft shows** (`draft_reason`, `shown_reason`, ADR-695 addendum of 2026-12-31): `draft` stands before most
+**What a draft shows** (`draft_reason`, ADR-695 addendum of 2026-12-31): `draft` stands before most
 conditions, so the first missing condition of a finished draft says nothing about why the hub leaves it a draft. The
 reason stored and shown for it is the one thing that keeps the hub from marking it ready, or `draft` while nothing does.
 Every decision - Ready, the start of the light checks, what the task is told, the merge - still rests on
@@ -159,10 +159,13 @@ NO_READY_WRITER = "ready_writer_unavailable"
 READY_ENDED = "ready_stopped"
 """Nothing holds the draft, but every try of the hub to mark this head ready ended without the write
 (`agent_hub.automerge.store._not_marked`, `readying.MAX_ATTEMPTS`)."""
+READY_UNREAD = "ready_unread"
+"""Nothing holds the draft, but the hub could not read whether a person does or which approval policy applies, so its
+Ready rule refuses until it reads them (`agent_hub.automerge.store._not_marked`, `readying.refusal_of`)."""
 CONFLICT = "not_mergeable"
 """GitHub reports a conflict with the base: a draft shows it while it does (`Facts.conflict`)."""
-DRAFT_HOLDS = (HEAVY_ROWS, SUMMARY_MISSING, NO_READY_WRITER, READY_ENDED)
-"""The reasons only a draft shows (`draft_reason`, the last two `store._not_marked`). They are no condition and never
+DRAFT_HOLDS = (HEAVY_ROWS, SUMMARY_MISSING, NO_READY_WRITER, READY_ENDED, READY_UNREAD)
+"""The reasons only a draft shows (`draft_reason`, the last three `store._not_marked`). They are no condition and never
 what `first_missing` answers."""
 DRAFT_NAMED = frozenset(
     {
@@ -564,16 +567,11 @@ def _draft_waits(facts: Facts, conditions: Conditions, now: datetime) -> tuple[t
 def draft_reason(facts: Facts, conditions: Conditions, now: datetime) -> str:
     """The one reason a draft shows: the first of `_draft_waits` that keeps the hub from marking it ready, and `draft`
     exactly while nothing does (`ready_wanted`): then the hub takes it out of draft itself, unless it cannot
-    (`agent_hub.automerge.store._not_marked`)."""
+    (`agent_hub.automerge.store._draft_shown`). What the hub does next is decided on the first missing condition alone,
+    never on this."""
     if ready_wanted(facts, conditions, now, "draft"):
         return "draft"
     return next((reason for reason, holds in _draft_waits(facts, conditions, now) if holds), "draft")
-
-
-def shown_reason(facts: Facts, conditions: Conditions, now: datetime, missing: str) -> str:
-    """The reason stored and shown for `missing`, the first missing condition: what holds a draft in place of the word
-    `draft` (`draft_reason`). What the hub does next is decided on `missing` alone, never on this."""
-    return draft_reason(facts, conditions, now) if missing == "draft" else missing
 
 
 def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:

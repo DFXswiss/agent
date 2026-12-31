@@ -109,8 +109,11 @@ with it, the walk of the next one works out.
 
 **What the pages are told** (`TELL`, ADR-695, addendum of 2026-12-31): the lists show the auto-merge reason of these
 rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one without a request
-(`agent_hub.automerge.hubdecide`) wakes the pass with the organizations (`wake`), and the pass that begins after it
-sends the frame `pulls` of each once its rows are stored. A pass that fails or gets no lock leaves them to the next.
+(`agent_hub.automerge.hubdecide`) wakes the pass with each organization and the workgroup of the link (`wake`), and the
+pass that begins after it sends the frame `pulls` of the organization once, after the rows of the workgroup are stored.
+A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link is left
+to the next pass, leaves its own: they wait for the next pass without waking one, so a lasting error sends no frame, and
+the first pass that stores the rows sends one.
 
 **What a rename left** (`pulls.linked.LEFT`): an end the old name put on another link's watch row that another
 transaction held at that moment. A pass takes it back first (`_retake`), without waiting for a row either, works those
@@ -1105,26 +1108,31 @@ class Asked:
             found, self._links = self._links, {}
         return {wg: list(keys) for wg, keys in found.items()}
 
+    def waiting(self) -> set[UUID]:
+        """The workgroups with a link the next pass works out."""
+        with self._lock:
+            return {wg for wg, keys in self._links.items() if keys}
+
 
 ASKED = Asked()
 
 
 class Tell:
     """The organizations whose pages the next pass of this process tells to read again (module docstring, "What the
-    pages are told"), each once."""
+    pages are told"), each with a workgroup whose rows it stores first, once each."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._orgs: set[UUID] = set()
+        self._told: set[tuple[UUID, UUID]] = set()
 
-    def add(self, orgs: Iterable[UUID]) -> None:
+    def add(self, told: Iterable[tuple[UUID, UUID]]) -> None:
         with self._lock:
-            self._orgs.update(orgs)
+            self._told.update(told)
 
-    def take(self) -> set[UUID]:
-        """The organizations added since the last call, which are the caller's from now on."""
+    def take(self) -> set[tuple[UUID, UUID]]:
+        """The pairs added since the last call, which are the caller's from now on."""
         with self._lock:
-            found, self._orgs = self._orgs, set()
+            found, self._told = self._told, set()
         return found
 
 
@@ -1306,20 +1314,23 @@ class LinkStates:
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 asked = ASKED.take()  # after the statements above: what they fail with leaves the links asked for
+                failed: set[UUID] = set()
                 for wg in dict.fromkeys([*asked, *(row[0] for row in found), *walked]):
                     besides = asked.get(wg, []) + walked.get(wg, [])
                     try:
                         changed += self._workgroup(context, connection, wg, besides, now)
                     except Exception:
                         connection.rollback()
+                        failed.add(wg)
                         ASKED.add(wg, asked.get(wg, []))
                         LOG.exception("%s workgroup %s failed", JOB, wg)
                 if back:
                     self._taken_back(context, back, now)
-                pull_frames.send(tell)
-                tell = set()
+                failed |= ASKED.waiting()  # also those with a link this pass left to the next one
+                pull_frames.send({org for org, wg in tell if wg not in failed})
+                tell = {(org, wg) for org, wg in tell if wg in failed}
             finally:
-                TELL.add(tell)  # those of a pass that failed
+                TELL.add(tell)  # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
                 connection.rollback()
                 advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
         return changed
@@ -1456,8 +1467,9 @@ def fill(context: Any) -> int:
             advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=FILL_JOB)
 
 
-def wake(tell: Iterable[UUID] = ()) -> None:
+def wake(tell: Iterable[tuple[UUID, UUID]] = ()) -> None:
     """Begin the next pass now, after the commit of a change of a link; it sends the frame `pulls` of the organizations
-    `tell` once its rows are stored (module docstring, "What the pages are told")."""
+    of `tell` once the rows of the workgroup named with each are stored (module docstring, "What the pages are
+    told")."""
     TELL.add(tell)
     wake_job(JOB)

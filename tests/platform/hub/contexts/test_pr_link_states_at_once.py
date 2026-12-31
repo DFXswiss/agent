@@ -714,7 +714,7 @@ def test_the_pages_are_told_once_per_organization_by_the_first_pass_that_ends(
 ) -> None:
     """A pass that finds another process at work, or that fails, leaves the frame to the next one."""
     monkeypatch.setattr(linkstates, "wake_job", lambda _job: None)
-    hub, org = checkpoints.outbox.hub, UUID(str(checkpoints.scene.org))
+    hub, pages = checkpoints.outbox.hub, (UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg)))
 
     def told() -> int:
         return len([item for item in published.items() if item.frame == "pulls"])
@@ -724,7 +724,7 @@ def test_the_pages_are_told_once_per_organization_by_the_first_pass_that_ends(
     link_pass(checkpoints)
     assert told() == before  # a wake without an organization tells nobody
     for _ in range(2):
-        linkstates.wake([org])
+        linkstates.wake([pages])
     with hub.pool.connection() as holder:
         holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
         assert link_pass(checkpoints) == 0
@@ -737,6 +737,44 @@ def test_the_pages_are_told_once_per_organization_by_the_first_pass_that_ends(
     link_pass(checkpoints)
     link_pass(checkpoints)
     assert told() == before + 1
+
+
+@pytest.mark.parametrize("how", ["an error", "a link left to the next pass"])
+def test_the_pages_of_a_workgroup_whose_rows_are_not_stored_are_told_by_the_first_pass_that_stores_them(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Red before: the frame went out all the same and the organization was forgotten, so its pages read the old rows
+    and nobody told them of the new ones. A lasting failure sends no frame and wakes no pass; another organization
+    whose rows are stored is told at once."""
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    task, _session = checkpoints.outbox.session()
+    linked(checkpoints, task, 1)
+    link_pass(checkpoints)
+    org, wg = UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg))
+    other = (uuid7(), uuid7())
+
+    def told() -> list[str]:
+        return [str(item.data["org_id"]) for item in published.items() if item.frame == "pulls"]
+
+    def failing(_connection: Any, each: UUID, keys: Any, *_values: Any) -> Any:
+        if how == "an error":
+            raise RuntimeError("invented")
+        linkstates.ASKED.add(each, keys)
+        return 0, {}
+
+    before = told()
+    linkstates.wake([(org, wg), (UUID(str(other[0])), UUID(str(other[1])))])
+    woken.clear()
+    with monkeypatch.context() as broken:
+        broken.setattr(linkstates, "refresh", failing)
+        for _ in range(3):
+            assert link_pass(checkpoints) == 0
+            assert told() == [*before, str(other[0])]
+    link_pass(checkpoints)
+    assert told() == [*before, str(other[0]), str(org)]
+    link_pass(checkpoints)
+    assert (told(), woken) == ([*before, str(other[0]), str(org)], [])
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])
