@@ -112,6 +112,8 @@ STEPS = (
     "silent",
     "person_merge",
     "earlier_open",
+    "heavy_queue",
+    "base_red",
     # the reader's reasons (`reads.READ_REASONS`)
     "read_throttled",
     "read_failed",
@@ -272,6 +274,8 @@ class Next:
     id: UUID | None = None
     since: datetime | None = None
     until: datetime | None = None
+    place: int | None = None
+    """The place in the queue for the heavy runs of the task (`machine.State.queue_place`), only with that step."""
 
     def overdue(self, now: datetime) -> bool:
         return self.until is not None and self.until < now
@@ -293,6 +297,7 @@ class Next:
             "since": None if self.since is None else format_time(self.since),
             "until": None if self.until is None else format_time(self.until),
             "overdue": self.overdue(now),
+            **({} if self.place is None else {"place": self.place}),
         }
 
 
@@ -353,6 +358,11 @@ class Kept:
         """The end the machine itself named for its wait (`machine.State.wait_until`): it goes before every bound this
         module works out from the reason and the step."""
         return _at(self.value.get("wait_until"))
+
+    @property
+    def place(self) -> int | None:
+        found = self.value.get("queue_place")
+        return found if type(found) is int and found > 0 else None
 
     @property
     def endless(self) -> bool:
@@ -572,13 +582,16 @@ def _event(kept: Kept, reason: str | None) -> Next:
         machine.MERGE_PENDING: (HUB, kept.since, None),
         machine.OTHER_JOB: (HUB, kept.since, None),
         machine.EARLIER_OPEN: (HUB, kept.since, None),
+        machine.HEAVY_QUEUE: (HUB, _at(kept.value.get("queued_since")) or kept.since, None),
+        machine.BASE_RED: (HUB, _at(kept.value.get("base_since")) or kept.since, machine.CHECKS_WAIT),
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
         # a reason that lasts, or one this module does not know; in `checks` the machine asks after its own time
         return Next(IDLE, reason, since=kept.since, until=kept.until)
     by, since, bound = waits[reason]
-    return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound))
+    place = kept.place if reason == machine.HEAVY_QUEUE else None
+    return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound), place)
 
 
 def _started(kept: Kept) -> Next:

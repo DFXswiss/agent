@@ -346,6 +346,8 @@
   "tree.found.driver_waits_merge_pending": "Fertig, wartet auf den Merge",
   "tree.found.driver_waits_person_merge": "Fertig, nur eine Person kann mit dem Merge weitermachen",
   "tree.found.driver_waits_earlier_open": "Fertig, wartet auf einen früheren Pull Request",
+  "tree.found.driver_waits_heavy_queue": "Wartet auf die Reihe bei den langen Tests",
+  "tree.found.driver_waits_base_red": "Wartet: derselbe Check ist auf dem Basis-Branch rot",
   "tree.found.driver_waits_change_unread": "Wartet, bis die Änderung gelesen ist",
   "tree.found.driver_waits_carry_pending": "Prüft, ob frühere Reviews weiter gelten",
   "tree.found.driver_waits_review2_unread": "Wartet, bis Review 2 gelesen ist",

@@ -94,6 +94,8 @@ export const WORK_STEPS = [
   'silent',
   'person_merge',
   'earlier_open',
+  'heavy_queue',
+  'base_red',
   'read_throttled',
   'read_failed',
   'not_tied',
@@ -133,6 +135,8 @@ export interface OpenWork {
   readonly until: string | null;
   /** `until` passed, by the hub's clock. */
   readonly overdue: boolean;
+  /** Only with the step `heavy_queue`: the place in the queue for the heavy runs of the task, 1 for the next one. */
+  readonly place?: number;
 }
 
 export interface OpenAllPull {
@@ -218,7 +222,8 @@ function work(value: unknown): OpenWork | null {
     !isTextOrNull(value.unknown) ||
     !isTextOrNull(value.since) ||
     !isTextOrNull(value.until) ||
-    typeof value.overdue !== 'boolean'
+    typeof value.overdue !== 'boolean' ||
+    !(value.place === undefined || isCount(value.place))
   ) {
     invalid();
   }
@@ -230,6 +235,7 @@ function work(value: unknown): OpenWork | null {
     since: value.since,
     until: value.until,
     overdue: value.overdue,
+    ...(value.place === undefined ? {} : { place: value.place }),
   };
 }
 

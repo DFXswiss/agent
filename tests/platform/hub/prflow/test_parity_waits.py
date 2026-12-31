@@ -151,6 +151,8 @@ WAITS: tuple[Wait, ...] = (
         for state in (State(), delivered(_given("fix_checks")))
     ),
     *(Wait(delivered(_given("conflict")), {"mergeable": "unknown", **more}, later) for more, later in GOING[1:]),
+    # every red check is red on the base as well
+    Wait(State(), {"review1": clean(1), "base_checks": (("tests", "red"),)}, kinds=CHECKED),
 )
 
 
@@ -282,7 +284,7 @@ def _reasons(before: State, shows: dict[str, Any], later: timedelta, *, leads: b
 
 def test_only_a_hub_that_leads_names_a_reason_that_proves_it() -> None:
     """Also one that ceased to lead and still holds a state with such a reason names none in a new row."""
-    undecided = {machine.QUICK_RUNNING, machine.WORK_RUNNING, machine.OTHER_JOB}
+    undecided = {machine.QUICK_RUNNING, machine.WORK_RUNNING, machine.OTHER_JOB, machine.HEAVY_QUEUE}
     assert set(machine.NAMED) - undecided == parity_led.PROOFS
     named, unled = set(), set()
     finished: dict[str, Any] = {"review1": clean(1), "review2": clean(2), "ci": "success"}

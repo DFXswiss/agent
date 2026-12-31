@@ -126,6 +126,21 @@ describe('the answer of the hub', () => {
     expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10&form=2`);
   });
 
+  it('reads the place of a pull request in the queue for the heavy runs, where the hub names one', async () => {
+    const t = await taskWorld();
+    const queued = { ...ROW.work, kind: 'waiting', step: 'heavy_queue', by: { kind: 'hub', id: null }, place: 2 };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total: 2,
+      uncounted: 0,
+      pulls: [{ ...ROW, work: queued }, ROW],
+      more: false,
+      next: null,
+    }));
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
+    expect(page.pulls.map((pull) => pull.work)).toEqual([queued, ROW.work]);
+    expect(page.pulls[1]!.work).not.toHaveProperty('place');
+  });
+
   it('takes every state and actor of the hub, and no total where the hub keeps no figure', async () => {
     const t = await taskWorld();
     const rows = [...STATES.map((state) => ({ ...ROW, state })), ...NEXT.map((next) => ({ ...ROW, next }))];
@@ -189,6 +204,7 @@ describe('the answer of the hub', () => {
         { ...ROW.work, since: 7 },
         { ...ROW.work, until: 7 },
         { ...ROW.work, overdue: null },
+        { ...ROW.work, step: 'heavy_queue', place: 'first' },
         { ...ROW.work, by: 'hub' },
         { ...ROW.work, by: { kind: 'someone', id: null } },
         { ...ROW.work, by: { kind: 'hub', id: 7 } },

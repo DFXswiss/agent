@@ -520,6 +520,20 @@ def test_a_delivered_job_nobody_works_on_is_idle(minutes: int, given: Session | 
         ("done", {"wait_reason": "ready_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "merge_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "other_job"}, "hub", ago(minutes=5), None),
+        (
+            "checks",
+            {"wait_reason": "heavy_queue", "queued_since": format_time(ago(hours=2))},
+            "hub",
+            ago(hours=2),
+            None,
+        ),
+        (
+            "checks",
+            {"wait_reason": "base_red", "base_since": format_time(ago(hours=2))},
+            "hub",
+            ago(hours=2),
+            machine.CHECKS_WAIT,
+        ),
     ],
 )
 def test_each_wait_for_a_named_event(
@@ -528,6 +542,13 @@ def test_each_wait_for_a_named_event(
     found = derive(Pull(HEAD), state(step, ago(minutes=5), **values), None, NOW)
     bound = None if until is None else since + until
     assert shown(found) == ("waiting", values["wait_reason"], by, *times(since, bound))
+
+
+def test_the_place_in_the_queue_is_shown_only_while_the_head_waits_for_its_turn() -> None:
+    kept = state("checks", ago(minutes=5), wait_reason="heavy_queue", queue_place=2)
+    assert derive(Pull(HEAD), kept, None, NOW).json(NOW)["place"] == 2
+    for other in ({"wait_reason": "checks_pending"}, {"queue_place": None}, {"queue_place": "2"}, {"queue_place": 0}):
+        assert "place" not in derive(Pull(HEAD), {**kept, **other}, None, NOW).json(NOW)
 
 
 def test_auto_fix_beside_the_conflict_job_has_the_jobs_bound() -> None:
@@ -825,6 +846,7 @@ UNBOUNDED = {
     "quick_checks": "a job of before ADR-3486, withdrawn at the next pass",
     "other_job": "the running turn of the session, or the job of another pull request",
     "earlier_open": "the merge of an earlier pull request",
+    "heavy_queue": "the job another pull request of the task has",
     # the hub's own next pass or read
     "head_unread": "the next pass of the machine",
     "not_read_yet": "the next read",
