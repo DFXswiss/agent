@@ -1177,12 +1177,17 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 3. The pull request does not change that path, also not as the old path of a rename, and the list of its changed files is complete and in form.
 4. The trusted lifecycle does not name the workflow as required, conditional (whether or not the condition holds for the pull request) or light, nor with required checks.
    It names no heavy workflow since [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md).
+5. Every listed check run of the suite is completed and skipped, and there is at least one.
+   GitHub adds a check run a workflow creates with its token to any suite of GitHub Actions on the commit ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a failed, cancelled or running one may stand in the suite of a skipped run.
+6. Every other workflow run of the suite meets points 1 to 4 as well.
 
 What is unknown or did not read counts as before, and so does every other conclusion of such a run: a failed or cancelled run of a deleted workflow still holds the head.
 A base without any workflow file cannot be told from a commit GitHub does not serve yet, so its answer `404` leaves nothing out.
 A skipped run in general stays no pass.
 
-- **One rule for every fact:** `checks`, the light checks alone, the running checks, the helper jobs, the ignored checks of the release page and the triage of the coordinator take the same set of check suites.
+- **One set of suites:** `checks`, the state of the light checks alone, the running checks, the helper jobs, the ignored checks of the release page and the state of the checks in the triage of the coordinator leave out the same check suites.
+  `red_checks` leaves out none, as before: it counts every listed check run, and a skipped one is not red there.
+- **The workflow runs** are read for a head with a skipped check run also where the lifecycle names no workflow, so a repository may delete its last ignored entry together with the workflow.
 - **Reads:** the hub asks for the tip of the base and the listing of `.github/workflows` at that commit only for a head with a skipped run that may be left out.
   The listing is read at the commit and not by the branch's name, whose answer may be up to 30 seconds old; at a commit it never changes, so all pull requests of the base share one read per commit.
 - **No push is needed:** the push that deletes the workflow makes the facts of the open pull requests of the base due at once where their merge state was current.

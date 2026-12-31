@@ -4,8 +4,8 @@ DFXswiss/app deleted six canceller workflows and their entries in `lifecycle.ign
 from before still start them, and the only job of each is always skipped, so three finished heads stayed held with the
 reason `checks`. Red on the old state: `test_a_finished_head_is_not_held_by_the_deleted_cancellers`.
 
-`head` is GitHub as the build reads it (`test_hubfacts_build.Answers`) with every read noted; the last part runs the real
-passes of builds (`test_hubfacts_unchanged.Lane`) over a push that deletes the workflow."""
+`head` is GitHub as the build reads it (`test_hubfacts_build.Answers`) with every read noted; the last part runs the
+real passes of builds (`test_hubfacts_unchanged.Lane`) over a push that deletes the workflow."""
 
 from __future__ import annotations
 
@@ -67,13 +67,17 @@ def fresh_memory() -> None:
 
 @dataclass
 class Noted(built.Answers):
-    """The answers of a build with every `GET` it asked."""
+    """The answers of a build with every read it asked."""
 
     asked: list[tuple[str, Any]] = field(default_factory=list)
 
     async def get(self, path: str, params: Any = None) -> Any:
         self.asked.append((path, params))
         return await super().get(path, params)
+
+    async def items(self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10) -> Any:
+        self.asked.append((path, params))
+        return await super().items(path, key=key, params=params, max_pages=max_pages)
 
     def of_base(self) -> list[tuple[str, Any]]:
         """The reads this rule may add: the tip of the base and the listing of its workflows."""
@@ -121,9 +125,10 @@ def app(rules: Rules) -> Rules:
     return rules
 
 
-@pytest.mark.parametrize("paths", [CANCELLERS, (GONE,), (GONE,)], ids=["#2700", "#2716", "#2720"])
+@pytest.mark.parametrize("paths", [CANCELLERS, (GONE,)], ids=["#2700", "#2716 and #2720"])
 def test_a_finished_head_is_not_held_by_the_deleted_cancellers(app: Rules, paths: tuple[str, ...]) -> None:
-    """The run lists of the three heads held on 2026-12-31. Each fact of the checks says the same."""
+    """The run lists of the three heads held on 2026-12-31: #2700 had a run of all six workflows, #2716 and #2720 one
+    of the last alone, so the two are one case."""
     read = head(*paths)
     facts = built.build(read).facts
     assert (facts["checks"], facts["red_checks"], facts["light_missing"]) == ("success", False, False)
@@ -143,6 +148,27 @@ def test_a_head_without_such_a_run_asks_nothing_more(app: Rules) -> None:
 def test_a_run_linked_only_to_a_stacked_pull_request_is_left_out_as_well(app: Rules) -> None:
     """Its check run stands at the same head, as one of an ignored workflow does (`_ignored_suites`)."""
     assert built.build(head(GONE, number=99)).facts["checks"] == "success"
+
+
+def of_runs(read: Noted) -> bool:
+    return any(path.endswith("/actions/runs") for path, _ in read.asked)
+
+
+@pytest.mark.parametrize("config", [{}, {"lifecycle": {"required_workflows": []}}], ids=["no lifecycle", "empty"])
+def test_a_repository_whose_lifecycle_names_no_workflow_is_not_held(app: Rules, config: dict[str, Any]) -> None:
+    """The last ignored entry went with its workflow. Red before: the workflow runs were read only where the lifecycle
+    names one."""
+    app.config = {**{name: value for name, value in built.CONFIG.items() if name != "lifecycle"}, **config}
+    read = head(GONE)
+    assert built.build(read).facts["checks"] == "success"
+    assert of_runs(read)
+    read = head()  # no skipped check run: the workflow runs are not asked
+    assert built.build(read).facts["checks"] == "success"
+    assert not of_runs(read)
+    read = head(GONE)
+    fails(lambda: f"/repos/{built.REPO}/actions/runs", "unavailable", 502)(read)
+    assert built.build(read).facts["checks"] == "failure"
+    assert read.of_base() == []
 
 
 def test_a_head_with_nothing_but_such_runs_does_not_pass(app: Rules) -> None:
@@ -254,6 +280,40 @@ def test_a_workflow_the_trusted_configuration_names_always_counts(app: Rules, na
     assert read.of_base() == []
 
 
+def as_release(read: Noted) -> None:
+    """The pull request is the governed release, the only one that keeps `ignored_checks`."""
+    read.answers[f"/repos/{built.REPO}/rules/branches/main"] = []
+    read.answers[tip_at("main")] = {"object": {"sha": TIP}}
+    source = {"sha": HEAD, "ref": "staging", "repo": {"full_name": "DFXswiss/agent"}}
+    read.pulls = [pull(head=source, base={"ref": "main", "repo": {"default_branch": "develop"}})]
+
+
+@pytest.mark.parametrize("release", [False, True], ids=["feature", "release"])
+@pytest.mark.parametrize(
+    ("status", "conclusion"),
+    [("completed", "failure"), ("completed", "cancelled"), ("in_progress", None), ("completed", None)],
+    ids=["failed", "cancelled", "running", "no conclusion"],
+)
+def test_another_check_run_in_the_suite_of_a_skipped_run_is_never_hidden(
+    app: Rules, monkeypatch: pytest.MonkeyPatch, status: str, conclusion: str | None, release: bool
+) -> None:
+    """GitHub adds a check run a workflow creates with its token to any suite of GitHub Actions on the commit
+    (ADR-2111). Red before: the whole suite was left out, and `checks` was `success`."""
+    if release:
+        monkeypatch.setattr(built, "REPO", "dfxswiss/agent")
+    read, root = head(GONE), f"/repos/{built.REPO}"
+    other = {**run_("reported", "", 100, status, 300), "conclusion": conclusion}
+    read.answers[f"{root}/commits/{HEAD}/check-runs"]["check_runs"].append(other)
+    read.answers[f"{root}/check-runs/300/annotations"] = []
+    if release:
+        as_release(read)
+    facts = built.build(read).facts
+    assert facts["checks"] == "failure"
+    assert (checks.RUNNING in facts) is (status == "in_progress")
+    assert checks.IGNORED not in facts
+    assert facts["check_details"]["helpers"] == []
+
+
 def test_a_budget_that_holds_the_reader_holds_the_build(app: Rules) -> None:
     read = head(GONE)
     fails(listing_at, "rate_limited", 403)(read)
@@ -262,7 +322,7 @@ def test_a_budget_that_holds_the_reader_holds_the_build(app: Rules) -> None:
 
 
 def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[int] | None:
-    """`_left_out` of these workflow runs as the build reads them."""
+    """`_left_out` of these workflow runs as the build reads them, each suite with one skipped check run."""
     read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": list(flows)}
 
     async def run() -> frozenset[int] | None:
@@ -273,6 +333,7 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
             "files": FILES,
             "runs": runs,
             "others": others,
+            "check_runs": hubfacts._runs_in(run_("job", "skipped", one["check_suite_id"]) for one in flows),
         }
         tip = change.pop("tip", None)
         return await hubfacts._left_out(read, built.REPO, "develop", tip, **{**named, **change})
@@ -293,15 +354,42 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
 def test_a_run_that_names_no_workflow_file_or_suite_counts(run: dict[str, Any]) -> None:
     read = head()
     ignored = workflow(LIFECYCLE["ignored_workflows"][0], 5)
-    assert left_out(read, ignored, run) == {5}
+    assert left_out(read, ignored, run) == frozenset({5})
     assert read.of_base() == []
 
 
 def test_the_ignored_workflows_stay_left_out_beside_a_deleted_one() -> None:
     read = head()
     flows = [workflow(LIFECYCLE["ignored_workflows"][0], 5, "failure"), workflow(GONE, 6), workflow(PR_YML, 7)]
-    assert left_out(read, *flows, tip=TIP) == {5, 6}
+    assert left_out(read, *flows, tip=TIP) == frozenset({5, 6})
     assert read.of_base() == [(listing_at(), {"ref": TIP})]  # the build knew the tip already
+
+
+@pytest.mark.parametrize(
+    ("other", "left"),
+    [
+        (workflow(CANCELLERS[0], 6), True),
+        (workflow(CANCELLERS[0], 6, number=99), True),
+        (workflow(CANCELLERS[0], 6, "failure"), False),
+        (workflow(CANCELLERS[0], 6, None), False),
+        (workflow(f"{DIRECTORY}{PRESENT[0]}", 6), False),
+        (workflow(f"{DIRECTORY}heavy.yml", 6), False),
+        (workflow(None, 6), False),
+        (workflow(GONE, 6, "failure", number=99), False),
+    ],
+    ids=["deleted too", "deleted too, stacked", "failed", "running", "ignored", "on the base", "no path", "stacked"],
+)
+def test_every_workflow_run_of_the_suite_meets_the_conditions(other: dict[str, Any], left: bool) -> None:
+    read = head()
+    read.answers[listing_at()].append({"name": "heavy.yml"})
+    found = left_out(read, workflow(GONE, 6), other, ignored_names=set())
+    assert found == (frozenset({6}) if left else frozenset())
+
+
+def test_a_suite_without_a_listed_check_run_counts() -> None:
+    read = head()
+    assert left_out(read, workflow(GONE, 6), check_runs=[]) == frozenset()
+    assert read.of_base() == []
 
 
 def test_workflow_runs_that_did_not_read_leave_nothing_out() -> None:
@@ -332,10 +420,7 @@ def test_the_checks_beside_open_rows_and_the_triage_leave_out_the_same_runs(app:
 def test_the_release_page_names_the_left_out_runs(app: Rules, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(built, "REPO", "dfxswiss/agent")
     read = head(GONE)
-    read.answers[f"/repos/{built.REPO}/rules/branches/main"] = []
-    read.answers[tip_at("main")] = {"object": {"sha": TIP}}
-    source = {"sha": HEAD, "ref": "staging", "repo": {"full_name": "DFXswiss/agent"}}
-    read.pulls = [pull(head=source, base={"ref": "main", "repo": {"default_branch": "develop"}})]
+    as_release(read)
     facts = built.build(read).facts
     assert facts[checks.IGNORED] == {"runs": [100], "suites": [100], "red_checks": False}
 
@@ -347,7 +432,7 @@ def test_all_pull_requests_of_a_base_share_one_listing_per_commit() -> None:
     github, cache = GitHub(requests.world()), KeptAnswers()
     path = f"{requests.ROOT}/.github/workflows"
     github.world.answers[path] = NAMES
-    expected = {f"{DIRECTORY}{name}" for name in PRESENT}
+    expected = frozenset(f"{DIRECTORY}{name}" for name in PRESENT)
     for tip in (TIP, TIP, MOVED):
         read = requests.reader(github, cache)
         assert asyncio.run(hubfacts._base_workflows(read, requests.STORED, tip)) == expected

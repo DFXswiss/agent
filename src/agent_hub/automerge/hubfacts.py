@@ -84,9 +84,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   workflow still starts it. The check suite of such a run is left out like one of an ignored workflow (`_left_out`) only
   when GitHub concluded the run `skipped`, the listing of the workflows at the tip of the base (`_base_workflows`) read
   and does not name its file, the complete list of the changed files names the path neither as new nor as old name, and
-  the trusted lifecycle names it nowhere as one that counts (`_configured`). Whatever is unknown keeps the run a check
-  of the head, and so does any other conclusion. Every fact of the checks takes the same set of suites. A push to the
-  base makes the kept facts due like every change of it ("Due"), so a held pull request needs no push of its own.
+  the trusted lifecycle names it nowhere as one that counts (`_configured`), and only when every listed check run of
+  the suite is skipped and every other workflow run of it meets the same conditions: GitHub adds a check run a workflow
+  creates with its token to any suite of GitHub Actions on the commit. Whatever is unknown keeps the run a check of the
+  head, and so does any other conclusion. The workflow runs are read for a head with a skipped check run whatever the
+  lifecycle names. A push to the base makes the kept facts due like every change of it ("Due"), so a held pull request
+  needs no push of its own.
 - **Light checks the platform runs** (ADR-3826, amendment of 2026-12-28): a head of a repository of
   `coordinator.light.PLATFORM` needs the aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head
   itself, whatever its lifecycle requires. It counts only from the controller's account (`light.controller`) and only
@@ -1696,6 +1699,12 @@ def _configured(config: Mapping[str, Any]) -> set[str]:
     }
 
 
+def _skips(check_runs: list[dict[str, Any]]) -> bool:
+    """Whether a listed check run with a suite is skipped: it may be one of a workflow the base deleted (`_left_out`),
+    so the workflow runs are read whatever the lifecycle names."""
+    return any(checks.skipped(run) and run["suite"] is not None for run in check_runs)
+
+
 async def _left_out(
     read: Any,
     repo: str,
@@ -1707,31 +1716,39 @@ async def _left_out(
     files: list[dict[str, Any]] | None,
     runs: list[dict[str, Any]] | None,
     others: list[dict[str, Any]],
+    check_runs: list[dict[str, Any]],
 ) -> frozenset[int] | None:
     """The check suites that are no check of the head: those of the ignored workflows (`_ignored_suites`), and those of
     the skipped runs of workflows the base deleted (module docstring, "Skipped runs of deleted workflows"); None when
-    the workflow runs did not read. `tip` is the base's tip where the build read it already (`_at_tip`). Without a
-    skipped run that may be left out nothing is asked of GitHub."""
+    the workflow runs did not read. `check_runs` are the listed ones of the head and the merge commit: such a suite is
+    left out only when it has some and each is skipped, since GitHub adds a check run a workflow creates with its token
+    to any suite of GitHub Actions on the commit (ADR-2111), and only when each workflow run of it may be left out.
+    `tip` is the base's tip where the build read it already (`_at_tip`). Without a suite that may be left out nothing
+    is asked of GitHub."""
     ignored = _ignored_suites(ignored_names, runs, others)
     changed = paths_of(_judged_files(files))
     if ignored is None or runs is None or changed is None:
         return ignored
     counted = {*ignored_names, *_configured(config), *changed}
-    skips = [
-        (run["path"], run["suite"])
-        for run in (*runs, *others)
-        if checks.skipped(run)
-        and run["suite"] is not None
-        and isinstance(run["path"], str)
-        and guard_config.WORKFLOW_PATH_RE.fullmatch(run["path"]) is not None
-        and run["path"] not in counted
-    ]
+
+    def may_go(run: Mapping[str, Any]) -> bool:
+        path = run["path"]
+        named = isinstance(path, str) and guard_config.WORKFLOW_PATH_RE.fullmatch(path) is not None
+        return named and path not in counted and checks.skipped(run)
+
+    listed = {run["suite"] for run in check_runs if run["suite"] is not None}
+    held = {run["suite"] for run in check_runs if not checks.skipped(run)}
+    held |= {run["suite"] for run in (*runs, *others) if not may_go(run)}
+    skips: dict[int, set[str]] = {}
+    for run in (*runs, *others):
+        if run["suite"] in listed - held:
+            skips.setdefault(run["suite"], set()).add(run["path"])
     if not skips:
         return ignored
     present = await _base_workflows(read, repo, tip or await _tip(read, repo, base_ref))
     if present is None:
         return ignored
-    return ignored | {suite for path, suite in skips if path not in present}
+    return ignored | {suite for suite, found in skips.items() if not found & present}
 
 
 def _stands_in(
@@ -2294,7 +2311,7 @@ async def _check_facts(
         runs: list[dict[str, Any]] | None = None
         own_runs: list[dict[str, Any]] | None = None
         others: list[dict[str, Any]] = []
-        if workflows or ignored_names or owes:
+        if workflows or ignored_names or owes or _skips(both[0]):
             own_runs, runs, others = await _runs_of(read, repo, number, shas)
         workflows, names = _lifecycle_judged(
             notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
@@ -2312,7 +2329,7 @@ async def _check_facts(
         required, required_workflows = _required(workflows, names, runs, *both)
         ignored = await _left_out(
             read, repo, base_ref, tip, config=config, ignored_names=ignored_names, files=files, runs=runs,
-            others=others,
+            others=others, check_runs=both[0],
         )  # fmt: skip
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
