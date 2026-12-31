@@ -311,6 +311,45 @@ def test_a_delayed_wake_ends_with_the_hub_that_asked_for_it() -> None:
     assert ran == [200.0]  # the clock stands at the last event, the old wake at 100
 
 
+@pytest.mark.parametrize("hours", [0, 14, 40])
+def test_no_time_is_due_before_the_clock_of_the_hub_has_reached_it(hours: int) -> None:
+    clock = VirtualClock()
+    clock.move_to(hours * 3600)
+    for step in range(3000):
+        clock.advance(0.012347)
+        seconds = (0.2, 0.3, 0.6, step / 7000)[step % 4]
+        target = clock.monotonic() + seconds
+        clock.move_to(clock.due(seconds))
+        assert 0 <= clock.monotonic() - target < 0.000003
+    before = clock.elapsed()
+    assert clock.due(0.0) == before
+
+
+def test_a_job_that_waits_for_its_time_never_wakes_before_it_after_fourteen_hours() -> None:
+    """Red before: the clock rounds to microseconds, so a wake came a step early; the job then found nothing due, as
+    `agent_hub.coordinator.jobs` judges it, and waited for its next pass of a minute."""
+    driver = Driver(VirtualClock())
+    driver.clock.move_to(14 * 3600 + 0.123457)
+    waits = [driver.clock.monotonic()]
+    early: list[float] = []
+
+    def pass_(_job: Job) -> None:
+        began = driver.clock.monotonic()
+        if waits[-1] > began:
+            early.append(driver.clock.elapsed())
+            return
+        waits.append(began + (0.2, 0.3, 0.6)[len(waits) % 3])
+        runner.wake("trial.job", waits[-1] - driver.clock.monotonic())
+
+    job = Job("trial.job", 60.0, lambda _context: None, wakeable=True)
+    driver.start_jobs([job], pass_, {"trial.job": 0.0})
+    driver.run(14 * 3600 + 600, lambda: False)
+    driver.stop_jobs()
+    assert early == []
+    assert len(waits) > 1500  # 0.37 seconds each on average: none waited for the pass of a minute
+    assert driver.failures == {}
+
+
 def test_a_write_after_the_last_end_is_still_seen_and_a_cut_says_what_was_not() -> None:
     """Red before: the trial ended with its last pull request, so a write of the next pass was never judged."""
     driver = Driver(VirtualClock())

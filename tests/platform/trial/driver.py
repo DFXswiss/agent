@@ -123,7 +123,8 @@ class Driver:
             heapq.heappush(self._heap, (max(elapsed, self.clock.elapsed()), next(self._order), label, work))
 
     def after(self, seconds: float, label: str, work: Callable[[], object]) -> None:
-        self.at(self.clock.elapsed() + seconds, label, work)
+        """Run `work` in `seconds`, never before the hub's own clock has reached that time (`VirtualClock.due`)."""
+        self.at(self.clock.due(seconds), label, work)
 
     def every(self, seconds: float, label: str, work: Callable[[], object], first: float = 0.0) -> None:
         """Run `work` every `seconds`, the first time after `first`."""
