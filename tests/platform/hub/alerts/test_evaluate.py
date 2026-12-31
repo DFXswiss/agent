@@ -209,7 +209,7 @@ def test_a_firing_rule_whose_input_ends_is_no_data_and_waits_again() -> None:
     hub = Hub(rule(CRITICAL))
     for minute in range(6):
         hub.measure(minute, {rules.USED: one(0.95)})
-    assert hub.row.state == "firing"
+    assert (hub.row.state, hub.row.value) == ("firing", 0.95)
     rows = hub.judge(EPOCH + timedelta(minutes=6), rules.Inputs(None, {}, rules.Devices()))
     assert {(row.state, row.reason) for row in rows} == {("no_data", rules.FIGURES_OLD)}
     assert [row.listed for row in rows if row.labels != evaluate.RULE_ROW] == [False]
@@ -221,10 +221,10 @@ def test_a_gap_in_the_evaluations_starts_a_pending_violation_anew_and_keeps_a_fi
     hub = Hub(rule(CRITICAL))
     hub.measure(0, {rules.USED: one(0.95)})
     hub.measure(10, {rules.USED: one(0.95)})  # nobody looked for ten minutes
-    assert hub.row.state == "pending"
+    assert (hub.row.state, hub.row.value) == ("pending", 0.95)
     for minute in range(11, 16):
         hub.measure(minute, {rules.USED: one(0.95)})
-    assert hub.row.state == "firing"
+    assert (hub.row.state, hub.row.value) == ("firing", 0.95)
     hub.measure(40, {rules.USED: one(0.95)})
     [series] = [row for row in hub.rows.values() if row.labels != evaluate.RULE_ROW]
     assert (series.state, series.since) == ("firing", EPOCH + timedelta(minutes=15))

@@ -3031,8 +3031,7 @@
       "web/tests/ui/release-approval.test.tsx"
     ],
     "web/src/core/platform/alerts.ts": [
-      "web/tests/core/platform/alerts.test.ts",
-      "web/tests/ui/platform-alerts-screen.test.tsx"
+      "web/tests/core/platform/alerts.test.ts"
     ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"
