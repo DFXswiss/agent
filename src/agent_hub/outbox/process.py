@@ -553,13 +553,14 @@ statements."""
 
 def audits(item: RawItem) -> bool:
     """The item may append an audit row of its own or wait for the audit lock, as its unchecked body says. Only the
-    measurements surely do not - `metrics`, `usage` and the `runtime` of a VM; a dedicated Mac's may start a booking -
-    and the events whose audit row is written for a batch of them later (`BATCHED_KINDS`) or that are not kept."""
+    measurements surely do not - `metrics`, `job_memory`, `usage` and the `runtime` of a VM; a dedicated Mac's may start
+    a booking - and the events whose audit row is written for a batch of them later (`BATCHED_KINDS`) or that are not
+    kept."""
     if item.item_kind == "event":
         return _kind(item.body.get("event")) not in BATCHED_KINDS | UNLOGGED_KINDS
     if item.item_kind == "runtime":
         return item.body.get("vm_kind") == "mac"
-    return item.item_kind not in ("metrics", "usage")
+    return item.item_kind not in ("job_memory", "metrics", "usage")
 
 
 def _ends(item: RawItem) -> str | None:

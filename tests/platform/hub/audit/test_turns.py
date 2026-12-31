@@ -22,7 +22,8 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.lock_waits import LIMIT, STEP
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.outbox.conftest import desk, fleet, fresh_chains, fresh_state, outbox, published, world
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.outbox.test_job_memory import job
 
 __all__ = ["desk", "fleet", "fresh_chains", "fresh_state", "outbox", "published", "world"]
 
@@ -175,6 +176,7 @@ def test_a_push_takes_a_turn_when_one_of_its_items_may_take_the_audit_lock(
         ([outbox.output(1, session), outbox.usage(2, session)], 0),  # measurements and output wait for no lock
         ([outbox.event(3, status)], 1),  # an event with an audit row of its own, no report beside it
         ([outbox.usage(4, session), outbox.transition(5, session, "idle")], 1),
+        ([item(6, "job_memory", job(session))], 0),
     ]
     for items, expected in pushes:
         asked.clear()
