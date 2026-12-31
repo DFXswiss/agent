@@ -15,8 +15,8 @@ Each round starts one holder in the hub's own code and, the moment it holds the 
 device that names a pull request (`POST /v1/device/pr-involvement`), the close of a task that worked on `LINKS` of them
 (`POST /v1/tasks/{task}/close`), the reopening of another such task (the write of its state under the audit lock, as a
 prompt makes it) and the read of another pull request, which waits for the heads. The three of the Agent API wait for
-the holder and one after the other for the audit lock; each of them, and every statement of the hub, must stay within the
-maximum, the first round too. The rounds are printed.
+the holder and one after the other for the audit lock; each of them, and every statement of the hub, must stay within
+the maximum, the first round too. The rounds are printed.
 
 Marked `timing`: only a measuring run of the response times runs it (ADR-3753). The test of every run makes one round of
 each holder in a small seed and judges what is stored, no time."""
@@ -43,7 +43,7 @@ from agent_hub.crypto import context
 from agent_hub.db.pool import open_pool, transaction
 from agent_hub.http import limits as http_limits
 from agent_hub.operations import limits
-from agent_hub.pulls import handoff, reader, store, tasks
+from agent_hub.pulls import handoff, reader, store
 from agent_hub.pulls.graphql import Branch, Check, Page, Pull
 from agent_hub.pulls.queue import DirtyQueue
 from tests.platform.hub.conftest import HubDatabase
@@ -107,7 +107,9 @@ class Bench:
         self.seed = Seed(ops.hub.pool, str(self.scene.org), ops.hub.clock())
         self.count = itertools.count(1)
         self.shas = itertools.count(16**20)
-        self.repo = self.seed.repo(NAME, github_id=4242, default_branch="main", private=False, reader="ok")
+        self.repo = self.seed.repo(
+            NAME, github_id=4242, default_branch="main", private=False, reader="ok", reconcile_seconds=60
+        )
         for name in BRANCHES:
             self.seed.branch(self.repo, name, head_sha=self.sha())
         now = ops.hub.clock()
@@ -159,6 +161,7 @@ class Bench:
             row = connection.execute(
                 "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", (repo.id,)
             ).fetchone()
+        assert row is not None
         payload = {
             **{"ref": "refs/heads/develop", "before": row[0], "after": self.sha(), "forced": False},
             "repository": {"full_name": NAME, "id": 4242},
