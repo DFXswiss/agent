@@ -319,6 +319,44 @@ def test_a_frame_that_was_not_sent_counts_as_none_the_hub_could_refuse() -> None
     run(body)
 
 
+def test_a_frame_that_fails_after_its_socket_ended_leaves_no_time_to_the_next_one() -> None:
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        channel._told = time.monotonic()  # an earlier frame on the same socket, not answered
+
+        async def ends(_text: str) -> None:
+            channel.detach()
+            raise ConnectionError
+
+        channel.attach(ends)
+        with pytest.raises(stream.StreamBroken):
+            await channel.tell({"type": "run.renew"})
+        assert channel._told is None
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("kind", "phase", "older"), [("closed", "result", True), ("closed", "calls", False), ("relay", "calls", False)]
+)
+def test_only_a_word_about_a_relayed_stream_counts_the_refusals_anew(kind: str, phase: str, older: bool) -> None:
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+
+        def refused() -> None:
+            channel._told = time.monotonic()
+            channel.detach(refused=True)
+            hub.attach("source")
+
+        async with hub.pair("calls"):
+            refused()
+            channel.deliver({"type": f"run.{kind}", "placement": PLACEMENT, "phase": phase, "role": "source"})
+            refused()
+            assert channel._older_hub is older
+
+    run(body)
+
+
 @pytest.mark.parametrize(("refused", "ago"), [(True, stream.RENEW_AGAIN_SECONDS + 1), (False, 0), (True, 0)])
 def test_a_socket_that_ends_for_another_reason_changes_nothing(
     refused: bool, ago: float, monkeypatch: pytest.MonkeyPatch
