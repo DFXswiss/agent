@@ -40,7 +40,7 @@ A new repository and a further owner appear by themselves, without a change of c
 | `archived` | archived at GitHub, not read | named with this reason |
 | `not_installed` | a delivery named it, no installation reaches it | named with this reason |
 | `forbidden` | GitHub refuses the read | named with this reason |
-| `retired` | core, deleted, renamed, or without a webhook and without an open pull request the platform created ([ADR-4675](4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)) | not shown |
+| `retired` | core, deleted, renamed, or with neither a webhook nor an open pull request the platform created | not shown |
 
 - Only a complete answer of GitHub takes a repository away.
   A failed answer, an empty one, and one that may lack an installation change nothing.

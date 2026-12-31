@@ -361,9 +361,8 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
     if name in reach.repos:
         if row.state in (RETIRED, NOT_INSTALLED) and row.read_at is not None and row.read_at >= reach.read_at:
             return NOT_INSTALLED if created else row.state
-        if row.archived:
-            return ARCHIVED
-        return FORBIDDEN if row.state == FORBIDDEN else COVERED
+        readable = FORBIDDEN if row.state == FORBIDDEN else COVERED
+        return ARCHIVED if row.archived else readable
     if (row.state == RETIRED and not created) or not reach.complete:
         return row.state
     kept = row.github_id not in ids and (created or owner_of(name) in cover.owners)
