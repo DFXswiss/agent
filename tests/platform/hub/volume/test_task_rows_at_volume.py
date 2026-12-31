@@ -114,6 +114,7 @@ URGENCIES = ("low", "normal", "high", "urgent")
 
 SHAPE = """
 UPDATE hub.task t SET
+  topic_id = %(topic)s,
   status = CASE WHEN t.number %% 2 = 0 THEN 'inProgress' ELSE 'todo' END,
   agent_program = CASE WHEN t.number %% %(second_every)s = 0 THEN %(second)s ELSE t.agent_program END,
   issue_type = CASE WHEN t.number %% %(every)s = 0 THEN 'epic'
@@ -127,7 +128,9 @@ UPDATE hub.task t SET
     THEN %(day)s::date + (t.number %% 60)::int + 14 END
 WHERE t.org_id = %(org)s AND t.number > %(first)s
 """
-"""The copies' places: status, program, the epics with their stories and the stories' dates."""
+"""The copies' places: the template's topic (`scene.clone` gives every copy an ID of its own for each ID that names no
+principal, organization, workgroup or device, so also for the topic), status, program, the epics with their stories and
+the stories' dates."""
 COMBINED = """
 INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)
 SELECT t.id, %(second)s, %(family)s, %(kind)s, t.created_at FROM hub.task t
@@ -268,6 +271,7 @@ def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, s
     first = int(number) + 100000  # `scene.SPECIAL`: a copy `k` holds the template's number + 100000 + k
     params = {
         "org": desk.org,
+        "topic": subject,
         "first": first,
         "second": SECOND,
         "family": CODEX["provider_family"],
