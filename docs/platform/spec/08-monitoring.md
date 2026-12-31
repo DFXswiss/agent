@@ -472,6 +472,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
+- Metric: `agent_hub_coordinator_standstill` (open pull requests the hub leads that stand still by a defect of the hub, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `silent` waits without a named reason for 2 minutes,
+  `review_late` has no review job and `light_late` no light checks 15 minutes after nothing else was left to wait for; a pull request may count for two); counted from the coordinator's kept states by one statement per write; hub textfile, `agent_hub.coordinator.standstill`
+  - Type: gauge
+  - Labels: `cause` (a line for each, 0 without one)
 - Metric: `agent_hub_coordinator_pass_seconds` (time of a pass of `coordinator.sweep` or `coordinator.step`) / `agent_hub_coordinator_pass_tasks_total` (decisions of a task these passes completed, not one that failed nor one of a task another transaction held) / `agent_hub_coordinator_pass_pulls_total` (pull requests whose facts they read);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.coordinator.passes`; every bucket and counter is written from 0 on
   - Not counted: a pass that tried no task
@@ -997,6 +1001,12 @@ The rules:
     Facts nothing changed since count from an age of 780 s on, so the rule fires as well when those of an open pull request are older than 900 s (`hubfacts.BOUND_S`, ADR-2939).
     Those of one that became due with older facts count from then on, and those of every one from a start of the hub on
   - For: 0m
+- Rule: `agent-hub-coordinator-standstill` (warning, ADR-1417)
+  - Expression (sketch): `max by (server, cause) (agent_hub_coordinator_standstill) > 0` - a pull request the hub leads waits without a named reason, or its review job or light checks start late, in `agent_hub.prom`; the hub counted 2 or 15 minutes before it names either, so one is an error
+  - The hub's log names each one once, when it begins (runbook `hub-operation.md` section 6): `coordinator task=… pull=… step=… waits without a reason` for `silent`, `coordinator task=… pull=… review_late cause=…` or `… light_late cause=…` for a late start
+  - The attention list of the task shows only the late starts, not `silent`
+  - While the hub leads in no workgroup every count is 0
+  - For: 5m (a few passes of the coordinator, one a minute, may still repair it); the count of a cause stays above 0 for that time, not always for the same pull request
 - Rule: `agent-hub-mirror-projector-late` (warning, ADR-4716)
   - Expression (sketch): `max by (server) (agent_hub_github_mirror_lag_seconds) > 30`, only while `agent_hub_github_mirror_rebuild{state="none"}` is 1 - the projector runs every second, so it stands still; builds of merge facts ask GitHub meanwhile
   - For: 2m
