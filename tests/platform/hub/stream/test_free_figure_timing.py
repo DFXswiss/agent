@@ -167,7 +167,7 @@ def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], 
         return found if BASE else {**found, "disk_container_size_mib": SIZE}
 
     def named() -> dict[str, Any]:
-        # other sessions each time, so the kept times reach their bound (`presence.WORKED_KEPT_SESSIONS`) as well
+        # other sessions each time, so both columns reach their bound (`presence.KEPT_SESSIONS`) as well
         return {} if BASE else {"states": {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}}
 
     frames = iter([named() for _ in range(TRIES)])
