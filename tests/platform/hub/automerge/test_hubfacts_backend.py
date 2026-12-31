@@ -321,9 +321,9 @@ def test_the_aggregate_under_the_bases_current_definition_counts(rules: JudgedRu
 WITH_HEAVY = json.dumps(
     {
         "checks": [
-            {"name": "format", "command": "true", "kind": "light"},
-            {"name": "checks", "command": "true", "kind": "light"},
-            {"name": "coverage", "command": "true", "kind": "heavy"},
+            {"name": "format", "command": "true", "cpus": 1, "kind": "light"},
+            {"name": "checks", "command": "true", "cpus": 1, "kind": "light"},
+            {"name": "coverage", "command": "true", "cpus": 1, "kind": "heavy"},
         ]
     }
 )
