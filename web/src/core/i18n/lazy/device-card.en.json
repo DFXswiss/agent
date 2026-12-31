@@ -9,6 +9,8 @@
   "runner-below": "Outdated",
   "runner-below.detail": "Runner {running}, minimum version {expected} – gets no new work",
   "runner-below.unknown": "Runner version unknown, minimum version {expected} – gets no new work",
+  "operations-waiting": "Operations waiting",
+  "operations-waiting.detail": "{count} wait for their start, the oldest for {minutes} minutes",
   "start-failing": "Starts failing",
   "start-failing.detail": "{count} failed starts in the last {minutes} minutes – gets no new sessions while another device can take them",
   "features-differ": "Differs from the other devices",

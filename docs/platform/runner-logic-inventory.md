@@ -4187,7 +4187,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, local-state
   - Where: `src/agent_runner/billing/meter.py` `metering` (204), `tick` (210), `run` (235)
-  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s; when not metering it forgets where it stood.
+  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s, and reports what continues unchanged in items of 120 s; when not metering it forgets where it stood.
   - Package: -
 - ID: CR-51
   - Risk: low
@@ -5342,6 +5342,8 @@ covers that.
   - Items: MQ-03
 - Module: `src/agent_runner/ci/bounds.py`
   - Items: MQ-05
+- Module: `src/agent_runner/ci/beside.py`
+  - Items: none - serves the controller's socket in a thread beside the main loop and keeps an answer that came too late for the next question; `LATE_KEEP_S` and `STARTS_KEEP_S` are transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/budgets.py`
   - Items: none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides)
 - Module: `src/agent_runner/ci/central_build.py`

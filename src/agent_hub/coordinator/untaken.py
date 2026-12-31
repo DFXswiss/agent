@@ -54,6 +54,7 @@ from agent_hub.supervision.rules import DELIVERY_BOUND
 
 if TYPE_CHECKING:
     from agent_hub.coordinator.machine import Order
+    from agent_hub.coordinator.store import Once
     from agent_hub.scheduler.core import Decision
 
 Connection = psycopg.Connection[Any]
@@ -150,6 +151,7 @@ def able(
     *,
     bound: timedelta,
     online_seconds: int,
+    once: Once,
 ) -> Order:
     """The job after this pass (module docstring), with `Order.able_since`: since when the resting session `main` could
     have taken it without a break, at most `DELIVERY_BOUND` before the end of `bound`; None while something keeps the
@@ -168,8 +170,8 @@ def able(
         if due is None or now <= due - DELIVERY_BOUND:
             return unable
     if (
-        store.operating(connection, task.id)
-        or store.helpers_of(connection, task.id)[0] is not None
+        once(store.operating, connection, task.id)
+        or once(store.helpers_of, connection, task.id)[0] is not None
         or _holds(connection, task, session, now)
         or _updating(connection, device, now, online_seconds)
     ):
@@ -188,6 +190,17 @@ def _steady(connection: Connection, device: UUID, since: datetime, now: datetime
         return True
     row = connection.execute(_CONTACT, (load.online_after(now, online_seconds), device)).fetchone()
     return row is not None and bool(row[0] and row[2] <= now - DELIVERY_BOUND)
+
+
+def ripe(
+    connection: Connection, main: tuple[Any, ...], order: Order, now: datetime, *, bound: timedelta, online_seconds: int
+) -> bool:
+    """The resting session `main` did not take the job `order` within `bound`, though it could for `DELIVERY_BOUND`
+    (`order.able_since`, this pass's): it is to be replaced (`replaced`). Read without a lock."""
+    since, due = order.able_since, _due(connection, main, order.at, bound)
+    if since is None or due is None or now <= due or now < since + DELIVERY_BOUND:
+        return False
+    return _steady(connection, main[2], since, now, online_seconds)
 
 
 def _in_place(connection: Connection, task: TaskRow, device: UUID, now: datetime, online_seconds: int) -> Decision:
@@ -228,8 +241,7 @@ def replaced(
     effects: Effects,
 ) -> UUID | None:
     """The main session started in place of the resting one `main` (`store.Newest`) that did not take the job `order`
-    within `bound`, though it could for `DELIVERY_BOUND` (`order.able_since`, this pass's); None while it stays (module
-    docstring)."""
+    (`ripe`, asked once more under the caller's locks); None while it stays (module docstring)."""
     from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
     from agent_hub.failover import sweep  # noqa: PLC0415 - the failover area imports the scheduler and the sessions
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - it imports the coordinator
@@ -237,10 +249,7 @@ def replaced(
     from agent_hub.sessions import prompts, recovery  # noqa: PLC0415 - as above
 
     session, _state, device, _changed = main
-    since, due = order.able_since, _due(connection, main, order.at, bound)
-    if since is None or due is None or now <= due or now < since + DELIVERY_BOUND:
-        return None
-    if not _steady(connection, device, since, now, online_seconds):
+    if not ripe(connection, main, order, now, bound=bound, online_seconds=online_seconds):
         return None
     live = sweep._live(connection, task.id)  # locked; None while another writer holds one of them
     if live is None or any(item.state not in store.QUIET for item in live):

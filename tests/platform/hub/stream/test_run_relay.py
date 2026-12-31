@@ -9,8 +9,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -20,12 +19,11 @@ from websockets.sync.client import connect as ws_connect
 
 from agent_hub.device.features import RUN_RELAY
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
-from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE
 from agent_hub.relay import server
 from agent_hub.relay.paths import Paths
 from agent_hub.runplace import store, stream
-from agent_hub.stream import presence
+from agent_hub.stream import presence, ws
 from agent_hub.stream.publish import hint
 from agent_runner.sync.ws import FEATURES_HEADER, VERSION_HEADER
 from tests.platform.hub.capacity.test_moves import Moves
@@ -112,6 +110,7 @@ def test_the_bytes_pass_over_the_relay_and_the_hub_records_the_stream(
     assert taken["role"] == "target"
     end = _follow(live, taken)
     assert source.recv(timeout=10) == end.recv(timeout=10) == server.PAIRED
+    _send(source_socket, "run.began", placement, "source")
     source.send(b"\x00sealed")
     assert end.recv(timeout=10) == b"\x00sealed"
     assert stream.CHANNELS.transfers == {}
@@ -199,12 +198,12 @@ def _both_open(live: LiveHub, scene: Moves) -> tuple[dict[str, Actor], dict[str,
 def _heard(socket: ClientConnection) -> list[str]:
     """The types of all frames, hints too, until the socket is silent for half a second."""
     kinds: list[str] = []
-    while len(kinds) < 20:
+    while True:
         try:
             kinds.append(json.loads(socket.recv(timeout=0.5))["type"])
         except TimeoutError:
-            break
-    return kinds
+            return kinds
+        assert len(kinds) < 20, kinds
 
 
 def _gone(live: LiveHub, device: Actor) -> None:
@@ -286,6 +285,20 @@ def test_after_a_restart_a_decertified_device_loses_its_stream_before_it_renewed
     assert _next(sockets[renewing])["reason"] == "not_found"
 
 
+@pytest.mark.parametrize("opening", ["source", "target"])
+def test_after_a_restart_an_end_that_opens_again_names_the_device_that_waits_at_the_relay(
+    live: LiveHub, scene: Moves, relay: server.Relay, opening: str
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    assert live.service.relay is not None
+    [(placement, phase)] = live.service.relay.choices
+    live.service.relay.choices.clear()  # a hub that restarted remembers none
+    _send(sockets[opening], "run.open", str(placement), opening, phase=phase)
+    assert _next(sockets[opening])["type"] == "run.relay"
+    hint(UUID(devices[stream.PEER[opening]].id), "decertified")
+    assert _next(sockets[opening])["reason"] == "not_found"
+
+
 def test_a_device_that_only_connects_again_keeps_its_stream(live: LiveHub, scene: Moves, relay: server.Relay) -> None:
     devices, sockets = _both_open(live, scene)
     _device(live, scene, devices["source"])
@@ -332,19 +345,84 @@ def test_with_the_switch_off_a_renewal_of_calls_is_refused_and_the_socket_stays(
         assert _next(socket)["reason"] == "not_found"
 
 
-def test_a_result_that_goes_on_is_renewed_an_hour_longer_than_one_opens(monkeypatch: pytest.MonkeyPatch) -> None:
-    now = datetime.now(UTC)
+@pytest.mark.parametrize(
+    ("ago", "kinds"),
+    [
+        (store.RESULT_KEEP - timedelta(minutes=5), {"run.open", "run.renew"}),
+        (store.RESULT_KEEP + timedelta(minutes=5), {"run.renew"}),
+        (store.RESULT_KEEP + timedelta(seconds=stream.STREAM_SECONDS, minutes=5), set()),
+    ],
+    ids=["kept", "only-renewed", "over"],
+)
+def test_a_result_that_goes_on_is_renewed_an_hour_longer_than_one_opens(
+    live: LiveHub, scene: Moves, relay: server.Relay, ago: timedelta, kinds: set[str]
+) -> None:
+    placement, target = _placement(scene, same_device=False)
+    sockets = {"source": _device(live, scene, scene.short), "target": _device(live, scene, target)}
+    ended = live.service.context.clock() - ago
+    scene.desk.execute(
+        "UPDATE hub.run_placement SET state = 'ended', started_at = %s, ended_at = %s WHERE id = %s",
+        ended - timedelta(minutes=5),
+        ended,
+        placement,
+    )
+    for role, socket in sockets.items():
+        for kind in ("run.open", "run.renew"):
+            _send(socket, kind, placement, role, phase="result")
+            answer = _next(socket)
+            assert (answer["type"], answer.get("reason")) == (
+                ("run.relay", None) if kind in kinds else ("run.closed", "not_found")
+            )
+
+
+def _settled(live: LiveHub, socket: ClientConnection, placement: str) -> None:
+    """Return once the hub handled every frame the socket sent before."""
+    _send(socket, "run.renew", placement, "target")  # not this device's role
+    assert _next(socket)["reason"] == "not_found"
+
+
+def test_a_stream_that_never_paired_is_not_recorded(
+    live: LiveHub, scene: Moves, relay: server.Relay, audit: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """Both ends hold their ticket, and none reaches the relay."""
+    _, sockets = _both_open(live, scene)
+    assert live.service.relay is not None
+    [(placement, _)] = live.service.relay.choices
+    _settled(live, sockets["source"], str(placement))
+    assert audit == []
+
+
+def test_a_beginning_the_hub_did_not_hear_of_is_recorded_with_the_end(
+    live: LiveHub, scene: Moves, relay: server.Relay, audit: list[tuple[str, dict[str, Any]]]
+) -> None:
+    _, sockets = _both_open(live, scene)
+    assert live.service.relay is not None
+    [(placement, _)] = live.service.relay.choices
+    for _ in range(2):  # the second one means no stream any more
+        _send(sockets["source"], "run.ended", str(placement), "source", reason="broken", seconds=2, bytes=3)
+    _send(sockets["source"], "run.began", str(placement), "source")
+    _settled(live, sockets["source"], str(placement))
+    assert audit == [
+        ("run_stream.connect", {"phase": "workspace"}),
+        ("run_stream.close", {"phase": "workspace", "reason": "broken", "seconds": 2, "bytes": 3}),
+    ]
+
+
+@pytest.mark.parametrize("closing", [True, False])
+def test_an_end_whose_socket_takes_no_ticket_opened_nothing(live: LiveHub, relay: server.Relay, closing: bool) -> None:
+    way = live.service.relay
+    assert way is not None
     device, placement = UUID(int=1), UUID(int=2)
-    attempt: Any = SimpleNamespace(id=placement, source=device, target=UUID(int=3), state="ended", expires_at=now)
-    monkeypatch.setattr(store, "of_target_or_source", lambda *_: attempt)
-    ended = now - store.RESULT_KEEP - timedelta(minutes=5)
-    monkeypatch.setattr(store, "ended_within", lambda _, __, at: ended > at - store.RESULT_KEEP)
-    with pytest.raises(HubError):
-        stream.admitted(None, device, placement, phase="result", role="source", now=now)
-    assert stream.admitted(None, device, placement, phase="result", role="source", now=now, renewing=True) is attempt
-    late = now + timedelta(seconds=stream.STREAM_SECONDS)
-    with pytest.raises(HubError):
-        stream.admitted(None, device, placement, phase="result", role="source", now=late, renewing=True)
+    socket = ws.DeviceSocket(device, cast(Any, None), datetime.now(UTC))
+    if closing:
+        socket.close(ws.POLICY)
+        assert not live.service._send_ticket(way, socket, (placement, "calls", "source"))
+    else:
+        for _ in range(ws.REFUSAL_BUFFER):
+            assert socket.offer_data("{}")
+        with pytest.raises(stream.FrameInvalid, match="refusals"):
+            live.service._send_ticket(way, socket, (placement, "calls", "source"))
+    assert way.choices == {}
 
 
 def test_a_device_gets_no_ticket_for_a_role_it_does_not_hold(live: LiveHub, scene: Moves, relay: server.Relay) -> None:

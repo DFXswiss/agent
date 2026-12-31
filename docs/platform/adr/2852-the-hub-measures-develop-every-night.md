@@ -10,6 +10,10 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): th
 Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a refresh that broke off is finished from what the hub kept, without a read of GitHub (points 15 and 19), and a duration the VM reported decides whether it was slower, not the verdict beside it (point 18).
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
 Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
+Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a line that changes the maximum a person set for its row, or brings a new row a higher one than the default, stays out (point 8).
+Amended on 2026-12-31 ([#4771](https://github.com/DFXswiss/agent/pull/4771)): so does a new row without a maximum in a list that has them, and one whose name stands in a line of develop the hub cannot read (point 8).
+Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub sends each text of its pull request once more, so an older one that arrives late does not stay (point 15).
+Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -52,7 +56,7 @@ Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): th
 6. A red test run and an endpoint over 100 ms are results and are never repeated.
    A VM the platform lost gave no result for its open rows: its job is placed once more for them, and after a second loss they stay as they were and are named as not finished.
    A VM a device refused before it existed ran nothing, so it costs no repetition.
-7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then, fails and opens none.
+7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then or stay out (point 8), fails and opens none.
    It is ready for the person who merges it from the start, and its text comes from a template that names rows and values of the two lists alone.
    A repository has one branch for it, `measuring/results`, and at most one open pull request.
    While one is open, the next run writes a new commit to it that merges develop, never by force, and it then holds the newest result per row of its last five runs.
@@ -61,6 +65,12 @@ Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): th
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
    A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished; the one exception is a value of production a row takes back (point 18).
    So does a line that sets or extends an ignore, or whose good result did not end one.
+   So does a line that changes, adds or drops the maximum of its row or the reason of it (`max_ms`, `max_reason`), which a person sets; the hub compares the two as they are written, with their quotes, and judges no result by them.
+   Below a header with the maxima, a row that gets its first line in the file has a maximum of at most 500 ms there, the default of the owner's rule of 2026-12-30, and no reason: a person writes the reason a higher one needs, and the pull request of a run does not run the check of the lists that asks for it (point 17).
+   Such a first line without a maximum stays out, because the repositories' checks of the lists are red for it; below a header without the maxima none is needed.
+   A line of develop the hub cannot read counts as the line of every row whose name stands in it, so no row gets a second line.
+   A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
+   A line is exactly one readable record without a line break or another control character; the hub keeps no other one.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
    An ignore somebody sets or extends while the run measures takes no result away: the line comes with the ignore it had and lengthens none.
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
@@ -89,6 +99,12 @@ Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): th
     A VM the hub gave up, by a stop or because its device was offline, counts within every bound until its device has written that it ended, at most two hours after its start: no VM lives longer.
     CI checks and test runs go first: while one waits for a device, no measuring VM is placed on a device that could run it, whatever room it has now, and the VMs that already run stay (`agent_hub.measuring.precedence`).
     A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
+    A guaranteed share keeps a run going whatever waits (amendment of 2026-12-31, [#4740](https://github.com/DFXswiss/agent/pull/4740)): while an organization has fewer placed measuring VMs than half of those its setting allows in all, rounded up, the next one is placed although a check or a test run waits.
+    That is 4 of the default 8 VMs, and the setting moves it: no number of its own is set.
+    Before, one check or test run without room held every device that could run it, without an end, so on a day with something always waiting a run got no VM for hours.
+    A VM of the share takes a device nothing waits for when one has room, and only else one that is waited for.
+    The share lifts this one precedence alone: the free share for people, the bounds, the device that stays for the CI, the low load for endpoints and the room of the device hold for it as for every measuring VM.
+    So the share gives a run its turn and never room that is not there: while no device has room beside the free share, nothing is placed, and the limits below end the run with their reason.
     A VM no device took within 12 hours stays not finished when no device started a VM of its organization within the same time: one that waits for its turn within the bounds is still measured, and a placement a device refused or never started is no such turn.
     A VM that started and was lost later is one.
     A run always ends: a VM that measures and still waits 20 hours after the start of its run stays not finished, whatever else goes on, and one that enters the results after 24 hours.
@@ -102,7 +118,7 @@ Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): th
     The device stays open to the work of people, so the VM checks itself for a disturbance and reports a disturbed row as not finished.
 15. The hub writes the commit and the pull request itself, with DFX Agent's App and the operation `measuring.results` ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
     The operation can write only the two list files, only to the branch of point 7 and only a pull request from there into develop.
-    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`); only a refresh that broke off is finished with the commit and the pull request the hub kept of it.
+    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`); only a refresh that broke off is finished, and a text sent once more, with the commit and the pull request the hub kept of it.
     The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the branch.
     The hub keeps the ID of its commit before the branch moves there, so a repeated pass takes up only a commit the hub wrote and never one that looks like it.
     A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
@@ -111,13 +127,16 @@ Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): th
     It keeps the ID of that commit before the branch moves too, and with it the head that commit follows: when a pass breaks off in between, that head is still the branch's, and a later pass moves the branch to the kept commit.
     So the conflict, the head and whose commit it is come from the hub's own rows, which the central synchronizer fills, and the hub asks GitHub for no commit for it (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
     What it still reads there for a new commit is what the write needs at that moment: the two heads, the open pull request and the lists.
-    It also keeps the finished text of the new commit before the branch moves, until GitHub took that text: a pass that broke off in between is finished within the same limits, also when the conflict is gone by then.
+    It also keeps the finished text of the new commit before the branch moves: a pass that broke off in between is finished within the same limits, also when the conflict is gone by then.
     That later pass reads nothing at GitHub ([E-93](../KONZEPT.md#e-93), amendment of 2026-12-31, [#4596](https://github.com/DFXswiss/agent/pull/4596)): the pull request and its head are those the central synchronizer read, the commit and the text those the hub kept.
     It sends two writes: the branch to the kept commit, never by force, which changes nothing when it is there already, so the checks of that head stay, and then the text.
     GitHub refuses the first when somebody added a commit the hub did not read yet or the branch is gone, and then no text is sent.
     The provider of the App finds the commit and the pull request in the hub's record by itself and refuses any other (`agent_hub.dfx_app.pending`, amendment of 2026-12-31, [#4631](https://github.com/DFXswiss/agent/pull/4631)).
     It looks again before each of the two writes, also for a refresh that did not break off, so a pass that another one overtook before that look sends no further write (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
-    Between the look and the request to GitHub a short moment remains: a pass overtaken in it can still write its older text, but it cannot take the branch back, because GitHub moves that only forward.
+    Between the look and the request to GitHub a short moment remains: the older text of a pass overtaken in it can arrive after the newest one, but such a pass cannot take the branch back, because GitHub moves that only forward.
+    So an older text stays for minutes at most (amendment of 2026-12-31, [#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub keeps every text it wrote, also that of a new run, and sends it once more ten minutes after GitHub took it, when no older request can still be under way.
+    It does so whether an older text arrived or not, because it keeps no texts of pull requests to compare and reads none at GitHub for it (E-93), and because an overtaken pass that ended could not tell.
+    It sends the same two writes as for a refresh that broke off, within the same limits; what a person changed in the text in these minutes is written over.
     Of two passes that write a new commit on the same head at once, the run keeps only the first commit, and the other pass ends before it moves the branch.
     A pull request that somebody pointed at another branch than develop is not refreshed, and a refresh of it that broke off is not finished: neither sends it a commit or a text.
     That holds for the refresh and its recovery alone: the next night's run still moves `measuring/results`, so the head of that pull request moves with it, and opens a pull request of its own into develop (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
@@ -221,6 +240,21 @@ Of a repository they missed later it keeps the time of the first pass that did s
   | 3 | 3.6 h | 8.5 h | 5.7 h | 13.4 h |
 
   With one such device the four alone would reach the last limit and leave no time for the fifth repository, so there are two; a third one would save little and take one more device.
+- On a day on which something always waits, a run has its guaranteed share alone (point 12).
+  The figures come from this repository's lists on 2026-12-31, 1,171 rows in 275 VMs with 92.6 core hours, by the same calculation and with the same 5 minutes of set-up:
+
+  | VMs at a time | Hours | with set-up |
+  |---|---|---|
+  | 2 | 10.5 | 22.0 |
+  | 3 | 7.0 | 14.7 |
+  | 4, the share of the default | 5.3 | 11.0 |
+  | 8, all of the default | 4.4 | 9.3 |
+
+  So with 4 the run ends within its limit of 20 hours also when it never gets more, and with 2 it would not.
+  The four repositories of the first table together take about 16.0 hours with 4, estimated for the other three from their sums in that table.
+  Devices without room are left out here as well: they make a run longer, and the share does not change that.
+- The share costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, on average 18 cores in this calculation, and never more than the bounds allowed before.
+  A check or a test run that waits can therefore wait for one of these VMs to end, at most 2 hours.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
@@ -232,5 +266,8 @@ Of a repository they missed later it keeps the time of the first pass that did s
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
 - **Larger bounds at night**: a run that ends late or a morning with many checks would meet a full fleet, and a bound that holds at every hour needs no clock.
+- **A bound on the time a waiting check goes first**: with many checks a day another one is always new, so a run would still wait without an end.
+- **A share of its own in the setting**: one more number to keep right, while half of the bound in all follows it.
+- **A share of cores instead of VMs**: the small VMs would fill it again and again, and a VM of 8 cores would wait until none of them is left.
 - **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
 - **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

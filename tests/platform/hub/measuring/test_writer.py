@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import pytest
 
@@ -18,8 +18,9 @@ A = Change("test-results", "a", "a,fail", "a,pass")
 B = Change("test-results", "b", "b,pass", "b,fail")
 
 
-def text(newer: Mapping[str, tuple[str, ...]]) -> tuple[str, str]:
-    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}"
+def text(newer: Mapping[str, tuple[str, ...]], refused: Sequence[Change]) -> tuple[str, str]:
+    out = f", refused: {[one.entry for one in refused]}" if refused else ""
+    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}{out}"
 
 
 def write(github: GitHub, *changes: Change) -> writer.Written:
@@ -38,7 +39,7 @@ def refusal(github: GitHub, *changes: Change) -> str:
 def test_the_first_run_writes_one_commit_on_develop_and_opens_the_pull_request() -> None:
     github = GitHub(FILES)
     written = write(github, A)
-    assert written == writer.Written(github.refs[BRANCH], 7)
+    assert written == writer.Written(github.refs[BRANCH], 7, "newer: []")
     assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
     assert github.branch().parents == (github.refs["develop"],)
     [pull] = github.pulls
@@ -199,6 +200,15 @@ def test_a_run_whose_rows_are_all_newer_on_develop_writes_nothing() -> None:
     github = GitHub({**FILES, TESTS: "test,result\na,pass by hand\n"})
     assert refusal(github, A) == writer.NOTHING_CHANGED
     assert github.writes == []
+
+
+def test_a_line_the_list_does_not_take_is_named_apart_and_alone_writes_nothing() -> None:
+    wide = Change(A.list, "a", "a,fail", "a,1,2,3,pass,,more")
+    github = GitHub({**FILES, TESTS: RUNS.replace("b,pass", "b,pass by hand") + "c,pass\n"})
+    assert refusal(github, wide, B) == writer.NOTHING_CHANGED
+    assert github.writes == []
+    write(github, wide, B, Change(A.list, "c", "c,pass", "c,fail"))
+    assert github.pulls[0]["body"] == "newer: ['b'], refused: ['a']"
 
 
 def test_a_repository_without_develop_or_with_an_unreadable_answer_is_named() -> None:

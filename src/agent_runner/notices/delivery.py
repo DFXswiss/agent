@@ -49,7 +49,10 @@ tasks (ADR-2925): with a further note the hub lists another notice that covers t
 as it does once the oldest job of a coordinator's prompt is gone or a further one came.
 So are the jobs of the coordinator (ADR-1417 section 5): the hub does not list every job while its session's turn runs,
 and a pull request gets no further job before its last one is delivered. Every other kind is forgotten with its listing,
-as before; one the hub lists again is reported `delivered` from the runner's store (`accepted`)."""
+as before; one the hub lists again is reported `delivered` from the runner's store (`taken`)."""
+COVERS_KEPT = frozenset({"coordinator"})
+"""The kinds whose hand-over keeps the notice's `covers` with its platform prompt (`notice_covers`, `_SENDING`): one
+prompt holds several jobs, and a second hand-over of one starts a second review or fix (#4699)."""
 TURN_BOUND = frozenset({"moved_target", "early_stop"})
 """The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b, and its continuation of an
 early stop, #2194): handed only while the
@@ -272,7 +275,9 @@ async def hand(context: Any, notice: Notice) -> str:
     between `still()` and the registration lets the continuation run after that turn (the limit of an older guest).
     A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation
     with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong
-    continuation, only a missed one (the limit of a session started before the runner's upgrade)."""
+    continuation, only a missed one (the limit of a session started before the runner's upgrade).
+
+    A kind of `COVERS_KEPT` keeps what its prompt holds before the registration is sent (`_SENDING`, `taken`)."""
     extra: dict[str, Any] = {}  # `still` only for `IDLE_ONLY`: the other kinds' hand-over is as before
     carried: list[bool] = []
     if notice.kind in IDLE_ONLY:
@@ -298,6 +303,13 @@ async def hand(context: Any, notice: Notice) -> str:
         extra.update(still=still, turn=answered, attempt=attempt, bind=bind, registered=registered)
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
         return HELD
+    elif notice.kind in COVERS_KEPT:
+
+        async def sending(conn: Any) -> None:
+            values = {"covers": list(notice.covers), "prompt": notice.prompt_id, "session": notice.session_id}
+            await conn.execute(_SENDING, values)
+
+        extra["sending"] = sending
     line = speaker.check(speaker.PLATFORM + notice.line)
     handed = await drivers.deliver(
         context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind], **extra
@@ -458,11 +470,20 @@ _BOUND_LISTED = (
 (`bound`; the primary key, at most the 100 notices of one listing, `contracts/api/device-notices.response.json`)."""
 _FIRST = ("-infinity", "00000000-0000-0000-0000-000000000000")
 """Where the first page starts (`Memory.bound_after` None): before every platform prompt."""
-_ACCEPTED = (
-    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
-    " AND accepted_at IS NOT NULL)"
+_SENDING = (
+    "UPDATE runner.platform_prompt SET notice_covers = CASE WHEN notice_covers IS NULL THEN %(covers)s::uuid[]"
+    " ELSE ARRAY(SELECT item FROM unnest(notice_covers) item WHERE item = ANY(%(covers)s::uuid[])) END"
+    " WHERE prompt_id = %(prompt)s AND session_id = %(session)s AND accepted_at IS NULL"
 )
-"""Whether the session's guest accepted the notice's platform prompt (`accepted`; the primary key)."""
+"""What the prompt about to be registered holds (`hand`; the primary key). The guest may hold the text of an earlier
+registration whose answer was lost, so of two lists only what both name stays: a job the session may not have got is
+handed again, never lost."""
+_TAKEN = (
+    "SELECT prompt_id = %(prompt)s, notice_covers::text[] FROM runner.platform_prompt WHERE session_id = %(session)s"
+    " AND accepted_at IS NOT NULL AND (prompt_id = %(prompt)s OR notice_covers && %(covers)s::uuid[])"
+)
+"""The prompts the session's guest accepted that are the notice's own, or hold one of `covers`, each with what it holds
+where that was kept (`taken`)."""
 _DECIDED = (
     "SELECT p.accepted_at IS NOT NULL, p.refused_at IS NOT NULL, t.turn FROM (SELECT 1) AS one"
     " LEFT JOIN runner.platform_prompt p ON p.prompt_id = %(prompt)s AND p.session_id = %(session)s"
@@ -543,19 +564,34 @@ async def settled(context: Any, notice: Notice) -> str | None:
     return HELD if (newest or 0) != notice.turn else None
 
 
-async def accepted(context: Any, notice: Notice) -> bool:
-    """The session took the notice's prompt before: its guest accepted it (`credentials.acting.prompt_accepted` marks
-    the platform prompt). The hub lists such a notice again when the `delivered` was lost - the report failed and the
-    listing ended with the session's turn, the daemon restarted, or the guest's answer to the registration never came -
-    and a new hand-over cannot tell it: the guest refuses an accepted prompt (`state_conflict`), so the notice would be
-    reported `held` at every turn end and never leave the hub's list. The store does not keep what the prompt covered,
-    only its ID, which the newest item names. False without a deliverer."""
+async def taken(context: Any, notice: Notice) -> tuple[str, ...]:
+    """What of the notice's `covers` its session took before, in their order: the guest accepted a prompt that held it
+    (`credentials.acting.prompt_accepted` marks the platform prompt). The hub lists it again when the `delivered` was
+    lost - the report failed and the listing ended with the session's turn, the daemon restarted, or the guest's answer
+    to the registration never came - and a new hand-over cannot tell it: the guest refuses an accepted prompt
+    (`state_conflict`), so the notice would be reported `held` at every turn end and never leave the hub's list, and
+    under another prompt ID the session would do the same work twice.
+
+    A kind of `COVERS_KEPT` finds each of its jobs in the prompt that held it (`notice_covers`), also when the hub lists
+    it under another ID by now, because the oldest job of that prompt ended (#4699). Of every other kind, and of a
+    prompt handed before the list was kept, only the ID is known, which the item that names the prompt stands for: an
+    item that arrived later stands in `covers` under the same prompt ID, so the hub lists every other one again. Empty
+    without a deliverer."""
     deliverer = deliverer_for(context)
     if deliverer is None:
-        return False
+        return ()
+    several = notice.kind in COVERS_KEPT
+    values = {
+        "prompt": notice.prompt_id,
+        "session": notice.session_id,
+        "covers": list(notice.covers) if several else [],
+    }
     async with deliverer.env.transaction() as conn:
-        row = await (await conn.execute(_ACCEPTED, (notice.prompt_id, notice.session_id))).fetchone()
-    return bool(row is not None and row[0])
+        rows = await (await conn.execute(_TAKEN, values)).fetchall()
+    held = {notice.id} if any(own and not (several and covers) for own, covers in rows) else set()
+    for _own, covers in rows:
+        held.update(covers or () if several else ())
+    return tuple(item for item in notice.covers if item in held)
 
 
 def _now() -> float:
@@ -634,9 +670,9 @@ async def run_once(context: Any) -> int:
 
 async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | None) -> None:
     """One notice the hub lists (`run_once`): reported again when handed before, settled - or registered once more -
-    when its platform prompt is bound (`binding`), `delivered` without a hand-over when the session took it before
-    (`accepted`; then for the item that names the prompt alone), else handed; a `REGISTERED` hand-over is reported
-    only once settled."""
+    when its platform prompt is bound (`binding`), `delivered` without a hand-over when the session took it or some
+    of what it covers before (`taken`; then for exactly that), else handed; a `REGISTERED` hand-over is reported only
+    once settled."""
     if notice.key in kept.delivered:
         # as it was handed: an older item that arrived late may stand in `covers` by now, and the session has not got it
         notice = kept.delivered[notice.key]
@@ -646,10 +682,10 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         if outcome is None:
             await again(context, notice)
     else:
-        if await accepted(context, notice):
-            # only what names the prompt was surely in it: an item that arrived later stands in `covers` under the same
-            # prompt ID, so the hub lists every other one again under a prompt of its own
-            notice, outcome = replace(notice, covers=(notice.id,)), DELIVERED
+        had = await taken(context, notice)
+        if had:
+            # exactly what the session got: the hub lists every other item again under a prompt of its own
+            notice, outcome = replace(notice, id=notice.id if notice.id in had else had[0], covers=had), DELIVERED
         else:
             outcome = await hand(context, notice)
         if outcome == REGISTERED:

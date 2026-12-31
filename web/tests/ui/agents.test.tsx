@@ -592,6 +592,12 @@ describe('AgentsSection', () => {
     expect(screen.getByTestId('agents.all.sort')).toHaveValue('oldest');
     await waitFor(() => expect(shown()).toEqual([...newest].reverse()));
     expect(targets.at(-1)).toBe('/v1/me/agents?limit=100&state=live&sort=oldest');
+    // under a filter the browser counts nothing: no number above the list, and none in the rows
+    expect(screen.queryByTestId('agents.all.count')).toBeNull();
+    const sizes = screen
+      .getAllByTestId('agents.item')
+      .map((item) => item.closest('[aria-setsize]')!.getAttribute('aria-setsize'));
+    expect(new Set(sizes)).toEqual(new Set(['-1']));
     cleanup();
     const before = await world({
       'GET /v1/me/agents': (_m, target) => {

@@ -81,7 +81,10 @@ def test_the_login_the_gate_counts_is_the_one_the_controller_named() -> None:
 
 
 def _context(home: Path) -> Any:
-    return SimpleNamespace(config=SimpleNamespace(home=home), log=io.StringIO(), stopping=asyncio.Event())
+    """The daemon's context on a device that is not enrolled."""
+    return SimpleNamespace(
+        config=SimpleNamespace(home=home), log=io.StringIO(), stopping=asyncio.Event(), identity=None
+    )
 
 
 def test_the_hub_links_need_an_enrolled_device(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,6 +136,7 @@ def test_checks_taken_up_are_left_again_when_the_socket_cannot_be_opened(
     for name in ("pulls_for", "placer_for"):
         monkeypatch.setattr(tasks, name, lambda _context, _env: None)
     monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
+    monkeypatch.setattr(tasks, "reports_for", lambda _context: None)
     monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: None)
     from agent_runner.sessions import service  # noqa: PLC0415
 
@@ -187,6 +191,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
     monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
     monkeypatch.setattr(tasks, "placer_for", lambda _context, _env: None)
     monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
+    monkeypatch.setattr(tasks, "reports_for", lambda _context: None)
     folder, steps = object(), list[str]()
     monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: folder)
 

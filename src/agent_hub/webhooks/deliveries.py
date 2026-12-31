@@ -150,13 +150,16 @@ def _number(value: object) -> int | None:
 
 
 def _time(value: object) -> datetime | None:
+    """A time of the payload in UTC, None for one that is none or that UTC cannot name (`OverflowError`: a year before
+    1 or after 9999). The time of a push is its commit's, which whoever commits chooses freely, and the relay hands no
+    later delivery on while one raises (`agent_hub.webhooks.relay`)."""
     if not isinstance(value, str):
         return None
     try:
         found = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        return found.astimezone(UTC) if found.tzinfo is not None else None
+    except (ValueError, OverflowError):
         return None
-    return found.astimezone(UTC) if found.tzinfo is not None else None
 
 
 def _first_number(items: object) -> int | None:

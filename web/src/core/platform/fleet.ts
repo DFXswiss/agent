@@ -26,6 +26,7 @@
 // (`built_at`) and marks an answer more than 5 s older than the request (`outdated`); until it stored its first answer
 // it refuses with `503 unavailable` and `Retry-After` (`ui/screens/platform-fleet/useFleet.ts` reads that as "being
 // built", not as a failure). An older hub sends neither field.
+import { type HubView, readViewed } from '../lists/view';
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import {
@@ -38,6 +39,7 @@ import {
   isCapacity,
 } from '../org/capacity';
 import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
+import { type DeviceOperationsWaiting, isDeviceOperationsWaiting } from '../org/operations-waiting';
 import { type StorageNotice, storageNoticeOf } from '../org/storage-notice';
 import { countedTotal, LIMIT, type ListPage, pageTotal, PREVIEW } from '../org/pages';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
@@ -122,6 +124,8 @@ export interface FleetDevice extends CapacityFigures {
   /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
    *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
   readonly start_failures?: DeviceStartFailures | null;
+  /** The operations that wait for their start; null or absent when an older hub sent none or the value is malformed. */
+  readonly operations_waiting?: DeviceOperationsWaiting | null;
   /** The one state of the device with its reasons (`fleet-status.ts`, the hub's `status`); null or absent from an older
    *  hub ("not known", never a state of the page's own). */
   readonly status?: DeviceStatus | null;
@@ -573,6 +577,7 @@ function device(item: unknown): FleetDevice | null {
     runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
     vm_queue: fleetQueueOf(item.vm_queue),
     start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
+    operations_waiting: isDeviceOperationsWaiting(item.operations_waiting) ? item.operations_waiting : null,
     status: statusOf(item.status),
     load_use: loadUseOf(item.load_use),
     free_shares: freeSharesOf(item.free_shares),
@@ -742,16 +747,35 @@ export interface FleetVmRow {
   readonly source: VmSource;
 }
 
-/** One page of a device's VMs, by kind and ID, with the hub's number of them under the filter. */
-export async function readFleetVms(
+/** The orders of the VMs of a device: the hub's own one by kind and ID, and the most of its memory in use first. */
+export type FleetVmSort = 'kind' | 'memory';
+
+/** One page of a device's VMs, by kind and ID or as `sort` asks (`readViewed`: an older hub knows no order), with the
+ *  hub's number of them under the filter. */
+export function readFleetVms(
   client: Client,
   filter: FleetVmFilter,
   before: string | null,
+  sort?: FleetVmSort,
+): Promise<ListPage<FleetVmRow>> {
+  const view = sort === undefined ? undefined : { sort, text: '' };
+  return readViewed(client, `${WHOLE_FLEET}?part=vms`, view, before, (asked) =>
+    vmsPage(client, filter, before, asked?.sort),
+  );
+}
+
+async function vmsPage(
+  client: Client,
+  filter: FleetVmFilter,
+  before: string | null,
+  sort: FleetVmSort | undefined,
 ): Promise<ListPage<FleetVmRow>> {
   const params = new URLSearchParams({ part: 'vms', device: filter.device, limit: String(LIMIT) });
   if (filter.group !== '') params.set('group', filter.group);
   if (filter.state !== '') params.set('state', filter.state);
   if (before !== null) params.set('before', before);
+  if (sort !== undefined) params.set('sort', sort);
+  if (sort === 'memory') params.set('dir', 'desc');
   const body = await client.request('GET', `/v1/platform/fleet?${params.toString()}`);
   if (!isRecord(body) || !(body.next_before === null || isText(body.next_before))) {
     throw new HubError('unavailable', 200);
@@ -766,18 +790,23 @@ export async function readFleetVms(
   };
 }
 
-/** One page of the organizations a device serves (`?part=orgs`, LISTS-ADMIN), by ID, with the hub's number of them. */
-export async function readFleetOrgs(
+/** One page of the organizations a device serves (`?part=orgs`, LISTS-ADMIN), by ID - the oldest first - or as
+ *  `view` asks, with the hub's number of them. */
+export function readFleetOrgs(
   client: Client,
   device: string,
   before: string | null,
+  view?: HubView,
 ): Promise<ListPage<FleetOrg>> {
-  const params = new URLSearchParams({ part: 'orgs', device, limit: String(LIMIT) });
-  if (before !== null) params.set('before', before);
-  const body = await client.request('GET', `/v1/platform/fleet?${params.toString()}`);
-  if (!isRecord(body) || !Array.isArray(body.orgs) || !(body.next_before === null || isText(body.next_before)))
-    throw new HubError('unavailable', 200);
-  return { rows: items(body.orgs, org), nextBefore: body.next_before, truncated: false, ...pageTotal(body) };
+  return readViewed(client, `${WHOLE_FLEET}?part=orgs`, view, before, async (asked) => {
+    const params = new URLSearchParams({ part: 'orgs', device, limit: String(LIMIT) });
+    if (before !== null) params.set('before', before);
+    if (asked !== null) params.set('sort', asked.sort);
+    const body = await client.request('GET', `/v1/platform/fleet?${params.toString()}`);
+    if (!isRecord(body) || !Array.isArray(body.orgs) || !(body.next_before === null || isText(body.next_before)))
+      throw new HubError('unavailable', 200);
+    return { rows: items(body.orgs, org), nextBefore: body.next_before, truncated: false, ...pageTotal(body) };
+  });
 }
 
 /** The whole overview, for the pages whose one purpose is a list of every device. */

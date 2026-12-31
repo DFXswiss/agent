@@ -32,7 +32,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
   (`scope_mismatch`, `token_refused`) is never kept or used, so there is no downgrade to a personal token or another
   App. Tokens are kept in memory only, per `TokenKey` (App and role, installation, tenant, repository, permissions), and
-  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key. A token whose permissions
+  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key, and
+  the request, of which GitHub did nothing, is sent once more with a new one. A token whose permissions
   name `workflows: write` (`UNKEPT`, the operation `merge.workflows`) is never kept: it is minted for each use - the
   one write that needs it, every request of a client made before - and forgotten, so GitHub judges the installation's
   present grant at that moment (`422`, a permission it no longer grants: `not_granted`; `403`, a suspended
@@ -673,6 +674,20 @@ class DfxAppProvider:
         head = self._head  # read once: another thread may end it meanwhile
         return RateGuard() if head is None else self.guard_of(head.installation_id)
 
+    def guards(self) -> dict[int, RateGuard]:
+        """The rate guard of every installation the provider sent a request for, its own always, from memory: what the
+        hub and the mirror process tell each other of the quota they share (`agent_hub.mirror.quota`, ADR-4716)."""
+        return {**dict(self._guards), self._app.installation_id: self.guard}
+
+    @property
+    def ledger_hold(self) -> float:
+        """Until when a rate limit answer holds the requests of the ledger (`_send`), 0 without one."""
+        return self._ledger_hold
+
+    def hold_ledger(self, until: float) -> None:
+        """Hold the ledger's requests until `until` at least: a rate limit another process of the hub was answered."""
+        self._ledger_hold = max(self._ledger_hold, until)
+
     def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False, installation: int | None = None) -> None:
         now = self._clock()
         guard = self.guard_of(installation)
@@ -960,7 +975,7 @@ class DfxAppProvider:
         self._fresh()
         operation, canonical = self._scope("writer", name, repo, tenant)
         key = self._grant(operation, canonical, tenant)
-        return self._token(key, canonical, operation.permissions), key
+        return self._token(key), key
 
     def _scope(self, role: str, name: str, repo: str, tenant: str) -> tuple[Operation, str]:
         operation = self.identity.operations.get(name)
@@ -1004,11 +1019,12 @@ class DfxAppProvider:
             tuple(sorted(operation.permissions.items())),
         )
         if _kept(key):  # a token that is never kept is minted at its use, not here as well (`UNKEPT`)
-            self._token(key, canonical, operation.permissions)
+            self._token(key)
         return key
 
-    def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
-        """The token of `key`, kept or minted. Every use passes here, also of a client made before: while the binding is
+    def _token(self, key: TokenKey) -> str:
+        """The token of `key`, kept or minted for its repository and permissions alone, whatever a client says by then.
+        Every use passes here, also of a client made before: while the binding is
         refused nothing is answered, a stale binding is verified again before a kept token is handed out or a new one
         is minted, and a token whose permissions the installation's present verification no longer grants is dropped
         and refused `permission_missing` (module docstring, "Withdrawn permissions"). A token of `UNKEPT` is minted at
@@ -1027,12 +1043,12 @@ class DfxAppProvider:
                 return kept.value
             self._tokens.pop(key, None)
             self._fresh()
-            name = _repo_parts(repo)[1]
+            name, permissions = _repo_parts(key.repo)[1], dict(key.permissions)
             status, _headers, body = self._send(
                 "POST",
                 f"/app/installations/{key.installation_id}/access_tokens",
                 f"Bearer {app_jwt(self._app, self._clock())}",
-                json={"repositories": [name], "permissions": dict(permissions)},
+                json={"repositories": [name], "permissions": permissions},
                 app=True,
                 installation=key.installation_id,
             )
@@ -1051,9 +1067,9 @@ class DfxAppProvider:
             if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
                 raise DfxAppError("token_refused", status)
             if (
-                found.get("permissions") != dict(permissions)
+                found.get("permissions") != permissions
                 or found.get("repository_selection") != "selected"
-                or not _only(found.get("repositories"), repo)
+                or not _only(found.get("repositories"), key.repo)
             ):
                 raise DfxAppError("scope_mismatch", status)
             until = _expires(expires)
@@ -1708,7 +1724,7 @@ class DfxAppProvider:
             canonical.lower(),
             tuple(sorted(operation.permissions.items())),
         )
-        self._token(key, canonical, operation.permissions)
+        self._token(key)
         return ScopedClient(self, operation, canonical, key, None)
 
     def _drop(self, key: TokenKey) -> None:
@@ -1834,7 +1850,8 @@ class RoleView:
 
 class ScopedClient:
     """The requests of one operation on one repository (module docstring). It holds the key of its token, never the
-    token."""
+    token. The key alone says which repository that is, for every path and every renewal of the token; `repo` only names
+    it for a reader, and changing it reaches no other one."""
 
     def __init__(
         self,
@@ -1866,8 +1883,8 @@ class ScopedClient:
         """Finish the refresh an earlier client of `measuring.results` began: only with the commit and the pull request
         the hub's own record names as pending for the organization and the repository of this client's token
         (`pending`). The caller's word is never enough, and without a record to ask nothing is pending. It authorizes
-        the two writes of that refresh once (`results.Recovery`); a refusal ends an earlier authorization as well, also
-        that for the text of a pull request this client read."""
+        the two writes of that refresh once (`results.Recovery`). Refused or not, it ends an earlier authorization and
+        every write this client could send for what it read or made before (`results.Seen.begins`)."""
         self._results.begins()
         recovery = results.Recovery(commit, number)
         self._check_pending(recovery)
@@ -1894,7 +1911,7 @@ class ScopedClient:
         ):
             # a segment `.` or `..` is refused; `base...head` of a comparison is a name, not a step
             raise DfxAppError("path_refused")
-        prefix = f"/repos/{self.repo}".lower()
+        prefix = f"/repos/{self._key.repo}"
         lowered = path.lower()
         if lowered == prefix:
             return ""
@@ -2007,25 +2024,31 @@ class ScopedClient:
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
     ) -> Answer:
+        """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
+        `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`."""
         provider = self._provider
-        try:
-            token = provider._token(self._key, self.repo, self.operation.permissions)
-        except DfxAppError as error:  # whatever happened to the mint, this request was not sent
-            error.unsent = True
-            raise
-        status, headers, body = provider._send(
-            method,
-            path,
-            f"Bearer {token}",
-            json=json,
-            params=params,
-            etag=etag,
-            installation=self._key.installation_id,  # the head read installation's requests count for it (ADR-1914)
-        )
-        del token
-        if status == 401:
+        for last in (False, True):
+            try:
+                token = provider._token(self._key)
+            except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
+                error.unsent = True
+                raise
+            status, headers, body = provider._send(
+                method,
+                path,
+                f"Bearer {token}",
+                json=json,
+                params=params,
+                etag=etag,
+                installation=self._key.installation_id,  # the head read installation's requests count for it (ADR-1914)
+            )
+            del token
+            if status != 401:
+                break
             provider._drop(self._key)
-            raise DfxAppError("unauthorized", status)
+            if last:
+                raise DfxAppError("unauthorized", status)
         data = _json(body) if body.strip() else None
         return Answer(
             status,

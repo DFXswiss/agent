@@ -30,10 +30,11 @@ FORMS = {
     2: "2e8ffd9c28d502a56b932b44f2d1b22c549844f189528efd84fa01a8804f5d68",
     3: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
     4: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
-    5: "81f2767ffd5b23a483c575c81cc4e7264ad34a8a5bbaca01e6137de79b32f2d2",
+    5: "3f0ff972e79d22d0b3140972e2fffc7497a0c4f85b210e7e1f5d0bfefa21365c",
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts; two forms may
-have the same fields and differ in the index stored beside them (`fleet_store.FORM`)."""
+have the same fields and differ in the index stored beside them (`fleet_store.FORM`). Form 5 stayed when the optional
+`operations_waiting` of a device came: an answer stored before it still fits the contract."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:

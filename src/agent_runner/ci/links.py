@@ -9,7 +9,7 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
 1. for every workgroup the device is assigned to (`OrgBook.assignments`) - only those of the repository's
    organization when the controller names it, so other organizations see no read rows - and every epoch of it whose
    key the device holds (`runner.scope_key`, newest first) it computes the tag and asks
-   `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`;
+   `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`, up to `ASKED_AT_ONCE` of them at the same time;
 2. a link counts only when a session registered it (`session_id` set, `linked_by` empty: a person's link is no
    creation by the platform, D-12) and its sealed body opens with that epoch's key under the origin
    `device:<session_id>` and the row's task, names exactly this repository and number (`open_pr_link_body` recomputes
@@ -34,6 +34,7 @@ controller asks once per head. Log lines carry IDs and codes only, never the rep
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
@@ -46,6 +47,8 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-links/{wg}/{epoch}/{tag}"
+ASKED_AT_ONCE = 8
+"""The links of one lookup asked at the hub at the same time."""
 
 
 class _Adopted(Exception):
@@ -124,23 +127,32 @@ class HubPulls:
         """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring);
         with `org_id` only the workgroups of that organization are asked."""
         pull = (repo.lower(), number)
-        owners: list[Owner] = []
-        adopters: set[str] = set()
+        asked: list[tuple[tuple[str, str, int], bytes, str]] = []
         for org, wg in self.book.assignments():
             if org_id is not None and org != org_id:
                 continue
             for epoch, key in await self._keys(wg):
-                tag = crypto.pr_link_tag(crypto.pr_link_key(key), *pull)
-                row = await self._row(wg, epoch, tag)
-                if row is None:
-                    continue
-                try:
-                    owner = self._owner(row, (org, wg, epoch), key, tag)
-                except _Adopted as mark:
-                    adopters.add(mark.session)
-                    continue
-                if owner is not None:
-                    owners.append(owner)
+                asked.append(((org, wg, epoch), key, crypto.pr_link_tag(crypto.pr_link_key(key), *pull)))
+        gate = asyncio.Semaphore(ASKED_AT_ONCE)
+
+        async def row_of(wg: str, epoch: int, tag: str) -> dict[str, object] | None:
+            async with gate:
+                return await self._row(wg, epoch, tag)
+
+        # together: one after the other, the waits of a slow hub added up past the controller's bound (2026-12-31)
+        rows = await asyncio.gather(*(row_of(wg, epoch, tag) for (_org, wg, epoch), _key, tag in asked))
+        owners: list[Owner] = []
+        adopters: set[str] = set()
+        for (scope, key, tag), row in zip(asked, rows, strict=True):
+            if row is None:
+                continue
+            try:
+                owner = self._owner(row, scope, key, tag)
+            except _Adopted as mark:
+                adopters.add(mark.session)
+                continue
+            if owner is not None:
+                owners.append(owner)
         # an adopted mark vetoes the links of its own session (one sealed before CI-02 under another epoch), never the
         # creation of another session
         first = next((owner for owner in owners if owner.session_id not in adopters), None)
