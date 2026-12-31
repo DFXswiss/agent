@@ -693,7 +693,7 @@ core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:
   to_value:clear cause:code delivery_seq:number
 core_pull_decision: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code assessed_sha:code verdict:code
   blockers:clear rule_version:code assessed_at:time facts_built_at:time source_changed_at:time freeze_revision:number
-  repo_revision:number rules:clear ready_sha:code blockers_total:number
+  repo_revision:number rules:clear ready_sha:code blockers_total:number shown_rules:clear shown_facts_built_at:time
 core_pull_facts: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code base_ref:clear facts:clear
   checks_read:flag merge_sha:code failure:code built_at:time source_read_at:time
 core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid created_at:time removed_at:time

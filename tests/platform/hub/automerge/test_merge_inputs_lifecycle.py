@@ -305,6 +305,11 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     with scene.desk.hub.pool.connection() as connection:  # the failed build is due again once it is old enough
         assert failed in [pull.number for pull in hubfacts.due(connection, later, limit=20)]
     assert urgent == [readied, support.NUMBER, changed]
+    overdue = failed_at + timedelta(seconds=hubfacts.OVERDUE_S + 1)
+    with scene.desk.hub.pool.connection() as connection:  # tried once more on a renewal's turn, never as a change
+        for renew in (False, True):
+            tried = [pull.number for pull in hubfacts.due(connection, overdue, limit=20, urgent=True, renew=renew)]
+            assert (failed in tried) is renew
 
 
 @pytest.mark.parametrize("before", ["{}", '{"heavy_rows": "success"}'])
