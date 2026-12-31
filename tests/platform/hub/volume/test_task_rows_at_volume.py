@@ -150,6 +150,13 @@ STEPS = (
     " AND t.number %% %(step)s = 7 AND NOT EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id)",
 )
 """The attention record of every copy that waits for the writer by name: changed where the copy has one, else new."""
+ENDED = (
+    "UPDATE hub.session SET state = 'stopped', state_reason = NULL, ended_at = COALESCE(ended_at, created_at)"
+    " WHERE state NOT IN ('stopped', 'failed')"
+)
+"""Every session of the scene that has not ended, ended as migration `0065_local_sessions_without_device` ends one: the
+session the hub starts for the template's waiting prompt when its last main session stops, and its copies. No device
+holds a session of the scene as running, so the scheduler places a new task as on a fleet with room."""
 VACUUMED = ("task", "task_attention", "task_combination", "session", "event")
 
 
@@ -166,6 +173,8 @@ class Built:
     steps: int
     todo: int
     second_task: str
+    sessions: int
+    """The sessions of `second_task`: the template's main sessions and the one of its waiting prompt (`ENDED`)."""
     devices: tuple[Actor, ...]
     """Every device of the workgroup: the scene's two and the further ones that carry the copies' sessions."""
     counts: dict[str, int]
@@ -286,13 +295,11 @@ def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, s
         "user": desk.scene.writer.id,
     }
     admin.execute("SET session_replication_role = replica")
-    for statement in (SHAPE, COMBINED, *STEPS):
+    for statement in (SHAPE, COMBINED, *STEPS, ENDED):
         admin.execute(statement, {name: value for name, value in params.items() if f"%({name})s" in statement})
     admin.execute("SET session_replication_role = origin")
     for table in VACUUMED:
         admin.execute(f"VACUUM (ANALYZE) hub.{table}")
-    live = admin.execute("SELECT count(*) FROM hub.session WHERE state NOT IN ('stopped', 'failed')").fetchall()[0][0]
-    assert live == 0, f"{live} sessions of the scene have not ended: a device would hold them all as running"
     held = admin.execute("SELECT count(*) FROM hub.task WHERE topic_id = %s", (subject,)).fetchall()[0][0]
     assert held == TASKS, f"the topic holds {held} tasks, not {TASKS}"
     return first
@@ -325,7 +332,8 @@ def facts(admin: psycopg.Connection[Any], desk: Desk, subject: str, first: int) 
             )
         ),
         "todo": int(one("SELECT count(*) FROM hub.task WHERE topic_id = %s AND status = 'todo'", subject)),
-        "second_task": str(one(second, desk.org, first, SECOND)),
+        "second_task": (task := str(one(second, desk.org, first, SECOND))),
+        "sessions": int(one("SELECT count(*) FROM hub.session WHERE task_id = %s", task)),
         "combinations": int(one("SELECT count(*) FROM hub.task_combination WHERE agent_program = %s", SECOND)),
     }
 
@@ -356,6 +364,7 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
     print(f"scene: {found}")
     assert found["epics"] >= TASKS // EPIC_EVERY - 1, found
     assert found["children"] == EPIC_CHILDREN, found
+    assert found["sessions"] >= TEMPLATE_SESSIONS, found
     assert found["steps"] >= TASKS // STEP_EVERY - 1, found
     assert found["combinations"] >= TASKS // SECOND_EVERY - 1, found
     return Built(
@@ -368,6 +377,7 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
         steps=found["steps"],
         todo=found["todo"],
         second_task=found["second_task"],
+        sessions=found["sessions"],
         devices=(desk.scene.device, desk.scene.other_device, *devices),
         counts={**counts, **{name: found[name] for name in ("epics", "steps", "combinations")}},
     )
@@ -402,7 +412,7 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
     def device_task(_index: int, response: httpx.Response) -> None:
         body = response.json()
         assert body["task"]["agent_program"] == SECOND, body["task"]
-        assert len(body["sessions"]) == TEMPLATE_SESSIONS, f"{len(body['sessions'])} sessions of the task"
+        assert len(body["sessions"]) == built.sessions, f"{len(body['sessions'])} sessions of the task"
 
     def changed(index: int, response: httpx.Response) -> None:
         body = response.json()
