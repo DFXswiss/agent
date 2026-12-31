@@ -1361,6 +1361,8 @@ def _link(
         return False, _link_row(cast(tuple[Any, ...], _find(connection, wg_id, epoch, tag)))
     linkstates.hold(connection, wg_id)
     linkstates.renew(connection, wg_id, [(epoch, tag)], now=now, online=online_seconds)
+    if effects is not None:
+        linkstates.tell(connection, wg_id, effects)
     _user_audit(
         connection, user, (_org_of(connection, wg_id), wg_id), now=now, action=LINKED, row=stored, replaced=False
     )
@@ -1424,12 +1426,14 @@ def set_assignee(
     now: datetime,
     by_person: bool = False,
     online_seconds: int = 0,
+    effects: Effects | None = None,
 ) -> dict[str, Any]:
     """Set the responsible person of a link by hand, or return it to its task's with None (module docstring):
     `{assignee_id}` as stored now, with `by_person` (the feature `pulls_stale_by_person`) also the link's responsible
     person now (`person_id`, `responsible_sql`). `task:write` in the workgroup is checked by the route; the person is
     checked as a task's (`check_assignee`, an active user member of the organization). The stored person of the link and
-    the figures per person change in this transaction (`linkstates.renew`)."""
+    the figures per person change in this transaction (`linkstates.renew`); a request that changes nothing sends no
+    frame of it (`effects`, `linkstates.tell`)."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
     from agent_hub.tasks.fields import check_assignee  # noqa: PLC0415 - the task fields import this area's readers
 
@@ -1453,6 +1457,8 @@ def set_assignee(
         )
         linkstates.hold(connection, wg_id)
         linkstates.renew(connection, wg_id, [(epoch, tag)], now=now, online=online_seconds)
+        if effects is not None:  # the row names the person set by hand too, so it is another one in every case
+            linkstates.tell(connection, wg_id, effects)
         _user_audit(
             connection,
             user,

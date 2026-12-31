@@ -797,6 +797,19 @@ describe('slice pulls', () => {
       expect(store.getState().pulls.arrived).toEqual({});
     });
 
+    it('drops a kept frame once a later one says that the link has no kept state', () => {
+      const store = createStore();
+      const reading = listKey(WGID, null);
+      listLoading(store, reading);
+      send(store, 'merged');
+      expect(store.getState().pulls.arrived).toHaveProperty([id]);
+      applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null }, 0);
+      expect(store.getState().pulls.arrived).toEqual({});
+      const watch: PullWatch = { state: 'clean', checkedAt: LOADED, current: true };
+      listPage(store, reading, [{ ...link('a'), ...STORED.open, openedAt: LOADED, watch }], null, true);
+      expect(shown(store)).toBe('open');
+    });
+
     it('keeps the code of a failed read beside a live end', () => {
       const store = createStore();
       load(store, STORED.open);

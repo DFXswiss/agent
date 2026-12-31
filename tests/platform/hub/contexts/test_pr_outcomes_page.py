@@ -29,7 +29,7 @@ from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.device.access import DeviceView
 from agent_hub.http import timing
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import lock_tasks_sent
+from agent_hub.sessions.taskstate import LINKS_SIGNAL, lock_tasks_sent
 from agent_hub.tasks import completion, obligations
 from agent_hub.tasks.completion import Item
 from agent_hub.tasks.obligations import Facts, Obligation
@@ -112,6 +112,16 @@ def settled_by_item(connection: Connection, tasks: Sequence[UUID], now: datetime
     return settled
 
 
+def steps(connection: Connection) -> set[tuple[UUID, UUID, int]]:
+    """Every kept step a list of the links shows something of: `(task, obligation, number)`, none that only says that an
+    instruction was handed."""
+    rows = connection.execute(
+        "SELECT o.task_id, o.id, s.seq FROM hub.merge_obligation_step s JOIN hub.merge_obligation o"
+        " ON o.id = s.obligation_id WHERE s.kind <> 'instructed'"
+    )
+    return {(row[0], row[1], row[2]) for row in rows}
+
+
 def by_item(
     connection: Connection,
     view: DeviceView,
@@ -130,6 +140,7 @@ def by_item(
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
     ordered = [(item, scope) for task_id in tasks for item, scope in found if scope[2] == task_id]
     locked = lock_tasks_sent(connection, tasks)()
+    stepped = steps(connection)
     kept = obligations.known(connection, [(scope[1], item.epoch, item.tag) for item, scope in found])
     stored, booked = completion._outcomes_sent(connection, ordered, booking=booking)()
     changed = completion._record(connection, device, ordered, now, stored, booked=booked)
@@ -157,6 +168,8 @@ def by_item(
     current = {owed.id: owed for each in settled.values() for owed in each}
     kept.obligations.update({key: current.get(owed.id, owed) for key, owed in kept.obligations.items()})
     held = obligations.holds_all(connection, settled)
+    for task_id in sorted({step[0] for step in steps(connection) - stepped}):
+        effects.signal(LINKS_SIGNAL, task_id=task_id)
     verdicts = completion.complete_all(
         connection, tasks, now, effects, held=held, locked=locked, close_at_most=completion.CLOSE_IN_REQUEST
     )

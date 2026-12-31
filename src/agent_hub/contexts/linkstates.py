@@ -106,9 +106,12 @@ another state, membership of a list or figure of a workgroup, the readers of tha
 frame `pr_links` and read their lists and figures again, so none of them waits for a time to pass. The job sends it for
 every transaction that changed one of these (`_keep`), a request and a report after their own commit. A row that only
 shows a newer read of the same watch sends none: the watch and `untold` of a link reach its readers in the frame
-`pr_watch`. What changes an input of a link wakes the pass (`wake`): a member's request, a device's report, the webhook
+`pr_watch`. What changes an input of a link wakes the pass (`wake`) after its commit: a member's request, a device's
+report, a task closed or opened again, another person of it and an obligation that opened or moved on
+(`agent_hub.contexts.signals`, `tasks.obligations.sweep_job`), an outcome the hub books, a merge order, the webhook
 hand-off and the readers when a pull request opened or ended, a decision of the auto-merge, and the jobs that write a
-watch row. The interval finds what is due by time alone, an age class for example, and what an event missed.
+watch row. The interval finds what is due by time alone (an age class, the bound of `untold`, a device gone offline), a
+repository that is listed or not any more or whose reader fails or works again, and what a failed pass left.
 
 **What is left to the pass** is asked of it by its keys (`ASKED`): a pass looks by itself at the links whose stored
 state goes on, not at one just stored as ended, nor at one reported as open again, whose stored state is still the end.
@@ -187,7 +190,8 @@ Key = tuple[int, str]
 """A link of the workgroup of the pass: `(epoch, tag)`."""
 JOB = "contexts.link_states"
 SECONDS = 10.0
-"""The interval of the job; a change of what the states are worked out from wakes it (`wake`)."""
+"""The interval of the job, for what no event says; an event wakes it (`wake`; module docstring, "What a reader
+learns")."""
 FRAME = "pr_links"
 """The live frame of a workgroup whose stored lists or figures changed (`tell`): `{org_id, wg_id}`, content-free."""
 FILL_JOB = "contexts.link_states_fill"
@@ -373,6 +377,8 @@ _VALUES = tuple(name for name in COLUMNS if name not in ("epoch", "tag"))
 _SEEN = tuple(name for name in _VALUES if name != "shown")
 _WATCHED = ("watch", "untold")
 """What a row shows that reaches its readers in the frame `pr_watch` already."""
+Stored = tuple[set[Key], bool]
+"""What a request stored: the links worked out in full, and whether a list or a figure is another one now."""
 Group = list[tuple[Row, str | None]]
 """The rows worked out for all links of one pull request, each with the version of the stored row it replaces."""
 
@@ -986,11 +992,24 @@ def renew(
     their rows, the workgroup's figures and the totals of `tasks` besides those of the rows (module docstring, "A
     change of a request"). It does so for the first batch; the links of that one. The caller has `hold`, and not the
     audit lock."""
+    return _renewed(connection, wg, keys, now=now, online=online, tasks=tasks)[0]
+
+
+def _renewed(
+    connection: Connection,
+    wg: UUID,
+    keys: Sequence[Key],
+    *,
+    now: datetime,
+    online: int,
+    tasks: Iterable[UUID | None] = (),
+) -> Stored:
+    """`renew`, with whether a list or a figure is another one now (`_keep`)."""
     connection.execute(store.NO_JIT)
     batch = [key for links in next(_batches(connection, wg, keys[:BATCH]), []) for key in links]
     groups = _work_out(connection, wg, batch, now, online)[0] if batch else []
-    _keep(connection, wg, groups, whole=True, tasks=tasks)
-    return set(batch)
+    _written, changed = _keep(connection, wg, groups, whole=True, tasks=tasks)
+    return set(batch), changed
 
 
 @functools.cache
@@ -1147,13 +1166,13 @@ class Asked:
 ASKED = Asked()
 
 
-def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], set[Key]], wait_ms: int) -> None:
+def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], Stored], wait_ms: int) -> None:
     """`work` under `hold` in a transaction of its own, after the commit of the change of the links `keys` it stores; it
     holds no other lock while it waits, and waits for at most `wait_ms`. That change stands whatever happens here: the
     pass woken here works out those of `keys` that `work` does not name as worked out in full, and all of them when the
-    lock stays taken or the database fails. What it stored is told to the readers after its commit (`tell`), what is
-    left by that pass. The rows are derived, so the commit does not wait for the disk: what a crash loses, the passes
-    after it work out again."""
+    lock stays taken or the database fails. When it says that a list or a figure changed, the readers are told after
+    its commit (`tell`); what is left is told by that pass. The rows are derived, so the commit does not wait for the
+    disk: what a crash loses, the passes after it work out again."""
     left = dict.fromkeys(keys)
     frames = Effects()
     try:
@@ -1161,8 +1180,9 @@ def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connec
             connection.execute(_ALONE, (f"{wait_ms}ms",))
             connection.execute(store.NO_JIT)
             hold(connection, wg)
-            stored = work(connection)
-            tell(connection, wg, frames)
+            stored, changed = work(connection)
+            if changed:
+                tell(connection, wg, frames)
         frames.flush()
         left = {key: None for key in left if key not in stored}
     except psycopg.errors.LockNotAvailable:
@@ -1177,7 +1197,7 @@ def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, onli
     """`renew` for the links `keys` a member's committed request changed (module docstring, "A change of a request"),
     and the pass for those beyond its share; nothing without a link."""
     if keys:
-        _afterwards(pool, wg, keys, functools.partial(renew, wg=wg, keys=keys, now=now, online=online), HOLD_WAIT_MS)
+        _afterwards(pool, wg, keys, functools.partial(_renewed, wg=wg, keys=keys, now=now, online=online), HOLD_WAIT_MS)
 
 
 def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now: datetime, online: int) -> None:
@@ -1190,8 +1210,9 @@ def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now:
     the figures alone, so that pass also works out every ended link `renew` did not: what its row shows, its task and
     its totals. All workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass."""
 
-    def work(connection: Connection, wg: UUID, ended: list[Key], again: list[Key]) -> set[Key]:
-        """Store both kinds; the links worked out in full."""
+    def work(connection: Connection, wg: UUID, ended: list[Key], again: list[Key]) -> Stored:
+        """Store both kinds; the links worked out in full. A list changed in every case: each of these links has another
+        outcome than before, which its row names (`store._link_row`)."""
         whole = list(again)
         if ended:
             params = _params(wg, ended)
@@ -1200,9 +1221,9 @@ def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now:
             beside = connection.execute(_BESIDE, params, prepare=False).fetchall()
             whole = list(dict.fromkeys([*((row[0], row[1]) for row in split + beside), *whole]))
         if whole:
-            return renew(connection, wg, whole, now=now, online=online)
+            return renew(connection, wg, whole, now=now, online=online), True
         figures(connection, wg)
-        return set()
+        return set(), True
 
     until = time.monotonic() + HOLD_WAIT_MS / 1000
     late = False

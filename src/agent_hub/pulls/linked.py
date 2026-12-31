@@ -749,7 +749,7 @@ def _time(value: object) -> datetime | None:
 _STORE = (
     "WITH k AS MATERIALIZED (SELECT * FROM unnest(%(numbers)s::int[], %(states)s::text[], %(times)s::timestamptz[])"
     " AS k(number, state, github_at)),"
-    " old AS MATERIALIZED (SELECT p.wg_id, p.epoch, p.tag, p.read_error FROM hub.pr_link_pull p"
+    " old AS MATERIALIZED (SELECT p.wg_id, p.epoch, p.tag, p.read_error, p.state, p.github_at FROM hub.pr_link_pull p"
     " JOIN k ON k.number = p.number WHERE p.org_id = ANY(%(orgs)s::uuid[]) AND p.repo = %(repo)s"
     " AND (p.github_at IS NULL OR p.github_at < k.github_at OR (p.github_at = k.github_at AND CASE"
     " WHEN %(mark)s::uuid IS NULL THEN p.state IS DISTINCT FROM k.state OR p.read_error IS NOT NULL"
@@ -758,7 +758,8 @@ _STORE = (
     " UPDATE hub.pr_link_pull p SET state = k.state, github_at = k.github_at, read_at = %(now)s, read_error = NULL,"
     " read_reset_at = NULL, claim_id = NULL FROM old o, k"
     " WHERE p.wg_id = o.wg_id AND p.epoch = o.epoch AND p.tag = o.tag AND k.number = p.number"
-    " RETURNING p.wg_id, p.epoch, p.tag, o.read_error IS NOT NULL"
+    " RETURNING p.wg_id, p.epoch, p.tag, o.read_error IS NOT NULL, o.read_error IS NOT NULL"
+    " OR p.state IS DISTINCT FROM o.state OR p.github_at IS DISTINCT FROM o.github_at"
 )
 """Accept an answer - a read's (`mark` its claim's) or a delivery's (`mark` null) - on the rows naming its pull
 request in the organizations it belongs to (the installation's), locked in key order, and in the same statement clear
@@ -774,14 +775,20 @@ nothing, so it never clears a cause or a mark. GitHub's own times decide (`updat
 - older: rejected.
 
 Another organization's row naming the same repository and number keeps its state: its links never learn the end of a
-pull request through an installation that is not theirs. Returns the rows written and whether a cause was cleared."""
+pull request through an installation that is not theirs. Returns the rows written, each with whether a cause was cleared
+and whether it says anything new: a cause cleared, another state, or a newer GitHub time, by which a state that was
+older than another source's counts again (`agent_hub.contexts.linkstates`); the same answer once more says nothing."""
 
 
-def _stored(connection: Connection, params: dict[str, Any], causes: list[Link] | None) -> int:
-    """`_STORE` with `params`; the links whose cause it cleared are added to `causes`; the number of rows written."""
+def _stored(
+    connection: Connection, params: dict[str, Any], causes: list[Link] | None, news: list[Link] | None = None
+) -> int:
+    """`_STORE` with `params`; the links whose cause it cleared are added to `causes` and those whose row says anything
+    new to `news`; the number of rows written."""
     rows = connection.execute(_STORE, params).fetchall()
-    if causes is not None:
-        causes.extend((cast(UUID, row[0]), int(row[1]), str(row[2])) for row in rows if row[3])
+    for found, column in ((causes, 3), (news, 4)):
+        if found is not None:
+            found.extend((cast(UUID, row[0]), int(row[1]), str(row[2])) for row in rows if row[column])
     return len(rows)
 
 
@@ -1033,11 +1040,12 @@ def store_reads(
     *,
     mark: UUID,
     causes: list[Link] | None = None,
+    news: list[Link] | None = None,
 ) -> int:
     """Write what a read of the claim `mark` (`claim`) found: each failure with `_TRIED` (only where the mark is still
     on the row), the answers with `_STORE` (accepted or rejected as a whole, the cause and the mark cleared only with an
     accepted one); the number of rows the answers wrote. `causes` collects the links whose shown cause of a failed read
-    appeared, changed or went away."""
+    appeared, changed or went away, `news` those of which an answer said anything new (`_STORE`)."""
     answered = [read for read in reads if read.error is None]
     lock_names(connection)
     base = {"now": now, "mark": mark, "reset": None, "repo": repo, "org": org_id}
@@ -1056,7 +1064,7 @@ def store_reads(
         "now": now,
         "mark": mark,
     }
-    return _stored(connection, params, causes)
+    return _stored(connection, params, causes, news)
 
 
 # --- settling --------------------------------------------------------------------------------------------------------
@@ -1302,10 +1310,15 @@ def hold_reads(
 
 
 def read_pass(
-    context: Any, app: GitHubApp | None, scope: github_access.Scope | None, causes: list[Link] | None = None
+    context: Any,
+    app: GitHubApp | None,
+    scope: github_access.Scope | None,
+    causes: list[Link] | None = None,
+    news: list[Link] | None = None,
 ) -> int:
     """Read the due pull requests (module docstring, "The state"); the number of rows whose state was written.
-    `causes` collects the links whose shown cause of a failed read may have changed (their frames, `run_pass`).
+    `causes` collects the links whose shown cause of a failed read may have changed (their frames, `run_pass`), `news`
+    those of which an answer said anything new (`_STORE`).
 
     Every due row the job cannot read gets a visible cause without a request to GitHub (`unreadable`, at most
     `UNREAD_MAX` rows for every other organization's and as many more for the own a pass): every other organization's
@@ -1355,7 +1368,8 @@ def read_pass(
             if reads is None:  # held: this repository and the rest of the claim wait for the budget
                 hold_reads(connection, scope.org_id, work[index:], app, context.clock(), mark=mark, causes=causes)
                 break
-            written += store_reads(connection, scope.org_id, repo, reads, context.clock(), mark=mark, causes=causes)
+            at = context.clock()
+            written += store_reads(connection, scope.org_id, repo, reads, at, mark=mark, causes=causes, news=news)
     return written
 
 
@@ -1364,11 +1378,13 @@ def run_pass(context: Any) -> int:
     frames of every link whose shown cause of a failed read appeared, changed or went away with this pass's reads
     (`watch.unread_frames`: each such closed task's link past the bound and not settled, all of them, none dropped); the
     number of links settled. A cause that appears only as the bound passes is framed and audited by the bound's pass
-    (`contexts.pr_watch_untold`), as a core link's."""
-    causes: list[Link] = []
+    (`contexts.pr_watch_untold`), as a core link's. The pass of the stored states begins when a link was named or
+    settled, or a read said anything new (`news`, `causes`), not for the same answer once more."""
+    causes, news = list[Link](), list[Link]()
     with transaction(context.pool) as connection:
-        spread(connection, context.clock())  # before the read: a link named here is read and settled in this pass
-    written = read_pass(context, app_of(context), STATE.scope, causes)
+        # before the read: a link named here is read and settled in this pass
+        named_links = spread(connection, context.clock())
+    read_pass(context, app_of(context), STATE.scope, causes, news)
     now = context.clock()
     with transaction(context.pool) as connection:
         settled = settle(connection, now)
@@ -1380,7 +1396,7 @@ def run_pass(context: Any) -> int:
             frames(connection, settled, effects, now)
             cause_frames(connection, effects, changed, now)
         effects.flush()
-    if written or settled or changed:  # the stored states of these links follow at once
+    if named_links or news or settled or changed:  # the stored states of these links follow at once
         from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
 
         linkstates.wake()

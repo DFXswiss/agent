@@ -153,6 +153,7 @@ def _create_order(context: HubContext, principal: Principal, wg: UUID, body: Ord
             session=session_agent(connection, principal),
         )
     hubdecide.again(every=True)  # after the commit: the order may cover links of every workgroup of its repository
+    linkstates.wake()  # and the row of each link it covers shows it
     return answer
 
 
@@ -169,6 +170,7 @@ def _end_order(context: HubContext, principal: Principal, wg: UUID, order: UUID)
         session = session_agent(connection, principal)
         answer = orders.end(connection, user, wg, order, now=context.clock(), session=session)
     hubdecide.again(every=True)  # after the commit: the hub's stop of the order's attempts is taken at once
+    linkstates.wake()  # and no row shows the order any more
     return answer
 
 

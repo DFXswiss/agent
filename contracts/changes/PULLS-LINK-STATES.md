@@ -147,7 +147,8 @@ Every change of a field is additive, so a client of before reads every answer: h
 ## Hub
 
 - The states, the figures and the job are those of `agent_hub.contexts.linkstates`; the job works out every link that has not ended and writes only what changed.
-- A changed input of a link that has not ended shows after the next pass of the job, some seconds later, and so does a closed pull request that was opened again.
+- A changed input of a link that has not ended shows after the next pass of the job, and so does a closed pull request that was opened again.
+  The events that begin this pass at once, and what is left to its interval, are those of PULLS-LINKS-FRAME.md, "What begins a pass".
   What else changes of an ended link without a member's request (its kept watch state, the person of its task) follows within the job's walk over the ended links, 1,000 of them in a pass.
 - The rows and the figures of one answer agree: whoever writes the one writes the other in the same transaction.
 - A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total before they are answered.
@@ -163,7 +164,7 @@ Every change of a field is additive, so a client of before reads every answer: h
 - The auto-merge switch of a workgroup and its merge account change the shown auto-merge, its filter and the figures of the 500 newest links that go on in their own transaction, and of any more in the pass the change wakes.
 - What the conflict watch of a device reports (a conflict, its end, who was told, an auto-merge attempt) stands in the lists and figures after the next pass, which such a report wakes.
   The live frame `pr_watch` is sent at once with the new state, so for that moment, usually below a second, a list may still answer the state of before; once the pass has stored the new one, the frame `pr_links` says so (PULLS-LINKS-FRAME.md).
-- A changed person of a task shows on its links after the next pass.
+- A changed person of a task, a task closed or opened again and a merge obligation opened or settled show on the links that have not ended or owe an obligation after the pass this change begins at once.
 - Before the hub serves its first request after the deployment, a job works out every link of before; when it cannot, the hub does not start.
 
 ## Clients

@@ -466,8 +466,9 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; in every other list the field `total` is absent, never null.
   The list of a task and its total read the same stored watching task, so they change together.
 - The lists by state have the order of the organization's list, newest first by GitHub's opening.
-- Every commit that changed a stored list or figure is followed by the live frame `pr_links` of the workgroup, and what an event says begins a pass at once, so no reader and no pass waits for an interval ([E-105](../KONZEPT.md#e-105), `contracts/changes/PULLS-LINKS-FRAME.md`).
-  The interval of the job stays for what time alone changes.
+- Every commit that changed a stored list or figure is followed by the live frame `pr_links` of the workgroup, so no reader waits for a time of its own ([E-105](../KONZEPT.md#e-105)).
+  The events that begin a pass at once are the closed list of `contracts/changes/PULLS-LINKS-FRAME.md`: every change of a link, of its task's person or of the task's end, of a merge obligation, of an outcome, of a watch, of an auto-merge or a merge order, and a pull request GitHub opened or ended.
+  The interval of the job stays for what time alone changes, for a repository the hub begins or ceases to read or whose reader fails or works again, and for a pass that failed.
 - There is no new feature switch.
 
 Rejected: the frame `pulls` of the organization for this: every reader of the organization would then read the figures of the repositories again for each change of a link, and a client could not tell which workgroup changed.

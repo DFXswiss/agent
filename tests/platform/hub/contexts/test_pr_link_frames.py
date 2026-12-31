@@ -5,16 +5,27 @@ an input of a link begins the pass of the job `contexts.link_states` at once, wi
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from agent_hub.contexts import jobs, linkstates, watch
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.pulls import handoff, linked
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
+from agent_hub.tasks import hub_outcomes
+from tests.platform.hub.autofix.support import without_auto_fix
+from tests.platform.hub.automerge import test_merge_orders as merge_orders
+from tests.platform.hub.contexts import test_hub_booking as booking
+from tests.platform.hub.contexts import test_merge_obligations as owed
+from tests.platform.hub.contexts import test_pr_link_same as rotated
+from tests.platform.hub.contexts import test_pr_watch
+from tests.platform.hub.contexts import test_pr_watch_bound as watch_bound
 from tests.platform.hub.contexts.support import (
     Checkpoints,
     auto_state,
@@ -25,12 +36,18 @@ from tests.platform.hub.contexts.support import (
     stored_states,
     tied,
 )
+from tests.platform.hub.contexts.test_hub_outcomes import MERGED_AT
 from tests.platform.hub.contexts.test_pr_link_states import page, state_of, tags, watched
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_outcomes import item, report
 from tests.platform.hub.contexts.test_pr_stale_people import BODY, path, put_person, tag
 from tests.platform.hub.contexts.test_pr_stale_people import linked as made
+from tests.platform.hub.contexts.test_pr_watch_pull import CoreOrg, bound, core_org
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops
+
+__all__ = ["core_org"]
 
 
 @pytest.fixture(autouse=True)
@@ -158,6 +175,141 @@ def test_every_change_of_a_member_is_told_after_it_is_stored(
     for what, change in changes:
         assert change() in (200, 201), what
         assert told(published) == one(checkpoints), what
+        if what in ("made", "named", "assigned", "auto-merge"):  # the same request again changes nothing
+            assert change() in (200, 201), what
+            assert told(published) == [], what
+
+
+def test_links_marked_same_are_told_once(
+    checkpoints: Checkpoints, fleet: Fleet, published: publish.MemoryPublisher
+) -> None:
+    ops = Ops(checkpoints.outbox, fleet)
+    assert rotated.link(ops, ops.session()[1], 1)[0] == 200
+    rotated.rotate(ops, 2)
+    assert rotated.link(ops, ops.session()[1], 2)[0] == 200
+    stored_states(checkpoints)
+    told(published)
+    body = {"places": rotated.aliases(1, 2)}
+    for changed in (1, 0):
+        answer = error(checkpoints.scene.writer.browser.post(f"{path(checkpoints)}/same", json=body))
+        assert answer == (200, {"changed": changed})
+        assert told(published) == one(checkpoints) * changed
+
+
+def test_another_person_of_a_task_begins_the_pass(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
+) -> None:
+    """The person of a link follows its task; no other field of a task does anything to a link."""
+    task, _session = checkpoints.outbox.session()
+    made(checkpoints, task, 1)
+    stored_states(checkpoints)
+    told(published)
+    scene = checkpoints.scene
+    for body, begun in (
+        ({"assignee_id": scene.reader.id}, True),
+        ({"assignee_id": scene.reader.id}, False),
+        ({"urgency": "high"}, False),
+    ):
+        response = scene.writer.browser.put(f"/v1/tasks/{task}/fields", json=body)
+        assert response.status_code == 200, response.text
+        assert woken == ([linkstates.JOB] if begun else []), body
+        woken.clear()
+    link_pass(checkpoints)
+    assert told(published) == one(checkpoints)
+    [row] = page(checkpoints, state="open")["items"]
+    assert row["person_id"] == scene.reader.id
+
+
+def test_a_task_closed_or_opened_again_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
+    """After the commit, and never for a change between two open states."""
+    task, _session = checkpoints.outbox.session()
+    hub, writer = checkpoints.outbox.hub, checkpoints.scene.writer.browser
+    woken.clear()
+    for state in ("idle", "working"):
+        effects = Effects()
+        with transaction(hub.pool) as connection:
+            row = taskstate.lock_task(connection, task)
+            assert row is not None
+            taskstate.write_state(connection, row, state, None, hub.clock(), actor=taskstate.HUB, effects=effects)
+        effects.flush()
+    assert woken == []
+    assert writer.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    assert woken == [linkstates.JOB]
+    assert writer.put(f"/v1/tasks/{task}/fields", json={"status": "todo"}).status_code == 200
+    assert woken == [linkstates.JOB] * 2
+    effects = Effects()
+    with transaction(hub.pool) as connection:
+        row = taskstate.lock_task(connection, task)
+        assert row is not None
+        taskstate.close_task(connection, row, hub.clock(), taskstate.HUB, effects)
+    assert woken == [linkstates.JOB] * 2  # never before the commit's effects are sent
+    effects.flush()
+    assert woken == [linkstates.JOB] * 3
+
+
+def test_an_obligation_a_report_opens_or_settles_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
+    """Each report after the first one names the same outcome, so only the obligation can begin a pass."""
+    _task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, tag=TAG)[0] == 200
+    assert report(checkpoints, owed.merged(session, "unread", "unread"))[0] == 200
+    woken.clear()
+    status, body = report(checkpoints, owed.merged(session, review2="missing"))
+    assert (status, woken) == (200, [linkstates.JOB])
+    ident = body["items"][0]["obligation"]["id"]
+    assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    assert report(checkpoints, owed.merged(session, review2="missing", instructed=ident))[0] == 200
+    assert woken == [linkstates.JOB]  # the same facts, and the handed instruction, which no list shows
+    status, body = report(checkpoints, owed.merged(session))
+    assert (status, body["items"][0]["obligation"]["state"]) == (200, "met")
+    assert woken == [linkstates.JOB] * 2
+
+
+def test_an_obligation_the_hub_opens_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
+    task, _session = checkpoints.outbox.session()
+    repo = owed.core_repo(checkpoints, task)
+    owed.core_pull(checkpoints, repo, 7, review1=owed.NONE, review2=owed.NONE)
+    owed.core_task(checkpoints, repo, 7, task)
+    woken.clear()
+    assert owed.sweep(checkpoints) == 1
+    assert woken == [linkstates.JOB]
+    assert owed.sweep(checkpoints) == 1
+    assert woken == [linkstates.JOB]
+
+
+@without_auto_fix
+def test_an_outcome_the_hub_books_begins_the_pass(
+    checkpoints: Checkpoints, core_org: CoreOrg, woken: list[str]
+) -> None:
+    hub_outcomes.CURSORS.clear()
+    bound(checkpoints, core_org)
+    booking.ended(checkpoints, "merged", MERGED_AT)
+    woken.clear()
+    for booked in (1, 0):
+        done = hub_outcomes.sweep(booking.context_of(checkpoints))
+        assert done is not None
+        assert (done.booked, woken) == (booked, [linkstates.JOB])
+    hub_outcomes.CURSORS.clear()
+
+
+@without_auto_fix
+def test_a_conflict_the_bound_audits_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
+    watch_bound.online(checkpoints)
+    test_pr_watch.scene(checkpoints)
+    assert test_pr_watch.report(checkpoints, test_pr_watch.item(reason="waiting"))[0] == 200
+    watch_bound.later(checkpoints, watch.BOUND_S)
+    woken.clear()
+    for audited in (1, 0):
+        assert jobs.pr_watch_untold(job_context(checkpoints)) == audited
+        assert woken == [linkstates.JOB]
+
+
+def test_a_merge_order_begins_the_pass_when_it_is_given_and_when_it_ends(
+    checkpoints: Checkpoints, woken: list[str]
+) -> None:
+    status, order = merge_orders.order(checkpoints, person_id=checkpoints.scene.writer.id, repo=merge_orders.REPO)
+    assert (status, woken) == (200, [linkstates.JOB])
+    assert merge_orders.end(checkpoints, order["id"])[0] == 200
+    assert woken == [linkstates.JOB] * 2
 
 
 def test_an_end_the_hub_reads_begins_the_pass(
@@ -194,7 +346,8 @@ def test_an_end_the_hub_reads_begins_the_pass(
 def test_the_jobs_that_write_a_watch_begin_the_pass(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str]
 ) -> None:
-    """Only when they wrote something: the outcomes the watch settles and the hub's own reads."""
+    """Only when they found something new: the outcomes the watch settles, and the hub's own reads, whose same answer
+    once more writes the row and says nothing."""
     _task, session = checkpoints.outbox.session()
     context = job_context(checkpoints)
     assert device_link(checkpoints, session, tag=TAG)[0] == 200
@@ -206,9 +359,32 @@ def test_the_jobs_that_write_a_watch_begin_the_pass(
     monkeypatch.setattr(watch, "reader_ended", lambda _connection, *, now: settled)
     jobs.pr_watch_outcomes(context)
     assert woken == [linkstates.JOB]
-    monkeypatch.setattr(linked, "read_pass", lambda *_values: 1)
-    linked.run_pass(context)
-    assert woken == [linkstates.JOB] * 2
+    stored_states(checkpoints)
+    woken.clear()
+    desk, org, written = checkpoints.outbox.desk, str(checkpoints.scene.org), list[int]()
+    [(repo, number)] = desk.rows("SELECT repo, number FROM hub.pr_link_pull WHERE tag = %s", TAG)
+
+    def answered(state: str, at: datetime) -> Callable[..., int]:
+        def read(_context: Any, _app: Any, _scope: Any, causes: Any, news: Any) -> int:
+            mark = uuid4()
+            desk.execute("UPDATE hub.pr_link_pull SET claim_id = %s", mark)
+            with transaction(context.pool) as connection:
+                reads = [linked.Read(number, state, at)]
+                written.append(
+                    linked.store_reads(connection, org, repo, reads, at, mark=mark, causes=causes, news=news)
+                )
+            return written[-1]
+
+        return read
+
+    first = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.hub.clock.advance(60)
+    later = checkpoints.outbox.hub.clock()
+    for state, at, begun in (("closed", first, True), ("closed", first, False), ("closed", later, True)):
+        monkeypatch.setattr(linked, "read_pass", answered(state, at))
+        linked.run_pass(context)
+        assert (written[-1], woken) == (1, [linkstates.JOB] if begun else [])
+        woken.clear()
 
 
 def test_a_workgroup_that_is_gone_is_told_nothing(checkpoints: Checkpoints, published: publish.MemoryPublisher) -> None:

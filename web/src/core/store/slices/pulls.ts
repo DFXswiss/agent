@@ -524,7 +524,7 @@ function watchOf(value: unknown): PullWatch | null | undefined {
  * and its row shows them live (`core/pulls/view.ts`, `ui/screens/home/PullLine.tsx`). The
  * key is `linkId` of `core/pulls/state.ts` (kept out of this module: slices load with the first screen). A frame of
  * another form, or of a link the browser does not hold, changes nothing, except that it is kept for a list that is being
- * read (`arrived`). An end the link did not hold yet is `live`; the
+ * read (`arrived`); one without a kept state drops the older one kept there. An end the link did not hold yet is `live`; the
  * same one sent again (with another `untold`) stays what it was, so an end the row was loaded with never becomes one.
  */
 function applyWatch(store: Store, data: unknown): void {
@@ -535,8 +535,10 @@ function applyWatch(store: Store, data: unknown): void {
   if (watch === undefined || untold === undefined) return;
   const id = `${data.wg_id} ${data.epoch as number} ${data.tag}`;
   store.update('pulls', (before) => {
-    const reading = watch !== null && Object.values(before.lists).some((list) => list.status === 'loading');
-    const state = reading ? { ...before, arrived: { ...before.arrived, [id]: { watch, untold } } } : before;
+    const reading = Object.values(before.lists).some((list) => list.status === 'loading');
+    const { [id]: _older, ...others } = before.arrived;
+    const arrived = watch === null ? others : { ...others, [id]: { watch, untold } };
+    const state = reading ? { ...before, arrived } : before;
     const link = state.links[id];
     if (link === undefined) return state;
     const changed = withFrame(link, watch, untold);

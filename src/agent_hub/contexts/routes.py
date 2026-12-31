@@ -866,7 +866,6 @@ def _link(context: HubContext, user: UUID, wg: UUID, body: LinkRequest, now: dat
             by_person=_by_person(context),
             online_seconds=context.config.device_online_seconds,
         )
-        linkstates.tell(connection, wg, effects)
     effects.flush()
     linkstates.wake()
     return found
@@ -951,8 +950,8 @@ def _assign(
             now=now,
             by_person=_by_person(context),
             online_seconds=context.config.device_online_seconds,
+            effects=effects,
         )
-        linkstates.tell(connection, wg, effects)
     effects.flush()
     return answer
 

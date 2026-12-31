@@ -64,7 +64,16 @@ from agent_hub.registry import ExtensionPoint, RegistryError, callables, merge_m
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import CLOSED, IDLE
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit, audit_row, close_task, lock_task, write_state
+from agent_hub.sessions.taskstate import (
+    LINKS_SIGNAL,
+    Actor,
+    TaskRow,
+    audit,
+    audit_row,
+    close_task,
+    lock_task,
+    write_state,
+)
 
 Connection = psycopg.Connection[Any]
 STATUSES = ("todo", "inProgress", "completed")
@@ -401,6 +410,7 @@ def update(
         # reopened without an agent the record leaves `done/closed` (ADR-108); a `todo` task of another person than
         # its owner waits for that person (`needs_decision/assigned`, ADR-351), status and person decide it
         attention_store.refresh(connection, task.id, now, effects)
+    _signal_person(task, changed, effects)
     if not alone:
         connection.execute(
             "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
@@ -417,6 +427,13 @@ def update(
     for step in hooks("after"):
         step(connection, task, changed, now, actor, effects, previous=previous)
     return written
+
+
+def _signal_person(task: TaskRow, changed: Mapping[str, Any], effects: Effects) -> None:
+    """Another person of the task is another person of its pull request links, in the stored lists and figures too:
+    their pass begins after the commit (`agent_hub.contexts.signals`)."""
+    if "assignee_id" in changed:
+        effects.signal(LINKS_SIGNAL, task_id=task.id)
 
 
 def _written(connection: Connection, task_id: UUID) -> tuple[dict[str, Any], dict[str, Any]]:

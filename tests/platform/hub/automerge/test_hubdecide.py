@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubdecide, hubfacts, jobs, selfmerge, store
+from agent_hub.contexts import linkstates
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.merging import policy
 from agent_hub.operations import readying
@@ -182,6 +183,22 @@ def test_a_decision_without_an_order_is_rolled_back_and_left_to_the_report(
     assert found["tell"] is not None
     assert found["tell"]["reason"] == "guard"
     assert len(calls) == 2
+
+
+def test_only_a_kept_decision_begins_the_pass_of_the_links_states(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """contracts/changes/PULLS-LINKS-FRAME.md: the lists show the auto-merge the decision stored."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    finished(checkpoints, facts(guard="failure"))
+    assert (hub_pass(checkpoints), woken) == (0, [])
+    hubdecide.WAITING.clear()
+    finished(checkpoints, facts())
+    assert (hub_pass(checkpoints), woken) == (1, [linkstates.JOB])
+    assert (hub_pass(checkpoints), woken) == (0, [linkstates.JOB])
 
 
 def test_a_build_decides_its_pull_request_also_on_the_facts_decided_before(
