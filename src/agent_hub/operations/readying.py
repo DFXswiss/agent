@@ -824,7 +824,16 @@ def record(connection: Connection, decision: Decision | None, operation: UUID, n
     return True
 
 
-def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, head_key: str, now: datetime) -> str:
+def ordered(
+    connection: Connection,
+    repo_id: UUID,
+    number: int,
+    head_sha: str,
+    *,
+    head_key: str,
+    now: datetime,
+    paced: bool = False,
+) -> str:
     """Auto-merge's Ready of a finished draft (`agent_hub.automerge.store`, "Ready"): the hub records its own `ready`
     intent of the mode `hub` for exactly `head_sha` - once per head key -, which its writer carries out
     (`agent_hub.prflow.ready`), and orders no device: `RECORDED`. `NO_WRITER` when the hub cannot write for the
@@ -836,7 +845,12 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     fresh: nothing recorded, and auto-merge wants it again on its next report. `EXHAUSTED` when `MAX_ATTEMPTS` hub
     Ready intents of the head exist already: nothing recorded, the task was told once (`failed`). Each but `RECORDED`
     names its reason in the hub's log, since the hub's own pass keeps no audit row of it (ADR-3487), and again only when
-    the head or the reason changed (`_LOGGED`)."""
+    the head or the reason changed (`_LOGGED`).
+
+    A link's state marks the head readied, so its decision asks `failed` before it wants the next Ready
+    (`automerge.store._ready_failed`). A caller without a link has no such mark and is `paced`: `NOT_NOW` as long as
+    `failed` finds nothing for the head - its newest hub Ready still waits or runs, was written, or waits out a failure
+    that passes by itself (`plan.unsent_wait`)."""
 
     def dropped(outcome: str, reason: str) -> str:
         if _LOGGED.get((repo_id, number)) != (head_sha, reason):
@@ -858,6 +872,8 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     if assessment is None or assessment.head_sha != head_sha:
         return dropped(NOT_NOW, "facts_unavailable")
     refused = refusal_of(assessment)
+    if refused is None and paced and failed(connection, repo_id, number, head_sha, now) is None:
+        refused = "ready_waits"
     if refused is not None:
         return dropped(HELD if refused == "draft_hold" else NOT_NOW, refused)
     # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most

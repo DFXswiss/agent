@@ -30,10 +30,12 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
 from agent_hub.merging import requests as merge_requests
 from agent_hub.merging.policy import Pinned
+from agent_hub.operations import readying
+from agent_hub.prflow import live, plan
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, facts, setting
 from tests.platform.hub.automerge.test_executor_handover import request_of
-from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
+from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, owner
 from tests.platform.hub.automerge.test_selfmerge import (
     OTHER,
@@ -47,6 +49,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
 
@@ -684,6 +687,60 @@ def test_a_locked_queue_is_audited_as_a_wait_for_the_hub(
     again()
     assert hub_pass(checkpoints) == 1  # the next pass asks again
     assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
+
+
+def test_a_ready_without_a_link_waits_longer_after_each_failure_that_passes(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub fails for a while and no link's state marks the head readied: each pass, also one on new facts, leaves the
+    Ready that waits alone, and after a failure that passes by itself the next one follows only after
+    `plan.unsent_wait`, beyond `MAX_ATTEMPTS` too; one that was written is the last. Red before: every pass recorded
+    another Ready of the draft."""
+    monkeypatch.setattr(Fixed, "found", CLEAN)
+    monkeypatch.setattr(readying, "FactsAssessor", Fixed)
+    monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
+    draft = facts(**PROTECTED, draft=True)
+    switched(checkpoints, draft)
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    desk = checkpoints.outbox.desk
+
+    def readies() -> int:
+        """The hub Readies recorded after another pass on new facts of the same head."""
+        on_line(checkpoints)
+        finished(checkpoints, draft)
+        again()
+        assert hub_pass(checkpoints) == 0  # a Ready is no hand-over
+        [(count,)] = desk.rows("SELECT count(*) FROM hub.core_pull_intent WHERE kind = 'ready' AND mode = 'hub'")
+        return int(count)
+
+    def end(outcome: str) -> None:
+        """The hub's writer ended the newest Ready with `outcome`."""
+        [(org, key), *_older] = desk.rows(
+            "SELECT org_id, key FROM hub.core_pull_intent WHERE kind = 'ready' ORDER BY recorded_at DESC, id DESC"
+        )
+        for found in ("claimed", outcome):
+            desk.execute(
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+                str(uuid7()),
+                org,
+                key,
+                found,
+                desk.hub.clock(),
+            )
+
+    outage = 2 * readying.MAX_ATTEMPTS
+    for attempt in range(1, outage + 1):
+        assert readies() == attempt
+        assert readies() == attempt  # it still waits for the hub's writer
+        end("refused:github_502")
+        desk.hub.clock.advance(plan.unsent_wait(attempt).total_seconds() - 1)
+        assert readies() == attempt
+        desk.hub.clock.advance(1)
+    assert readies() == outage + 1
+    end("done")
+    desk.hub.clock.advance(3600)
+    assert readies() == outage + 1
 
 
 WAITING = 11
