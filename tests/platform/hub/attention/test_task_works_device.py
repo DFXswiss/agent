@@ -1,7 +1,7 @@
 """U-HUB-tasks (ADR-4581, the follow-up of its reviews): the task state follows a device through the real paths - the
 device socket that connects, sends a heartbeat and goes away (`agent_hub.stream.service`) and the route that retires a
 device (`agent_hub.platform.retire`) -, in batches, with a batch that fails; the comparison of the job of the
-operations runs in every pass of `operations.expire`, corrects at most a batch per pass and logs only what it
+operations runs in every pass of `operations.expire`, corrects a batch per transaction and logs only what it
 corrected, once and outside the audit lock; a session row keeps the stop of its last turn through a pause and a resume
 without a turn; and `GET /v1/tasks/{task}` names the continuation the runner scheduled whichever record wins."""
 
@@ -38,7 +38,7 @@ LIVE_PORT_OFFSET = 14
 TASKS = 5
 BATCH = 2
 """The batch the tests set: `TASKS` tasks then take three batches, as more than ten take several of ten."""
-IDLE, WORKING = ("idle", None), ("working", None)
+IDLE, WORKING, SILENT = ("idle", None), ("working", None), ("unknown", "device_silent")
 
 
 def _resting(situation: Situation, count: int = TASKS) -> list[str]:
@@ -105,13 +105,13 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_returns_and_sends_a_hea
         notification_signals.wait()
         assert seen == []
         first.close()
-        assert wait_for(lambda: _states(situation, tasks) == [IDLE] * TASKS)
+        assert wait_for(lambda: _states(situation, tasks) == [SILENT] * TASKS)  # not idle: the hub cannot know
         notification_signals.wait()
         assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
         assert situation.desk.rows("SELECT offline_since IS NOT NULL FROM hub.device WHERE id = %s", device.id) == [
             (True,)
         ]
-        assert {situation.kind(task) for task in tasks} == {("done", "idle")}
+        assert {situation.kind(task) for task in tasks} == {("unknown", "device_silent")}
         # the device returns: the connect clears the offline time and announces it
         seen.clear()
         second = live.device(key)
@@ -124,7 +124,7 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_returns_and_sends_a_hea
         # older release): the heartbeat clears it and announces the device like a connect
         _offline_unseen(situation)
         assert session_signals.follow_device(hub.app.state.hub, UUID(device.id)) == TASKS
-        assert _states(situation, tasks) == [IDLE] * TASKS
+        assert _states(situation, tasks) == [SILENT] * TASKS
         seen.clear()
         second.heartbeat()
         assert wait_for(lambda: _states(situation, tasks) == [WORKING] * TASKS)
@@ -333,7 +333,7 @@ def test_every_pass_of_the_expiry_job_runs_the_comparison(
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
         assert operation_jobs.expire(context) == 0  # nothing expired
     assert situation.ops.state(operation) == "executing"
-    assert _state(situation, task) == IDLE
+    assert _state(situation, task) == SILENT
     assert len(_lagging_lines(caplog)) == 1
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
@@ -341,19 +341,19 @@ def test_every_pass_of_the_expiry_job_runs_the_comparison(
     assert _lagging_lines(caplog) == []
 
 
-def test_more_lagging_tasks_than_a_batch_take_several_passes_each_logged_once(
+def test_more_lagging_tasks_than_a_batch_take_several_transactions_each_logged_once(
     situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(operation_jobs, "BATCH", BATCH)
     tasks = _resting(situation)
     _offline_unseen(situation)
     context = situation.hub.app.state.hub
-    passes = []
+    seen = _batches(monkeypatch, operation_jobs)
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
-        for expected in ([IDLE, IDLE, WORKING, WORKING, WORKING], [IDLE] * 4 + [WORKING], [IDLE] * 5, [IDLE] * 5):
-            passes.append(operation_jobs.settle_lagging(context))
-            assert _states(situation, tasks) == expected
-    assert passes == [2, 2, 1, 0]
+        assert operation_jobs.settle_lagging(context) == TASKS
+        assert _states(situation, tasks) == [SILENT] * TASKS
+        assert operation_jobs.settle_lagging(context) == 0
+    assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
     lines = _lagging_lines(caplog)
     assert [line.split("tasks=")[1].split(":")[0] for line in lines] == [
         ",".join(tasks[0:2]),
@@ -380,7 +380,7 @@ def test_the_comparison_never_waits_for_the_audit_lock_and_logs_nothing_while_it
         assert _lagging_lines(caplog) == []
         # the next pass finds the task again and corrects it
         assert operation_jobs.settle_lagging(context) == 1
-    assert _state(situation, task) == IDLE
+    assert _state(situation, task) == SILENT
     assert len(_lagging_lines(caplog)) == 1
 
 
@@ -409,7 +409,7 @@ def test_a_task_an_event_settled_between_the_search_and_the_lock_is_no_finding(
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
         assert operation_jobs.settle_lagging(context) == 1
     assert stolen == [tasks[0]]
-    assert _states(situation, tasks) == [IDLE, IDLE]
+    assert _states(situation, tasks) == [SILENT, SILENT]
     lines = _lagging_lines(caplog)
     assert len(lines) == 1
     assert f"tasks={tasks[1]}:" in lines[0]
@@ -442,7 +442,7 @@ def test_the_comparison_logs_after_its_commit_and_outside_the_audit_lock(situati
         assert operation_jobs.settle_lagging(context) == 1
     finally:
         operation_jobs.LOG.removeHandler(probe)
-    assert seen == [(True, IDLE)]
+    assert seen == [(True, SILENT)]
 
 
 # --- the stop a session row keeps (agent_hub.sessions.transitions) ---
@@ -504,6 +504,7 @@ def test_a_session_row_takes_the_reason_an_idle_reports_itself(situation: Situat
     an older one."""
     task, session = situation.working()
     situation.step(session, "idle", "model_overloaded")
+    situation.hub.clock.advance(60)  # no continuation was reported: nothing continues the turn any more
     situation.step(session, "suspended", "credit_exhausted")
     assert _session(situation, session) == ("suspended", "credit_exhausted")
     assert _state(situation, task) == ("idle", "model_overloaded")  # the task reads the transitions, not the row
@@ -544,9 +545,9 @@ def test_the_task_names_the_continuation_whichever_record_wins(situation: Situat
     assert _get(situation, task)["retry_at"] is None  # the runner reported no continuation yet
     due = situation.hub.clock() + timedelta(minutes=3)
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
-    assert situation.refresh(task)
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 1
     body = _get(situation, task)
-    assert (body["attention"]["category"], body["attention"]["reason"]) == ("working", "model_retry")
+    assert (body["attention"]["category"], body["attention"]["reason"]) == ("pending", "model_retry")
     assert body["retry_at"] == body["attention"]["wait_until"] == format_time(due)
     # a record that outranks the continuation carries no time of it: the task still names it
     situation.desk.execute(

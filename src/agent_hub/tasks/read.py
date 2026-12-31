@@ -759,7 +759,7 @@ RETRY_AT_SQL = f"SELECT {retry_until_sql('%s')} FROM hub.session WHERE task_id =
 def retry_at(connection: Connection, task: UUID, now: datetime) -> str | None:
     """`retry_at` of `GET /v1/tasks/{task}` (ADR-4581, contracts/changes/TASK-WORKS.md): the time the runner continues
     by itself the turn of a live session of the task that a model error ended, the earliest that has not passed at
-    `now`; null without one. It is the time the attention record `working/model_retry` names
+    `now`; null without one. It is the time the attention record `pending/model_retry` names
     (`agent_hub.sessions.derive.retry_until_sql`), served whatever record wins: under a quota wait or a blocking
     operation, which come first in the rules of the record, the continuation is still due, and a client reads here
     that the task goes on by itself. One statement for the task, never one per session."""
