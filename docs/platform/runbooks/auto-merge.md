@@ -220,7 +220,7 @@ agent-platform wg merge-orders --wg <workgroup>                # every open orde
 agent-platform wg merge-orders --wg <workgroup> --end <order>  # end one; it stays listed
 ```
 
-- The hub merges every covered pull request without a class, once every mechanical condition holds: the reviews a merge needs (`docs/a38.md`, "Which reviews Ready and a merge need"), every check green, no conflict, no draft, no fork, no release, no protected path, a merge method GitHub allows.
+- The hub merges every covered pull request without a class, once every mechanical condition holds: the reviews a merge needs (`docs/a38.md`, "Which reviews Ready and a merge need"), every check green, no conflict, no draft, no fork, no release, no protected path, no rules documents mixed with other files or without their own release (ADR-4767), a merge method GitHub allows.
 - The hub judges no kind of change for an order; a covered pull request shows the order on its link (`merge_order`), and every `pr.auto_merge` row of it names the order in place of the class.
 - A pull request set `off` is never merged, and the workgroup switch stays the emergency stop.
 - `staging` and `main` are never the base of an order.
@@ -234,7 +234,7 @@ The hub's answer tells the device what to tell the task's live session, and the 
 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head (a refusal for the missing permission `workflows` counts none: the head is ordered again once a newer verification shows the grant);
-- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
+- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, rules documents mixed with other files or without their release, or no allowed merge method.
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
   it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
   (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and
@@ -270,6 +270,7 @@ A second Review 1 comment of the same head and result is refused as `review_dupl
 
 A finished pull request in a class (ADR-1276) that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
 The hub orders it once per head, when the draft is the only thing that holds the merge: no person's draft hold, the reviews Ready needs (`docs/a38.md`, "Which reviews Ready and a merge need") clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method.
+Ready does not wait for the two conditions on rules documents (`rules_mixed`, `rules_release`).
 The device marks it with the merge account (audit event `readied`), and the task is told once the mutation went through.
 When the call fails, the task is told instead that the pull request is still a draft, with the code (for example `GitHub 403`).
 The next report then starts the light checks as under "Missing light checks", and the hub merges once they pass.
@@ -288,6 +289,7 @@ Why a pull request waits is recorded on its task: every new head or new first mi
 Every release pull request into a production branch (`staging` -> `main`), every pull request from a fork, every pull
 request that changes a protected path of ADR-695 §4 (every file below `.github/`, `.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
 every pull request a person set `off`.
+A pull request that changes rules documents alone the hub merges once an admin of the repository released exactly its head (ADR-4767).
 The hub merges no release pull request by itself: an agent merges `develop` -> `staging` with `agent-platform merge request --release` (`docs/a38.md`, "Ready and who merges").
 
 ## Faults
