@@ -3051,8 +3051,7 @@
       "web/tests/ui/platform-invites.test.tsx"
     ],
     "web/src/core/platform/operations.ts": [
-      "web/tests/core/platform/operations.test.ts",
-      "web/tests/ui/platform-operations.test.tsx"
+      "web/tests/core/platform/operations.test.ts"
     ],
     "web/src/core/platform/work-starts.ts": [
       "web/tests/core/platform/work-starts.test.ts"

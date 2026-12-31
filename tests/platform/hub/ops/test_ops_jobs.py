@@ -110,6 +110,16 @@ def test_the_next_pass_comes_at_the_end_of_a_measurement(
     assert len(woken) == 1
 
 
+def test_a_pass_without_a_coloured_item_wakes_nothing(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    """A grey row has no end, so no pass is due before the interval."""
+    monkeypatch.setattr(collect, "items", lambda *_args: [collect.not_measured("backup")])
+    assert jobs.collect_items(context_of(hub)) == 1
+    assert colours(hub) == {"backup": GREY}
+    assert woken == []
+
+
 def test_the_log_access_is_stored_by_its_own_job(
     hub: HubHarness, monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher
 ) -> None:

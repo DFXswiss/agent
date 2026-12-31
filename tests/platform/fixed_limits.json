@@ -5621,9 +5621,6 @@
   "contracts/api/platform-log-get.response.json": {
    "/properties/entries/maxItems": "answer"
   },
-  "contracts/api/platform-operations.request.json": {
-   "/properties/limit/maximum": "page"
-  },
   "contracts/api/platform-operations.response.json": {
    "/properties/items/maxItems": "page"
   },
