@@ -1,5 +1,5 @@
 """CI checks and test runs go before the measuring VMs (`agent_hub.measuring.precedence`, ADR-2852): the devices each
-kind of wait holds, and that a waiting check is placed first.
+kind of wait holds, that a waiting check is placed first, and that the guaranteed share of a run is placed all the same.
 
 The scene of `test_place`: `S` (`scene.short`) runs the main session of the organization's task, `R` (`scene.room`) runs
 nothing. Both serve its workgroup, host measuring VMs and announced every placement of the hub."""
