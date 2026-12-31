@@ -1071,11 +1071,11 @@ def _announce(
 
 
 BEGIN_SQL = (
-    "SELECT s.state, s.device_id, EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id)"
-    " FROM hub.session s WHERE s.id = %s"
+    "SELECT s.state, s.device_id, EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id),"
+    " p.device_id FROM hub.session s JOIN hub.session p ON p.id = s.parent_session_id WHERE s.id = %s"
 )
-"""The state and device of a child whose start was left for after its registration's answer, and whether the hub has
-decided its access meanwhile (`begin`)."""
+"""The state and device of a child whose start was left for after its registration's answer, whether the hub has
+decided its access meanwhile, and its parent's device (`begin`)."""
 
 
 def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> None:
@@ -1086,12 +1086,16 @@ def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effe
     transaction commits (`agent_hub.device.state.LIVE_SQL`), so no device starts a child without its order. The task
     row is locked first, after the global audit lock (`lock_task`), as every writer of the task's sessions does, so the
     state read here holds until the commit. A child that is stopped or ended meanwhile gets no decision: nothing starts
-    it. An order another decision recorded meanwhile (its device connected anew, `access.adopt`) stays."""
+    it. An order another decision recorded meanwhile (its device connected anew, `access.adopt`) stays. The parent's
+    device reads its state again: until now it listed the child with the reason `access_pending`
+    (`agent_hub.operations.remote.listing`)."""
     [(task_id,)] = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session_id,)).fetchall()
     task = cast(TaskRow, lock_task(connection, task_id))
-    [(state, device, decided)] = connection.execute(BEGIN_SQL, (session_id,)).fetchall()
+    [(state, device, decided, parent_device)] = connection.execute(BEGIN_SQL, (session_id,)).fetchall()
     if state != "requested" or device is None:
         return
+    if parent_device is not None:
+        effects.hint(parent_device, RECONCILE_HINT, {})
     if not decided:
         access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
     _announce(connection, task, session_id, UUID(str(device)), now=now, effects=effects)

@@ -62,7 +62,7 @@ def estate(seed: Seed) -> dict[str, str]:
     api = seed.repo("dfxswiss/api")
     gone = seed.repo("dfxswiss/gone", unlisted_at=seed.now)
     other = seed.repo("dfxswiss/elsewhere", org=seed.id())
-    return {
+    ids = {
         "agent": agent,
         "api": api,
         "one": seed.pull(agent, 1),
@@ -76,6 +76,8 @@ def estate(seed: Seed) -> dict[str, str]:
         "gone_one": seed.pull(gone, 1),
         "other_one": seed.pull(other, 1),
     }
+    seed.judge()  # the hub's merge decision holds none of them
+    return ids
 
 
 def change(seed: Seed, repo: str, number: int, seconds: int) -> str:

@@ -41,6 +41,7 @@ from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
+from tests.platform.hub.pulls.decisions import JUDGE, judge
 from tests.platform.hub.quiet import quiet
 
 REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
@@ -176,6 +177,7 @@ page reads for its reviews."""
 SEEDED = (
     "hub.core_repo",
     "hub.core_pull",
+    "hub.core_pull_decision",
     "hub.task",
     "hub.core_pull_task",
     "hub.core_check",
@@ -212,9 +214,11 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
         **people,
     }
     params["at"] = format_time(desk.hub.clock() - timedelta(minutes=5))
-    for statement in (SEED + LED + SOURCES[records] + ";" + ANALYZE).split(";"):
+    for statement in (SEED + LED + SOURCES[records]).split(";"):
         if statement.strip():
             owner.execute(statement, params)
+    owner.execute(JUDGE, judge(desk.hub.clock()))  # the hub's merge decision of every pull request
+    owner.execute(ANALYZE)
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     assert stored(desk) == REPOS * OPEN
     # the seed's checkpoints and autovacuum before the first timed call
