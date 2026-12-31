@@ -1349,12 +1349,32 @@
                   "type": "integer",
                   "minimum": 0,
                   "description": "a continued turn that ran at least this long starts the count anew"
+                },
+                "pace": {
+                  "type": "object",
+                  "description": "after a rate limit the sessions on one access share one answer: answer_s one continuation is waited for before the next one starts, refused_s a refusal holds the others",
+                  "properties": {
+                    "answer_s": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "refused_s": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "answer_s",
+                    "refused_s"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
                 "waits",
                 "attempts",
-                "worked_s"
+                "worked_s",
+                "pace"
               ],
               "additionalProperties": false
             }

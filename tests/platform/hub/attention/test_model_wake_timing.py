@@ -43,6 +43,8 @@ def test_every_read_of_the_continuations_stays_below_100_ms(
     device = str(situation.ops.device.id)
     values = {"org": situation.desk.org, "wg": situation.desk.wg, "device": device, "now": now, "rows": OTHER_ROWS}
     owner.execute(VOLUME, values)
+    owner.execute("ANALYZE hub.model_wake")
+    _passes(situation, "empty")
     tasks = []
     for _n in range(STOPPED):
         task, session = situation.working()
@@ -59,6 +61,7 @@ def test_every_read_of_the_continuations_stays_below_100_ms(
     }
     _measured(situation, reads)
     assert model_wake.run(situation.hub.app.state.hub) == {"planned": STOPPED}
+    _passes(situation, "waiting")
     situation.hub.clock.advance(1200)
     now = situation.hub.clock()
     _measured(
@@ -78,6 +81,27 @@ def test_every_read_of_the_continuations_stays_below_100_ms(
     assert "model_wake_due" in plan, plan
 
 
+def _passes(situation: Situation, name: str) -> None:
+    """The whole pass of the job with nothing to decide, `CALLS` times after `WARM` ones."""
+    durations = []
+    for _call in range(WARM + CALLS):
+        began = time.perf_counter()
+        assert model_wake.run(situation.hub.app.state.hub) == {}
+        durations.append(time.perf_counter() - began)
+    slowest = max(durations[WARM:])
+    print("ms max", "pass", name, round(slowest * 1000, 1))
+    assert slowest < BOUND_SECONDS, name
+
+
+def _rows_read(plan: dict[str, Any]) -> int:
+    """The rows every scan of an executed plan read, those a filter dropped included."""
+    own = 0
+    if "Scan" in plan["Node Type"]:
+        dropped = plan.get("Rows Removed by Filter", 0) + plan.get("Rows Removed by Index Recheck", 0)
+        own = round((plan["Actual Rows"] + dropped) * plan["Actual Loops"])
+    return own + sum(_rows_read(child) for child in plan.get("Plans", []))
+
+
 def _measured(situation: Situation, reads: dict[str, tuple[str, Any, int]]) -> None:
     """Each statement `CALLS` times after `WARM` ones: its rows, and no execution over the bound."""
     with transaction(situation.hub.pool) as connection:
@@ -89,5 +113,6 @@ def _measured(situation: Situation, reads: dict[str, tuple[str, Any, int]]) -> N
                 durations.append(time.perf_counter() - began)
                 assert len(found) == rows, name
             slowest = max(durations[WARM:])
-            print("ms max", name, round(slowest * 1000, 1))
+            [(executed,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", params).fetchall()
+            print("ms max", name, round(slowest * 1000, 1), "rows read", _rows_read(executed[0]["Plan"]))
             assert slowest < BOUND_SECONDS, name

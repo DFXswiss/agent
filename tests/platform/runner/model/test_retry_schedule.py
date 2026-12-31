@@ -7,14 +7,18 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_runner.model import policy, retry
+from agent_runner.model import fallback, limits, policy, retry
 
 from ..sessions.kit import session_id
-from .fallback_kit import T0, FKit
+from .fallback_kit import T0, FKit, listed, on_entry
+from .test_orders import case as with_kit
+from .test_orders import obeying, waiting
+from .test_orders import started as ordered_start
 from .test_retry import at, child_of, failed, observe, row, run, shown, started, waits
 
 RETRY: dict[str, Any] = {
@@ -26,6 +30,7 @@ RETRY: dict[str, Any] = {
     ],
     "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67},
     "worked_s": 900,
+    "pace": {"answer_s": 60, "refused_s": 300},
 }
 """The schedule of the hub (`agent_hub.models.refusals.body`, pinned in `tests/platform/hub/device/test_state.py`)."""
 
@@ -173,6 +178,7 @@ def test_without_a_readable_schedule_the_runners_own_holds(store_dsn: str, sched
         {"model_fallback": {"api": 6, "retry": {**RETRY, "worked_s": True}}},
         {"model_fallback": {"api": 6, "retry": {**RETRY, "worked_s": "900"}}},
         {"model_fallback": {"api": 6, "retry": {**RETRY, "worked_s": -1}}},
+        {"model_fallback": {"api": 6, "retry": {**RETRY, "pace": {"answer_s": 60}}}},
     ],
 )
 def test_what_is_no_schedule(found: Any) -> None:
@@ -182,8 +188,122 @@ def test_what_is_no_schedule(found: Any) -> None:
 def test_the_schedule_as_the_runner_reads_it() -> None:
     read = policy.continuations({"model_fallback": {"api": 6, "retry": RETRY}})
     assert read == policy.Continuations(
-        ((10.0, 60.0), (180.0, 180.0), (600.0, 600.0), (900.0, 900.0)), RETRY["attempts"], 900.0
+        ((10.0, 60.0), (180.0, 180.0), (600.0, 600.0), (900.0, 900.0)), RETRY["attempts"], 900.0, 60.0, 300.0
     )
+
+
+async def on_access(found: FKit, sid: str, key: str | None, label: str = "operator") -> None:
+    """The session runs on the access `key`."""
+    async with found.env.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE runner.session SET model_access = 'subscription', model_label = %s, model_key = %s WHERE id = %s",
+            (label, key, sid),
+        )
+
+
+async def refused_together(found: FKit, keys: list[str | None], error: str = "rate_limit") -> list[str]:
+    """One session per access of `keys`, refused a second apart; all of them are due at `T0 + 100`."""
+    sessions = []
+    for n, key in zip((1, 3, 4), keys, strict=False):
+        sid = await started(found, n)
+        await on_access(found, sid, key)
+        await failed(found, sid, error)
+        found.wall.now += 1
+        sessions.append(sid)
+    found.wall.now = T0 + 100
+    return sessions
+
+
+async def continued(found: FKit, now: float) -> int:
+    """How many continuations were handed over once the runner looked at `now`."""
+    found.wall.now = now
+    await retry.run_once(found.deliverer)
+    return len(found.guest.texts())
+
+
+def test_the_sessions_on_one_access_share_one_answer(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        *others, last = await refused_together(found, ["operator:x"] * 3)
+        assert await continued(found, T0 + 100) == 1  # one asks, the others wait for its answer
+        assert (await row(found, last) or ())[3] == at(T0 + 100)
+        assert await continued(found, T0 + 104) == 1
+        found.wall.now = T0 + 105
+        await failed(found, last)
+        assert await continued(found, T0 + 280) == 1  # its refusal holds the others
+        assert await continued(found, T0 + 406) == 2
+        assert await continued(found, T0 + 465) == 2
+        assert await continued(found, T0 + 526) == 4  # that turn goes on: the limit ended for all
+        assert sorted([(await row(found, sid) or ())[3] for sid in others]) == [at(T0 + 406), at(T0 + 526)]
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("apart", ["other access", "no key", "overloaded", "older hub"])
+def test_what_shares_no_answer(store_dsn: str, apart: str) -> None:
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY, 5 if apart == "older hub" else policy.CONTINUATIONS_API)
+        keys: list[str | None] = [None, None] if apart == "no key" else ["operator:x", "operator:x"]
+        if apart == "other access":
+            keys = ["operator:x", "operator:y"]
+        await refused_together(found, keys, "overloaded" if apart == "overloaded" else "rate_limit")
+        assert await continued(found, T0 + 100) == 2
+
+    run(store_dsn, body)
+
+
+def test_a_session_is_never_held_for_long_and_never_before_a_person(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        env = found.kit.session_env
+        first, second = await refused_together(found, ["operator:x"] * 2)
+        found.wall.now = T0 + 800
+        await failed(found, second)
+        found.wall.now = T0 + 900
+        assert await retry.held(env, first)
+        found.wall.now = T0 + 1000  # the longest wait past its own time
+        assert not await retry.held(env, first)
+        assert not await retry.held(env, session_id(9))  # nothing is due for it
+        found.wall.now = T0 + 900
+        async with found.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
+                ("01a21df5-0000-7000-8000-0000000000aa", first),
+            )
+        assert not await retry.held(env, first)
+        assert await retry._access_key(env, session_id(9)) is None
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_label = NULL WHERE id = %s", (second,))
+        assert await retry._access_key(env, second) == limits.own_key((await found.stored(second)).owner_id or "")
+
+    run(store_dsn, body)
+
+
+def test_the_sessions_whose_wait_ended_together_share_one_answer(store_dsn: str, tmp_path: Path) -> None:
+    """Main sessions that waited for the same access order: the first one asks, the others follow its answer."""
+
+    async def body(found: FKit) -> None:
+        sessions = []
+        for n in (1, 3):
+            sid = await ordered_start(found, n, on_entry("a"))
+            await found.state(sid, "idle")
+            sessions.append(sid)
+        schedule = {"model_fallback": {"api": policy.CONTINUATIONS_API, "retry": RETRY}}
+        found.set_desired({**obeying(*(listed(n, on_entry("a")) for n in (1, 3))), **schedule})
+        for sid in sessions:
+            await failed(found, sid)
+            found.wall.now += 1
+        until = {"wait": waiting(T0 + 3600)}
+        found.set_desired({**obeying(*(listed(n, {**on_entry("a", 2), **until}) for n in (1, 3))), **schedule})
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == []
+        found.set_desired({**obeying(*(listed(n, on_entry("a", 3)) for n in (1, 3))), **schedule})
+        for now, texts in ((T0 + 3600, 1), (T0 + 3630, 1), (T0 + 3720, 2)):
+            found.wall.now = now
+            await fallback.run_once(found.deliverer)
+            assert found.guest.texts() == [fallback.AVAILABLE] * texts
+
+    with_kit(store_dsn, tmp_path, body)
 
 
 def clock(text: str) -> int:

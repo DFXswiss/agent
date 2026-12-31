@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
@@ -247,6 +248,54 @@ def test_a_session_a_person_stopped_is_left_alone(situation: Situation, action: 
     assert _wakes(situation, session) == []
 
 
+MODES_ON = (
+    "SELECT (SELECT count(*) FROM hub.wg_hub_leads WHERE enabled), (SELECT count(*) FROM hub.task_mode"
+    " WHERE state = 'on')"
+)
+
+
+def test_the_continuation_needs_neither_the_setting_nor_the_mode(situation: Situation) -> None:
+    """The workgroup setting `hub_leads` and the working mode `coordinator` are off and stay off."""
+    assert situation.desk.rows(MODES_ON) == [(0, 0)]
+    task, session = _refused(situation)
+    _until(situation, _planned(situation, session))
+    _continued(situation, session)
+    assert situation.kind(task) == ("working", "working")
+    assert situation.desk.rows(MODES_ON) == [(0, 0)]
+
+
+def test_a_task_a_person_put_into_the_coordinator_mode_is_left_to_it(situation: Situation) -> None:
+    task, session = _refused(situation)
+    situation.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+        " VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s)",
+        task,
+        situation.scene.writer.id,
+        situation.hub.clock(),
+    )
+    situation.hub.clock.advance(3600)
+    assert _run(situation) == {}
+    assert _wakes(situation, session) == []
+
+
+def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also with a working session, and the look at the logins is one read."""
+    situation.working()
+    sent: list[Any] = []
+    execute = psycopg.Connection.execute
+
+    def noted(connection: Any, query: Any, *rest: Any, **options: Any) -> Any:
+        sent.append(query)
+        return execute(connection, query, *rest, **options)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", noted)
+    assert _run(situation) == {}
+    assert sent == [model_wake.STOPPED_SQL, model_wake._DUE]
+    sent.clear()
+    assert model_wake.logins(situation.hub.app.state.hub) == {}
+    assert sent == [model_wake.STOPPED_SQL]
+
+
 def test_the_want_of_credit_waits_for_a_person(situation: Situation) -> None:
     task, _session = _refused(situation, "model_billing_error")
     situation.hub.clock.advance(3600)
@@ -275,6 +324,8 @@ def test_a_continuation_whose_time_passed_still_starts_spread() -> None:
     assert model_wake.due(login, 0, at) == at + model_wake.LOGIN_GRACE + first
     assert model_wake.due(login, 0, now) == now + first
     assert model_wake.due(login, 1, at) == at + refusals.wait(login.session, at, 3)
+    ends = now + timedelta(hours=2)  # the known end of the access's limit
+    assert model_wake.due(stop, 0, now, ends) == model_wake.due(login, 0, now, ends) == ends + first
 
 
 def test_a_failing_task_stops_no_other(
@@ -305,6 +356,8 @@ def test_the_job_goes_on_after_a_full_page(situation: Situation, monkeypatch: py
     assert [len(_wakes(situation, session)) for session in sessions] == [1, 1]
     [job] = [found for found in jobs.JOBS if found.name == "models.refusal_wake"]
     assert (job.run, job.interval_seconds) == (model_wake.run, model_wake.JOB_SECONDS)
+    [job] = [found for found in jobs.JOBS if found.name == "models.refused_logins"]
+    assert (job.run, job.interval_seconds) == (model_wake.logins, model_wake.LOGIN_JOB_SECONDS)
 
 
 def test_a_delivery_that_meets_another_writer(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:

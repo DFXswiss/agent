@@ -395,6 +395,10 @@ async def carry_on(deliverer: Any, session: LocalSession, pause: pauses.Pause) -
                     return waiting
     if waiting and not isinstance(outcome, (Resolved, ordered.Unserved)):
         return True
+    if waiting and pause.interrupted and isinstance(outcome, Resolved):
+        # the wait of many sessions ended at the same moment: the first answer on the access tells it for the others
+        if await retry.held(env, session.id, outcome.key):
+            return True
     # the order names an access: the resume provisions it, or - when the runner's check refuses it - reports that
     return await _continue(deliverer, session.id, pause)
 

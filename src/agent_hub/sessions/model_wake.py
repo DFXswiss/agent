@@ -9,20 +9,24 @@ person wrote. The hub continues such a session itself, by the same schedule.
   its last turn that way, `GRACE` after the hub received the stop and after the runner's named time passed: until then
   the continuation is the runner's. Never one that waits for an access or is held by the urgency rule (each continues by
   itself), nor one a person stopped or interrupted (`failover.held`). A refused login goes on only once an access of the
-  session may work again (`agent_hub.models.refused_login.renewed`). A stop for want of credit waits for a person.
+  session may work again (`agent_hub.models.refused_login.renewed`). A stop for want of credit waits for a person. A
+  task in the working mode `coordinator` is left to its mode.
 - **When** (`plan`): the refusals since the last answered or person's turn are one chain (`chain`); its length is the
   attempt whose wait `refusals.wait` names, with the session's own part of the spread. The first continuation of the hub
   waits as the third of the runner, which had its tries before; a login that was renewed is tried at once, but
-  `LOGIN_GRACE` after the stop at the earliest, the time the runner tries the renewed login itself.
+  `LOGIN_GRACE` after the stop at the earliest, the time the runner tries the renewed login itself. Never before the
+  known end of a limit of the session's access.
 - **How often**: until the chain lasted `refusals.BOUNDS` of its class. Then the stop is `exhausted`: the task keeps its
   reason, its attention record is `blocked/model_refused`, and the audit names the end.
 - **How**: a row `planned` of `hub.model_wake` once per stop (its unique index), listed to the session's device as a
   notice from `due_at` on (`agent_hub.notices.model_wake`), so a restart of the hub or the runner loses nothing. The
   session's `retry_wait_until` names the time, so the task shows that it goes on by itself.
 
-Every step is audited `session.model_wake`. `run` is the job (`agent_hub.models.jobs`): time passes without an event.
-`on_access` is the event path of a renewed login: after every change of an access the notification worker decided, it
-looks at the tasks that wait for a login. Each stop is decided in a transaction of its own under its task's lock.
+Every step is audited `session.model_wake`. `run` is the job (`agent_hub.models.jobs`): time passes without an event;
+while no task stands still and none is due it is two reads of partial indexes and no write. `on_access` is the event
+path of a renewed login: after every change of an access the notification worker decided, it looks at the tasks that
+wait for a login; `logins` is its safety net, a job of its own every `LOGIN_JOB_SECONDS`. Each stop is decided in a
+transaction of its own under its task's lock.
 """
 
 from __future__ import annotations
@@ -39,7 +43,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.models import refusals, refused_login
+from agent_hub.models import limits, refusals, refused_login
 from agent_hub.notifications import signals as worker
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.sessions import failover, prompts
@@ -56,10 +60,13 @@ NOTICE_HINT = "notice_now"
 LOGIN = refused_login.REASON
 REASONS = tuple(sorted(MODEL_STOP_REASONS - {MODEL_STOPS["billing_error"]}))
 """The reasons of an idle task the hub continues; every one but the want of credit."""
+TIMED = tuple(reason for reason in REASONS if reason != LOGIN)
+"""The reasons time alone ends, which `run` reads; a refused login ends with an event (`on_access`, `logins`)."""
 BOUNDS = {MODEL_STOPS[error]: bound for error, bound in refusals.BOUNDS.items()} | {
     LOGIN: refusals.BOUNDS["rate_limit"]
 }
 JOB_SECONDS = 15.0
+LOGIN_JOB_SECONDS = 300.0
 GRACE = timedelta(seconds=30)
 """How long after a stop, and after the time the runner named, the continuation is the runner's alone."""
 LOGIN_GRACE = timedelta(seconds=330)
@@ -93,6 +100,8 @@ _STOPS = (
     " AND (m.wait_until IS NULL OR m.wait_until <= %(before)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.urgency_hold u WHERE u.session_id = m.id AND u.released_at IS NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_mode o WHERE o.task_id = m.task_id AND o.mode = 'coordinator'"
+    " AND o.state = 'on')"
     " AND NOT EXISTS (SELECT 1 FROM hub.model_wake w WHERE w.session_id = m.id AND w.stop_seq = x.seq"
     " AND w.event IN ('planned', 'exhausted')) ORDER BY m.task_id"
 )
@@ -115,6 +124,13 @@ _DUE = (
     " ORDER BY n.seq DESC LIMIT 1), 0) < w.stop_seq"
 )
 """The devices with a continuation that is due and not handed yet (the partial index `model_wake_due`)."""
+_ACCESSES = (
+    "SELECT s.id, "
+    + limits.ACCESS_KEY.format(key="a.key", order="a")
+    + " FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id JOIN hub.device d ON d.id = s.device_id"
+    + limits.PROGRAM_JOIN
+    + " WHERE a.session_id = ANY(%s)"
+)
 
 
 @dataclass(frozen=True)
@@ -169,13 +185,28 @@ def chain(connection: Connection, stop: Stop) -> tuple[datetime, int]:
     return first, before
 
 
-def due(stop: Stop, attempt: int, now: datetime) -> datetime:
+def accesses(connection: Connection, sessions: Sequence[UUID]) -> dict[UUID, str]:
+    """The access key (`limits.ACCESS_KEY`) of the current order of each of `sessions` that has one."""
+    found = connection.execute(_ACCESSES, (list(sessions),)).fetchall()
+    return {session: key for session, key in found if key is not None}
+
+
+def _limited_until(connection: Connection, session: UUID, now: datetime) -> datetime | None:
+    """The known end of the limit that holds the session's access; None without one."""
+    key = accesses(connection, [session]).get(session)
+    held = None if key is None else limits.of(connection, key, now)
+    return None if held is None else held.until
+
+
+def due(stop: Stop, attempt: int, now: datetime, limited_until: datetime | None = None) -> datetime:
     """When the continuation after `stop` starts, `attempt` stops of its chain before it (module docstring)."""
+    first = refusals.spread(stop.session, stop.at, refusals.WAITS[0][1])
+    earliest = now if limited_until is None else max(now, limited_until)
     if stop.reason == LOGIN and attempt == 0:
-        return max(stop.at + LOGIN_GRACE, now) + refusals.spread(stop.session, stop.at, refusals.WAITS[0][1])
+        return max(stop.at + LOGIN_GRACE, earliest) + first
     planned = stop.at + refusals.wait(stop.session, stop.at, attempt + RUNNER_FIRST)
-    # one whose time passed already - the hub was away, a login came late - still starts spread
-    return max(planned, now + refusals.spread(stop.session, stop.at, refusals.WAITS[0][1]))
+    # one whose time passed already - the hub was away, a login came late, a limit ended - still starts spread
+    return max(planned, earliest + first)
 
 
 def write(connection: Connection, task: TaskRow, wake: Wake, now: datetime, *, actor: Actor = HUB) -> bool:
@@ -234,7 +265,8 @@ def plan(connection: Connection, task_id: UUID, now: datetime, effects: Effects)
     if stop.at - first >= BOUNDS[stop.reason]:
         wake = Wake(stop, EXHAUSTED, attempt=before + 1, first_at=first)
     else:
-        wake = Wake(stop, PLANNED, attempt=before + 1, first_at=first, due_at=due(stop, before, now))
+        start = due(stop, before, now, _limited_until(connection, stop.session, now))
+        wake = Wake(stop, PLANNED, attempt=before + 1, first_at=first, due_at=start)
     if not write(connection, task, wake, now):
         return None
     if wake.due_at is not None:
@@ -299,24 +331,35 @@ def run(context: Any) -> dict[str, int]:
     """The job: one page of the tasks that stand still, then a hint to every device with a continuation that is due;
     the number of steps written by step."""
     now = context.clock()
-    _Cursor.last, steps = _page(context, REASONS, _Cursor.last, now)
+    _Cursor.last, steps = _page(context, TIMED, _Cursor.last, now)
     with transaction(context.pool) as connection:
         devices = [row[0] for row in connection.execute(_DUE, {"now": now, "since": now - HINTED}).fetchall()]
     effects = Effects()
     for device in devices:
         effects.hint(device, NOTICE_HINT, {})
     effects.flush()
+    return _counted(steps)
+
+
+def _counted(steps: list[str]) -> dict[str, int]:
     counted = {step: steps.count(step) for step in sorted(set(steps))}
     if counted:
         LOG.info("model_wake %s", " ".join(f"{step}={count}" for step, count in counted.items()))
     return counted
 
 
-def after_access(context: Any) -> None:
-    """Every task that waits for a login, page by page, after an access was decided again."""
-    after, _steps = _page(context, (LOGIN,), _FIRST, context.clock())
+def logins(context: Any) -> dict[str, int]:
+    """Every task that waits for a login, page by page; the number of steps written by step."""
+    after, steps = _page(context, (LOGIN,), _FIRST, context.clock())
     while after != _FIRST:
-        after, _steps = _page(context, (LOGIN,), after, context.clock())
+        after, more = _page(context, (LOGIN,), after, context.clock())
+        steps += more
+    return _counted(steps)
+
+
+def after_access(context: Any) -> None:
+    """`logins` after an access was decided again."""
+    logins(context)
 
 
 def on_access(_name: str, _ids: Mapping[str, Any]) -> None:

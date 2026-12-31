@@ -45,6 +45,10 @@ class Continuations:
     """The error class of the refused turn -> how many continuations it gets."""
     worked: float
     """A continuation whose turn ran at least this many seconds starts the count anew."""
+    answer: float
+    """How long one continuation on an access is waited for before the next one on the same access starts."""
+    refused: float
+    """How long a refusal on an access holds the continuations of the other sessions on it."""
 
 
 def _seconds(value: object) -> float:
@@ -63,9 +67,10 @@ def continuations(desired: Mapping[str, Any] | None) -> Continuations | None:
         waits = tuple((_seconds(step["after_s"]), _seconds(step["spread_s"])) for step in found["waits"])
         attempts = {str(name): int(_seconds(count)) for name, count in found["attempts"].items()}
         worked = _seconds(found["worked_s"])
+        answer, refused = _seconds(found["pace"]["answer_s"]), _seconds(found["pace"]["refused_s"])
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
-    return Continuations(waits, attempts, worked) if waits else None
+    return Continuations(waits, attempts, worked, answer, refused) if waits else None
 
 
 def logs_read(desired: Mapping[str, Any] | None, task_id: str) -> bool:

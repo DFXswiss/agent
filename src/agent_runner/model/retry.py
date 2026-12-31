@@ -41,6 +41,10 @@ idle until a person wrote again, although the instruction was not done.
   continued turn must have run to start the count anew. The spread is added after the latest of the wait, the
   provider's `not_before` and the end the order names, so sessions that wait for the same moment start apart. Towards
   a hub that sends none, `BACKOFF_S`, `MAX_ATTEMPTS` and `LIMIT_ATTEMPTS` hold as described above, without a spread.
+  One answer tells it for every session on an access (`held`): while one continuation after a rate limit waits for its
+  answer (`answer`) the others on the same access stay due, a refusal holds them for `refused` more, and one that goes
+  on frees them all. A session is held for a refusal at most the longest wait past its own time, and never when a
+  person's prompt waits.
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
   is still idle (or suspended by the idle timer or a pause: a main session is resumed first) gets the continuation
   `CONTINUATION` with the platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure
@@ -74,7 +78,7 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model import limits, policy
+from agent_runner.model import access, limits, policy
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, vm_running
 from agent_runner.sessions import records
@@ -356,6 +360,47 @@ async def _person_waits(conn: AsyncConnection[Any], session_id: str) -> bool:
     return await cursor.fetchone() is not None
 
 
+async def _access_key(env: Any, session_id: str) -> str | None:
+    """The access key the session runs on (`model.fallback.label_of`), None for one without a key."""
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+    if session is None:
+        return None
+    found = await access.stored_access(env, session)
+    return limits.access_key(env, session, None) if found is None else found[1]
+
+
+async def held(env: Any, session_id: str, key: str | None = None) -> bool:
+    """The continuation of a rate-limited session waits for the answer another session on the same access gets (module
+    docstring); `key`: the access it is about to run on, by default the one it runs on."""
+    given = policy.continuations(env.desired)
+    if given is None:
+        return False
+    async with env.transaction() as conn:
+        cursor = await conn.execute(
+            "SELECT session_id::text, failed_at, due_at, continued_at FROM runner.turn_retry WHERE stop_error = %s",
+            (RATE_LIMIT,),
+        )
+        rows = {row[0]: row[1:] for row in await cursor.fetchall()}
+        person = await _person_waits(conn, session_id)
+    if session_id not in rows or len(rows) == 1 or person:
+        return False
+    failed_at, due_at, _continued = rows.pop(session_id)
+    key = key or await _access_key(env, session_id)
+    others = [row for other, row in rows.items() if key is not None and await _access_key(env, other) == key]
+    if not others:
+        return False
+    now = datetime.fromtimestamp(env.wall(), UTC)
+    refused = max(row[0] for row in others)
+    newest = max(refused, failed_at)
+    started = [row[2] for row in others if row[2] is not None and row[2] > newest]
+    if started:  # one that goes on frees the others, each at its own place in the first spread
+        apart = given.waits[0][1] * _fraction(session_id, failed_at)
+        return min(started) + timedelta(seconds=given.answer + apart) > now
+    until = min(refused + timedelta(seconds=given.refused), due_at + timedelta(seconds=given.waits[-1][0]))
+    return refused > failed_at and until > now
+
+
 async def run_once(deliverer: Any) -> None:
     """Hand over every due continuation (module docstring)."""
     env: SessionEnv = deliverer.env
@@ -368,6 +413,8 @@ async def run_once(deliverer: Any) -> None:
         )
         due = [row[0] for row in await cursor.fetchall()]
     for session_id in due:
+        if await held(env, session_id):
+            continue
         async with deliverer.lock(session_id):
             await _continue(deliverer, session_id)
 

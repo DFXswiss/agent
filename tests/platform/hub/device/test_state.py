@@ -50,6 +50,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
             ],
             "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67},
             "worked_s": 900,
+            "pace": {"answer_s": 60, "refused_s": 300},
         },
     },
     # only for org devices

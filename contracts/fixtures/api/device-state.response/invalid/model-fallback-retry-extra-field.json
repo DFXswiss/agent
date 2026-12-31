@@ -90,6 +90,10 @@
         "server_error": 67
       },
       "worked_s": 900,
+      "pace": {
+        "answer_s": 60,
+        "refused_s": 300
+      },
       "jitter_s": 60
     }
   },

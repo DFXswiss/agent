@@ -41,7 +41,14 @@ def bound(keys: Keys) -> Iterator[None]:
 
 
 def _run(keys: Keys) -> dict[str, int]:
-    return model_wake.run(keys.hub.app.state.hub)
+    return model_wake.logins(keys.hub.app.state.hub)
+
+
+def _listed(keys: Keys, fleet: Fleet) -> list[dict[str, Any]]:
+    """The continuations the device is to hand now."""
+    answer = fleet.client(keys.device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    return [item for item in answer.json()["notices"] if item["kind"] == "supervision"]
 
 
 def _stopped(keys: Keys, session: str) -> None:
@@ -105,12 +112,47 @@ def test_a_revoked_login_is_one_notice_and_its_tasks_go_on_once_it_is_renewed(
         model_wake.after_access(keys.hub.app.state.hub)
     assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
     keys.hub.clock.advance(61)
-    answer = fleet.client(keys.device).get("/v1/device/notices")
-    assert answer.status_code == 200, answer.text
-    listed = [item for item in answer.json()["notices"] if item["kind"] == "supervision"]
-    assert sorted(item["session_id"] for item in listed) == sorted(sessions)
-    assert all("a refused login" in item["text"] for item in listed)
+    handed = []
+    for _session in sessions:  # one after the other: they share the login
+        [notice] = _listed(keys, fleet)
+        assert "a refused login" in notice["text"]
+        keys.bill.meter.desk.transition(notice["session_id"], "working", "platform_prompt")
+        handed.append(notice["session_id"])
+    assert sorted(handed) == sorted(sessions)
+    assert _listed(keys, fleet) == []
     assert _told(keys) == expected
+
+
+LIMITED = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+    " SELECT gen_random_uuid(), %s, 'exhausted', %s, %s, s.org_id, s.id, s.device_id, %s FROM hub.session s"
+    " WHERE s.id = %s"
+)
+
+
+@each_kind()
+def test_no_continuation_starts_before_the_known_end_of_a_limit(
+    keys: Keys, fleet: Fleet, subscription_kind: str
+) -> None:
+    """The limit is known when the continuation is planned, or only once it is due."""
+    context = keys.hub.app.state.hub
+    [session] = _on_own(keys, subscription_kind, 1)
+    with transaction(keys.hub.pool) as connection:
+        key = model_wake.accesses(connection, [UUID(session)])[UUID(session)]
+    ends = keys.hub.clock() + timedelta(hours=2)
+    now = keys.hub.clock()
+    keys.execute(LIMITED, key, now, ends, now, session)
+    keys.bill.meter.desk.transition(session, "idle", "model_rate_limit")
+    keys.hub.clock.advance(30)
+    assert model_wake.run(context) == {"planned": 1}
+    [(due,)] = keys.rows("SELECT due_at FROM hub.model_wake WHERE session_id = %s", session)
+    assert ends <= due <= ends + timedelta(seconds=60)
+    keys.hub.clock.advance((due - keys.hub.clock()).total_seconds())
+    now = keys.hub.clock()
+    keys.execute(LIMITED, key, now, now + timedelta(minutes=15), now, session)
+    assert _listed(keys, fleet) == []
+    keys.hub.clock.advance(900)
+    assert [notice["session_id"] for notice in _listed(keys, fleet)] == [session]
 
 
 @each_kind()

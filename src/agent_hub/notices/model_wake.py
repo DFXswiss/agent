@@ -6,7 +6,8 @@ hands such a wake hands these, an older one as well, and no new kind is needed. 
 - `listed`: the newest `planned` row of each resting main session of the device (`agent_hub.sessions.model_wake`) that
   is due and not delivered, while no turn of the session began after its stop, its task is open, it waits for no access,
   the urgency rule does not hold it and no person stopped or interrupted it. There is no window: a device that was away
-  finds it when it is back.
+  finds it when it is back. While a limit holds the session's access it is not listed, and of several sessions on one
+  access only the oldest continuation is: its answer tells it for the others, which follow with the next listings.
 - `outcome`: `delivered` appends the `delivered` row once with its audit row; a repeated report writes nothing. `held`
   and `refused` change nothing. A continuation that is not one of the session's on the device is `404 not_found`.
 """
@@ -22,7 +23,8 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.errors import HubError, busy
-from agent_hub.sessions.model_wake import DELIVERED, Stop, Wake, write
+from agent_hub.models import limits
+from agent_hub.sessions.model_wake import DELIVERED, Stop, Wake, accesses, write
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task
 
 LOCK_WAIT_MS = 50
@@ -82,8 +84,21 @@ def listed(connection: Any, device: UUID, limit: int, now: datetime) -> list[dic
             "line": LINE,
             "covers": [str(wake)],
         }
-        for wake, session, reason in connection.execute(_LISTED, params).fetchall()
+        for wake, session, reason in _paced(connection, connection.execute(_LISTED, params).fetchall(), now)
     ]
+
+
+def _paced(connection: Any, found: list[Any], now: datetime) -> list[Any]:
+    """The continuations of `found` that may start now: none on an access a limit holds, one per access."""
+    keys = accesses(connection, [row[1] for row in found]) if found else {}
+    taken = set(limits.states(connection, keys.values(), now))
+    chosen = []
+    for row in found:
+        key = keys.get(row[1])
+        if key is None or key not in taken:
+            chosen.append(row)
+            taken |= set() if key is None else {key}
+    return chosen
 
 
 def outcome(connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, now: datetime) -> dict[str, Any]:

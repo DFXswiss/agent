@@ -30,13 +30,21 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 3: t
 - The spread is added after the latest of the wait, the provider's `Retry-After` and the end the access order names.
 - The platform goes on for 8 days after a rate limit, the longest limit of a subscription, and for 1 day after an overload or a server error.
 - A continued turn that ran 15 minutes had answers again: the next refusal starts the count anew.
+- After a rate limit the sessions of a device on one access share one answer instead of asking one by one.
+  One continuation is waited for 60 seconds, a refusal holds the others for 5 minutes, the time a rate limit defers an access for new placements, and one that goes on frees them, spread over a minute.
+  A refusal holds a session at most 15 minutes past its own time, and a person's prompt is never held.
+- The main sessions whose wait for an access ended at the same moment follow the same rule.
 - The device state carries the schedule (`model_fallback.retry`, `api` 6), and `agent_runner.model.retry` follows it for main sessions and subagents.
 
 ### 2. The hub continues what no runner continues
 
-- The job `models.refusal_wake` (`agent_hub.sessions.model_wake`, every 15 seconds) reads the `idle` tasks whose reason is a stop by the model provider, except the want of credit.
+- The job `models.refusal_wake` (`agent_hub.sessions.model_wake`, every 15 seconds) reads the `idle` tasks whose reason is a rate limit, an overload or a server error.
+  With no such task and none due, a pass is two reads of partial indexes and no write.
 - It continues the newest main session once 30 seconds passed after the stop and after the time the runner named.
 - It leaves out a session that waits for an access, that the urgency rule holds, or that a person stopped or interrupted.
+- It needs no working mode and no setting of the workgroup, and it leaves a task in the working mode `coordinator` to its mode.
+- It never starts a continuation before the known end of a limit of the session's access, also when that limit is seen only once the continuation is due.
+- Of several sessions on one access the device gets one continuation per listing.
 - The refusals since the last answered turn or the last turn a person started are one chain, and its length is the attempt of the schedule.
 - The first continuation of the hub waits as the third of the runner, which had its tries before.
 - Each stop is decided once: a row `planned` or `exhausted` in the append-only table `hub.model_wake`, unique per stop.
@@ -48,10 +56,11 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 3: t
 
 - The session goes on once its access may work again: the hub ordered another access after the stop, or the login of the access was written after it, and no `blocked` limit holds it.
 - The rules that choose an access stay those of `agent_hub.models.access`.
-- The notification worker looks at the waiting tasks after every change of an access, so a renewed login continues them without waiting for the job.
+- The notification worker looks at the waiting tasks after every change of an access, so a renewed login continues them without waiting for a job.
+  The job `models.refused_logins` (every 300 seconds) is the safety net.
 - The hub continues such a session 330 seconds after the stop at the earliest, because the runner tries a renewed login itself within 300 seconds.
 - The person who can renew the login gets one notification `subscription.attention` with the cause `provider_refused`, however many tasks wait for it: the owner of the subscription, or the admins of the organization that owns it.
-- The notification goes out when the hub counts the access as `blocked`, or 330 seconds after the stop when the login is still the refused one.
+- The notification goes out when the hub counts the access as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
 - None is written while one is unread or was written since the login was last stored.
 - An access without a subscription record, such as an API key, gives one notification per workgroup to the owner of the task.
 
@@ -67,4 +76,5 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 3: t
 - The listing of the device's notices reads its live sessions by lookups per session.
 - A runner before ADR-4581 reports no reason for the stop, so the hub cannot recognise it and shows a plain `idle`.
 - A subagent is continued by its runner alone; when the runner gives up or its login is refused, its turn ends and its parent is told.
-- The resume of the main sessions that waited for the same access order is not spread.
+- A runner shares an answer only among its own sessions, so each device asks for itself.
+- An access without a key, such as an API key, shares no answer.

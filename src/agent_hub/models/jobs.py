@@ -16,7 +16,9 @@ now (`agent_hub.models.pending.left_over`).
 
 `models.refusal_wake` runs every 15 s: the main sessions the model provider refused and no runner continues are
 continued by the hub, and the devices are told of the continuations that are due
-(`agent_hub.sessions.model_wake.run`, ADR-4686).
+(`agent_hub.sessions.model_wake.run`, ADR-4686). `models.refused_logins` runs every 300 s: the safety net of the event
+that continues the sessions a refused login stopped, and the notice to the person who can renew it
+(`agent_hub.sessions.model_wake.logins`).
 
 `access.candidate_rows` runs at start, before the hub serves its first request (`at_start`), and every minute (ADR-1963
 section 2): the prepared candidate lists of the access decision whose rows do not hold any more - versions moved, a log
@@ -87,4 +89,5 @@ JOBS = (
     Job("models.access_review", occasions.REVIEW_SECONDS, occasions.review, initial_delay_seconds=20.0),
     Job("models.access_pending", pending.JOB_SECONDS, pending.left_over, initial_delay_seconds=15.0),
     Job("models.refusal_wake", model_wake.JOB_SECONDS, model_wake.run, initial_delay_seconds=15.0),
+    Job("models.refused_logins", model_wake.LOGIN_JOB_SECONDS, model_wake.logins, initial_delay_seconds=30.0),
 )
