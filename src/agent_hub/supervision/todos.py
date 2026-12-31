@@ -13,10 +13,14 @@ the wakes for unreviewed heads.
   person stopped the session or interrupted its turn, no person ever wrote, or a person put the task into the mode
   `monitor` or `coordinator`, whose behaviour stays as it is;
 - `WAIT`: the session works, starts or ended no normal turn after the newest input of a person, less than `GRACE` ago,
-  any session of the task, subagents included, runs or starts (`completion.RUNNING`), an operation of it runs, or the
-  attention record shows something else (`CALM`);
+  any session of the task, subagents included, runs or starts (`completion.RUNNING`), something of it waits
+  (`agent_hub.tasks.pending`: an operation, the model provider, quota), or the attention record shows something else
+  (`CALM`);
 - a `Case`: the open to-dos. Its key is the state the task is woken for once: the open to-dos and how many pull
   requests of the task ended. A to-do that was done, a new one and a follow-up that merged are each a new state.
+
+No wake is ordered while the device of a live session of the task is offline: whether something still runs there is
+unknown (KONZEPT E-106). A wake ordered before keeps its bound, and a retired device, which never returns, holds none.
 
 So one state is woken once, `rules.MAX_WAKES` states at most under one input of a person; a turn that changed nothing,
 a wake nobody delivered and the bound show the task to people (`blocked/pulls_unfinished`).
@@ -45,6 +49,7 @@ import psycopg
 from agent_hub.attention import store as attention
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered
+from agent_hub.tasks.pending import pending_sql, silent_sql
 
 from . import facts as reading
 from . import store
@@ -100,7 +105,8 @@ _OPEN = "SELECT id FROM hub.task_todo_item WHERE task_id = %s AND state = 'open'
 _STATE = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = %(task)s AND m.mode = 'monitor'"
     " AND m.state = 'on'), EXISTS (SELECT 1 FROM hub.session r WHERE r.task_id = %(task)s"
-    " AND r.state = ANY(%(running)s)), count(*) FILTER (WHERE l.outcome IS NULL),"
+    f" AND r.state = ANY(%(running)s)) OR ({pending_sql('%(task)s')}) IS NOT NULL,"
+    f" {silent_sql('%(task)s', retired=False)}, count(*) FILTER (WHERE l.outcome IS NULL),"
     " count(*) FILTER (WHERE l.outcome IS NOT NULL)"
     " FROM hub.pr_link l WHERE l.task_id = %(task)s AND l.session_id IS NOT NULL"
 )
@@ -151,12 +157,14 @@ def _decide(connection: Connection, task_id: UUID, now: datetime) -> tuple[Facts
         return None
     todos = [Todo(cast(UUID, row[0])) for row in connection.execute(_OPEN, (task_id, MAX_TODOS)).fetchall()]
     state = connection.execute(_STATE, {"task": task_id, "running": list(completion.RUNNING)}).fetchone()
-    monitor, works, unended, ended = cast(tuple[bool, bool, int, int], state)
-    facts = replace(facts, running=facts.running or works)
+    monitor, pends, silent, unended, ended = cast(tuple[bool, bool, bool, int, int], state)
+    facts = replace(facts, running=facts.running or pends)
     elsewhere = monitor or facts.coordinator or unended > 0 or delivered.open_pull(connection, task_id)
     rows = rows_of(connection, task_id)
     decision = decided(case(facts, todos, ended, now, elsewhere=elsewhere), facts, rows, now)
-    return None if decision is None else (facts, rows, decision)
+    if decision is None or (decision.event == WOKEN and silent):
+        return None  # whether the session still works on a silent device is unknown: no turn is started on it
+    return facts, rows, decision
 
 
 def step(

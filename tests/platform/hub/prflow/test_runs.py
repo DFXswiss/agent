@@ -204,7 +204,7 @@ def test_a_cancellation_leaves_every_run_that_is_no_light_check_of_the_own_branc
     found = pull(
         run(1, **light),
         run(2, **{**light, "workflow_file": ".github/workflows/heavy-suite.yml"}),
-        run(3, **{**light, "workflow_file": ".github/workflows/visual-update.yml"}),
+        run(3, **{**light, "workflow_file": ".github/workflows/artefact.yml"}),
         run(4, **{**light, "workflow_file": None}),
         run(5, **{**light, "head_branch": "other"}),  # linked to this one, but of another branch at the commit
         run(6, **{**light, "head_repository_id": 81}),

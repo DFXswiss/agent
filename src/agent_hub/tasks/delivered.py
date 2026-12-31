@@ -7,9 +7,11 @@ that one, in the same pass.
 
 The rule (`held`, None when it holds) reads the hub's own rows only. The task is closed when all of this is true:
 
-1. nothing of it works: it is `idle`, its attention record is `done/idle` (`agent_hub.attention.derive`: no question,
-   approval, refused operation, model stop, wait or open pull request), no session of it, subagents included, runs or
-   starts (`completion.RUNNING`), and no operation of it runs;
+1. nothing of it works or waits (KONZEPT E-106: a wait is no end), read from what is pending beside the stored state:
+   no operation is under way, no session waits for the model provider or for quota (`agent_hub.tasks.pending`), no
+   session of it, subagents included, runs or starts (`completion.RUNNING`), and no device of a live session is
+   silent, since what runs there is unknown; it is `idle`, and its attention record derived now is `done/idle`
+   (`agent_hub.attention.derive`: no question, approval, refused operation, model stop, wait or open pull request);
 2. the newest main session rests (`idle`, `suspended`) after a turn that ended normally: the first `idle` after its
    newest `working` has no reason (a credit, a quota, a cut of the device and a stop of the model provider name one);
 3. that turn answered: the session sent an output in it, after the newest prompt of the task, no input of a person came
@@ -59,6 +61,7 @@ from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, audit, close_task, lock_task
 from agent_hub.tasks import completion, obligations
+from agent_hub.tasks.pending import SILENT, pending_sql, silent_sql
 
 Connection = psycopg.Connection[Any]
 REASON = "result_delivered"
@@ -121,7 +124,8 @@ _TURN = (
     " AND e.kind = 'prompt'),"
     " EXISTS (SELECT 1 FROM hub.early_stop_event f WHERE f.session_id = s.id AND f.turn_seq = i.seq"
     " AND f.event = 'found' AND NOT EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id"
-    " AND d.event = 'final' AND d.reason = 'legitimate'))"
+    " AND d.event = 'final' AND d.reason = 'legitimate')),"
+    f" COALESCE({pending_sql('t.id')}, CASE WHEN {silent_sql('t.id')} THEN '{SILENT}' END)"
     " FROM hub.task t CROSS JOIN LATERAL (SELECT id FROM hub.session WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) s"
     " CROSS JOIN LATERAL (SELECT seq, received_at FROM hub.session_transition WHERE session_id = s.id"
@@ -170,7 +174,9 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
     row = connection.execute(_TURN, turn).fetchone()
     if row is None:
         return Held("no_turn")
-    session, rests, led, began, ended, reason, output, prompt, broken_off = row
+    session, rests, led, began, ended, reason, output, prompt, broken_off, pending = row
+    if pending is not None:
+        return Held(pending)
     if not rests or now - ended < QUIET:
         return Held("not_quiet")
     if led:

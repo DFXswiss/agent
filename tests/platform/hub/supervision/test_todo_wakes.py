@@ -238,7 +238,18 @@ def _coordinator(ops: Ops, task: str, _session: str) -> None:
     _mode(ops, task, "coordinator")
 
 
-KEPT = {
+def _quota(ops: Ops, _task: str, session: str) -> None:
+    later = ops.hub.clock() + timedelta(hours=2)
+    ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", later, session)
+
+
+def _offline(ops: Ops, _task: str, _session: str) -> None:
+    ops.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+
+
+KEPT: dict[str, Callable[[Ops, str, str], None]] = {
+    "quota": _quota,
+    "device_offline": _offline,
     "own_open_pull": _open_pull,
     "monitor": _monitor,
     "coordinator": _coordinator,
@@ -256,6 +267,20 @@ def test_no_wake_while_the_task_goes_on_by_itself(ops: Ops, case: str) -> None:
     _wait(ops)
     assert _sweep(ops) == 0
     assert _rows(ops, task) == []
+
+
+def test_a_silent_device_delays_a_wake_and_ends_no_bound(ops: Ops) -> None:
+    """No turn is ordered while nobody knows what runs on the device; one ordered before is still shown to people."""
+    task, session, _found = _settled(ops)
+    _offline(ops, task, session)
+    _wait(ops)
+    assert (_sweep(ops), _rows(ops, task)) == (0, [])
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
+    assert _sweep(ops) == 1
+    _offline(ops, task, session)
+    _wait(ops, rules.DELIVERY_BOUND.total_seconds())
+    assert _sweep(ops) == 0
+    assert _events(ops, task) == [("woken", None), ("escalated", "undelivered")]
 
 
 def test_a_task_that_rested_while_the_hub_was_down_is_woken_once_within_the_hour(ops: Ops) -> None:

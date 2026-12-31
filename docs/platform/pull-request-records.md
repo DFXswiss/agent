@@ -428,7 +428,8 @@ This part is built and active without a switch.
   One the hub dropped itself before it sent anything (`stale`) is planned again as long as the head still wants its start.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
   The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
-  DFXswiss/agent has no recovery, so there `ci_lost` also follows a start that was used up in the same way, or that was sent and brought no run.
+  In DFXswiss/agent the recovery needs facts built late enough after the start to prove a light workflow without a run (`plan.Assessment.proven_at`): it starts only the workflows without one, and nothing that ran is retried.
+  The question `ci_lost` after that recovery needs the same proof.
   When every attempt of the start was lost, the question needs no fresh facts of the head either.
   It is a record alone: no code sends it to a person.
   The workflow that listens for the comment ends with the comments, in the one activation.
@@ -452,7 +453,7 @@ This part is built and active without a switch.
 - Auto-merge's draft hold of a person ends, with `records_decide` on, when the Review 1 record of exactly the head is newer than the hold, as the newer Review 1 comment of the head ended it before (DFXswiss/agent#2425).
   The build reads no comment for the hold and keeps the time of a hold that holds (`draft_held_at`), and the decision reads the time of that record in the statement of the review columns.
   A carried Review 1, a record of another head or no record ends no hold.
-- The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) names an earlier review by its record, not by its comment ID, and reads its clear facts, not the comment's text.
+- The coordinator's own carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31) judges nothing and counts for no open head while the records decide: the one carry is the review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
   No Review 1 is scoped to an interdiff ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) while the records decide: a later head is offered the reduced review of a conflict resolution or gets the full review ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
@@ -1221,11 +1222,10 @@ A place that reads only what people write by hand stays, and its entry says so.
   A merge request that waits for facts keeps waiting without a claim meanwhile (`src/agent_hub/merging/executor.py:385`).
   Precondition: the switch `records_decide`.
 - `src/agent_hub/coordinator/carry.py:131` and `src/agent_hub/coordinator/carry.py:252`: the carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) takes its candidates by comment ID and reads the text of the older Review 2 comment from GitHub.
-  Replaced by: the review record of the older head and its clear facts.
+  Replaced by: the carried review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (`src/agent_hub/pulls/review_carry.py`), which every reader of the reviews counts.
   Precondition: the switch `records_decide`.
-  Built: with records deciding the candidates are the clean review records of another head (`carry.RECORD_CANDIDATES`), the model of a Review 2 record is judged from its review row without a read of GitHub, and the judgement names the record (`src/agent_hub/coordinator/carry.py`).
-  Built: only a judgement of the source the switch names counts (`State.judged`, `src/agent_hub/coordinator/machine.py`): a judgement that names a comment from before the activation is judged again from the records (`carry.RECORD_DUE`), and after the way back one that names a record counts no more.
-  Built: the closing comment names the carried record and its head and says that a person merges the pull request, because the merge counts only a review of exactly the head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) section 6, unchanged); the merge obligation counts a carried judgement as before.
+  Built: with records deciding this carry judges nothing (`carry.judge_due`) and no judgement counts for an open head (`Facts.carry_on`); after the way back a judgement that names a record counts no more (`State.judged`, `src/agent_hub/coordinator/machine.py`).
+  Built: the merge obligation keeps counting a judgement kept before ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31).
   The statements of this entry and of the next, with their timing test, are in [F-PR2429](hub-call-inventory/F-PR2429.md).
 - `src/agent_hub/coordinator/scope.py:71` and `src/agent_hub/coordinator/texts.py:76`: a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names the earlier review comments with defects by their IDs in its prompt.
   Replaced by: the earlier review records and their findings, named by record.
@@ -1343,7 +1343,7 @@ The comments of every coordinated repository end together with `records_decide` 
   Built: `review.verdict` gives the role `reviewed` (`src/agent_runner/contexts/involvement.py:86`).
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
-  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
+  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit or a proven failure of a runner or of GitHub ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
   Built: the hub's job `prflow.dispatch` starts them on the record while the switch is on (pull request #2441).
   Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `_gate` at `src/agent_runner/ci/controller.py:1588`).

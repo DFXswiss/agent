@@ -208,6 +208,23 @@ describe('an older hub', () => {
     expect(client.targets.at(-1)).toBe('/v1/me/step-confirmations');
     expect(lacksListPaging(client)).toBe(true);
   });
+
+  it('may name the order it does not know: the list is read once more without the view', async () => {
+    const asked: (HubView | null)[] = [];
+    const page = await readViewed(
+      clientOf(() => ({})),
+      '/v1/x',
+      OLDEST,
+      null,
+      async (view) => {
+        asked.push(view);
+        if (view !== null) throw new HubError('request_invalid', 400, { pointers: ['/sort'] });
+        return { rows: 1 };
+      },
+    );
+    expect(page).toEqual({ rows: 1, viewed: false });
+    expect(asked).toEqual([OLDEST, null]);
+  });
 });
 
 describe('a refusal that is no older hub', () => {
@@ -215,6 +232,10 @@ describe('a refusal that is no older hub', () => {
 
   it.each([
     ['of a value', new HubError('request_invalid', 400, { pointers: ['/before'] }), null],
+    ['of the order and more', new HubError('request_invalid', 400, { pointers: ['/sort', '/state'] }), null],
+    ['with another detail', new HubError('request_invalid', 400, { pointers: '/sort' }), null],
+    ['of an order under another code', new HubError('unavailable', 503, { pointers: ['/sort'] }), null],
+    ['of the order of a further page', new HubError('request_invalid', 400, { pointers: ['/sort'] }), 'c'],
     ['of another code', new HubError('unavailable', 503), null],
     ['of a list that is not there', new HubError('not_found', 404), null],
     ['of a further page, whose cursor belongs to its view', new HubError('request_invalid', 400), 'c'],

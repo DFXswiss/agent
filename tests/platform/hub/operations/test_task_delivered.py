@@ -10,7 +10,7 @@ person closed it. Three of the five tasks of 2026-12-31 closed by hand although 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +22,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, delivered
+from agent_hub.tasks import completion, delivered, pending
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
@@ -243,12 +243,12 @@ def _mode(ops: Ops, task: str, mode: str) -> None:
     )
 
 
-def _child(ops: Ops, task: str, session: str) -> None:
-    """A subagent of the session works, while the task's row still says `idle`."""
+def _child(ops: Ops, task: str, session: str, state: str = "working") -> None:
+    """A subagent of the session is in `state`, while the task's row still says `idle`."""
     ops.desk.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, 1, 'working', %s)",
-        *(str(uuid7()), task, ops.desk.org, ops.desk.wg, ops.scene.writer.id, session, ops.hub.clock()),
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s)",
+        *(str(uuid7()), task, ops.desk.org, ops.desk.wg, ops.scene.writer.id, session, state, ops.hub.clock()),
     )
 
 
@@ -400,9 +400,106 @@ def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
         "monitor": "led",
         "coordinator": "led",
         "subagent_works": "not_quiet",
-        "operation_runs": "not_quiet",  # the task itself is `working` (ADR-4581)
+        "operation_runs": pending.OPERATION,
         "link_awaited": completion.PULLS_OPEN,
     }
+
+
+# ------------------------------------------------------------------------------------------ a wait is no end (E-106)
+
+
+def _ordered(op_type: str, *steps: str) -> Callable[[Ops, str, str], None]:
+    """The turn ordered an operation of the type whose end was never reported; `steps` it took since."""
+
+    def order(ops: Ops, _task: str, session: str) -> None:
+        ops.desk.transition(session, "working")
+        _says(ops, session)
+        operation, _answer = ops.decide(session, "github.get_checks")
+        ops.desk.execute("UPDATE hub.operation SET type = %s WHERE id = %s", op_type, operation)
+        for state in steps:
+            ops.step(operation, state)
+        ops.desk.transition(session, "idle")
+
+    return order
+
+
+def _subagent_starts(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _child(ops, task, session, "requested")
+
+
+def _retry_due(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session, reason="model_rate_limit")
+
+
+def _quota(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    later = ops.hub.clock() + timedelta(hours=2)
+    ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", later, session)
+
+
+def _offline(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+
+
+def _retired(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.device SET retired_at = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+
+
+WAITS: dict[str, tuple[Callable[[Ops, str, str], None], str]] = {
+    "test_run_waits_for_its_vm": (_ordered("test.run"), pending.OPERATION),
+    "test_run_under_way": (_ordered("test.run", "executing"), pending.OPERATION),
+    "checks": (_ordered("github.get_checks", "executing"), pending.OPERATION),
+    "subagent_ordered": (_ordered("subagent.request"), pending.OPERATION),
+    "subagent_starts": (_subagent_starts, "not_quiet"),
+    "provider_retry": (_retry_due, pending.MODEL_PROVIDER),
+    "quota": (_quota, pending.QUOTA),
+    "person": (_question, "attention"),
+    "device_offline": (_offline, pending.SILENT),
+    "device_retired": (_retired, pending.SILENT),
+}
+
+
+@pytest.mark.parametrize("case", sorted(WAITS))
+def test_a_waiting_task_is_not_closed_although_it_is_stored_at_rest(ops: Ops, case: str) -> None:
+    """The rule reads what is pending: the stored state and record alone would call each of these tasks finished."""
+    wait, why = WAITS[case]
+    task, session = _asked(ops)
+    wait(ops, task, session)
+    ops.desk.execute("UPDATE hub.task SET state = 'idle', state_reason = NULL WHERE id = %s", task)
+    ops.desk.execute(
+        "UPDATE hub.task_attention SET category = 'done', reason = 'idle', ref_kind = NULL, ref_id = NULL,"
+        " wait_until = NULL WHERE task_id = %s",
+        task,
+    )
+    _wait(ops)
+    with ops.hub.pool.connection() as connection:
+        assert delivered.candidates(connection, ops.hub.clock()) == [UUID(task)]
+    assert _why(ops, task) == why
+    assert _pass(ops) == 0
+    assert _state(ops, task)[0] == "idle"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_a_waiting_task_stored_in_a_state_of_its_own_is_not_closed(ops: Ops) -> None:
+    """The rule holds as well once a waiting task is no longer stored as `idle`."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.task SET state = 'starting' WHERE id = %s", task)
+    _wait(ops)
+    assert (_why(ops, task), _pass(ops)) == ("not_quiet", 0)
+
+
+def test_a_finished_task_closes_once_its_device_is_back(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _offline(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 0
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
 
 
 def test_a_pushed_pull_request_that_ended_keeps_nothing_open(ops: Ops) -> None:
@@ -533,4 +630,6 @@ def test_the_rule_reads_the_events_and_links_of_its_task_alone(
         "pr_involvement",
         "pr_link",
         "early_stop_event",
+        "operation",
+        "device",
     }, scanned

@@ -148,6 +148,34 @@ def test_anything_but_clean_reviews_waits_for_the_device_as_before(
     assert _state(checkpoints, task)[0] == "idle"
 
 
+@pytest.mark.parametrize("case", ["operation", "model_provider", "quota", "device_offline"])
+def test_the_hubs_clean_facts_close_no_task_that_waits_or_whose_device_is_silent(
+    checkpoints: Checkpoints, core_org: CoreOrg, fleet: Fleet, case: str
+) -> None:
+    """KONZEPT E-106: a wait is no end. The merge then waits for the facts of its device as before."""
+    task, session, _repo = _booked(checkpoints, core_org)
+    ops = Ops(checkpoints.outbox, fleet)
+    if case == "operation":
+        ops.decide(session, "github.get_checks")  # its end was never reported
+    reason = "model_rate_limit" if case == "model_provider" else None
+    ops.hub.clock.advance(5)
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, session, "idle", reason))[0][1] == "ok"
+    if case == "quota":
+        later = ops.hub.clock() + timedelta(hours=2)
+        ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", later, session)
+    elif case == "device_offline":
+        ops.desk.execute(
+            "UPDATE hub.device SET offline_since = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+            *(ops.hub.clock(), session),
+        )
+    ops.hub.clock.advance(120)
+    settle(checkpoints, task, session)
+    assert _waits(checkpoints, task)
+    assert jobs.pulls_done(context_of(checkpoints)) == 0
+    assert _state(checkpoints, task)[0] == "idle"
+
+
 def test_a_later_report_of_the_device_still_opens_an_obligation(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
     """The hub writes no facts in a device's name, so what the device read is taken as before."""
     _task, session, _repo = _booked(checkpoints, core_org)

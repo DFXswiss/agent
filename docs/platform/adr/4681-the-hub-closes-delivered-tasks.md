@@ -5,7 +5,7 @@ It extends [ADR-387](387-tasks-the-system-books-as-completed.md) section 1: the 
 It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md): a merge whose clean reviews the hub read itself waits for no device.
 It extends [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md): its wakes also serve open to-dos.
 
-- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88)
+- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88), [E-106](../KONZEPT.md#e-106)
 - Deviates from DESIGN.md: no
 - Summary: A finished task needs no person to close it.
   The hub closes a task once its result is delivered and nothing of it is open, with or without a pull request.
@@ -20,7 +20,7 @@ It extends [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md): 
   - Two (01a2c7f1, 01a2c659) had only merged pull requests, and `task.complete` had succeeded.
     The hub had booked the merges itself, which leaves the review facts unread until a device reports them (`obligations.waits_for_facts`), although the hub's own rows held both reviews.
     Other tasks closed 8 to 36 minutes after their merge for the same reason.
-    For 01a2c659 the audit cannot exclude an open obligation instead.
+    For 01a2c659 the audit cannot exclude an open obligation instead: its last pull request was reviewed only after its merge.
   - One (01a2c761) was reopened by its status after its last pull request ended.
     The rule waits for another outcome then, and none could come.
   - Two (01a2c928, 01a2c9aa) were reviews without a pull request of their own, which the rule never books.
@@ -36,7 +36,8 @@ A merged link does not wait for a device's review facts when all of this is true
 - the reader or the reconciliation read it at or after the merge,
 - Review 1 and Review 2 are at the merged head, both without a defect,
 - no review record of that head holds a merge blocker,
-- no person put the task into the working mode `coordinator`, whose behaviour stays as it is.
+- no person put the task into the working mode `coordinator`, whose behaviour stays as it is,
+- nothing of the task waits and no device of it is silent (section 6).
 
 Everything else waits as before, so missing facts are never taken as clean ones.
 The hub writes no facts in the name of a device (`hub.merge_review`): a later report still opens an obligation, and a row with words stays proof of a device's read.
@@ -45,7 +46,8 @@ The hub writes no facts in the name of a device (`hub.merge_review`): a later re
 
 The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub.tasks.delivered`):
 
-1. Nothing of it works: it is idle, its attention record is `done/idle`, no session of it, subagents included, runs or starts, and no operation runs.
+1. Nothing of it works or waits, read from what is pending (section 6), and no session of it, subagents included, runs or starts.
+   It is stored as `idle` as well, and its attention record derived now is `done/idle`.
 2. The newest main session rests after a turn that ended normally.
 3. That turn gave an answer after the newest prompt; no prompt waits, and no person stopped or interrupted the session.
 4. 15 minutes passed since then.
@@ -78,7 +80,8 @@ The job `supervision.todos` wakes the main session of a resting task that has op
 - The hub never drops a to-do.
   For one that is no longer valid the prompt asks the session to mark it done with the merged pull request that settled it, which is audited and can be opened again.
 - It follows the switch `task_todos`, without which no to-do holds a task, and not `pull_supervision`.
-- It wakes nothing while a session of the task, subagents included, or an operation runs, and no task a person put into the mode `monitor` or `coordinator`.
+- It wakes nothing while a session of the task, subagents included, runs or starts, while something of the task waits (section 6) or while its device is offline, and no task a person put into the mode `monitor` or `coordinator`.
+  A wake ordered before the device went offline keeps its bound, and a retired device holds back none, so people see such a task.
 
 ### 4. An unchanged task costs a pass nothing
 
@@ -94,12 +97,36 @@ Both jobs run every minute, and each reads its candidates with one statement ove
 Closing and waking work without the workgroup setting `hub_leads` and without the working mode `coordinator`.
 They switch neither on, make neither a default, and leave a task a person put into the mode as it was.
 
+### 6. A wait is no end
+
+Under [E-106](../KONZEPT.md#e-106) a task that waits has not ended, so no path of this decision closes it.
+The stored state `idle` alone proves no rest today, because the hub still stores some waits so.
+The paths therefore read what is pending, in one place (`agent_hub.tasks.pending`):
+
+| What waits | Read from |
+|---|---|
+| a test run, a wait for checks, a subagent that was ordered, GitHub's quota | an operation of the task that is `accepted` or `executing` |
+| a subagent on its way | a session in a state of the start or `resuming` |
+| a retry after a refusal of the model provider, or a person once it gave up | the refused turn of a live session that no turn followed |
+| model quota, the urgency rule | the wait time of a live session |
+| a person | the attention record derived now |
+| unknown: a silent device | a device of a live session that is offline or retired |
+
+- The reading does not depend on how a waiting task is stored: once it has a state of its own, that state is not `idle`, and the task stays open for this reason as well.
+- An operation of an ended session counts too, since nothing says that its machine stopped.
+  Such a task stays open for a person.
+- This decision adds no state of a task, a session or an operation.
+  The record `blocked/pulls_unfinished` of an escalated wake exists since ADR-1490: it names its cause, carries its beginning (`since`), is derived and stored in the one place of the attention record, and page, CLI and Agent API read that row.
+- A closed task is an end, and `result_delivered` is the reason of its audit row.
+- The states a waiting task shows are not changed here; that is the decision E-106 announces.
+
 ## Consequences
 
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
   Both then reach the page and the device over their open connections.
 - Within an hour after the deployment the passes close the tasks that already rest with a delivered result, and wake those with open to-dos, ten per minute at most.
-- What none of the watched times shows, such as a late decision of the early-stop check or the end of a pull request the task only pushed to, takes effect up to an hour later.
+- What none of the watched times shows, such as a late decision of the early-stop check, the end of a pull request the task only pushed to or the return of a device, takes effect up to an hour later.
+- A finished task whose device was retired stays open until a person closes it.
 - A conversation somebody leaves for 15 minutes is closed; the next prompt opens it again.
 - A task that ends with a question in plain text stays open while the early-stop check has not found the end legitimate.
   A device that does not run that check reports no case, and such a task closes.

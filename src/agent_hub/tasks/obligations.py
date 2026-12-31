@@ -90,7 +90,9 @@ Review 2 over to the merged head of a core pull request in the working mode `coo
 diff unchanged against the head of a clean review (`agent_hub.coordinator.carry`) -, that run counts as the review of
 the merged head: a word `missing` or `stale` of that run becomes `ok` (Review 1) or `clean` (Review 2), in the facts of
 either source, before they open or change an obligation. Every other word stays, and the words a device reported are
-kept as they were read (`hub.merge_review`).
+kept as they were read (`hub.merge_review`). While the review records decide the hub writes no such judgement any more:
+a review `agent_hub.pulls.review_carry` carried over (ADR-2930) is a record of the merged head, which both sources read
+as its review, so only the judgements kept before count here.
 
 **Visible** (`views`): the pull-request list of a workgroup (`GET /v1/workgroups/{wg}/pr-links`) shows each link's
 obligation - its state, when it opened and the fix pull request - and `?state=obligation` lists the links whose
@@ -111,6 +113,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.tasks.pending import pending_sql, silent_sql
 
 Connection = psycopg.Connection[Any]
 
@@ -808,7 +811,8 @@ _HUB_CLEAN = (
     " AND NOT EXISTS (SELECT 1 FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
     " AND b.head_sha = p.head_sha AND b.kind = 'review' AND b.blockers > 0)"
     " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = 'coordinator'"
-    " AND m.state = 'on'))"
+    " AND m.state = 'on')"
+    f" AND ({pending_sql('l.task_id')}) IS NULL AND NOT {silent_sql('l.task_id')})"
 )
 """The hub itself read the core pull request of the merged link `hub.pr_link l` at or after its merge and holds both
 reviews of the merged head as clean (ADR-4681 section 1; the times as `_CORE_PULL`): the link then waits for no device.
@@ -816,7 +820,8 @@ The pull request is the one the watch names, only while the hub's own records ti
 (`hub.core_pull_task`, as `agent_hub.contexts.watch.PULL_STATE`). A merge blocker recorded at that head holds whoever
 reviewed. Anything else - no such row, a missing, stale or unparsed review, a defect, a task a person put into the
 working mode `coordinator`, whose behaviour stays as it is - says nothing here, and the link waits for the facts its
-device reports as before. No row of `hub.merge_review` is written for it: rows with words are a
+device reports as before. So it does while something of the task still waits or its device is silent
+(`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a task that has not ended. No row of `hub.merge_review` is written for it: rows with words are a
 device's alone (`agent_hub.records.todos.OUTSIDE_PULL`), and a later report still opens an obligation."""
 _PENDING = f"{_UNREAD} AND NOT {_HUB_CLEAN}"
 """A merged link that keeps its task open until its review facts arrive (`waits_for_facts`). `_FIX` reads `_UNREAD`

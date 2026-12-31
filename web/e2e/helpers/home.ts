@@ -11,6 +11,20 @@ export async function openSituations(page: Page): Promise<void> {
   await expect(page.getByTestId('home.situation')).toBeVisible();
 }
 
+/**
+ * Chooses a range of the start page's one period in the header (ADR-4707) in the form the width shows: the segmented
+ * control, else the button with the chosen range and its menu.
+ */
+export async function choosePeriod(page: Page, range: string): Promise<void> {
+  const wide = page.getByTestId(`home.period.${range}`);
+  const compact = page.getByTestId('home.period.open');
+  await expect(wide.or(compact).filter({ visible: true })).toHaveCount(1);
+  if (await wide.isVisible()) return wide.click();
+  await compact.click();
+  await page.getByTestId(`home.period.menu.${range}`).click();
+  await expect(page.getByTestId('home.period.menu')).toHaveCount(0);
+}
+
 /** Opens "More situations" of the overview when it is closed. */
 export async function openMoreTiles(page: Page): Promise<void> {
   const toggle = page.getByTestId('overview.more.toggle');
