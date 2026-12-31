@@ -186,6 +186,9 @@ class ItemContext:
     for the handlers of the item that need it."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows the item leaves for the end of its push (`together`); a refused item's are dropped with it."""
+    settles: list[UUID] = field(default_factory=list)
+    """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
+    items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
 
     def together(self, write: Write, rows: list[Any]) -> None:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the

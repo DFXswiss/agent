@@ -67,6 +67,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
    items; refusing them would write an audit row each and keep the push from rule 2a.
+3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
+   (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
+   scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
 4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
@@ -116,6 +119,7 @@ from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushCont
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor, settle_all
 from agent_hub.sessions.transitions import TransitionRefused
 
 if TYPE_CHECKING:
@@ -935,7 +939,15 @@ def _run_items(
     return handled
 
 
-def _shortened(planned: Sequence[Planned], limit: int) -> int:
+def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
+    """Rule 3b: the tasks of the reported operation steps settled, each once; what to send of them after the commit."""
+    effects = Effects()
+    tasks = {task for _entry, item in kept for task in item.settles}
+    settle_all(push.connection, sorted(tasks), push.now, Actor("device", push.device), effects)
+    return effects
+
+
+def _shortened(planned:Sequence[Planned], limit: int) -> int:
     """How many of `planned` a part of at most `limit` new items takes: up to the first new item over it."""
     taken = 0
     for at, entry in enumerate(planned):
@@ -1031,6 +1043,7 @@ def process(
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
     outcome = handled.outcome
+    settled = _settle(push, handled.kept)
     if handled.receipts:
         columns = [list(column) for column in zip(*handled.receipts, strict=True)]
         seqs, ready = ([], None) if checked is None else checked
@@ -1041,6 +1054,7 @@ def process(
             item.stored = phase.stored[entry.origin_seq]
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
         _keep(outcome, item)
+    outcome.effects.extend(settled)
     outcome.reads = push.reads
     if phase.reseal is None and len(planned) == size < len(rest):
         outcome.following = begun + size

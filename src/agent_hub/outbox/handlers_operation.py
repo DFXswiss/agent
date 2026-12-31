@@ -19,9 +19,10 @@ Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id
 row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the operation's
 stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
 ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), the
-task's state, which follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581: the task row is
-taken after the operation row, under the audit lock this handler holds), with the refresh of the
-task's attention record (`agent_hub.attention.store`, ADR-076)
+task's state, which follows its running operations (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: the task row is
+taken after the operation row, under the audit lock this handler takes), with the refresh of the
+task's attention record (`agent_hub.attention.store`, ADR-076) - once for all steps of a part, after its last item
+(`ItemContext.settles`) -
 and the `operation` frame for the org's browsers after the commit. Pings to the
 requesting session and other reactions are added by later areas as handlers of the same kind (ADR-030).
 
@@ -36,6 +37,7 @@ registration.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Any, cast
@@ -50,7 +52,6 @@ from agent_hub.operations import reviews
 from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
-from agent_hub.sessions.taskstate import Actor, settle
 
 ALLOWED_FROM = {
     "executing": frozenset({"accepted"}),
@@ -101,11 +102,18 @@ def _json(value: object) -> object:
 
 def operation_row(connection: Connection, operation_id: UUID | str) -> dict[str, Any]:
     """The operation as the `operation` frame carries it (`contracts/api/objects.json` `operation_row`)."""
-    row = cast(
-        tuple[object, ...],
-        connection.execute(f"SELECT {ROW_COLUMNS} FROM hub.operation WHERE id = %s", (operation_id,)).fetchone(),
-    )
-    return {name: _json(value) for name, value in zip(ROW_FIELDS, row, strict=True)}
+    return operation_row_sent(connection, operation_id)()
+
+
+def operation_row_sent(connection: Connection, operation_id: UUID | str) -> Callable[[], dict[str, Any]]:
+    """`operation_row` with its answer read by the returned call, for a statement that goes out in a pipeline."""
+    sent = connection.execute(f"SELECT {ROW_COLUMNS} FROM hub.operation WHERE id = %s", (operation_id,))
+
+    def read() -> dict[str, Any]:
+        row = cast(tuple[object, ...], sent.fetchone())
+        return {name: _json(value) for name, value in zip(ROW_FIELDS, row, strict=True)}
+
+    return read
 
 
 def _check_result_event(item: ItemContext, event_id: str, operation_id: UUID) -> None:
@@ -134,14 +142,16 @@ def _check_reporter(reporter: UUID, device: UUID, executor: UUID | None, state: 
 def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     """Apply the reported operation step (module docstring)."""
     connection = item.connection
-    # the audit lock before the operation row and its dedupe slot (lock order of the module docstring)
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-    found = connection.execute(
-        "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
-        " o.github_identity, o.triggered_by, s.depth, o.executor_id FROM hub.operation o"
-        " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s FOR UPDATE OF o",
-        (body.operation_id,),
-    ).fetchone()
+    with connection.pipeline():
+        # the audit lock before the operation row and its dedupe slot (lock order of the module docstring)
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        locking = connection.execute(
+            "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
+            " o.github_identity, o.triggered_by, s.depth, o.executor_id FROM hub.operation o"
+            " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s FOR UPDATE OF o",
+            (body.operation_id,),
+        )
+    found = locking.fetchone()
     if found is None:
         raise HubError("not_found")
     (
@@ -168,29 +178,59 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         _check_result_event(item, body.result_event_id, operation)
     at = moment(body.at)
     final = body.state != "executing"
-    connection.execute(
-        "UPDATE hub.operation SET state = %s, error_code = COALESCE(%s, error_code),"
-        " retryable = COALESCE(%s, retryable), result_event_id = COALESCE(%s, result_event_id),"
-        " started_at = CASE WHEN %s THEN COALESCE(started_at, %s) ELSE started_at END,"
-        " finished_at = CASE WHEN %s THEN %s ELSE finished_at END WHERE id = %s",
-        (
-            body.state,
-            body.error_code,
-            body.retryable,
-            body.result_event_id,
-            not final,
-            item.now,
-            final,
-            item.now,
-            operation,
-        ),
-    )
-    connection.execute(
-        "INSERT INTO hub.operation_transition (operation_id, seq, state, error_code, at, by_id) VALUES"
-        " (%s, (SELECT COALESCE(MAX(seq), 0) + 1 FROM hub.operation_transition WHERE operation_id = %s), %s, %s, %s,"
-        " %s)",
-        (operation, operation, body.state, body.error_code, at, item.device),
-    )
+    person = on_behalf_of(connection, org, triggered_by)
+    # behind the audit lock the hub waits once for the head of the chain and once for the rest (ADR-1191)
+    with connection.pipeline():
+        connection.execute(
+            "UPDATE hub.operation SET state = %s, error_code = COALESCE(%s, error_code),"
+            " retryable = COALESCE(%s, retryable), result_event_id = COALESCE(%s, result_event_id),"
+            " started_at = CASE WHEN %s THEN COALESCE(started_at, %s) ELSE started_at END,"
+            " finished_at = CASE WHEN %s THEN %s ELSE finished_at END WHERE id = %s",
+            (
+                body.state,
+                body.error_code,
+                body.retryable,
+                body.result_event_id,
+                not final,
+                item.now,
+                final,
+                item.now,
+                operation,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO hub.operation_transition (operation_id, seq, state, error_code, at, by_id) VALUES"
+            " (%s, (SELECT COALESCE(MAX(seq), 0) + 1 FROM hub.operation_transition WHERE operation_id = %s), %s, %s,"
+            " %s, %s)",
+            (operation, operation, body.state, body.error_code, at, item.device),
+        )
+        append_audit(
+            connection,
+            AuditRow(
+                at=item.now,
+                actor_kind=agent_kind(depth),
+                actor_id=session,
+                action=f"operation.{body.state}",
+                result="ok",
+                org_id=org,
+                wg_id=wg,
+                task_id=task,
+                session_id=session,
+                device_id=item.device,
+                target_kind="operation",
+                target_id=str(operation),
+                detail={
+                    "type": kind,
+                    "error_code": body.error_code,
+                    "duplicate_of": None if duplicate_of is None else str(duplicate_of),
+                    "local_check": None,
+                    **identity_detail(github_identity, triggered_by),
+                },
+                on_behalf_of=person,
+            ),
+        )
+        read_row = operation_row_sent(connection, operation)
+    item.effects.org_frame(org, "operation", read_row())
     if body.state in RELEASES_SLOT:
         reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
     if body.state == "succeeded":
@@ -200,31 +240,6 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         )
         if repo is not None:  # after the commit: a pull request that waited for the proof of its head
             item.after.append(partial(heads.decide_again, repo))
-    append_audit(
-        connection,
-        AuditRow(
-            at=item.now,
-            actor_kind=agent_kind(depth),
-            actor_id=session,
-            action=f"operation.{body.state}",
-            result="ok",
-            org_id=org,
-            wg_id=wg,
-            task_id=task,
-            session_id=session,
-            device_id=item.device,
-            target_kind="operation",
-            target_id=str(operation),
-            detail={
-                "type": kind,
-                "error_code": body.error_code,
-                "duplicate_of": None if duplicate_of is None else str(duplicate_of),
-                "local_check": None,
-                **identity_detail(github_identity, triggered_by),
-            },
-            on_behalf_of=on_behalf_of(connection, org, triggered_by),
-        ),
-    )
-    item.effects.org_frame(org, "operation", operation_row(connection, operation))
-    # the task works while an operation of a live session of it runs (ADR-4581): its state follows, then its record
-    settle(connection, task, item.now, Actor("device", item.device), item.effects)
+    # the task works while an operation of a live session of it runs (ADR-4581): its state follows, then its record,
+    # once for all steps of the part
+    item.settles.append(task)

@@ -95,8 +95,11 @@ times() {
 }
 
 scene() {
-  check before bash "$here/run.sh" --title before --before --phases 65 130 65-profile
-  check after bash "$here/run.sh" --title after --phases 65 130 65-profile
+  # before: the commit the branch starts from, in a checkout of its own; run.sh measures the checkout it is started in
+  local base=${BASE:-f708d07bc827a48a8d215e7a235b17b4fe424f5c} phases=(65 65+100x1 65+100x2 65+100x4 65+100x8)
+  [ -d /tmp/before ] || check checkout git worktree add --detach /tmp/before "$base"
+  check before bash -c 'cd /tmp/before && bash "$@"' - "$here/run.sh" --title before --phases "${phases[@]}"
+  check after bash "$here/run.sh" --title after --phases "${phases[@]}"
   cat "$out/before.log" "$out/after.log"
 }
 

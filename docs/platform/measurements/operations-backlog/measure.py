@@ -13,15 +13,20 @@ devices that way, beside the other device requests of production (`../device-loa
 - every device request in its parts, as `../device-lane/measure.py` splits it;
 - who holds the global audit lock and how many wait for it, sampled from `pg_locks`.
 
-The hub's process runs on two cores and the database on two others, as production's containers do.
+The hub's process runs on two cores and the database on two others, as production's containers do. The database holds the
+rows of `../outbox-push/outbox_push_seed.py` (production's planner estimates), its events cut to `--events`.
 
-A phase is `<operations a minute>[-profile]`: production accepted 65 a minute on 2026-12-31 from 10:10 to 10:25 UTC.
-`-profile` samples the holder of the interpreter lock (`py-spy --gil`). `--before` runs the hub with the parts of a push
-as they were before the repair (`pair_as_before`); `--database-cores` shows what more processors of the database give.
-Usage, in the root of a checkout as root, in a fresh Ubuntu VM:
+A phase is `<operations a minute>[+<percent>x<threads>][-profile]`: production accepted 65 a minute on 2026-12-31 from
+10:10 to 10:25 UTC. `+100x4` adds four threads of the hub that each want a whole core in Python, for the other work of
+production's process (135 % of a core in all), which this scene does not have. That work is synthetic. A phase stands
+for production only where three figures read there come out together: the processor time of the process, the age of the
+transaction that holds the audit lock (0.7 to 1.34 s when it was idle) and a backlog. `-profile` samples the holder of
+the interpreter lock (`py-spy --gil`); `--database-cores` shows what more processors of the database give.
 
-    bash docs/platform/measurements/operations-backlog/run.sh --title before --before --phases 65 130 65-profile
-    bash docs/platform/measurements/operations-backlog/run.sh --title after --phases 65 130 65-profile
+It measures the checkout it is started in, so "before" is a checkout of the commit before the repair. Usage, in the root
+of the checkout to measure as root, in a fresh Ubuntu VM (`checks.sh scene` runs both):
+
+    bash <this directory>/run.sh --title after --phases 65 65+100x2 65+100x4
 """
 
 # ruff: noqa: PLC0415, PLR0915, T201
@@ -35,6 +40,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -54,6 +60,11 @@ assert _spec.loader is not None
 load = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(load)
 lane, base = load.lane, load.lane.base
+_spec = importlib.util.spec_from_file_location("outbox_push_seed", HERE.parent / "outbox-push" / "outbox_push_seed.py")
+assert _spec is not None
+assert _spec.loader is not None
+volume = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(volume)
 
 Json = dict[str, Any]
 DEVICES = 12
@@ -70,6 +81,9 @@ MAX_ITEMS, HEADROOM, LEAST = 500, 4, 32
 """The size of a runner's batch (`agent_runner.sync.push`)."""
 TYPES = ("github.get_pull_request", "github.get_checks", "github.checkout", "github.comment")
 AUDIT_LOCK = 742180101
+EVENTS = 2_000_000
+"""The events beside production's rows of the other tables: production's 11,765,396 need more disk than a test VM has."""
+PHASE = re.compile(r"(?P<rate>\d+(?:\.\d+)?)(?:\+(?P<percent>\d+)x(?P<threads>\d+))?(?:-profile)?")
 HOLDERS = (
     "SELECT l.granted, left(a.query, 90), extract(epoch FROM clock_timestamp() - a.xact_start) * 1000"
     " FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
@@ -80,28 +94,27 @@ HOLDERS = (
 # --- the hub process ---
 
 
-def pair_as_before() -> None:
-    """The hub as it was until 2026-12-31: an item that writes an audit row, and an event with one of its own, never
-    shared a transaction with the events of the operations (`agent_hub.outbox.process`, rule 2), and the device calls
-    waited for the audit lock with a thread and a connection (`agent_hub.audit.turns`)."""
-    from agent_hub.audit import turns
-    from agent_hub.audit.eventbatch import BATCHED_KINDS
-    from agent_hub.outbox import process
-
-    turns.PUSHES.most = turns.REGISTRATIONS.most = 1000
-
-    process.JOINING_KINDS = BATCHED_KINDS
-    process.FREE_KINDS -= process.REPORTS
-    process.REPORTS = frozenset()
+compute = load.compute
 
 
-def serve(environ: Json, *, before: bool) -> int:
+def compete(work: list[float], stop: threading.Event) -> None:
+    """The other work of the process: `work` is the share of a core each thread wants and the number of threads."""
+    share, count = work
+    threads = [
+        threading.Thread(target=compute, args=(share, stop), name="other-work", daemon=True) for _ in range(int(count))
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
+def serve(environ: Json) -> int:
     from agent_hub import cli
     from agent_hub.config import load_config
 
     os.sched_setaffinity(0, HUB_CORES)
-    if before:
-        pair_as_before()
+    load.compute = compete  # `load.Control` starts it for a phase with the phase's `other`
     cli.SERVER_OBSERVERS.append(load.Control().attach)
     return cli.serve(load_config(environ))
 
@@ -286,6 +299,19 @@ def build(database: Any, operations: int, bundles: int) -> tuple[list[Device], s
         pool.close()
 
 
+def fill(database: Any, org: str, wg: str, events: int) -> None:
+    """Production's rows beside the scene's, 99.5 % of the events in the scene's workgroup (`outbox_push_seed`)."""
+    import psycopg
+
+    volume.COUNTS["event"] = events
+    now = datetime.now(UTC)
+    with psycopg.connect(**{**database.admin_params, "dbname": database.name}, autocommit=True) as admin:
+        volume.seed(admin, now=now)
+        if events:
+            volume.seed_events(admin, 1, events, now=now, org=org, wg=wg)
+        admin.execute("VACUUM ANALYZE")
+
+
 # --- the driving process ---
 
 
@@ -456,20 +482,25 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="the lag of the devices' outboxes under production's operations")
     parser.add_argument("--serve", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--title", default="hub")
-    parser.add_argument("--before", action="store_true", help="the parts of a push as before the repair")
+    parser.add_argument("--events", type=int, default=EVENTS, help="the events in the database")
     parser.add_argument("--database-cores", type=int, default=len(DATABASE_CORES), help="the cores of the database")
     parser.add_argument("--seconds", type=float, default=SECONDS)
-    parser.add_argument("--phases", nargs="+", default=["65", "130", "65-profile"])
+    parser.add_argument("--phases", nargs="+", default=["65", "65+100x2", "65+100x4"])
     options = parser.parse_args()
     if options.serve is not None:
-        return serve(json.loads(options.serve.read_text(encoding="utf-8")), before=options.before)
+        return serve(json.loads(options.serve.read_text(encoding="utf-8")))
     from tests.platform.hub.conftest import hub_environ
 
-    rates = [float(phase.removesuffix("-profile")) for phase in options.phases]
+    asked_for = [PHASE.fullmatch(phase) for phase in options.phases]
+    if None in asked_for:
+        parser.error(f"a phase is not of the form {PHASE.pattern}")
+    rates = [float(found["rate"]) for found in asked_for if found is not None]
+    others = [[int(m["percent"] or 0) / 100, int(m["threads"] or 0)] for m in asked_for if m is not None]
     each = int(sum(rate * options.seconds / 60 * 1.3 for rate in rates) / DEVICES) + 5
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
         devices, org = build(database, each, int(options.seconds / OTHER_EVERY_S + 2) * len(rates))
+        fill(database, org, devices[0].ops.scene.wg, options.events)
         load.present(database)
         cores = set(range(min(DATABASE_CORES), min(DATABASE_CORES) + options.database_cores))
         pin_database(database, cores)
@@ -477,7 +508,7 @@ def main() -> int:
         named = {"AGENT_HUB_PORT": base.PORT, "AGENT_HUB_CORE_REPOS_ORG": org, "AGENT_HUB_SLOW_REQUEST_MS": "500"}
         environ.write_text(json.dumps(hub_environ(database, **named)), encoding="utf-8")
         with log.open("wb") as sink:
-            command = [sys.executable, __file__, "--serve", str(environ), *(["--before"] if options.before else [])]
+            command = [sys.executable, __file__, "--serve", str(environ)]
             hub = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=sink, stderr=sink)
         assert hub.stdin is not None
         try:
@@ -485,7 +516,8 @@ def main() -> int:
             os.sched_setaffinity(0, set(range(os.cpu_count() or 8)) - HUB_CORES - cores)
             for number, (phase, rate) in enumerate(zip(options.phases, rates, strict=True), 1):
                 result, folded = folder / f"{number}.json", folder / f"{number}.folded"
-                hub.stdin.write((json.dumps({"result": str(result), "switch_ms": 0.0, "other": 0}) + "\n").encode())
+                order = {"result": str(result), "switch_ms": 0.0, "other": others[number - 1]}
+                hub.stdin.write((json.dumps(order) + "\n").encode())
                 hub.stdin.flush()
                 base.wait_for(result.with_suffix(".ready").exists, hub, "the hub began no phase", log)
                 spy = None
