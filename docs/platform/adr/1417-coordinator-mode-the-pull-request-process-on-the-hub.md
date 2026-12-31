@@ -378,7 +378,8 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 - The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
 - A wake (addendum "No silent stall") starts at most one session in a pass: once a job of the pass started one, the later jobs of the pass wake nothing (a started session is no ended one).
 - A merged or closed pull request besides the newest is decided once more - the step `closed`, audited with its `number`, once no job of it may still run (above) - and its state stays kept, not read again until it is reopened.
-  The state of one closed for 7 days drops (`store.CLOSED_KEPT`), unless the hub carried its reviews over, which count for its merged head; the history of the mode's row keeps it.
+  Of one closed for 7 days only a marker stays (`store.CLOSED_KEPT`, `store._marker`), unless the hub carried its reviews over, which count for its merged head; the history of the mode's row keeps the rest.
+  A reopened one starts over and gets its closing job, however long it was closed: the marker keeps it from counting as one seen for the first time.
   The pull requests closed since then are looked up in one statement for all of them; one that is no longer the task's (its link or its repository gone) drops without a decision.
 - A decision keeps the global audit lock behind every read (ADR-1191 section 3): every pull request of the task is read and decided first, then the pass's one wake (a start audits its session), then the state's write and the audit rows of every pull request.
 - No new rule, refusal or gate: each pull request goes through the steps of section 3 as before, except that only the newest gets new carry-over judgements and scopes (above).

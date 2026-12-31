@@ -38,11 +38,16 @@ _after: list[UUID] = [store.FIRST]
 """The last task of the pass before: the next pass goes on after it (`store.candidates`), so with more than
 `SWEEP_LIMIT` tasks every task is decided in turn. A position of this process only, never a fact: a new process starts
 at the first task."""
-REST_S = 3.0
+REST_S = 0.6
 """How long a task `coordinator.step` decided waits for its next decision there: the facts of its pull requests are
-built one after another after a push to the base, and each would decide all of them again."""
-HELD_S = 1.0
-"""When `coordinator.step` tries a task again whose mode another transaction held: it may have read before the event."""
+built one after another after a push to the base, and each would decide all of them again. With `noted.SETTLE_S` it
+stays below one second, so no event waits longer for its step."""
+HELD_S = 0.2
+"""When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
+and the notes of a pass that could not read its tasks; each further failed read in a row doubles that wait, at most to
+`SWEEP_INTERVAL_SECONDS`."""
+_unread = [0]
+"""How many passes of `coordinator.step` in a row could not read their tasks; only its one running pass uses it."""
 _stepped: dict[UUID, float] = {}
 """When `coordinator.step` decided a task within the last `REST_S`; only its one running pass uses it."""
 _waiting: dict[UUID, float] = {}
@@ -118,14 +123,15 @@ def sweep(context: Any) -> int:
 
 def step_noted(context: Any) -> int:
     """One pass of `coordinator.step` (module docstring); the number of devices told of a new job. It never raises: a
-    failure is logged and the next sweep decides the task."""
+    task whose step fails is logged and left to the next sweep, and when the tasks cannot be read every note is put back
+    and the job woken again (`HELD_S`)."""
     began = _monotonic()
     pulls, tasks = noted.NOTED.take()
     tasks |= _waiting.keys()
     _waiting.clear()
     if not pulls and not tasks:
         return 0
-    for task_id in [task_id for task_id, at in _stepped.items() if began - at >= REST_S]:
+    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= began]:
         del _stepped[task_id]
     keys = sorted(pulls)
     named: dict[str, Any] = {"mode": store.MODE, "tasks": sorted(tasks)}
@@ -135,7 +141,12 @@ def step_noted(context: Any) -> int:
             found = [row[0] for row in connection.execute(_NOTED_TASKS, named).fetchall()]
     except Exception:
         LOG.exception("%s reading the tasks failed", noted.JOB)
+        noted.NOTED.back(pulls, tasks)
+        # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
+        wake(noted.JOB, after=min(HELD_S * 2 ** min(_unread[0], 16), SWEEP_INTERVAL_SECONDS))
+        _unread[0] += 1
         return 0
+    _unread[0] = 0
     told = 0
     counted = store.Count()
     due = [task_id for task_id in found if task_id not in _stepped]

@@ -1157,7 +1157,7 @@ def test_a_decision_that_fails_costs_no_other_build(
 
     monkeypatch.setattr(hubfacts, "CONCURRENT", 1)
     monkeypatch.setattr(hubdecide, "decide_finished", decide)
-    monkeypatch.setattr(hubfacts, "_step", lambda _context, job, **_: stepped.append(job.pull.number))
+    monkeypatch.setattr(hubfacts, "_step", lambda job, **_: stepped.append(job.pull.number))
     scene.builds = [finished_build() for _ in range(9)]
     run: Any = hubfacts.build_told if told else hubfacts.build_due
     with pytest.raises(RuntimeError, match="decision 1"):  # the job still shows the failure, at its end

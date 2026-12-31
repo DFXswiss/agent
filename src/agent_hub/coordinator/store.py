@@ -45,7 +45,7 @@
   and scopes, while those a kept state holds still count (`_facts_of`, `own`), and every writer of the newest one's
   state keeps `others` (`with_others`). A kept one that is merged or closed is decided once more - the machine's
   `closed`, audited with its number - and stays kept for `CLOSED_KEPT`, one with reviews carried over also longer, so
-  these count for its merged head (`_closed`, `carry.covered`).
+  these count for its merged head (`_closed`, `carry.covered`); of any other only its marker stays (`_marker`).
 - `delivered`: the device's outcome `delivered` of the jobs of one prompt (`agent_hub.notices.coordinator`), of any
   pull requests of the task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
@@ -1923,16 +1923,17 @@ def _left(
 ) -> list[Decision]:
     """The decisions of the kept pull requests `left` that are open no more (`step`): a `busy` one stays as it was, each
     other one is decided by `close` (`_closed`) from its state in the hub, asked in one statement (`_states_of`). One
-    long closed is not asked about (`_long_closed`): it drops, unless the hub carried its reviews over, which count for
-    its merged head (`carry.covered`)."""
+    long closed is not asked about (`_long_closed`): only its marker stays (`_marker`), or its whole state when the hub
+    carried its reviews over, which count for its merged head (`carry.covered`)."""
     unread = {key for key, state in left.items() if key in busy or _long_closed(state, now)}
     states = states_of(left.keys() - unread)
-    found = [
-        Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
-        if key in busy or (key in unread and state.carry)
-        else close(key, state, states.get(key))
-        for key, state in left.items()
-    ]
+    found: list[Decision | None] = []
+    for key, state in left.items():
+        if key in unread:
+            kept = state if key in busy or state.carry else _marker(state)
+            found.append(Decision(key, {"number": int(key.rpartition("#")[2])}, state, kept))
+        else:
+            found.append(close(key, state, states.get(key)))
     return [item for item in found if item is not None]
 
 
@@ -2281,12 +2282,22 @@ _STATES = (
 )
 """The state of those of the named pull requests that are the task's (the conditions of `_ONE`)."""
 CLOSED_KEPT = timedelta(days=7)
-"""How long the state of a closed pull request of the task stays kept; the history of the mode's row keeps it (E-66)."""
+"""How long the whole state of a closed pull request of the task stays kept, then its marker alone (`_marker`); the
+history of the mode's row keeps the rest (E-66)."""
 
 
 def _long_closed(state: machine.State, now: datetime) -> bool:
     """The kept pull request was decided `closed` at least `CLOSED_KEPT` ago."""
     return state.step == machine.CLOSED and state.since is not None and state.since <= now - CLOSED_KEPT
+
+
+def _marker(state: machine.State) -> machine.State:
+    """What stays of a pull request long closed: that the driver decided it `closed`, and what the machine takes over
+    when it starts over (`machine._observed`). So one reopened later is decided as any other reopened one, never as
+    one seen for the first time (`first_seen`), which could end it without its closing job."""
+    return machine.State(
+        step=state.step, repo=state.repo, number=state.number, head=state.head, since=state.since, taken=state.taken
+    )
 
 
 def _states_of(connection: Connection, task_id: UUID, keys: Collection[str]) -> dict[str, str]:
@@ -2334,7 +2345,7 @@ def _closed(
     meanwhile) - and its state stays kept for `CLOSED_KEPT`, so its carried runs count for its merged head
     (`carry.covered`); a kept `closed` one is not read again. One the hub no longer keeps as the task's (its link or its
     repository gone) is no pull request of the task any more, and one still open is the task's newest (a kept state of
-    it beside the newest one's own): both drop without a decision (None), as one closed for longer does."""
+    it beside the newest one's own): both drop without a decision (None)."""
     repo, _, number = key.rpartition("#")
     if state is None or state == "open":
         return None

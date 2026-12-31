@@ -1355,6 +1355,34 @@ def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing
     assert newest.scope_on
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+@pytest.mark.parametrize("days", [6, 8], ids=["whole state kept", "marker kept"])
+def test_a_reopened_older_pull_request_starts_over_however_long_it_was_closed(ops: Ops, days: int) -> None:
+    """One closed for longer than `store.CLOSED_KEPT` and reopened with both reviews clean and its checks green gets its
+    closing job like one closed for less, never `done` as one seen for the first time (`store.first_seen`)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)  # the older pull request NUMBER
+    _review(ops, repo, 1, "no_defect", comment=980, at=now)
+    _review(ops, repo, 2, "no_defect", comment=981, at=now)
+    _checks(ops, repo, "success", built=now)
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest pull request
+    _session(ops, session, "idle")
+    key = store.key_of(REPO, NUMBER)
+    since = store.in_ms(now - timedelta(days=days))
+    ended = machine.State(step="closed", repo=REPO, number=NUMBER, head=HEAD, since=since, closed_head=True)
+    driver = {**machine.State().json(now), store.OTHERS: {key: ended.json(now)}}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(driver), task)
+    _set(ops, repo, state="closed")
+    _sweep(ops, now)
+    assert machine.State.of(_driver(ops, task)[store.OTHERS][key]).step == "closed"
+    _set(ops, repo, state="open")
+    _sweep(ops, now + timedelta(minutes=1))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][key])
+    assert older.order is not None
+    assert (older.order.kind, older.closed_head) == ("closing", False)
+
+
 def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_decided(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -32,6 +32,7 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
+    monkeypatch.setattr(jobs, "_unread", [0])
     monkeypatch.setattr(passes, "PASSES", passes.Passes())
 
 
@@ -102,6 +103,68 @@ def test_one_push_to_the_base_is_one_decision_of_the_task(ops: Ops, monkeypatch:
     assert len(steps) == 1  # the notes are used up
 
 
+@pytest.mark.parametrize(
+    ("gap", "passes_"), [(0.0, 1), (0.08, 2), (1.0, PULLS)], ids=["at once", "one after another", "slowly"]
+)
+def test_every_build_of_a_push_reaches_a_step_within_a_second(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, gap: float, passes_: int
+) -> None:
+    """The ten builds of one push end `gap` seconds after each other, on a clock of the test's own: how many decisions
+    the task gets, and that none of the builds waits a second for the next one. Red before: ten decisions each time."""
+    now = base._now(ops)
+    _task_id, _session, repo = _task(ops, PULLS)
+    steps, clock, due = _steps(monkeypatch), [0.0], cast(list[float], [])
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+    for module in (noted, jobs):
+        monkeypatch.setattr(module, "wake", lambda _name, after=0.0: due.append(clock[0] + after))
+    builds = [index * gap for index in range(PULLS)]
+    left, decided = list(enumerate(builds, base.NUMBER)), cast(list[float], [])
+    while left or due:
+        if left and (not due or left[0][1] <= min(due)):
+            number, clock[0] = left.pop(0)
+            _built(repo, number)
+            continue
+        due.remove(earliest := min(due))
+        clock[0] = max(clock[0], earliest + 1e-6)  # a timer never ends early
+        before = len(steps)
+        jobs.step_noted(_context(ops, now))
+        if len(steps) > before:
+            decided.append(clock[0])
+    assert len(steps) == len(decided) == passes_
+    assert all(min(at for at in decided if at >= built) - built < 1 for built in builds)
+
+
+def test_no_wait_of_the_job_adds_up_to_a_second() -> None:
+    assert noted.SETTLE_S + jobs.REST_S < 1
+    assert noted.SETTLE_S + jobs.HELD_S < 1
+
+
+def test_a_failed_read_of_the_tasks_loses_no_note(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: the notes were gone with the first failed read, and the task waited for the next sweep."""
+    now = base._now(ops)
+    task, _session, repo = _task(ops)
+    other, other_session = base._on(ops)
+    base._session(ops, other_session, "idle")
+    steps, again, woken = _steps(monkeypatch), cast(list[float], []), cast(list[float], [])
+    monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: again.append(after))
+    monkeypatch.setattr(noted, "wake", lambda _name, after=0.0: woken.append(after))
+
+    def broken(*_args: Any, **_named: Any) -> None:
+        raise RuntimeError("an invented failure")
+
+    _built(repo, base.NUMBER)
+    jobs._waiting[UUID(other)] = 0.0  # one an earlier pass left
+    with monkeypatch.context() as patched:
+        patched.setattr(jobs, "transaction", broken)
+        assert [jobs.step_noted(_context(ops, now)) for _ in range(2)] == [0, 0]
+    assert again == [jobs.HELD_S, 2 * jobs.HELD_S]
+    _built(repo, base.NUMBER)
+    assert woken == [noted.SETTLE_S] * 2  # a new note waits for no retry
+    jobs.step_noted(_context(ops, now))
+    assert {found[0] for found in steps} == {task, other}
+    assert jobs._unread == [0]
+
+
 def test_a_task_just_decided_waits_and_is_not_forgotten(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """The builds of one push end one after another: a further one within `REST_S` joins the pass after it."""
     now = base._now(ops)
@@ -111,12 +174,12 @@ def test_a_task_just_decided_waits_and_is_not_forgotten(ops: Ops, monkeypatch: p
     monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: woken.append(after))
     _built(repo, base.NUMBER)
     jobs.step_noted(_context(ops, now))
-    clock[0] += 1
+    clock[0] += noted.SETTLE_S
     _built(repo, base.NUMBER)
     jobs.step_noted(_context(ops, now))
     assert len(steps) == 1
-    assert woken == [jobs.REST_S - 1]
-    clock[0] += jobs.REST_S - 1
+    assert woken == [pytest.approx(jobs.REST_S - noted.SETTLE_S)]
+    clock[0] = 100.0 + jobs.REST_S
     jobs.step_noted(_context(ops, now))
     assert [found[0] for found in steps] == [task, task]
 
@@ -167,6 +230,12 @@ def test_the_notes_have_a_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [kept.task(task) for task in tasks] == [True, False, False]
     assert kept.take() == (set(), {tasks[1], tasks[2]})
     assert kept.pull((tasks[0], 7))  # the first note after a pass took them wakes the job again
+    kept.take()
+    kept.task(tasks[2])
+    kept.back([], tasks[:2])
+    assert kept.take() == (set(), {tasks[1], tasks[2]})  # what is put back counts as older than a note since
+    kept.back([(tasks[0], 7)], [])
+    assert kept.pull((tasks[0], 8))  # and the next note still wakes the job
 
 
 def test_every_task_of_a_pass_is_decided_at_its_own_time(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,12 +293,13 @@ def test_the_statements_of_a_pass_do_not_grow_with_the_closed_pull_requests(
     assert closed(base.NUMBER + 1, base.NUMBER + 6) == 1
 
 
-@pytest.mark.parametrize(("days", "carried", "kept"), [(6, False, True), (8, False, False), (8, True, True)])
-def test_a_pull_request_closed_long_ago_is_dropped(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, days: int, carried: bool, kept: bool
+@pytest.mark.parametrize(("days", "carried", "whole"), [(6, False, True), (8, False, False), (8, True, True)])
+def test_of_a_pull_request_closed_long_ago_only_the_marker_stays(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, days: int, carried: bool, whole: bool
 ) -> None:
-    """One closed for longer than `store.CLOSED_KEPT` is read no more and drops; one whose reviews the hub carried over
-    stays, because its merged head counts them. Red before: every closed one stayed, and was read, for ever."""
+    """One closed for longer than `store.CLOSED_KEPT` is read no more and keeps its marker alone; one whose reviews the
+    hub carried over keeps its state, because its merged head counts them. Red before: every closed one was read for
+    ever."""
     now = base._now(ops)
     task, _session, repo = _task(ops, 2)
     base._sweep(ops, now)
@@ -244,7 +314,8 @@ def test_a_pull_request_closed_long_ago_is_dropped(
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(driver), task)
     found = _statements(monkeypatch)
     base._sweep(ops, now)
-    assert (key in base._driver(ops, task).get(store.OTHERS, {})) == kept
+    marker = machine.State(step="closed", repo=base.REPO, number=base.NUMBER, head=base.HEAD, since=at)
+    assert machine.State.of(base._driver(ops, task)[store.OTHERS][key]) == (ended if whole else marker)
     assert (store._STATES in found) == (days < store.CLOSED_KEPT.days)
 
 

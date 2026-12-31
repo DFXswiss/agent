@@ -553,8 +553,8 @@ def _kept_and_started(
         with transaction(pool) as connection:
             assert store.step(connection, task_id, now, None) is not None
 
-    # a kept one merged or closed (`_ONE`, then its facts and its decision `closed`) and one whose link is gone (`_ONE`
-    # alone, dropped), decided afresh from the state before each time (Review 1, round 6)
+    # a kept one merged or closed (`_ONE`, then its facts and its decision `closed`) and one whose link is gone (it
+    # drops, as `_STATES` does not find it), decided afresh from the state before each time (Review 1, round 6)
     owner.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = 42", (repo,))
 
     def held() -> None:
