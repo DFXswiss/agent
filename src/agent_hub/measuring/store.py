@@ -406,16 +406,18 @@ def published(connection: Connection, run_id: UUID, commit_sha: str, number: int
     return done.rowcount == 1
 
 
-def refreshed(connection: Connection, run_id: UUID, commit_sha: str, text: str, *, follows: str, base: str) -> None:
+def refreshed(connection: Connection, run_id: UUID, commit_sha: str, text: str, *, follows: str, base: str) -> bool:
     """Keep the newer commit the hub wrote for the open pull request of an ended run, before the branch moves to it: by
     it the pull request stays the hub's own (`agent_hub.prflow.measured`). `follows` is the head of the branch it
     follows and `base` the head of develop it is written on; `text`, what the pull request has to say of exactly this
-    commit, is open until `told`."""
-    connection.execute(
+    commit, is open until `told`. False, and nothing kept, when the run no longer has `follows` as its commit: another
+    pass kept one meanwhile, and the branch may be there already."""
+    done = connection.execute(
         "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, open_text = %s"
-        " WHERE id = %s AND state = 'done'",
-        (commit_sha, follows, base, commit_sha, text, run_id),
+        " WHERE id = %s AND state = 'done' AND commit_sha = %s",
+        (commit_sha, follows, base, commit_sha, text, run_id, follows),
     )
+    return done.rowcount == 1
 
 
 def told(connection: Connection, run_id: UUID, commit_sha: str) -> None:
