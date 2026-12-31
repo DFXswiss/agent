@@ -25,14 +25,14 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    What a device reports of its operations and sessions - events, steps, transitions, audit rows - alternates all the
    time and shares a part (`JOINING_KINDS`, `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the
    kind stored a few items a push, and a busy device fell minutes behind. Each part is a small push of its own, in
-   request order: it holds the device's stream row, claims its work VMs, stores its events, runs its items and writes its receipts and the stream
-   position, and commits all of that together. So an event is stored exactly when its receipt is (a second push of the
-   device finds both, whatever it carries), and nothing behind the item a push ends at is stored. The route runs at
-   most `PARTS` parts a push, then answers what they stored: `acked_through` = the last stored item, no later result,
-   as after a reseal, and the runner pushes the rest from there. A failure of the first part fails the push; one of a
-   later part ends it at the part before, and the runner's next push meets the failure as its first part. A part never
-   acknowledges an item behind it, also when another push of the device stored that `origin_seq` meanwhile: only the
-   part that takes the item compares its text with the receipt.
+   request order: it holds the device's stream row, claims its work VMs, stores its events, runs its items and
+   writes its receipts and the stream position, and commits all of that together. So an event is stored exactly when
+   its receipt is (a second push of the device finds both, whatever it carries), and nothing behind the item a push
+   ends at is stored. The route runs at most `PARTS` parts a push, then answers what they stored: `acked_through` =
+   the last stored item, no later result, as after a reseal, and the runner pushes the rest from there. A failure of
+   the first part fails the push; one of a later part ends it at the part before, and the runner's next push
+   meets the failure as its first part. A part never acknowledges an item behind it, also when another push of the
+   device stored that `origin_seq` meanwhile: only the part that takes the item compares its text with the receipt.
    What is left to wait for under a head are the common rows of rule 5, which pushes of other devices may write too.
 2a. **A part with events takes the scope heads last.** It only checks its events first (`check_events`: the
    organizations' rows, no scope head), runs its items and takes the heads in its last pipeline, with the statement
@@ -46,12 +46,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
    again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
 2b. **A part of nothing but events** that cannot do that (one outside `JOINING_KINDS` or a refused one) stores them
-   in one call (`store_events`), behind the audit lock when an audit row is to come. If the events are refused, the checks alone
-   find the refused ones, before any head is locked: the first event whose refusal is `epoch_stale` (E6) gets
-   `status:"reseal"` and processing stops there (`acked_through` = the previous item, no later item is processed and
-   none is answered); any other content refusal (as in rule 3) rejects that event. Resealing is only offered for E6:
-   the checks of `append_events` stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7
-   is rejected after its reseal.
+   in one call (`store_events`), behind the audit lock when an audit row is to come. If the events are
+   refused, the checks alone find the refused ones, before any head is locked: the first event whose refusal is
+   `epoch_stale` (E6) gets `status:"reseal"` and processing stops there (`acked_through` = the
+   previous item, no later item is processed and none is answered); any other content refusal (as in rule 3) rejects
+   that event. Resealing is only offered for E6: the checks of `append_events` stop at the first failing rule, and
+   E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement

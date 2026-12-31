@@ -435,7 +435,8 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
     print(f"\nOperations asked: {len(asked)}; when the load ended {open_operations} were open and {left} items queued,")
     print(f"which took {drained:.1f} s more. Items a push stored: mean {sum(stored) / max(1, len(stored)):.1f}")
     print(f"Lag of an item in the queue of its device: {spread([lag for d in devices for lag in d.lags])}")
-    print(f"From the registration to the stored end (it runs {RUN_S} s): {spread([e for d in devices for e in d.ends])}")
+    ends = [end for device in devices for end in device.ends]
+    print(f"From the registration to the stored end (it runs {RUN_S} s): {spread(ends)}")
     print(f"Slowest device's largest lag, per device: {sorted(round(max(d.lags, default=0), 1) for d in devices)}")
     print(f"Answers: {dict(sorted(answers.items()))}", flush=True)
     return lock
