@@ -47,7 +47,7 @@ Three things already stand between the platform and a person's computer:
    At another ID, or without a remembered one, they are read after it, because an answer from before could belong to the former pairing.
    When the ID is another one, or a read says that the pairing ended, the app drops all of them and what the last notification was about, because the next pairing may belong to another person.
    Nothing of a former pairing stays and nothing starts after a stop: both hold also when a refresh is stopped before, during or after the question for the ID, and also for a pairing the app only remembers from before a restart.
-   A page that opens while the ID is asked for waits for the answer; without one it is not read, says that it could not be loaded, and "Read again" reads it.
+   A page that opens while the ID is asked for waits for the answer; without one it is not read, says that it could not be loaded, and "Reload" reads it.
    One place in the app decides what counts of a read that started beside the question for the ID, and no case keeps more than reading after the question would:
 
    | The ID | The read has values | The read says that the pairing ended | The read failed otherwise |
@@ -58,7 +58,8 @@ Three things already stand between the platform and a person's computer:
    | is the known one or cannot be read, and the refresh was stopped | they are dropped, and nothing is started | everything is dropped, and nothing is started | the last values stay, and nothing is started |
    | is another one, and the refresh was stopped | everything is dropped, and nothing is started | everything is dropped, and nothing is started | everything is dropped, and nothing is started |
 
-   At another ID the reads that began beside the question are ended, and both begin again at once; when the ID cannot be read, they are still heard, because one of them may say that the pairing ended.
+   At another ID the reads that began beside the question are ended, and both begin again at once.
+   When the ID cannot be read, they are ended as well, so that "Try again" starts a new refresh at once; only what one of them already said about an ended pairing still counts.
 
    macOS keeps a notification outside the app and shows it on a locked screen, so one about a question carries a fixed sentence and no title, like the push notifications of ADR-456.
    Who used how much, the names of these people, the tokens per hour and the lists of tasks it reads only while their page is shown, and drops them when the page is left; a failure of these reads stays in its place.

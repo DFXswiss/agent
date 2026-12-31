@@ -2,10 +2,11 @@
 people of an organization with `COUNT` subscriptions, each used in every five minutes of the last eight days, and `GET
 /v1/me/subscriptions/summary` with the kept row. Every person is an admin with a private organization the subscriptions
 serve, and each organization has a kept figure of both programs, that of the first one below the threshold of `low`: so
-the job reads who is served, what is released for the private organization itself, and when `low` runs again. The slowest
-statement of the job is the row `WORK subscriptions.overview` of the list of the response times, which holds it to 100
-ms as the route's row does the answer; the test judges no time (ADR-3753). The volume is above the 77 subscriptions DFX's organization owns since 2026-12-21;
-no production row was read."""
+the job reads who is served, what is released for the private organization itself, and when `low` runs again.
+
+The slowest statement of the job is the row `WORK subscriptions.overview` of the list of the response times, which holds
+it to 100 ms as the route's row does the answer; the test judges no time (ADR-3753). The volume is above the 77
+subscriptions DFX's organization owns since 2026-12-21; no production row was read."""
 
 from __future__ import annotations
 

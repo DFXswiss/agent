@@ -246,7 +246,7 @@ final class MenuBarStore: ObservableObject {
             if visiblePeople != nil, peopleJob == nil { requestPeople() }
             if visibleTasks != nil, tasksJob == nil { requestTasks() }
         }
-        // Also after a failed check: one of the two may still say that the pairing ended.
+        // Also after a failed check: one of the two may already have said that the pairing ended.
         _ = await (summary, counts)
         guard checked, !Task.isCancelled else { return }
         if !offline, readAt != nil, unpaired { unpaired = false }
@@ -328,7 +328,7 @@ final class MenuBarStore: ObservableObject {
     /// | --- | --- |
     /// | names another agent | is one to the former pairing: ended, and read again at once |
     /// | names the known agent | counts |
-    /// | fails | does not count |
+    /// | fails | does not count: ended, so the next refresh can start |
     /// | ends with a stopped refresh | does not count, and nothing is read again |
     ///
     /// That the pairing the check named, or without one the known pairing, ended counts always, whoever found it, also
@@ -340,9 +340,10 @@ final class MenuBarStore: ObservableObject {
         let early = known == nil ? nil : Task { await result(read) }
         return await withTaskCancellationHandler {
             let checked = try? await check.value.get()
+            // Its answer cannot count any more, so nothing waits for it; what it already said is still heard.
+            if checked == nil || checked?.agent != known { early?.cancel() }
             let last: Result<Value, Error>?
             if let checked, checked.agent != known {
-                early?.cancel()
                 asked = checked.pairing
                 last = await result(read)
             } else {
@@ -412,7 +413,10 @@ final class MenuBarStore: ObservableObject {
               let days = summary.value?.overview?.tokens else { return }
         tokenJob = Task { [weak self, client] in
             let result: Result<TokenUse, Error>
-            do { result = .success(try await client.fetchTokenUse(days)) } catch { result = .failure(error) }
+            do {
+                try Task.checkCancellation()
+                result = .success(try await client.fetchTokenUse(days))
+            } catch { result = .failure(error) }
             guard !Task.isCancelled, let self else { return }
             self.tokenJob = nil
             if case .failure(let error) = result { self.note(error) }

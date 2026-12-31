@@ -503,28 +503,45 @@ final class MenuBarStoreTests: XCTestCase {
         }
     }
 
-    /// The check already failed when one of the reads beside it says why.
-    func testAFailedCheckStillHearsFromAnEarlyReadThatThePairingEnded() async throws {
-        for read in Numbered.Read.allCases {
-            let client = Numbered()
-            let store = store(client)
-            defer { store.stop() }
-            await store.refreshAll()
-            let check = Gate(), early = Gate()
-            await client.pair(nil, answering: check,
-                              turns: [.init(read: read, gate: early, error: .unpaired, heeds: true)])
-            let refresh = Task { await store.refreshAll() }
-            try await client.began(2)
-            await check.release()
-            for _ in 0..<400 where !store.offline { try await Task.sleep(for: .milliseconds(5)) }
-            XCTAssertEqual(store.summary.value?.free, 1, "\(read)")
-            try await Task.sleep(for: .milliseconds(20))
-            await early.release()
-            await refresh.value
-            XCTAssertTrue(store.unpaired, "\(read)")
-            XCTAssertNil(store.summary.value, "\(read)")
-            XCTAssertNil(store.counts.value, "\(read)")
-        }
+    /// The early reads never answer by themselves: a failed check ends them, so "Try again" starts anew at once.
+    func testAFailedCheckEndsTheEarlyReadsAndTheNextRefreshStartsAtOnce() async throws {
+        let client = Numbered()
+        let store = store(client)
+        defer { store.stop() }
+        await store.refreshAll()
+        let check = Gate()
+        await client.pair(nil, answering: check,
+                          turns: [.init(read: .summary, heeds: true), .init(read: .counts, heeds: true)])
+        let refresh = Task { await store.refreshAll() }
+        try await client.began(2)
+        await check.release()
+        let ended: Void? = try await within(5) { await refresh.value }
+        XCTAssertNotNil(ended)
+        let cancelled = await client.cancelled
+        XCTAssertEqual(cancelled, 2)
+        XCTAssertTrue(store.offline)
+        XCTAssertEqual(store.summary.value?.free, 1)
+        await client.pair("first", answering: check)
+        store.opened()
+        try await client.began(3)
+        for _ in 0..<400 where store.offline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(store.summary.value?.free, 3)
+        XCTAssertEqual(store.counts.value?.questions, 3)
+    }
+
+    /// The jobs of the pages are ended before they began.
+    func testAStopBeforeAPageIsReadStartsNone() async throws {
+        let client = Numbered()
+        let store = store(client)
+        await store.refreshAll()
+        store.showPeople(.week)
+        store.requestTokenUse()
+        store.showTasks(TaskQuery())
+        XCTAssertNotNil(store.tokenJob)
+        store.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        let started = await [client.pages, client.charts]
+        XCTAssertEqual(started, [0, 0])
     }
 
     /// After a restart only the notifier knows the former pairing. A stop during or after the check that names another
