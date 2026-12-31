@@ -3,7 +3,7 @@
 
 A VM placed on another device gets its connection only when the hub admitted both ends of its stream, one after the
 other. Each admission waited for a thread of the device calls and held up every later frame and heartbeat of its socket
-meanwhile, so under load the tickets came after the runner had given up.
+meanwhile, so under load both waits added up to many seconds before the stream could open.
 
 - `Backlog`: the work of one socket. What belongs to one key runs in its order, everything else side by side.
 - `Asked`: questions of all sockets, answered together by one worker thread at a time (the admissions).

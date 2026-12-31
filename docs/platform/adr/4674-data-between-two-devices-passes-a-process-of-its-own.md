@@ -51,7 +51,7 @@ Faster handling of a frame moves that point but does not remove it, because the 
 ## Addendum of 2026-12-31: an end waits behind no other device call
 
 The two ends of a stream of calls are admitted one after the other, because the target opens its end only when the hub has admitted the source.
-Each admission took a thread of the device calls and held up every later frame and heartbeat of its device socket, so with a crowded device lane the tickets came after the runner had given up.
+Each admission took a thread of the device calls and held up every later frame and heartbeat of its device socket, so with a crowded device lane both waits added up to many seconds before the stream could open.
 
 - The hub judges the ends that wait, of all devices, together: one thread and one connection of the general lane at a time.
 - A device socket handles different streams and its heartbeats side by side, and the frames of one stream in their order.

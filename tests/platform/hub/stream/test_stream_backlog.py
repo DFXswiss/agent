@@ -1,9 +1,10 @@
 """The ends of a stream wait behind no other device call (`agent_hub.stream.backlog`).
 
-On 2026-12-31 most VMs placed on another device failed: the hub sent the tickets of a stream of calls only after each of
-its two ends had waited for a thread of the device calls, and the runner had given up by then. The first test holds the
-hub in that state - every thread of the device calls taken, a heartbeat waiting for one, the audit lock held by another
-transaction - and opens, records and opens again a stream of calls on the real hub. The others test the parts alone."""
+On 2026-12-31 most VMs placed on another device failed, and their streams of calls ended without a pairing: the hub sent
+the tickets only after each of the two ends had waited for a thread of the device calls, many seconds each. The first
+test holds the hub in that state - every thread of the device calls taken, a heartbeat waiting for one, the audit lock
+held by another transaction - and opens, records and opens again a stream of calls on the real hub. The others test the
+parts alone."""
 
 from __future__ import annotations
 
