@@ -20,8 +20,13 @@ A refresh that broke off is finished by a later pass, also when the conflict is 
 the new commit before the branch moves to it, and until GitHub took this text it is open. The later pass sends exactly
 that commit and that text (`writer.Repository.finish`) and reads nothing at GitHub: the head and the pull request are
 what the central synchronization read, and what changed on develop or in its lists since changes no word of the text.
-The provider looks up in the hub's record by itself that exactly this commit and this pull request are open
-(`dfx_app.pending`).
+The provider looks up in the hub's record by itself, before each of the two writes, that exactly this commit and this
+pull request are open (`dfx_app.pending`).
+
+Two passes may refresh the same pull request at once, as while one hub takes over from another. Each writes a commit of
+its own, but the run keeps only the first (`store.refreshed`), and the other pass ends before it moves the branch. A
+new commit goes the same way as one that broke off, so the provider refuses the text of a pass that was overtaken before
+it asked the record. Only in the short moment between that look and the request can an older text still be written.
 """
 
 from __future__ import annotations
@@ -37,7 +42,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN
+from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
 from agent_hub.measuring import night, rules, store, text, writer
@@ -51,8 +56,8 @@ NO_WRITER = frozenset({"not_configured", "environment_refused"})
 """The codes of a hub without DFX Agent's App: for good outside production, where no real credential exists (point 9),
 but in production also those of a hub that has just started."""
 RUNS = 5
-SERVES = timedelta(hours=72)
-"""How long the results of a run serve a release: an older pull request is not worth a new commit."""
+SUPERSEDED = "refresh_superseded"
+"""The code of a pass that lost against another one of the same refresh (`store.refreshed`)."""
 AGAIN = timedelta(minutes=10)
 """The time between two looks at GitHub for the same conflict (`_refresh`)."""
 ASKED: dict[UUID, datetime] = {}
@@ -73,13 +78,13 @@ _IN_CONFLICT = (
 _CONFLICTS = (
     f"{_RUN}, CASE WHEN {OPEN} THEN m.open_text END, {_IN_CONFLICT} IS TRUE{_FROM}"
     " JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
-    f" WHERE m.state = 'done' AND m.ended_at > %s AND {OWN} AND ({_IN_CONFLICT} OR {OPEN}) AND {NEWEST}"
+    f" WHERE m.state = 'done' AND {SERVING} AND {OWN} AND ({_IN_CONFLICT} OR {OPEN}) AND {NEWEST}"
     " ORDER BY m.created_at DESC, m.id DESC"
 )
 """The newest run of each open pull request from the branch into develop whose head is the run's commit and in conflict,
 or whose refresh broke off with a kept text (`OPEN`); its head is then that commit or still the one before it. All of it
-is what the central synchronization read, so a pull request somebody pointed at another branch is left alone. A text of
-another commit than the run's is none: an earlier version of the hub keeps none."""
+is what the central synchronization read, so a pull request somebody pointed at another branch is not refreshed. A text
+of another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -323,9 +328,15 @@ def _title(run: Run) -> str:
 
 
 def _write(
-    context: Any, run: Run, repository: writer.Repository, standing: writer.Standing, keep: Callable[[str, str], None]
+    context: Any,
+    run: Run,
+    repository: writer.Repository,
+    standing: writer.Standing,
+    keep: Callable[[str, str], None],
+    *,
+    refreshes: int | None = None,
 ) -> writer.Written:
-    """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` as in
+    """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` and `refreshes` as in
     `writer.Proposal`."""
     with transaction(context.pool) as connection:
         changed, earlier = changes(connection, run, standing.number)
@@ -336,7 +347,8 @@ def _write(
     def words(newer: Mapping[str, tuple[str, ...]]) -> tuple[str, str]:
         return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
 
-    return repository.write(standing, changed, writer.Proposal(text.message(run.head), words, run.commit, keep))
+    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes)
+    return repository.write(standing, changed, proposal)
 
 
 def _publish(context: Any, run: Run) -> writer.Written:
@@ -370,10 +382,12 @@ def _refresh(context: Any, run: Run) -> bool:
 
     def keep(commit: str, said: str) -> None:
         with transaction(context.pool) as connection:
-            store.refreshed(connection, run.id, commit, said, follows=head, base=standing.base)
+            if not store.refreshed(connection, run.id, commit, said, follows=head, base=standing.base):
+                raise writer.NotWritten(SUPERSEDED)  # before the branch moves, so the commit of the other pass stays
 
     # a commit in conflict is never the one to write, so the writer does not read it to compare (`Proposal.commit`)
-    _told(context, run, _write(context, replace(run, commit=None), repository, standing, keep).commit)
+    written = _write(context, replace(run, commit=None), repository, standing, keep, refreshes=standing.number)
+    _told(context, run, written.commit)
     return True
 
 
