@@ -12,7 +12,8 @@ behind or ahead of the world's, or be set in between, and the world never asks i
 
 - a check of an unreviewed head began only by a start past the review rule that the hub recorded `taken`, that no check
   spent before and whose head every answer of GitHub showed since the hub took it;
-- a check of a reviewed head never ran on the account of a workgroup nobody ordered it for;
+- an ordered check of a reviewed head never ran on the account of a workgroup nobody ordered it for, in the theme that
+  is about it;
 - a download link was asked of GitHub exactly as often as a check was sent with one (KONZEPT E-93);
 - the calls that read facts at GitHub are at most those of the same course without the starts ADR-4463 admitted, until
   a controller starts again beside a running check whose draft lost its label: it follows that check to its end
@@ -48,13 +49,14 @@ from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 from agent_runner.ci.repos import Repository
 
 from .kit import ORG, PR_SESSION, PR_TASK, SHA, WG
-from .test_controller import NEW, _tick
+from .test_controller import DEFINITION, NEW, _tick
 from .test_controller_elsewhere import LinkingGitHub
 from .test_start_lifecycle import TRANSFERS, AreaLink, Counted
-from .test_starts_controller import MIXED, THIRD, Crash, Hub, _setup, outside_start, past_start, rerun, start
+from .test_starts_controller import THIRD, Crash, Hub, _setup, outside_start, past_start, rerun, start
 
-HEAVY = "lint"
-"""The heavy check of `MIXED`."""
+LINT = "lint"
+"""The check of `DEFINITION` the starts name. Like `unit` it is light (no heavy one runs in the CI, ADR-4552), so it
+starts by itself as well once the head has its Review 1."""
 OPEN_S = 3600.0
 """How long the hub keeps a start open (`agent_hub.cistart.store.OPEN_FOR_S`)."""
 PAGE = 20
@@ -62,7 +64,7 @@ PAGE = 20
 JOB_S = 60.0
 """How often the hub ends the open starts nobody can take any more (`agent_hub.cistart.store.end_outdated`)."""
 CLOCK_JUMP_S = 7200.0
-CHANGED = MIXED.replace(b"make lint", b"make lint2")
+CHANGED = DEFINITION.replace(b"make lint", b"make lint2")
 """Another definition of the same checks."""
 STEPS = 45
 
@@ -212,17 +214,11 @@ class World:
         """How long the hub's next answer to `starts` takes to arrive."""
         self.jumped = self.adopted = self.follows = False
         self.link = WorldLink(self, tmp_path / "spool")
-        reasons = ["runner_restarted"]
-        self.link.schedule = {
-            "attempts": 3,
-            "backoff_s": [30],
-            "reasons": reasons,
-            "heavy": {"attempts": 2, "reasons": reasons},
-        }
+        self.link.schedule = {"attempts": 3, "backoff_s": [30], "reasons": ["runner_restarted"]}
         self.reviewed = {SHA} if theme.reviewed else set()
         self.link.first = {SHA: theme.reviewed, NEW: False}
         self.github = WorldGitHub(self, tmp_path / "spool")
-        self.github.files["develop"] = MIXED
+        self.github.files["develop"] = DEFINITION
         self.counted = Counted(self.github)
         self.control = self.begin()
 
@@ -283,11 +279,14 @@ class World:
         orders = {
             ident: row
             for ident, row in hub.starts.items()
-            if ident in self.taken and row["head_sha"] == sha
-            if name in row["checks"] or (name == HEAVY and not row["checks"])
+            if ident in self.taken and row["head_sha"] == sha and name in row["checks"]
         }
         if sha in self.reviewed:
-            if name == HEAVY and not any(row.get("wg_id", wg) == wg or self.anywhere(row) for row in orders.values()):
+            # An ordered check runs for the workgroup its order named. Without an order it starts by itself, for whoever
+            # bears the head: also where a ledger that took no write lost the order, so this is judged only in the theme
+            # that is about it, in which every write arrives.
+            fits = any(row.get("wg_id", wg) == wg or self.anywhere(row) for row in orders.values())
+            if self.theme.reviewed and orders and not fits:
                 self.faults.append(f"{found.key} runs for {wg}, which no start names")
             return
         releases = {
@@ -352,7 +351,8 @@ class World:
         """Nothing happens."""
 
     def do_past(self, share: float) -> None:
-        names = () if share > 0.9 else (HEAVY, "unit") if share > 0.75 else (HEAVY,)
+        """An admin's start; one without a name, which an older hub may still list, is refused and releases nothing."""
+        names = () if share > 0.9 else (LINT, "unit") if share > 0.75 else (LINT,)
         wg = THIRD if self.theme.foreign and share < 0.15 else self.bearer
         self.give(past_start(self.ident(), checks=names, wg=wg), kind="past")
 
@@ -364,9 +364,9 @@ class World:
     def do_member(self, _share: float) -> None:
         ident = self.ident()
         if self.theme.outside:
-            self.give(outside_start(ident, checks=(HEAVY,), wg=self.bearer, outside=True), kind="beyond")
+            self.give(outside_start(ident, checks=(LINT,), wg=self.bearer, outside=True), kind="beyond")
         else:
-            self.give(start(ident, checks=(HEAVY,)), kind="ordinary")
+            self.give(start(ident, checks=(LINT,)), kind="ordinary")
 
     def do_rerun(self, _share: float) -> None:
         ident = self.ident()
@@ -377,7 +377,7 @@ class World:
 
     def do_admin(self, share: float) -> None:
         wg = THIRD if self.theme.foreign and share < 0.5 else self.bearer
-        given = outside_start(self.ident(), checks=(HEAVY,), wg=wg, by_admin=True, outside=self.theme.outside)
+        given = outside_start(self.ident(), checks=(LINT,), wg=wg, by_admin=True, outside=self.theme.outside)
         self.give(given, kind="beyond")
 
     def moved(self, share: float) -> None:
@@ -493,8 +493,9 @@ class World:
         self.link.restart()
 
     def do_finish(self, _share: float) -> None:
-        """Every running check fails: one that passed would answer a later start without running."""
-        self.link.area.finish("failed")
+        """Every running check ends by a fault the hub's schedule does not repeat, so a later start runs it again: one
+        that passed or failed would answer that start without running."""
+        self.link.area.finish("error")
 
     def do_room(self, _share: float) -> None:
         self.room = "here"
@@ -510,7 +511,7 @@ class World:
         self.bearer = THIRD if self.bearer == WG else WG
 
     def do_defined(self, _share: float) -> None:
-        self.github.files["develop"] = CHANGED if self.github.files["develop"] == MIXED else MIXED
+        self.github.files["develop"] = CHANGED if self.github.files["develop"] == DEFINITION else DEFINITION
 
     def do_review(self, _share: float) -> None:
         if self.pull is not None:
@@ -538,11 +539,11 @@ class World:
             # the keys the controller used are kept by the wall clock (`left_runs`): forgotten early, a new start may
             # take the first key again and join the check that ended under it, until the runner forgets that as well
             self.now += self.link.area.keep_s + 1.0
-        before = sum(f"/{HEAVY}" in key for key in self.link.launched)
+        before = sum(f"/{LINT}" in key for key in self.link.launched)
         self.step("past", 0.52)
         self.step("tick", 0.2)
         self.check()
-        assert sum(f"/{HEAVY}" in key for key in self.link.launched) == before + 1, self.course
+        assert sum(f"/{LINT}" in key for key in self.link.launched) == before + 1, self.course
 
 
 @dataclass(frozen=True)

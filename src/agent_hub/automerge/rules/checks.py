@@ -399,14 +399,22 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
     return "pending" if waiting else "success"
 
 
-def only_hub_statuses_open(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> bool:
-    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays alone (ADR-2915, ADR-3794;
-    no copy): the head carries one, and every other check run and status passed or there is none. GitHub counts each
-    status and check run that is not green, so a waiting or red entry of the light checks and a shown run that goes or
-    failed make the word `unstable`, whatever the checks say. One that is green by now counts too: GitHub gave its word
-    before the lists were read."""
-    own = any(status["context"] in HUB_STATUSES for status in statuses) or len(judged(runs)) < len(runs)
-    return own and checks_state(runs, statuses) in ("none", "success")
+def without_heavy(statuses: list[dict[str, Any]], heavy: frozenset[str]) -> list[dict[str, Any]]:
+    """The statuses but those of the contexts `heavy`, the heavy checks of the base's definition: none runs in the CI,
+    so what an earlier controller left there neither passes nor fails a head (ADR-4552)."""
+    return [status for status in statuses if status["context"] not in heavy]
+
+
+def only_hub_statuses_open(
+    runs: list[dict[str, Any]], statuses: list[dict[str, Any]], heavy: frozenset[str] = frozenset()
+) -> bool:
+    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays, or a status of a check that
+    never runs (`heavy`, `without_heavy`), alone (ADR-2915, ADR-3794; no copy): the head carries one, and every other
+    check run and status passed or there is none. GitHub counts each status and check run that is not green, so a
+    waiting or red entry of the light checks and a shown run that goes or failed make the word `unstable`, whatever the
+    checks say. One that is green by now counts too: GitHub gave its word before the lists were read."""
+    own = any(status["context"] in HUB_STATUSES | heavy for status in statuses) or len(judged(runs)) < len(runs)
+    return own and checks_state(runs, without_heavy(statuses, heavy)) in ("none", "success")
 
 
 def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:

@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { type PullState, PULLS_MAX } from '../../../src/core/pulls/checks';
+import { STATES_PAGES_MAX } from '../../../src/core/pulls/hubState';
 import {
   beingChecked,
   checkPulls,
@@ -16,6 +17,7 @@ import {
   type Timer,
 } from '../../../src/core/pulls/status';
 import { pullStatus } from '../../../src/core/pulls/state';
+import { canFix, displayOf } from '../../../src/core/pulls/view';
 import { taskWorld, type TaskWorld } from '../tasks/world';
 
 const SHA = 'a'.repeat(40);
@@ -195,6 +197,174 @@ describe('readStatuses', () => {
     await expect(readStatuses(w.context, target(w), refs)).rejects.toMatchObject({ code: 'response_invalid' });
     w.client.on(`GET /v1/orgs/${w.org}/pulls/summary`, () => 'x');
     await expect(readStatuses(w.context, target(w), refs)).rejects.toMatchObject({ code: 'response_invalid' });
+  });
+});
+
+describe('readStatuses of a repository outside the core ones', () => {
+  const READ_AT = '2026-12-15T10:05:00.000Z';
+  /** A row of `GET /v1/orgs/{org}/pulls/states`. */
+  const shown = (repo: string, number: number, extra: Record<string, unknown> = {}) => ({
+    ...row(repo, number),
+    ci: 'pass',
+    review1: null,
+    review2: null,
+    read_at: READ_AT,
+    task: null,
+    task_hidden: false,
+    display_only: true,
+    ...extra,
+  });
+  const named = (repo: string, extra: Record<string, unknown> = {}) => ({
+    repo,
+    reader: 'ok',
+    read_error: null,
+    read_at: READ_AT,
+    ...extra,
+  });
+  const page = (pulls: unknown[], repos: unknown[], next: string | null = null) => ({
+    pulls,
+    repos,
+    next,
+    more: next !== null,
+  });
+  const path = (w: TaskWorld) => `GET /v1/orgs/${w.org}/pulls/states`;
+
+  it('takes the state from the states route and names no head repository of a pull request it only shows', async () => {
+    const { w } = await world();
+    w.client.on(path(w), () =>
+      page(
+        [shown('x/y', 1), shown('x/y', 2, { display_only: false }), shown('x/y', 3, { author: null, read_at: null })],
+        [named('x/y')],
+      ),
+    );
+    const refs = [1, 2, 3].map((number) => ({ repo: 'X/Y', number }));
+    const states = await readStatuses(w.context, target(w), [...refs, { repo: 'a/b', number: 1 }]);
+    expect(states.get('x/y#1')).toMatchObject({ repo: 'X/Y', found: true, mergeable: false, head_repo: null });
+    const fixable = (key: string) =>
+      canFix(displayOf(refs[0]!, { status: 'ready', state: states.get(key) as PullState, at: 1 }), true);
+    expect(fixable('x/y#1')).toBe(false);
+    // a core repository the summary does not name keeps what the view knows of it
+    expect(states.get('x/y#2')).toMatchObject({ head_repo: 'X/Y' });
+    expect(fixable('x/y#2')).toBe(true);
+    expect(states.get('x/y#3')).toMatchObject({ found: true });
+    expect(states.get('a/b#1')).toMatchObject({ found: true });
+    expect(w.client.of(path(w))).toHaveLength(1);
+  });
+
+  it('does not read the route for core repositories alone', async () => {
+    const { w } = await world();
+    w.client.on(path(w), () => page([], []));
+    await readStatuses(w.context, target(w), [{ repo: 'a/b', number: 1 }]);
+    expect(w.client.of(path(w))).toHaveLength(0);
+  });
+
+  it('names why a pull request has no state', async () => {
+    const { w } = await world();
+    w.client.on(path(w), () =>
+      page(
+        [
+          'junk',
+          { repo: 5, number: 1 },
+          { repo: 'x/y', number: '1' },
+          shown('x/other', 1),
+          shown('x/form', 1, { state: 'dirty' }),
+          shown('x/flag', 1, { display_only: 'yes' }),
+          shown('x/late', 1),
+        ],
+        [
+          'junk',
+          { repo: null },
+          named('x/read'),
+          named('x/unread', { read_at: null }),
+          named('x/failing', { reader: 'failing' }),
+          named('x/refused', { read_error: 'not_installed' }),
+          named('x/late', { reader: 'throttled' }),
+          named('x/throttled', { reader: 'throttled' }),
+          named('x/off', { reader: 'not_configured' }),
+          named('x/form'),
+          named('x/flag'),
+        ],
+      ),
+    );
+    const names = ['read', 'unread', 'failing', 'refused', 'late', 'throttled', 'off', 'form', 'flag', 'nowhere'];
+    const states = await readStatuses(
+      w.context,
+      target(w),
+      names.map((name) => ({ repo: `x/${name}`, number: 1 })),
+    );
+    expect(states.get('x/late#1')).toMatchObject({ found: true, reader: { state: 'throttled', reset_at: null } });
+    states.delete('x/late#1');
+    expect(Object.fromEntries(states)).toEqual({
+      'x/read#1': 'not_open',
+      'x/unread#1': 'no_row',
+      'x/failing#1': 'no_row',
+      'x/refused#1': 'read_not_installed',
+      'x/throttled#1': 'no_row_throttled',
+      'x/off#1': 'no_row_not_configured',
+      'x/form#1': 'response_invalid',
+      'x/flag#1': 'response_invalid',
+      'x/nowhere#1': 'not_kept',
+    });
+  });
+
+  it('reads on page by page until it found every one, and no page more', async () => {
+    const { w } = await world();
+    w.client.on(path(w), (_body: unknown, address: string) => {
+      const after = new URLSearchParams(address.split('?')[1] ?? '').get('after');
+      if (after === null) return page([shown('x/y', 1)], [named('x/y')], 'id 1');
+      if (after === 'id 1') return page([shown('x/y', 2)], [], 'id 2');
+      return page([shown('x/y', 3)], []);
+    });
+    const read = (...numbers: number[]) =>
+      readStatuses(
+        w.context,
+        target(w),
+        numbers.map((number) => ({ repo: 'x/y', number })),
+      );
+    expect((await read(1, 2)).get('x/y#2')).toMatchObject({ found: true });
+    expect(w.client.of(path(w))).toHaveLength(2);
+    // one no page lists is not open, once the last page is read
+    expect((await read(4)).get('x/y#4')).toBe('not_open');
+    expect(w.client.of(path(w))).toHaveLength(5);
+  });
+
+  it('gives up after STATES_PAGES_MAX pages', async () => {
+    const { w } = await world();
+    w.client.on(path(w), () => page([], [named('x/y')], 'again'));
+    const states = await readStatuses(w.context, target(w), [{ repo: 'x/y', number: 1 }]);
+    expect(states.get('x/y#1')).toBe('unavailable');
+    expect(w.client.of(path(w))).toHaveLength(STATES_PAGES_MAX);
+  });
+
+  it('fails only its own pull requests when the route fails or answers in another form', async () => {
+    for (const [answer, code] of [
+      [() => ({ ...page([], []), pulls: 'x' }), 'response_invalid'],
+      [() => ({ ...page([], []), repos: 'x' }), 'response_invalid'],
+      [() => ({ ...page([], []), more: 1 }), 'response_invalid'],
+      [() => ({ ...page([], []), next: 1 }), 'response_invalid'],
+      [() => 'x', 'response_invalid'],
+      [
+        () => {
+          throw new HubError('forbidden', 403);
+        },
+        'forbidden',
+      ],
+      [
+        () => {
+          throw new HubError('not_found', 404);
+        },
+        'not_kept',
+      ],
+    ] as const) {
+      const { w } = await world();
+      w.client.on(path(w), answer);
+      const states = await readStatuses(w.context, target(w), [
+        { repo: 'x/y', number: 1 },
+        { repo: 'a/b', number: 1 },
+      ]);
+      expect(states.get('x/y#1')).toBe(code);
+      expect(states.get('a/b#1')).toMatchObject({ found: true });
+    }
   });
 });
 

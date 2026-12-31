@@ -1,0 +1,15 @@
+{
+  "pulls": [],
+  "repos": [],
+  "unreadable_total": 2,
+  "unreadable": null,
+  "pending_total": 1,
+  "pending": [
+    {
+      "name": "example-org/new",
+      "reason": "archived"
+    }
+  ],
+  "next": null,
+  "more": false
+}

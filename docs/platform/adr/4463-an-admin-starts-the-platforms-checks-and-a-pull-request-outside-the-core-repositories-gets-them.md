@@ -379,7 +379,6 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 - A controller restart ends every start past the review rule that waits, and every one given before its first poll.
   So a start given while the device was away does not wait for it: the hub shows `pull_request_left`, and the admin gives it again.
   The status of a check says so and names the command (`pr ci-start --past-review`), also where the hub had the start as `taken`.
-  A heavy check nobody had ordered before has no status then; the hub's row alone shows the start.
 - GitHub's list may be behind the hub for a moment after a push or a reopening, and a start given in that moment is revoked.
   The admin gives it again: a list that says "not there" is never taken for a late one, because that is what let a closed one through.
 - A check such a start began is followed to its end, also when the controller restarts and the draft lost its label meanwhile.

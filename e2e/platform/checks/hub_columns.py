@@ -94,6 +94,9 @@ CATEGORIES: dict[str, str] = {
     "outsidepulls": "Pull requests outside the core repositories (docs/platform/pull-request-records.md, last step of "
     "the order of the work) in the clear: repository, number, head, task, state, checks and merge of each pull request "
     "a task creates, pushes to or rebases",
+    "coveredpulls": "Pull requests of every repository of a GitHub owner whose webhook posts to the hub, beside the "
+    "core repositories (ADR-4518), in the clear: repositories, branches, titles, authors, labels, state, checks and "
+    "reviews, and what a list shows of them",
     "corelists": "The lists of test results and response times of a core repository (ADR-2784) and the tests it skips "
     "(ADR-3234): paths, names of test runs and endpoints, results, times",
     "measuring": "Measuring runs of a core repository (ADR-2852): commits, test runs, endpoints, the lines the "
@@ -707,7 +710,7 @@ core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:cod
 core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
   older_24h:number older_3d:number older_7d:number
 core_pull_open_window: corepulls | org_id:uuid days:number age:code first_at:time latest_at:time begins:time ends:time
-  slots:number complete:number gaps:number absent:number stale:flag age_since:time
+  slots:number complete:number gaps:number absent:number stale:flag age_since:time coverage:json
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
 core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos:codes total:number uncounted:number
@@ -721,6 +724,18 @@ core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number bran
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
 core_pull_task: corepulls | id:uuid org_id:uuid repo_id:uuid number:number task_id:uuid session_id:uuid
   operation_id:uuid role:code source:code at:time
+covered_cursor: coveredpulls | org_id:uuid seq:number
+covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag
+  labels:clear state:code base:clear head:clear head_sha:code created_at:time updated_at:time merged_at:time
+  closed_at:time mergeable:code mergeable_current:flag ci:code rollup:code comments:number review1_result:code
+  review1_head_sha:code review1_on_head:flag review2_result:code review2_head_sha:code review2_on_head:flag
+  merge_ready:flag release:flag responsible_task:uuid changed_at:time read_at:time asked_at:time due_at:time
+covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
+  rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
+  created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time
+covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
+  default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
+  interval_seconds:number due_at:time first_seen_at:time
 core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:number private:flag default_branch:clear
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number

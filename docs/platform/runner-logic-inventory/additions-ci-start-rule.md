@@ -41,13 +41,10 @@ of the pull request that added this file.
 - risk: high
 
 ### EE-02  The device decides which checks of a definition are heavy and which a head runs
-- where: `src/agent_runner/ci/definition.py` `LIGHT, HEAVY` (50), `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
-- names: `agent_runner.ci.definition:Check.heavy`, `agent_runner.ci.controller:posts_check`, `agent_runner.ci.controller:Controller._grow`, `agent_runner.ci.controller:Controller._grow_runs`
+- where: `src/agent_runner/ci/definition.py` `LIGHT, HEAVY` (50), `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `Controller._accept`, `Controller._end_heavy`, `Controller._grow` (1711), `Controller._grow_runs` (1734)
+- names: `agent_runner.ci.definition:Check.heavy`, `agent_runner.ci.controller:Controller._accept`, `agent_runner.ci.controller:Controller._end_heavy`, `agent_runner.ci.controller:Controller._grow`, `agent_runner.ci.controller:Controller._grow_runs`
 - kind: admit, policy-check, fallback
-- decides: that a check without `kind` is heavy (the fallback of ADR-889); that a head queues its light checks by itself (EE-01) and a heavy check only when a person's command named it or named no check (`ALL_HEAVY`); that a check that already has a run on the head is not queued again, and a command marks an open run ordered;
-  and that a heavy check posts its own `agent/<name>` in every setting of the repository's `statuses` (`posts_check`), which the merge gate reads (`merge.ran_of`).
-  ADR-1929 widens this item, without a new one: the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`); it moves with WP-20 like the rest of the item.
-  The entry of `DFXswiss/agent` never names that rule (ADR-2559), so the item acts only for other repositories.
+- decides: that a check without `kind` is heavy (the fallback of ADR-889); that a head queues its light checks by itself (EE-01) and a heavy check never, whatever asks for it (ADR-4552), and that one an earlier controller left is cancelled and ends; that a check that already has a run on the head is not queued again, and a command marks an open run ordered.
 - inputs: the base's `.agent/ci.json`, the head's runs, the pending commands (EE-03).
 - hub knows today: the audit rows of the checks that started; not the kinds nor why a check did not start.
 - two devices differ: a controller of another version reads a definition without `kind` otherwise, or queues a heavy check on its own, and the head runs other checks and gets other statuses.
@@ -86,15 +83,14 @@ of the pull request that added this file.
 - adr538: none
 - risk: medium
 
-### EE-05  The merge gate decides from the statuses on the head which heavy checks are required
-- where: `src/agent_runner/github/merge.py` `ran_of` (383), `failed_earlier` (513), `_decide` (318-322)
-- names: `agent_runner.github.merge:ran_of`, `agent_runner.github.merge:failed_earlier`
+### EE-05  The merge gate decides that no heavy check counts for a merge
+- where: `src/agent_runner/github/merge.py` `_decide` (318-322)
+- names: `agent_runner.github.merge:_decide`
 - kind: admit, policy-check
-- decides: that a heavy check of the base's definition is required for the merge only when the app posted a status of it for the head under the current digest (`ran_of`), or when its newest result under an earlier digest is `failure` (`failed_earlier`: a changed definition does not make the head pass, so it stays required until it passes under the current one);
-  a later `pending` or `error` (queued, superseded, stopped, cancelled) is no result and neither hides nor is that failure.
+- decides: that a heavy check of the base's definition is neither required for the merge nor counted in the state of the head's checks, whatever its status says (ADR-4552).
 - inputs: the head's commit statuses and check runs of the app, the base's `.agent/ci.json` and its digest.
 - hub knows today: nothing of it; it is part of the device's merge gate (GA-48).
-- two devices differ: a device of another version, or one that reads the statuses before an earlier failure is posted, requires other heavy checks and merges a head another device refuses.
+- two devices differ: a device of a version before ADR-4552 still requires a heavy check that ran and refuses a head another device merges.
 - verdict: moves
 - why: which checks a merge requires is the merge criterion the hub holds with WP-29 (GA-47, GA-48); the device reads the statuses and reports them.
 - adr538: none
