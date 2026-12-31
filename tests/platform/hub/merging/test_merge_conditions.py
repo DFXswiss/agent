@@ -273,7 +273,7 @@ def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop") -
 def constrained(checkpoints: Checkpoints) -> None:
     """The workgroup publishes its merge constraints: green checks and one approval."""
     criteria = {"passed_verdicts": 0, "verdict_profile": "review", "checks_green": True, "github_approvals": 1}
-    kept = {"scope_seq": 0, "event_id": None, "separate_duties": False, "protected_branches": []}
+    kept: dict[str, Any] = {"scope_seq": 0, "event_id": None, "separate_duties": False, "protected_branches": []}
     route = f"/v1/workgroups/{checkpoints.scene.wg}/merge-constraints"
     found = checkpoints.scene.writer.browser.put(route, json={**kept, "merge_criteria": criteria})
     assert found.status_code == 200, found.text
