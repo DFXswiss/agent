@@ -24,8 +24,9 @@ record and the rules that close a task:
 
 - `ended_early_sql`: the early-stop check (`agent_hub.earlystop`) found that this turn stopped early, no turn followed,
   and the hub did not decide that the end needs nothing (`SETTLED`);
-- `end_unchecked_sql`: the device of the session runs a runner that does not report the check
-  (`agent_hub.device.runner_version.EARLY_STOP_VERSION`), so the absence of a case says nothing.
+- `end_unchecked_sql`: nobody checked the end of this turn. Its guest reported neither a case nor that it applied the
+  rule without a finding (`hub.session.checked_turn_seq`), so the absence of a case says nothing. The version of the
+  device's runner proves no single turn: the rule may be off, or the session or its guest's process began without it.
 
 The sessions that run or start are `agent_hub.tasks.completion.RUNNING`, which each caller reads itself, and a wait for
 a person is the attention record's (`agent_hub.attention.derive`).
@@ -35,7 +36,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from agent_hub.device.runner_version import reports_early_stops_sql
 from agent_hub.sessions.derive import FINAL, RUNNING_OPERATIONS, model_stop_sql
 
 OPERATION, MODEL_PROVIDER, QUOTA, SILENT = "operation", "model_provider", "quota", "device_silent"
@@ -100,10 +100,14 @@ def ended_early_sql(task: str) -> str:
 
 
 def end_unchecked_sql(task: str) -> str:
-    """SQL, a boolean: the device of the task's newest main session does not report early stops, or its runner is
-    unknown (module docstring); false for a task without a session."""
+    """SQL, a boolean: the end of the last turn of the task's newest main session has neither a case nor the proof that
+    it was checked (module docstring); false for a session that never worked and for a task without one. Each lookup
+    reads one row in the order of an index, as `ended_early_sql` does."""
     return (
-        f"COALESCE((SELECT NOT {reports_early_stops_sql('pv')} FROM hub.session pn"
-        f" LEFT JOIN hub.device pv ON pv.id = pn.device_id WHERE pn.task_id = {task} AND pn.depth = 0"
+        "COALESCE((SELECT GREATEST(COALESCE(pn.checked_turn_seq, 0), COALESCE((SELECT pc.turn_seq"
+        " FROM hub.early_stop_event pc WHERE pc.session_id = pn.id AND pc.event = 'found'"
+        " ORDER BY pc.turn_seq DESC LIMIT 1), 0)) < (SELECT pt.seq FROM hub.session_transition pt"
+        " WHERE pt.session_id = pn.id AND pt.state = 'working' ORDER BY pt.seq DESC LIMIT 1)"
+        f" FROM hub.session pn WHERE pn.task_id = {task} AND pn.depth = 0"
         " ORDER BY pn.created_at DESC, pn.id DESC LIMIT 1), false)"
     )

@@ -20,7 +20,7 @@ import pytest
 from agent_hub.contexts import jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.runner_version import EARLY_STOP_VERSION
+from agent_hub.earlystop import rule
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, pending
@@ -40,15 +40,18 @@ def first_pass() -> Iterator[None]:
     jobs._after[0] = delivered.FIRST
 
 
-def runs_version(ops: Ops, version: int | None) -> None:
-    """The device runs a runner of this version (None: it named none)."""
-    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+def checked(ops: Ops, session: str, version: int = rule.VERSION) -> str:
+    """The runner's report that the guest checked the end of the session's turn (ADR-4681 section 7), sent after the
+    turn's `idle` transition; the hub's answer to it."""
+    item = ops.outbox.audit(ops.outbox.position() + 1, "session.turn_checked", {"rule": version}, session_id=session)
+    [(_seq, status, _error)] = ops.outbox.statuses(item)
+    return str(status)
 
 
-@pytest.fixture(autouse=True)
-def checks_turn_ends(ops: Ops) -> None:
-    """The device runs a runner that reports early stops (ADR-4681 section 7); the test fleet's is older."""
-    runs_version(ops, EARLY_STOP_VERSION)
+def ends(ops: Ops, session: str) -> None:
+    """The turn ends normally, and its end was checked."""
+    ops.desk.transition(session, "idle")
+    assert checked(ops, session) == "ok"
 
 
 def _pass(ops: Ops) -> int:
@@ -80,8 +83,10 @@ def _says(ops: Ops, session: str) -> None:
     assert status == "ok", error
 
 
-def _turn(ops: Ops, session: str, *, answer: bool = True, reason: str | None = None) -> datetime:
-    """A turn of the session, with an answer unless said otherwise; when it ended."""
+def _turn(
+    ops: Ops, session: str, *, answer: bool = True, reason: str | None = None, proven: bool = True
+) -> datetime:
+    """A turn of the session, with an answer and a checked end (`proven`) unless said otherwise; when it ended."""
     ops.desk.transition(session, "working")
     ops.hub.clock.advance(20)
     if answer:
@@ -89,6 +94,8 @@ def _turn(ops: Ops, session: str, *, answer: bool = True, reason: str | None = N
     ops.hub.clock.advance(1)
     ops.desk.transition(session, "idle", reason)
     ended: datetime = ops.hub.clock()
+    if proven and reason is None:
+        assert checked(ops, session) == "ok"
     return ended
 
 
@@ -154,7 +161,7 @@ def test_a_task_that_only_read_and_reviewed_an_open_pull_request_closes(ops: Ops
     _wait(ops)
     assert (_pass(ops), _state(ops, task)[0]) == (0, "working")
     _says(ops, session)
-    ops.desk.transition(session, "idle")
+    ends(ops, session)
     _wait(ops)
     assert _pass(ops) == 1
     assert _closed(ops, task)
@@ -292,7 +299,7 @@ def _todo(ops: Ops, _task: str, session: str) -> None:
     ops.desk.transition(session, "working")
     _says(ops, session)
     ops.finish(_added(ops, session)["id"])
-    ops.desk.transition(session, "idle")
+    ends(ops, session)
 
 
 def _pushed(ops: Ops, task: str, session: str) -> None:
@@ -309,7 +316,7 @@ def _unlinked(ops: Ops, _task: str, session: str) -> None:
     ops.desk.transition(session, "working")
     _says(ops, session)
     ops.finish(ops.decide(session, "github.create_pull_request")[0])
-    ops.desk.transition(session, "idle")
+    ends(ops, session)
 
 
 KEPT: dict[str, Callable[[Ops, str, str], None]] = {
@@ -650,32 +657,49 @@ def test_a_settled_early_stop_keeps_no_task_of_ended_pull_requests_open(ops: Ops
     assert close[3]["reason"] == completion.REASON
 
 
-@pytest.mark.parametrize("version", [None, EARLY_STOP_VERSION - 1])
-def test_a_task_of_a_runner_that_reports_no_early_stops_stays_open_as_unknown(ops: Ops, version: int | None) -> None:
-    """Red before: no case was read as a finished turn. A runner updated later says nothing about that turn."""
+@pytest.mark.parametrize("version", [None, 2**31 - 1])
+def test_a_task_whose_turn_end_nobody_checked_stays_open_as_unknown(ops: Ops, version: int | None) -> None:
+    """Red before: a runner new enough counted as the proof, although the rule may be off, the session may have
+    started without it, or the guest's process started again. An earlier checked turn proves nothing about this one."""
     task, session = _asked(ops)
-    ended = _turn(ops, session)
-    runs_version(ops, version)
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+    _prompt(ops, task)
+    ended = _turn(ops, session, proven=False)
     _wait(ops)
     assert _why(ops, task) == delivered.UNCHECKED
     assert _pass(ops) == 0
-    shown = ("done", "end_unchecked", None, ended)
-    assert _record(ops, task) == shown
-    runs_version(ops, EARLY_STOP_VERSION)
-    assert _pass(ops) == 0
-    assert _record(ops, task) == shown
+    assert _record(ops, task) == ("done", "end_unchecked", None, ended)
     _prompt(ops, task)
     _turn(ops, session)
     _wait(ops)
-    assert _pass(ops) == 1  # a turn of the newer runner is checked
+    assert _pass(ops) == 1
     assert _closed(ops, task)
+
+
+def test_the_proof_of_a_checked_turn_binds_to_its_own_end_alone(ops: Ops) -> None:
+    """The report proves the session's newest transition, and only when that one is the end of a turn; a version of the
+    rule the hub never wrote and a subagent's session are refused."""
+    _task, session = _asked(ops)
+    kept = "SELECT checked_turn_seq FROM hub.session WHERE id = %s"
+    ops.desk.transition(session, "working")
+    assert checked(ops, session) == "ok"
+    assert ops.desk.rows(kept, session) == [(None,)]  # no turn ended: nothing is proven
+    ops.desk.transition(session, "idle")
+    assert checked(ops, session, 2**31 - 1) == "rejected"
+    assert ops.desk.rows(kept, session) == [(None,)]
+    assert checked(ops, session) == "ok"
+    newest = "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s"
+    assert ops.desk.rows(kept, session) == ops.desk.rows(newest, session)
+    ops.desk.execute("UPDATE hub.session SET depth = 1, checked_turn_seq = NULL WHERE id = %s", session)
+    assert checked(ops, session) == "rejected"
+    assert ops.desk.rows(kept, session) == [(None,)]
 
 
 def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -> None:
     """The merge is the proof of the end there, not the turn (`completion`)."""
     task, session = _asked(ops)
-    _turn(ops, session)
-    runs_version(ops, None)
+    _turn(ops, session, proven=False)
     _merged(ops, task, session)
     _stored_at_rest(ops, task)
     _wait(ops)

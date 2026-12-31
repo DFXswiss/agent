@@ -18,7 +18,6 @@ import pytest
 
 from agent_hub import features
 from agent_hub.contexts import jobs as context_jobs
-from agent_hub.device.runner_version import EARLY_STOP_VERSION
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import jobs, rules, store, texts, todos
@@ -27,7 +26,7 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.test_volume import V7
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_task_delivered import _child, _mode, runs_version
+from tests.platform.hub.operations.test_task_delivered import _child, _mode, ends
 from tests.platform.hub.operations.test_task_todos import NUMBER, _added, _done, _ours, _repo
 from tests.platform.hub.supervision.test_supervision import _notices, _post, _prompt, _record, _rows
 from tests.platform.hub.supervision.test_supervision import _sweep as _pull_sweep
@@ -96,7 +95,7 @@ def _woken_turn(ops: Ops, session: str, *done: str) -> None:
         _finish_all(ops, session)
     _says(ops, session)
     _wait(ops, 30)
-    ops.desk.transition(session, "idle")
+    ends(ops, session)
     _wait(ops)
 
 
@@ -183,7 +182,6 @@ def test_each_new_state_is_woken_once_up_to_the_limit(ops: Ops) -> None:
 def test_a_stale_todo_is_settled_by_the_merged_pull_request_and_the_task_closes(ops: Ops) -> None:
     """A to-do that is no longer valid holds no task for ever: the woken session names the merged pull request that
     settled it, the wake ends, and the hub closes the task."""
-    runs_version(ops, EARLY_STOP_VERSION)  # an older runner leaves the end of the turn unchecked
     task, session, found = _settled(ops)
     _wait(ops)
     assert _sweep(ops) == 1

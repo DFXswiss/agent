@@ -4879,6 +4879,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["rule", "at"],
     },
+    "session.turn_checked": {
+        "properties": {"rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["rule"],
+    },
     "session.urgency_held": {
         "properties": {
             "urgency": [{"type": "string", "enum": ["low", "normal", "high"]}],

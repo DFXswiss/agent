@@ -915,6 +915,35 @@ def test_an_early_stop_the_guest_found_reaches_the_hub_as_its_rule_and_kind(rig:
     run(rig, body)
 
 
+def test_a_turn_end_the_guest_checked_reaches_the_hub_after_its_transition(rig: Rig) -> None:
+    """ADR-4681 section 7: the runner carries the version of the rule the guest applied without a finding as
+    `session.turn_checked {rule}`. A failed turn, a turn with an early stop, a repeated idle, an older guest and a
+    value out of the guest's contract prove nothing."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        for ended in (
+            state("idle", early_stop_checked=5),
+            state("idle", stop_error="rate_limit", early_stop_checked=5),
+            state("idle", early_stop={"rule": 5, "cause": "open"}, early_stop_checked=5),
+            state("idle", early_stop_checked=0),
+            state("idle", early_stop_checked=True),
+            state("idle"),
+            state("idle", early_stop_checked=6),
+        ):
+            found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+            found.guest.emit(sid, "session.state", ended)
+        found.guest.emit(sid, "session.state", state("idle", early_stop_checked=7))  # no turn end
+        await consume(found, reader)
+        audits = [item for item in await found.of_kind("audit") if item["action"] == "session.turn_checked"]
+        assert [item["detail"] for item in audits] == [{"rule": 5}, {"rule": 6}]
+        assert (audits[0]["session_id"], audits[0]["result"]) == (sid, "ok")
+
+    run(rig, body)
+
+
 def test_every_accepted_prompt_of_a_main_session_counts_a_turn(rig: Rig) -> None:
     """#2310, Review 2 of #2194 finding 1: the runner counts the turns of a main session in its store
     (`records.turn_began`, `runner.session_turn`) from the guest's `prompt_accepted` alone - a prompt of the queue,

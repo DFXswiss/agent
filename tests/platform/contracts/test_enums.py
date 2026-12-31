@@ -192,6 +192,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
+    " session.turn_checked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-session-rest.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -716,6 +717,9 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 """The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
 (#2194, contracts/changes/EARLY-STOP.md)."""
+ADR4681_AUDIT = "session.turn_checked"
+"""A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
+its guest checked the end of the turn."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""

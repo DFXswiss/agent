@@ -71,8 +71,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
-  // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`); `end_unchecked`: the computer
-  // reports no turns that stop early, so nobody knows whether the work is finished (ADR-4681)
+  // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`); `end_unchecked`: the end of
+  // the last turn was not checked, so nobody knows whether the work is finished (ADR-4681)
   done: ['idle', 'closed', 'unstarted', 'end_unchecked', ...PULL_LACKS],
 };
 

@@ -24,8 +24,8 @@ The rule (`held`, None when it holds) reads the hub's own rows only. The task is
 7. no to-do of it is open, whatever the switch `task_todos` says;
 8. the early-stop check (`agent_hub.earlystop`) does not say the work was broken off: that turn end has no case, or one
    decided `legitimate`; an undecided or continued case and every other decision keep the task open, and so does a
-   device whose runner does not report the check (`agent_hub.tasks.pending.end_unchecked_sql`), since no case proves
-   nothing then. The attention record names the reason (`SHOWN`, section 7 of the decision);
+   turn whose end nobody checked (`agent_hub.tasks.pending.end_unchecked_sql`), since no case proves nothing then.
+   The attention record names the reason (`SHOWN`, section 7 of the decision);
 9. nobody else leads it: no working mode is on but `auto_merge`, which only decides about pull requests and gives the
    task no work, it is no hosted orchestrator's task and no process analysis, and no urgency hold of the session is
    open.
@@ -70,7 +70,7 @@ from agent_hub.tasks import completion, obligations, pending
 Connection = psycopg.Connection[Any]
 REASON = "result_delivered"
 UNCHECKED = "early_stop_unknown"
-"""The word of `held` for a turn whose runner does not report early stops."""
+"""The word of `held` for a turn whose end nobody checked for an early stop."""
 SHOWN = {completion.EARLY: ENDED_EARLY[1], UNCHECKED: END_UNCHECKED[1]}
 """The reasons of the rule a person sees as the reason of the attention record: `held`'s word → the record's reason."""
 QUIET = pending.REST

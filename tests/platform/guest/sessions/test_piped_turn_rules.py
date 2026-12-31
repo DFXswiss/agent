@@ -140,7 +140,8 @@ def test_a_piped_turn_names_the_early_stop_by_rule_and_kind_and_keeps_the_person
     assert idles(context)[-1] == {"state": "idle", "early_stop": {"rule": hub_rule.VERSION, "cause": "announced"}}
     prompted(manager, context, "What is the state?", SPEAKER)
     wait_for(lambda: len(idles(context)) == 3)
-    assert idles(context)[-1] == {"state": "idle"}
+    # the rule was applied and found nothing: the turn is proven checked (#4681)
+    assert idles(context)[-1] == {"state": "idle", "early_stop_checked": hub_rule.VERSION}
     manager.stop(SESSION)
 
 
@@ -149,7 +150,7 @@ def test_a_piped_turn_after_an_answer_only_instruction_is_never_an_early_stop(
 ) -> None:
     started(manager, [QUESTION], "Just explain the failure.")
     wait_for(lambda: len(idles(context)) == 1)
-    assert idles(context) == [{"state": "idle"}]
+    assert idles(context) == [{"state": "idle", "early_stop_checked": hub_rule.VERSION}]
     manager.stop(SESSION)
 
 

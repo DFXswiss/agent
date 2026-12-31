@@ -6480,6 +6480,9 @@
   "contracts/audit/session.target_moved.json": {
    "/properties/rule/maximum": "integer"
   },
+  "contracts/audit/session.turn_checked.json": {
+   "/properties/rule/maximum": "integer"
+  },
   "contracts/audit/session.urgency_held.json": {
    "/properties/threshold/maximum": "integer"
   },

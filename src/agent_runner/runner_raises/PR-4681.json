@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version does not carry the guest's report that the end of a turn was checked for an early stop, so its turns count as unchecked and the hub keeps their tasks open"}

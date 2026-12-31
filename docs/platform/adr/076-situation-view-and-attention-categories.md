@@ -180,7 +180,7 @@ A turn a person typed into the pane of a main session is a human input of rule 3
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23), where the switch `work_through` is on: `human.question`, `human.approval` and `person.request` of a main session name one reason of a closed list (`sign_in`, `missing_access`, `reserved_approval`,
 `order_conflict`) or are refused `question_needs_reason`; `AskUserQuestion`, which carries no reason, is denied by the guest of a session whose start held the hub's question rule and no longer turned into a `human.question`.
 A turn that ends with a question in plain text, an announced next step or open work may now reach the hub as one signal derived from the content in the guest, the kind of the early stop alone (`session.stopped_early {rule, cause, at}`, never the text), and the hub continues such a session within a bound; a turn that ends otherwise is `done/idle` as before.
-Changed by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7 (2026-12-31): once such a turn has rested 15 minutes the record says so, `blocked/ended_early`, and `done/end_unchecked` where the runner does not report the check.
+Changed by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7 (2026-12-31): once such a turn has rested 15 minutes the record says so, `blocked/ended_early`, and `done/end_unchecked` where nobody checked the end of that turn.
 
 ### 4. Consistency and volume
 - Every writer that changes an input refreshes the record at the end of its transaction:

@@ -222,11 +222,9 @@ _INPUTS = (
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
     f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
-    # rule 6 (ADR-4681 section 7): the last turn stopped early, or nobody knows, because its runner does not report it.
-    # The device tells only the runner it runs now, so a record that says so of this rest stays when it was updated.
+    # rule 6 (ADR-4681 section 7): the last turn stopped early, or nobody knows, because its end was not checked
     f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} ELSE false END,"
-    f" CASE WHEN {_RESTED} THEN COALESCE(a.reason = '{END_UNCHECKED[1]}' AND a.since = t.state_at, false)"
-    f" OR {end_unchecked_sql('t.id')} ELSE false END"
+    f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"

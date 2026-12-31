@@ -84,8 +84,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
    neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
    nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task that rested
    15 minutes since a turn the early-stop check found to have stopped early (`Inputs.ended_early`, ADR-4681 section 7)
-   → `blocked/ended_early` (ref: the main session); one that rested as long and whose device runs a runner that does
-   not report that check, so nobody knows (`Inputs.end_unchecked`) → `done/end_unchecked`; otherwise `done/idle`.
+   → `blocked/ended_early` (ref: the main session); one that rested as long and the end of whose turn nobody
+   checked, so nobody knows (`Inputs.end_unchecked`) → `done/end_unchecked`; otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
@@ -316,8 +316,8 @@ ENDED_EARLY: Outcome = (BLOCKED, "ended_early")
 """Rule 6 (ADR-4681 section 7): the early-stop check found that the last turn of an idle task ended with a plain-text
 question, an announced step or open work, and no turn followed: the hub does not close it, and somebody must push it."""
 END_UNCHECKED: Outcome = (DONE, "end_unchecked")
-"""Rule 6 (ADR-4681 section 7): the runner of the task's last turn reports no early stops, so whether the work is
-finished is unknown, and the hub does not call its result delivered."""
+"""Rule 6 (ADR-4681 section 7): the guest reported neither an early stop of the task's last turn nor that it checked
+the end of that turn, so whether the work is finished is unknown, and the hub does not call its result delivered."""
 RESTS: tuple[str, ...] = (IDLE, ENDED_EARLY[1], END_UNCHECKED[1])
 """The reasons of an idle task of which rule 6 names no pull request."""
 MODEL_QUOTA = "model_quota_exhausted"
@@ -654,7 +654,7 @@ class Inputs:
     ended_early: bool = False
     """The idle task rested `agent_hub.tasks.pending.REST` since a turn that stopped early (rule 6, ADR-4681)."""
     end_unchecked: bool = False
-    """The idle task rested as long since a turn whose runner reports no early stops (rule 6, ADR-4681)."""
+    """The idle task rested as long since a turn whose end nobody checked (rule 6, ADR-4681)."""
 
 
 @dataclass(frozen=True)

@@ -131,6 +131,37 @@ def test_the_piped_path_reads_both_rules_for_a_session_started_with_the_early_st
     )
 
 
+DONE = "All tests pass and both reviews are posted."
+
+
+def test_only_an_applied_rule_without_a_finding_proves_a_checked_turn() -> None:
+    """#4681: no proof before an instruction of a person was seen (a restarted control process), for a subagent,
+    without a rule or a text, and when either rule matched."""
+    context = _context()
+    nothing = (None, None)
+    assert turn_rules.checked(context, BOTH, SESSION, DONE, nothing) is None
+    _working(context, BOTH)
+    assert turn_rules.checked(context, BOTH, SESSION, DONE, nothing) == hub_rule.VERSION
+    assert turn_rules.checked(context, BOTH, SESSION, None, nothing) is None
+    assert turn_rules.checked(context, BOTH, SESSION, QUESTION, nothing) is None  # an early stop is no proof
+    assert turn_rules.checked(context, {}, SESSION, DONE, nothing) is None
+    assert turn_rules.checked(context, {**BOTH, "identity": {"depth": 1}}, SESSION, DONE, nothing) is None
+    assert turn_rules.checked(context, BOTH, SESSION, DONE, (moved_rule.VERSION, None)) is None
+
+
+def test_a_failing_proof_is_none_and_written_to_the_error_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(*_args: object) -> None:
+        raise RuntimeError("broken")
+
+    context = _context()
+    _working(context, BOTH)
+    monkeypatch.setattr(early_stop, "applied", broken)
+    assert turn_rules.checked(context, BOTH, SESSION, DONE, (None, None)) is None
+    assert "agent-guest-control: early-stop proof failed" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("record", "expected"),
     [

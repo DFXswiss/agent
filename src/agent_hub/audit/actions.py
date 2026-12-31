@@ -670,6 +670,7 @@ AUDIT_ACTIONS = frozenset(
         "session.context_fact",
         "session.target_moved",
         "session.stopped_early",
+        "session.turn_checked",
         "session.context_refused",
         "session.pr_linked",
         "session.pr_resealed",

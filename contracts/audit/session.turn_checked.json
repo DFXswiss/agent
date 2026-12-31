@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.turn_checked.json",
+  "title": "audit detail session.turn_checked",
+  "description": "detail of audit rows with action session.turn_checked (pull request #4681, contracts/changes/ADR-4681-session-rest.md): the guest of a main session applied the hub's early-stop rule to the final text of the turn that just ended and found no early stop; rule = the version of the rule it applied. The runner enqueues it right after the idle transition of that turn end, so the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never the text.",
+  "type": "object",
+  "properties": {
+    "rule": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "rule"
+  ],
+  "additionalProperties": false
+}

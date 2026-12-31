@@ -914,6 +914,11 @@ The facts of a conversation that no longer fits (ADR-064 section 1a, hub migrati
 keep every report.
 `agent_hub.sessions.overflow` ends a session from them.
 
+The end of a turn that was checked (ADR-4681 section 7, hub migration `20261231150000_session_turn_checked`):
+`session.checked_turn_seq` integer NULL is the `seq` of the newest `idle` transition of a main session whose final text
+its guest checked for an early stop without a finding (outbox audit `session.turn_checked {rule}`).
+A turn without that proof and without a case of the check counts as unchecked (`agent_hub.tasks.pending`).
+
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
 reported it (outbox audit `session.pr_missing {since}`; the first report of a session stays).
