@@ -83,6 +83,63 @@ def test_a_check_run_that_names_another_app_anywhere_is_a_check(app: Run, suite:
     assert merge.is_display(run) is shown
 
 
+@pytest.mark.parametrize(
+    ("app", "suite", "apart"),
+    [
+        (APP, APP, False),
+        ({"slug": "dfx-agent"}, None, False),
+        (ACTIONS, ACTIONS, False),
+        (ACTIONS, None, False),
+        ({"slug": "other-ci"}, ACTIONS, False),
+        (None, None, False),
+        ({"id": 6080269, "slug": "other-ci"}, None, True),
+        ({"id": 777, "slug": "dfx-agent"}, None, True),
+        (APP, ACTIONS, True),
+        (ACTIONS, APP, True),
+        ({"slug": "other-ci"}, None, True),
+    ],
+)
+def test_a_run_stands_apart_where_nothing_proves_who_posted_it(app: Run | None, suite: Run | None, apart: bool) -> None:
+    run = {"name": "test", "app": app, "check_suite": {"id": 5, "app": suite}}
+    assert display.apart(run) is apart
+    other = {checks.DISPLAY: True} if display.is_display(run) else {}
+    assert checks.marked(run) == ({checks.APART: True} if apart else other)
+
+
+@pytest.mark.parametrize(
+    ("app", "unproven"),
+    [
+        ((6080269, "dfx-agent"), False),
+        ((6080269, None), False),
+        ((None, "dfx-agent"), False),
+        ((777, "other-ci"), False),
+        ((777, None), False),
+        ((6080269, "other-ci"), True),
+        ((777, "dfx-agent"), True),
+        ((None, "other-ci"), True),
+        ((None, None), True),
+    ],
+)
+def test_a_stored_app_that_contradicts_itself_or_names_no_id_is_unproven(
+    app: tuple[int | None, str | None], unproven: bool
+) -> None:
+    assert display.unproven(*app) is unproven
+
+
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_required_check_is_not_green_by_a_run_that_replaces_another_app_s_failure(doubted: int) -> None:
+    """Review 2 of #4535, at a release's inputs: only the newest run of a name counted, whoever posted it."""
+    apps = {40: ACTIONS, 41: ACTIONS} | {doubted: {"id": 6080269, "slug": "other-ci"}}
+    ended = {40: "failure", 41: "success"}
+    runs = [{**run_("check", conclusion, apps[ident]), "id": ident} for ident, conclusion in ended.items()]
+    rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "check"}]}}]
+    read = FakeRead(_answers(rules=rules, runs=runs))
+    assert asyncio.run(inputs.release_gate(read, REPO, "main", HEAD, gated=())) == "failure"
+    # a pass that proves no poster stands in for nothing
+    lists = [{**runs[1], checks.APART: True}]
+    assert inputs.gate_state(("check",), lists, []) == "missing"
+
+
 def test_the_device_and_the_command_line_know_the_one_app() -> None:
     from agent_cli import pr_lifecycle  # noqa: PLC0415 - the tool's own copy
 
