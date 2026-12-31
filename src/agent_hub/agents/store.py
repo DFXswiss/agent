@@ -57,6 +57,7 @@ from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.profiles.model import ORCHESTRATOR
 
 Connection = psycopg.Connection[Any]
 
@@ -592,6 +593,36 @@ def acting_user(connection: Connection, principal: UUID) -> UUID:
     """The user a principal acts for: the user of an agent (ADR-082), else the principal itself."""
     found = connection.execute("SELECT user_id FROM hub.agent WHERE id = %s", (principal,)).fetchone()
     return principal if found is None or found[0] is None else cast(UUID, found[0])
+
+
+_FULL_ACCESS = (
+    "(a.session_id IS NULL OR EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s))"
+)
+"""The agent `a` has full access: its user connected it, or it is the hosted orchestrator (the resolver's rule,
+`agents.keys.resolve_agent`; the parameter is `ORCHESTRATOR`). Every other agent acts as its session (E-72)."""
+
+
+def person_of(connection: Connection, agent: UUID) -> UUID | None:
+    """The person a stored act of `agent` counts as (`hub.audit.agent_id`): the user of an agent with full access, None
+    for an agent that acts as its session and for an unknown one. Whether the agent was admitted was decided when it
+    acted, so a later revocation changes nothing here."""
+    found = connection.execute(
+        f"SELECT a.user_id FROM hub.agent a WHERE a.id = %s AND {_FULL_ACCESS}", (agent, ORCHESTRATOR)
+    ).fetchone()
+    return None if found is None else cast("UUID | None", found[0])
+
+
+def person_ids(connection: Connection, principal: UUID) -> list[UUID]:
+    """Every ID under which the person `principal` stands for wrote and read: the user first, then the user's
+    own-identity agents with full access, also revoked ones, whose past acts stay the person's. The same list for the
+    user and each of these agents; an agent that acts as its session is alone."""
+    person = person_of(connection, principal) or principal
+    rows = connection.execute(
+        f"SELECT a.id FROM hub.agent a WHERE a.user_id = %s AND a.own_identity AND {_FULL_ACCESS} ORDER BY a.id",
+        (person, ORCHESTRATOR),
+    ).fetchall()
+    return [person, *(row[0] for row in rows)]
 
 
 def _public_json(pub: tuple[bytes, bytes]) -> dict[str, str]:

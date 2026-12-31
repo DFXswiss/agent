@@ -67,8 +67,10 @@ nothing (invariant 16). Every change goes through the hub function of a person's
 write_checked`, `agent_hub.watchers.store.add`) under the hub as the actor, with the rule and the run in the audit row
 (`agent_hub.sessions.taskstate.RULE_RUN`); its notifications leave nobody out, because a rule is no person.
 
-**The actor of the trigger** is the person who made the change: the audit row's actor of kind `user` without an agent
-(`agent_id`). The hub, a device, an agent's session, an agent's request and a rule are no person.
+**The actor of the trigger** is the person who made the change: the audit row's actor of kind `user`. A change by the
+person's agent with full access (`agent_id`: one the person connected, or the hosted orchestrator) is the person's own
+change (`agent_hub.agents.store.person_of`). The hub, a device, a session, the agent of a session and a rule are no
+person.
 
 **Loop protection.** A change a run made names the run in its audit row; the run it triggers belongs to the same chain
 (`chain_id`, the first run) one step deeper (`depth`). A run deeper than `DEPTH_MAX` is recorded `depth`, a rule that
@@ -93,6 +95,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import store as agents
 from agent_hub.automation import catalog
 from agent_hub.automation.notification_kinds import AUTOMATION_NOTICE, TASK_AGENT_OFFER, reference
 from agent_hub.db.pool import transaction
@@ -176,10 +179,13 @@ class _Repeat(Exception):
     """The run's record exists already: its transaction is rolled back (a concurrent writer recorded it)."""
 
 
-def _person(row: Mapping[str, Any]) -> UUID | None:
-    if row["actor_kind"] == "user" and row["agent_id"] is None and row["actor_id"] is not None:
-        return UUID(str(row["actor_id"]))
-    return None
+def _person(connection: Connection, row: Mapping[str, Any]) -> UUID | None:
+    """The person of the row (module docstring, "The actor of the trigger")."""
+    if row["actor_kind"] != "user" or row["actor_id"] is None:
+        return None
+    if row["agent_id"] is not None:
+        return agents.person_of(connection, UUID(str(row["agent_id"])))
+    return UUID(str(row["actor_id"]))
 
 
 def _cause(detail: Mapping[str, Any]) -> UUID | None:
@@ -197,7 +203,8 @@ def events_of(connection: Connection, row: Mapping[str, Any]) -> list[Event]:  #
     action, detail, task = row["action"], row["detail"] or {}, row["task_id"]
     if task is None or row["org_id"] is None or row["result"] != "ok":
         return []
-    base = {"seq": row["seq"], "task": task, "org": row["org_id"], "person": _person(row), "cause": _cause(detail)}
+    person, cause = _person(connection, row), _cause(detail)
+    base = {"seq": row["seq"], "task": task, "org": row["org_id"], "person": person, "cause": cause}
     own = f"seq:{row['seq']}"
     if action == "task.create":
         return [Event(trigger=catalog.TASK_CREATED, key=own, **base)]

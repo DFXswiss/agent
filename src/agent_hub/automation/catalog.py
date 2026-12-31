@@ -28,8 +28,8 @@ of the run, and the actor of the trigger. A rule has no reader: a function that 
 (`QueryFunction.reader`) is refused, and so is everything that names a task - a field of kind `task`, a function with
 an argument of kind `task`, and the fields whose values are tasks (`TASK_VALUED`: `parent`, `epic`, and the numbers
 of a handle or a key) except asked for a missing value (`empty`, `not_empty`), which names none (invariant 4).
-`actor` asks who caused the change: `person` (a person did), `nobody` (the hub, an agent, a device or a rule did) or
-one person by ID.
+`actor` asks who caused the change: `person` (a person did, or their agent with full access), `nobody` (the hub, a
+session or its agent, a device or a rule did) or one person by ID.
 
 **Actions** (`ACTIONS`), 1 to `ACTIONS_MAX` per rule, run in their order:
 
