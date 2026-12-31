@@ -6,7 +6,8 @@
   finds room.
 - `bounds`: how many measuring VMs may run at the same time and how many cores they may have together, on one device and
   in all, by day as by night (`Bounds`, `agent_hub.measuring.place`).
-- `renew_hours`: how long before a row of develop is too old the hub starts a run for it (`agent_hub.measuring.renewal`).
+- `renew_hours`: how many hours before a row of develop is too old the hub starts a run for it
+  (`agent_hub.measuring.renewal`).
 
 A change names only what it sets (`write`): the rest keeps its value, also beside another change at the same time.
 """

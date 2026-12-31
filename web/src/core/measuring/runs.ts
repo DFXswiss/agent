@@ -86,7 +86,7 @@ export interface Setting {
 
 export const LISTS = ['test-results', 'response-times'] as const;
 
-/** A row of develop every try to renew failed for: when it is too old, how many runs tried it and why the last failed. */
+/** A row of develop every try to renew failed for: when it is too old, how many runs tried it, why the last failed. */
 export interface GivenUpRow extends Measured {
   readonly list: (typeof LISTS)[number];
   readonly entry: string;
@@ -295,7 +295,7 @@ export async function stopRun(context: TasksContext, org: string, id: string): P
   await context.client.request('POST', `${path(org)}/${encodeURIComponent(id)}/stop`, { body: {} });
 }
 
-/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, and `BOUNDS`. */
+/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, `BOUNDS`. */
 export type Numbers = Readonly<Record<'free_percent' | Bound, number>>;
 
 /** Names the task the runs' VMs belong to and the numbers a person changed: the hub keeps every other one as it is by

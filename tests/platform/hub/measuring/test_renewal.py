@@ -1,6 +1,6 @@
 """The renewal of the rows of develop that are about to be too old (ADR-2852, "The renewal between the nights"), first
-the row that turned develop red on 2026-12-31: one run in time, none for a row the night or an open pull request renews, a bounded number of tries,
-and nothing doubled or half done by two hubs or a restart."""
+the row that turned develop red on 2026-12-31: one run in time, none for a row the night or an open pull request renews,
+a bounded number of tries, and nothing doubled or half done by two hubs or a restart."""
 
 from __future__ import annotations
 
