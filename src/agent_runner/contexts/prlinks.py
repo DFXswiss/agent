@@ -60,10 +60,16 @@ async def aliases(env: ContextEnv, wg_id: str, epoch: int, repo: str, number: in
 async def send(env: ContextEnv, target: str, body: dict[str, object]) -> None:
     """`POST target` with `body`; once more without `aliases` when an older hub refuses the field, so the registration
     is stored as before: `request_invalid` whose pointers name the body itself (`""`, the pointer a hub gives an unknown
-    top-level field, `agent_hub.http.handlers.pointers`) or `/aliases`."""
+    top-level field, `agent_hub.http.handlers.pointers`) or `/aliases`. Likewise without `pull.id` (GitHub's ID of the
+    pull request of a creation or adoption, `contexts.involvement`, ADR-695 addendum of 2026-12-31) when the hub refuses
+    `pull` (`/pull`, the pointer of an unknown field of it) or `/pull/id`; a refusal that stays is the row's own."""
     try:
         await env.hub.request("POST", target, body)
     except HubRefusal as refused:
+        pull = body.get("pull")
+        if isinstance(pull, dict) and "id" in pull and (_names(refused, "/pull") or _names(refused, "/pull/id")):
+            await send(env, target, {**body, "pull": {key: value for key, value in pull.items() if key != "id"}})
+            return
         if "aliases" not in body or not (_names(refused, "") or _names(refused, "/aliases")):
             raise
         await env.hub.request("POST", target, {key: value for key, value in body.items() if key != "aliases"})

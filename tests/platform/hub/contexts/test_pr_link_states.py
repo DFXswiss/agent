@@ -42,6 +42,7 @@ from tests.platform.hub.contexts.support import (
     tied,
 )
 from tests.platform.hub.contexts.test_pr_stale_people import linked, path, put_person
+from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 from tests.platform.hub.pulls.routes.support import Seed
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
@@ -174,6 +175,12 @@ def shown(*links: Fact) -> tuple[str, str | None]:
         (replace(FACT, outcome="closed", outcome_seen_at=NOW, watch="merged", watch_at=EARLIER), ("ended", "merged")),
         (replace(CORE, outcome="closed", outcome_seen_at=EARLIER, watch="merged"), ("ended", "merged")),
         (replace(NAMED, outcome="closed", outcome_seen_at=EARLIER, watch="merged"), ("ended", "merged")),
+        # the row the hub keeps outside the core repositories (ADR-4675): also one GitHub never answered is open
+        (replace(FACT, named=True, covered="open"), ("open", None)),
+        (replace(FACT, named=True, covered="merged", covered_at=NOW), ("ended", "merged")),
+        (replace(NAMED, covered="closed", covered_at=LATER), ("ended", "closed")),
+        (replace(NAMED, read="closed", covered="open", covered_at=EARLIER), ("ended", "closed")),
+        (replace(FACT, named=True, covered="open", outcome="closed", outcome_seen_at=NOW), ("ended", "closed")),
     ],
 )
 def test_the_state_of_a_link_and_its_reason(fact: Fact, expected: tuple[str, str | None]) -> None:
@@ -443,6 +450,59 @@ def test_the_wrong_stored_links_of_before_are_repaired_by_the_first_pass(checkpo
     outcomes = "SELECT DISTINCT outcome FROM hub.pr_link WHERE wg_id = %s"
     assert checkpoints.outbox.desk.rows(outcomes, checkpoints.scene.wg) == [(None,)]  # no outcome is booked (ADR-1153)
     assert link_pass(checkpoints) == 0  # nothing changed since
+
+
+def test_an_open_tasks_link_outside_the_core_repositories_is_in_its_list(checkpoints: Checkpoints) -> None:
+    """`pr list --task` answered no link for an open task whose pull request lies in no core repository, although
+    `pr show` named the link: the hub reads such a pull request itself only once the task is closed (`pulls.linked`), so
+    the state was `unknown` and the list of open links lacked it. Red before ADR-4675."""
+    task, _session = checkpoints.outbox.session()
+    link, scene, desk = linked(checkpoints, task, 1), checkpoints.scene, checkpoints.outbox.desk
+    now = checkpoints.outbox.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, 'third-org/free', 165, 'device', %s)",
+        scene.wg,
+        link,
+        scene.org,
+        now,
+    )
+    seed = CoveredSeed(checkpoints.outbox.hub.pool, str(scene.org), now)
+    kept = seed.covered("third-org/free", only_created=True, state="not_installed", read_at=None, reconciled_at=None)
+    seed.covered_pull(kept, 165, platform=True, read_at=None)
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("open", None)
+    assert tags(page(checkpoints, state="open", task=task)) == [link]
+    # its merge ends the link, also once nothing else keeps the repository
+    desk.execute("UPDATE hub.covered_pull SET state = 'merged', merged_at = %s, changed_at = %s", now, now)
+    desk.execute("UPDATE hub.covered_repo SET state = 'retired'")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("ended", "merged")
+    assert tags(page(checkpoints, state="open", task=task)) == []
+
+
+def test_an_open_row_nobody_reads_any_more_opens_no_link(checkpoints: Checkpoints) -> None:
+    """Kept from a time with an owner webhook, of a pull request the platform did not create (ADR-4675)."""
+    task, _session = checkpoints.outbox.session()
+    link, scene, desk = linked(checkpoints, task, 1), checkpoints.scene, checkpoints.outbox.desk
+    now = checkpoints.outbox.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, 'third-org/free', 165, 'device', %s)",
+        scene.wg,
+        link,
+        scene.org,
+        now,
+    )
+    seed = CoveredSeed(checkpoints.outbox.hub.pool, str(scene.org), now)
+    seed.covered_pull(seed.covered("third-org/free", only_created=True), 165)
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link)[0] == "unknown"
+    assert tags(page(checkpoints, state="open", task=task)) == []
+    # with a webhook again its row is read again
+    desk.execute("UPDATE hub.covered_repo SET only_created = false")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("open", None)
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])

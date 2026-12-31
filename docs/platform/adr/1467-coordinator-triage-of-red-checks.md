@@ -51,6 +51,14 @@ The coordinator keeps the triage and sends a failed head directly to `fix_checks
 It leaves a retry on the same head to a person and never asks the session to re-run the workflow.
 Amended on 2026-12-24: while the switch `hub_leads_pulls` is on, the hub's flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) starts a light run that only its time limit ended once more by itself; sessions still never retry.
 Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): that start follows the setting `hub_leads` of the workgroup of the pull request's responsible task, and the switch `hub_leads_pulls` is gone.
+Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or of GitHub as well, still once per head.
+
+- Proof is GitHub's own word on every red check run of the head: the conclusion `startup_failure`, or an annotation that the runner was lost, never came or was shut down, or that a job was stopped with no word of who cancelled it (`coordinator.checks.ended_outside`, the kept fact `runner`).
+- A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read are no proof: the head gets `fix_checks` as before.
+- DFXswiss/backend gets no such start: its CI controller already repeats a check that an infrastructure error ended (`capacity.ci_retry`), and the platform's CI start takes only heads whose checks never began or stopped (`cistart.jobs`).
+- For every other red check the change did not cause, the job names a way that ends: cause and proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
+  Such a head keeps its clean reviews (ADR-2930).
+
 The rules below for automatic retries still apply to other repositories.
 
 - `rerun` names the GitHub Actions runs of the head as `[run id, attempt]`, only when every red check left after the `stale` ones is a `plain` check run of the head whose workflow run (by its check suite) has finished below its third attempt.
