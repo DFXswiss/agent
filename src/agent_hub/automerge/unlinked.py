@@ -99,9 +99,9 @@ def head_asked(repo: LiteralString) -> LiteralString:
     """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
     of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
     runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
-    ended with an answer (not `PASSING`). One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from turning the `EXISTS` into one
-    hashed read of every merge request (it did so in the window of `hubdecide._UNLINKED_PULLS`, 3,000 rows of the
-    measuring run of #3829, growing with all requests)."""
+    ended with an answer (not `PASSING`). One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from
+    turning the `EXISTS` into one hashed read of every merge request (it did so in the window of
+    `hubdecide._UNLINKED_PULLS`, 3,000 rows of the measuring run of #3829, growing with all requests)."""
     of_head: LiteralString = (
         "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
         " AND m.head_sha = p.head_sha"

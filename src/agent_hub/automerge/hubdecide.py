@@ -492,9 +492,10 @@ _LINKS_OF = (
 """The links of the pull requests a pass reads by name (`_candidates`, at most `SCAN_LIMIT`, in the order of the
 waiting list: `turn` is the place of the pull request in it) without an outcome and without a live attempt (or with a
 handed one whose request ended, `_ENDED_ATTEMPT`, or one the hub stopped at an older head, `HEAD_MOVED`), by their
-`ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of open pull requests or of a pull request's task
-links (a statement of its own, so each stays within 100 ms). The links come in the order of their pull requests in the
-list, so the first due pull request is gone through first; a link of two of them is named once, with the earlier.
+`ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of
+open pull requests or of a pull request's task links (a statement of its own, so each stays within 100 ms). The links
+come in the order of their pull requests in the list, so the first due pull request is gone through first; a
+link of two of them is named once, with the earlier.
 Each table is read by its key, one probe per row before it, whatever the statistics say: the task links of a pull
 request (`core_pull_task_pull`), their involvement (`pr_involvement_pkey`), then the link and its state (`pr_link_pkey`,
 `auto_merge_state_pkey`), each a lateral read the planner neither joins the other way round nor gives a condition of the

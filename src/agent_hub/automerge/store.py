@@ -16,7 +16,8 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   merge account that is still a company GitHub record of the organization enabled for the workgroup (ADR-681); the
   task is open; the pull request has no outcome; and the hub has not ended auto-merge of the link (`merged`, or
   `stopped` at the head the pull request still has: a new head is decided anew, `Link.moved`). Only a candidate's
-  assignment item, and that of a link whose outcome is pending, carries `auto_merge` (`assignments`). The workgroup switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
+  assignment item, and that of a link whose outcome is pending, carries `auto_merge` (`assignments`). The workgroup
+  switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
 - **Classes** (ADR-695 addendum of 2026-12-14, ADR-1276, rule of the owner of 2026-12-15 and its correction of
   2026-12-16): only a head in a class of its repository merges automatically (`conditions.CLASSES`: tests only and the
   Markdown records of tests, a bug fix, and a feature behind a switch that stays off on staging and production),

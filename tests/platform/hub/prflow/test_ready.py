@@ -882,11 +882,11 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_t
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException | None, later: str | None
 ) -> None:
     """Review 1 of 72ab7f8 (ADR-1298): the job's own Ready ends `failed` or unclear (`refused:github_5xx`,
-    `refused:timeout`), after which GitHub may have carried it out without naming the head. The job records a compensation of that Ready (`detail.unclear`, for
-    every pull request - no auto-merge link here). While the reader shows the readied head it waits; when the reader
-    shows a newer head out of draft by the race it is written back to draft; when the reader saw the readied head
-    leave draft before the newer head (the Ready wrote, the push came later) it is `stale`. A clear refusal (4xx,
-    `graphql_error`) records nothing."""
+    `refused:timeout`), after which GitHub may have carried it out without naming the head. The job records a
+    compensation of that Ready (`detail.unclear`, for every pull request - no auto-merge link here).
+    While the reader shows the readied head it waits; when the reader shows a newer head out of draft by the race it is
+    written back to draft; when the reader saw the readied head leave draft before the newer head (the Ready wrote, the
+    push came later) it is `stale`. A clear refusal (4xx, `graphql_error`) records nothing."""
     repo = _seed(owner)
     key = _intent(owner, repo, "ready", clock(), mode="hub")
     orgs, _ = writers(Lifecycle(error, answered=None))  # no head in the answer of a write that went through

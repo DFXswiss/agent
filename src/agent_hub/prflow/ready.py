@@ -55,9 +55,10 @@ A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or ne
 is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
 `agent_hub.automerge.store._ready_failed`), never lost silently. One that failed for a reason that passes by itself
 (`store.READY_PASSES`: it never left the hub, a rate limit, a server error, no answer) uses up none of the attempts of
-its head and is wanted again after a growing wait. While the provider waits out a rate limit, an intent waits without a claim only with the full writer, which says so
-(`full_writer.FullWriter.paused`, `OrgWriters.waits`); the Ready-only writer (`ready_writer.ReadyWriter`) does not, so
-the intent is claimed and ends `refused:unsent_throttled`. A Ready that timed out after it was sent is recorded
+its head and is wanted again after a growing wait. While the provider waits out a rate limit, an intent waits without a
+claim only with the full writer, which says so (`full_writer.FullWriter.paused`, `OrgWriters.waits`); the
+Ready-only writer (`ready_writer.ReadyWriter`) does not, so the intent is claimed and ends
+`refused:unsent_throttled`. A Ready that timed out after it was sent is recorded
 `refused:timeout`: GitHub may have carried it out, so it gets the compensation of an unclear one (`unclear`).
 
 Where the organization has no writer of the coordinator role (`live.WRITER` registers none for it), nothing is written

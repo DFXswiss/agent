@@ -186,7 +186,7 @@ READ_FAILED = "read_failed"
 UNCLEAR = "unclear"
 """The reason of a request whose write got no clear answer (a server error, a timeout, a rate limit, a moved base;
 `_back`), and of its end once its attempts ran out on such an answer (`_exhausted`)."""
-assert requests.PASSING_ENDS == {UNCLEAR, READ_FAILED}  # auto-merge counts neither against the head
+assert frozenset({UNCLEAR, READ_FAILED}) == requests.PASSING_ENDS  # auto-merge counts neither against the head
 BLOCKER = re.compile(r"[a-z][a-z0-9_]{0,39}")
 """The form of one code of `blockers` (migration `20261219171500_merge_request_blockers`)."""
 UNWRITTEN = "writer_unavailable"
