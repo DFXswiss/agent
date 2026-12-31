@@ -28,7 +28,8 @@
         "by": { "kind": "review", "id": "01900000-0000-7000-8000-000000000030" },
         "since": "2026-12-22T09:01:00.000Z",
         "until": "2026-12-22T13:00:00.000Z",
-        "overdue": false
+        "overdue": false,
+        "repeats": { "reason": "many_rounds", "count": 12 }
       }
     },
     {

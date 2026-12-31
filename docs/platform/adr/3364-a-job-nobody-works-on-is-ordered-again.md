@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3 (the steps `conflict`, `fixing` and `asked`) and [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 9 (the job `ask`).
 Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: the job `fix_checks` for the rows of the heavy runs is ordered again only while the head waits for these rows alone (decisions 2 and 3).
+Amended on 2026-12-31 by [ADR-4718](4718-every-round-of-a-pull-request-counts.md): a job ordered again is named from the third time on, with its count.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
