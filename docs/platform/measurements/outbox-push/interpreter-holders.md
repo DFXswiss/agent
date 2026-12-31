@@ -250,7 +250,7 @@ The chain of the audit log is recomputed in no request since #1312.
   - Work: Every request's entry and exit, the table above, the frames of open pages and the hints to devices, one small JSON text each.
 - `agent-hub-device`
   - Number: cores + 4.
-  - Work: Requests of devices, also the pushes.
+  - Work: Requests of devices; at the time of this measurement also the pushes, which have threads of their own since (`agent-hub-report`, cores + 4).
 - `agent-hub-worker`
   - Number: cores + 4.
   - Work: All other requests.

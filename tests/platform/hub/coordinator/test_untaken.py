@@ -615,8 +615,9 @@ def test_stale_facts_never_restart_the_hour_of_a_job_for_the_rows(ops: Ops) -> N
 
 
 def test_a_session_is_never_replaced_for_a_job_stale_facts_hide(ops: Ops) -> None:
-    """No session could take the job while the device was not shown it, so it gets its 15 minutes once the facts are
-    fresh again, however old the job is by then."""
+    """No session is replaced while the job is hidden. After more than 15 hidden minutes it gets its 15 minutes once the
+    facts are fresh again, however old the job is by then; a shorter time hidden stops nothing
+    (`test_stale_facts_never_restart_the_hour_of_a_job_for_the_rows`)."""
     task, session, repo, now = _rows_ordered(ops)
     _rows_kept(ops, repo, now + ABLE)
     _able(ops, now)

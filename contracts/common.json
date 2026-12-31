@@ -503,6 +503,17 @@
       ],
       "description": "the reason of a `resuming` session woken without a prompt of the runner's queue: for a person's terminal (ADR-544), for a Telegram text (ADR-706), or for a monitor run or a platform prompt (ADR-1495 section 7); the session is `idle` once its resumed agent is ready"
     },
+    "model_stop_reason": {
+      "type": "string",
+      "enum": [
+        "model_rate_limit",
+        "model_overloaded",
+        "model_server_error",
+        "model_authentication_failed",
+        "model_billing_error"
+      ],
+      "description": "ADR-4581: the reason of an `idle` session whose last turn ended because the model provider refused the request, by the error class the agent program named, and of its `idle` task while that stop holds a live session of it"
+    },
     "move_reason": {
       "type": "string",
       "enum": [

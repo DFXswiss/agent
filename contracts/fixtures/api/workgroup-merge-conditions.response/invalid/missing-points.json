@@ -7,5 +7,7 @@
   "stage": "feature",
   "judged": true,
   "assessed_at": "2026-12-24T09:00:00.000Z",
+  "facts_built_at": "2026-12-24T09:00:00.000Z",
+  "facts_outdated": false,
   "done": 0
 }

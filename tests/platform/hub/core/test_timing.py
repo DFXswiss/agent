@@ -712,9 +712,9 @@ def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timi
     browser read and of a job starts at once on the general lane; the device lane keeps as many threads as the one lane
     had."""
     executor = timing.TimedExecutor(1)
-    assert (executor.max_workers, executor.device_workers, executor.threads) == (1, 1, 2)
+    assert (executor.max_workers, executor.device_workers, executor.report_workers, executor.threads) == (1, 1, 1, 3)
     release = threading.Event()
-    device = timing.Owner("POST", "/v1/device/outbox")
+    device = timing.Owner("POST", "/v1/device/work-start")
     browser = timing.Owner("GET", "/v1/orgs/{org}/pulls/open-counts")
     names: list[str] = []
     token = timing.CURRENT.set(device)
@@ -743,7 +743,7 @@ def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timi
     executor.shutdown(wait=True)
     assert (executor.busy, executor.queued, executor.device_busy, executor.device_queued) == (0, 0, 0, 0)
     assert device.thread_wait_seconds > 0
-    with pytest.raises(RuntimeError):  # both lanes are shut down
+    with pytest.raises(RuntimeError):  # every lane is shut down
         executor.submit(int)
     token = timing.CURRENT.set(device)
     try:
@@ -760,6 +760,124 @@ def test_which_work_is_device_work() -> None:
     assert not timing.device_work(timing.Owner("GET", "/v1/orgs/{org}/pulls/open-counts"))
     assert not timing.device_work(timing.Owner("", "/v1/device/pull", "job"))  # never a job of that name
     assert not timing.device_work(None)
+
+
+def test_which_work_is_report_work() -> None:
+    assert timing.report_work(timing.Owner("POST", "/v1/device/outbox"))
+    assert timing.report_work(timing.Owner("POST", "/v1/device/outbox", answered=True))  # its work after the answer
+    assert not timing.report_work(timing.Owner("POST", "/v1/device/work-start"))
+    assert not timing.report_work(timing.Owner("GET", "/v1/device/outbox-state"))  # the route itself, no prefix
+    assert not timing.report_work(timing.Owner("", "/v1/device/outbox", "job"))  # never a job of that name
+    assert not timing.report_work(None)
+
+
+def test_an_outbox_push_waits_for_no_thread_of_the_other_device_calls(figures: timing.Timings) -> None:
+    """The reports of the devices carry the states of their sessions: while the other device calls (work starts, pulls,
+    the device state) hold every device thread and more of them wait, the work of an outbox push starts at once on the
+    report lane, also the work it hands over after its answer; and pushes that hold the report lane keep no other
+    device call and no other work waiting."""
+    executor = timing.TimedExecutor(1)
+    release = threading.Event()
+    polls = timing.Owner("POST", "/v1/device/work-start")
+    push = timing.Owner("POST", "/v1/device/outbox")
+    token = timing.CURRENT.set(polls)
+    try:
+        holding = executor.submit(release.wait, 10)
+        waiting = executor.submit(lambda: threading.current_thread().name)
+    finally:
+        timing.CURRENT.reset(token)
+    deadline = time.monotonic() + 5
+    while executor.device_busy != 1 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert (executor.device_busy, executor.device_queued) == (1, 1)
+    names: list[str] = []
+    token = timing.CURRENT.set(push)
+    try:
+        assert executor.submit(_named, names).result(5) == 1  # not behind the polls: the device lane is still full
+        push.answered = True
+        assert executor.submit(_named, names).result(5) == 1
+        assert (executor.report_busy, executor.report_queued) == (0, 0)
+        held = threading.Event()
+        pushing = executor.submit(held.wait, 10)
+        behind = executor.submit(_named, names)
+    finally:
+        timing.CURRENT.reset(token)
+    assert [name.split("_")[0] for name in names] == ["agent-hub-report", "agent-hub-report"]
+    deadline = time.monotonic() + 5
+    while executor.report_busy != 1 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    # a push holds the report lane and another waits for it: counted apart, and the other lanes go on
+    assert (executor.report_busy, executor.report_queued, executor.device_busy, executor.device_queued) == (1, 1, 1, 1)
+    assert (executor.busy, executor.queued) == (2, 2)
+    release.set()
+    assert holding.result(5) is True
+    assert waiting.result(5).startswith("agent-hub-device")  # a device call got its thread while the push held its own
+    with timing.attributed("test.job"):
+        assert executor.submit(lambda: threading.current_thread().name).result(5).startswith("agent-hub-worker")
+    held.set()
+    assert pushing.result(5) is True
+    assert behind.result(5) == 1
+    assert names[2].startswith("agent-hub-report")
+    executor.shutdown(wait=True)
+    assert (executor.busy, executor.queued, executor.report_busy, executor.report_queued) == (0, 0, 0, 0)
+
+
+def test_a_push_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) -> None:
+    executor = timing.TimedExecutor(1, report_workers=1)
+    release = threading.Event()
+    ran: list[bool] = []
+    token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/outbox"))
+    try:
+        executor.submit(release.wait, 10)
+        executor.submit(ran.append, True)
+        executor.shutdown(wait=False, cancel_futures=True)
+        release.set()
+        executor.shutdown(wait=True)
+        assert (executor.queued, executor.report_queued, executor.report_busy, ran) == (0, 0, 0, [])
+        with pytest.raises(RuntimeError):  # the report lane is shut down too
+            executor.submit(int)
+    finally:
+        timing.CURRENT.reset(token)
+    assert (executor.queued, executor.report_queued) == (0, 0)
+
+
+def test_a_shutdown_tells_every_lane_before_it_waits_for_one(figures: timing.Timings) -> None:
+    """A shutdown that cancels what waits reaches every lane at once: while a push still holds the report lane, the
+    device work that waits is cancelled already and never runs once its lane's thread is free."""
+    executor = timing.TimedExecutor(1)
+    pushing, polling = threading.Event(), threading.Event()
+    ran: list[bool] = []
+    token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/outbox"))
+    try:
+        push = executor.submit(pushing.wait, 10)
+    finally:
+        timing.CURRENT.reset(token)
+    token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/work-start"))
+    try:
+        poll = executor.submit(polling.wait, 10)
+        behind = executor.submit(ran.append, True)
+    finally:
+        timing.CURRENT.reset(token)
+    deadline = time.monotonic() + 5
+    while (executor.report_busy, executor.device_busy) != (1, 1) and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert (executor.report_busy, executor.device_busy, executor.device_queued) == (1, 1, 1)
+    ending = threading.Thread(target=executor.shutdown, kwargs={"wait": True, "cancel_futures": True})
+    ending.start()
+    try:
+        deadline = time.monotonic() + 5
+        while not behind.cancelled() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        cancelled_while_the_push_held = behind.cancelled() and not push.done()
+        polling.set()  # the device thread is free now: nothing that waited there may run
+        assert poll.result(5) is True
+    finally:
+        polling.set()
+        pushing.set()
+        ending.join(10)
+    assert cancelled_while_the_push_held
+    assert not ending.is_alive()
+    assert (ran, executor.queued, executor.device_queued, executor.busy) == ([], 0, 0, 0)
 
 
 def test_device_work_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) -> None:

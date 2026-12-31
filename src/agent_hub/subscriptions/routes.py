@@ -22,11 +22,13 @@
 
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
 `agent_hub.urgency.store.summary_holds`), read in the transaction of the answer; switched off the field is absent and
-the rule is not asked. The request itself reads and computes no figure: it leaves an order or fetches the answer of one
-(`agent_hub.subscriptions.orders`). So do the two reads of the token use per hour (`_hours`), of which the workspace's
-checks the membership in every request, and the caller's own, before it hands out an answer, that the caller may still
-see all it shows. A page of the hours from before SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat
-its request (`429 rate_limited`) and gets the figures with its repetition (`_unnamed`, PR-3672). None of these three
+the rule is not asked. Its field `overview` is the row the job `subscriptions.overview` keeps for the caller
+(`agent_hub.subscriptions.overview`, ADR-4570), absent without a fresh one. The request itself reads and computes no
+figure: it leaves an order or fetches the answer of one (`agent_hub.subscriptions.orders`). So do the two reads of the
+token use per hour (`_hours`), of which the workspace's checks the membership in every request, and the caller's own,
+before it hands out an answer, that the caller may still see all it shows. A page of the hours from before
+SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat its request (`429 rate_limited`) and gets the
+figures with its repetition (`_unnamed`, PR-3672). None of these three
 reads waits for the disk: an answer holds no figure whose read is not on the disk yet, so its audit row commits without
 waiting (`ANSWERED`, ADR-063 section 3 as amended on 2026-12-28), and whether an order's reads are on the disk is known
 from memory (`orders.durable`).
@@ -145,6 +147,7 @@ from agent_hub.subscriptions import (
     onelist,
     orders,
     orgowned,
+    overview,
     refusals,
     store,
     summary,
@@ -964,9 +967,12 @@ def _ordered(
         # the connection is given back
         with context.pool.connection() as connection, connection.transaction():
             inputs, holds = work(connection, begun, now)
+            kept = None if begun.part is not None else overview.served(connection, user, now)
         if begun.part is not None:
             return _json(summary.part_page(begun.part, inputs.rows, holds, now))
         body = summary.compute(inputs, begun, now)
+        if kept is not None:
+            body["overview"] = kept
         if holds is not None:
             body["urgency_holds"] = holds if query.holds is None else summary.first_holds(holds, query.holds)
         return _json(body)

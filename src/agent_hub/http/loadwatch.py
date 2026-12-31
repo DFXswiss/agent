@@ -10,8 +10,8 @@ its own wait. So the watch, from its own thread, every `TICK_SECONDS`:
   a value), again every `SNAPSHOT_SECONDS` while the stall lasts; the answer after a stall writes `hub.stall_end`
   (WARNING) with the whole wait.
 - **takes a snapshot of the load** every `SNAPSHOT_SECONDS`: the requests in flight and the one that waits longest for
-  its answer (no long poll), the worker threads of the loop's default executor (busy, queued, their number, both lanes;
-  of them the device lane's busy and queued, `agent_hub.http.timing.TimedExecutor`), the pool
+  its answer (no long poll), the worker threads of the loop's default executor (busy, queued, their number, all lanes;
+  of them the device lane's and the report lane's busy and queued, `agent_hub.http.timing.TimedExecutor`), the pool
   (connections open, available, borrowers waiting, its maximum), the open HTTP connections and the loop's lag. The
   load is high (`reasons`) when a borrower waits for the pool, work waits for a worker thread, a request has waited
   longer than the slow bound, or the loop's lag is over the default maximum of a request. A high load writes `hub.load`
@@ -86,6 +86,10 @@ class Load:
     """Of `threads_busy`, the threads of the device lane (`agent_hub.http.timing.TimedExecutor`)."""
     device_queued: int = 0
     """Of `threads_queued`, the work that waits for the device lane."""
+    report_busy: int = 0
+    """Of `threads_busy`, the threads of the report lane (the outbox pushes of the devices)."""
+    report_queued: int = 0
+    """Of `threads_queued`, the work that waits for the report lane."""
     general_pool: dict[str, int] | None = None
     """The general pool of the served hub (`agent_hub.db.pool.HubPool.general`); `pool` is then the device calls' pool.
     None when the pool has no general pool."""
@@ -116,6 +120,8 @@ def line(load: Load) -> str:
         f"threads={load.threads}",
         f"device_threads_busy={load.device_busy}",
         f"device_threads_queued={load.device_queued}",
+        f"report_threads_busy={load.report_busy}",
+        f"report_threads_queued={load.report_queued}",
     ]
     if load.pool is None:
         parts.append("pool=none")
@@ -289,6 +295,8 @@ class LoadWatch:
             pool=None if pool is None else dict(pool.get_stats()),
             device_busy=executor.device_busy if executor is not None else 0,
             device_queued=executor.device_queued if executor is not None else 0,
+            report_busy=executor.report_busy if executor is not None else 0,
+            report_queued=executor.report_queued if executor is not None else 0,
             general_pool=None if general is None else dict(general.get_stats()),
             connections=self._connections(),
             lag_seconds=lag,

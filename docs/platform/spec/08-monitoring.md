@@ -232,7 +232,7 @@ Five alerts of §5 count them per device, each a VM lifecycle alert counted at t
 - `agent-runner-workvm-steps-failing` (failed work VM steps, `sum by (server)`);
 - `agent-runner-workvm-unresponsive` (running work VMs that do not answer, `max by (server)`);
 - `agent-runner-vm-broken` (VMs set aside, `agent_runner_device_vms_broken` by `server`);
-- `agent-hub-device-start-failing` (the hub's count of a device's failed starts of sessions and work VMs, `max by (server, device)`), with which the scheduler takes a device whose starts keep failing out of the candidates for new work (`03-api.md` §4.6.2 point 8).
+- `agent-hub-device-start-failing` (the hub's count of a device's failed starts of sessions and work VMs, `max by (server, device)`), with which the scheduler takes a device whose starts keep failing out of the candidates for new sessions, moves and children and asks it last for a placed test run or work VM (`03-api.md` §4.6.2 point 8).
 
 The last is also a placement signal of the scheduler.
 None of the five is a host value, a capacity reason, a device state, or a notice or attention of a device view; the device in their labels names only the place where the VMs failed.
@@ -454,7 +454,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a line per reason of `agent_hub.webhooks.store.SKIP_REASONS`, a closed set, 0 without a skip; `hub.github_delivery_count` outcome `handoff_skipped`, hub migration `20261222181539_github_hook_kind`; hub textfile; no alert, it is the expected count of the stored `app` deliveries)
   - Type: counter
   - Labels: `reason`
-- Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
+- Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, or than 780 s without one, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
@@ -646,11 +646,12 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
   - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
   - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
-  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= device_threads_busy= device_threads_queued=` and, in the same line,
+  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= device_threads_busy= device_threads_queued= report_threads_busy= report_threads_queued=` and, in the same line,
     `pool_size= pool_available= pool_waiting= pool_max= general_pool_size= general_pool_available= general_pool_waiting= general_pool_max=` and
     `http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
-  - The worker threads have two lanes (`agent_hub.http.timing.TimedExecutor`): the work of the routes under `/v1/device/` runs on a device lane of its own, everything else on the general lane, so device calls never take the threads of a browser read; `threads_*` and `threads` count both lanes, `device_threads_*` the device lane alone.
-  - The connections follow the same lanes (`agent_hub.db.pool.HubPool`): `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
+  - The worker threads have three lanes (`agent_hub.http.timing.TimedExecutor`): the work of the routes under `/v1/device/` runs on a device lane of its own, everything else on the general lane, so device calls never take the threads of a browser read; `threads_*` and `threads` count all lanes, `device_threads_*` the device lane alone.
+  - Of the device calls, the work of the outbox push (`POST /v1/device/outbox`: the states of the sessions, events, usage) runs on a report lane of its own, `report_threads_*`, so a report never waits for a thread behind the polls of the other device calls; a queue there means that more devices push at once than the lane has threads, or that its pushes wait for connections or locks.
+  - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane borrows from the device calls' pool: `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than the default maximum of 500 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
@@ -967,7 +968,9 @@ The rules:
   - Expression (sketch): `sum by (server) (increase(agent_hub_pulls_read_failures_total[15m])) > 5` - the failed reads of the hub's pull reader by code, in `agent_hub.prom`; the repository's `hub.core_repo.read_failure*` names GitHub's words
   - For: 15m
 - Rule: `agent-hub-pull-facts-late` (warning, the follow-up of #2576)
-  - Expression (sketch): `max by (server) (agent_hub_pull_facts_wait_seconds) > 120` - how long the oldest change of an open head waits for its facts of auto-merge, as the pull reader measures it at the start of a pass, at most every 30 seconds (the gauge stands still while it runs no pass), in `agent_hub.prom`; the log line `pulls.facts late` names the heads
+  - Expression (sketch): `max by (server) (agent_hub_pull_facts_wait_seconds) > 120` - how long the oldest change of an open head waits for its facts of auto-merge, as the pull reader measures it at the start of a pass, at most every 30 seconds (the gauge stands still while it runs no pass), in `agent_hub.prom`; the log line `pulls.facts late` names the heads.
+    Facts nothing changed since count from an age of 780 s on, so the rule fires as well when those of an open pull request are older than 900 s (`hubfacts.BOUND_S`, ADR-2939).
+    Those of one that became due with older facts count from then on, and those of every one from a start of the hub on
   - For: 0m
 - Rule: `agent-hub-database-growth` (warning, task 01a2699c)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
@@ -995,7 +998,7 @@ The rules:
   - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, while another thread holds the provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the provider, such as a kept token's lookup -, after the pass's deadline and once the reading of the webhook's address ended.
   - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
-  - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
+  - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new session while another device can, and a placed test run or work VM only when no other device has the room (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
 - Rule: `agent-hub-device-prompts-late` (warning)
   - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine

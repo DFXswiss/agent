@@ -151,7 +151,8 @@ async def get_device_ci_starts(context: Context, principal: ActiveDevice) -> dic
     now = context.clock()
 
     def work(connection: Any, view: DeviceView, device: UUID) -> tuple[dict[str, Any], UUID, set[str]]:
-        return store.open_starts(connection, view, now), device, {org for org, _wg in view.assigned()}
+        starts = store.open_starts(connection, view, context.clock)
+        return starts, device, {org for org, _wg in view.assigned()}
 
     answer, device, orgs = await _device_work(context, principal, work, read=True)
     # the hub's own controller waits while one of a platform device asks

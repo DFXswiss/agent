@@ -4,7 +4,7 @@ device within `watchdog.PLACE_SECONDS` goes on on another device that has room, 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -45,14 +45,22 @@ def announce(desk: Desk, *features: str) -> None:
     )
 
 
-def later(desk: Desk, seconds: float) -> None:
+FULL = {**CAPACITY, "memory_free_mib": 0, "memory_measured_free_mib": 0}
+"""The capacity of a device that has no RAM for another session."""
+
+
+def later(desk: Desk, seconds: float, *, still_full: Sequence[Actor] = ()) -> None:
+    """The hub's clock goes on and both devices send a heartbeat: with the scene's capacity, which has room
+    (`Desk.online` stores the capacity of each heartbeat), and with `FULL` for the devices of `still_full`."""
     desk.hub.clock.advance(seconds)
     keep_online(desk)
+    for device in still_full:
+        desk.online(device, FULL)
 
 
 def full(desk: Desk, device: Actor) -> None:
-    """The device has no RAM for another session (its next heartbeats say so too)."""
-    desk.set_capacity(device, {**CAPACITY, "memory_free_mib": 0, "memory_measured_free_mib": 0})
+    """The device has no RAM for another session, until its next heartbeat says otherwise (`later`)."""
+    desk.set_capacity(device, FULL)
 
 
 def other_of(desk: Desk, session: str) -> Actor:
@@ -135,16 +143,43 @@ def test_a_task_never_ends_because_its_sessions_got_no_vm(desk: Desk) -> None:
     assert desk.task(task)["state"] == "starting"
 
 
-def test_a_session_started_without_a_prompt_goes_on_elsewhere_too(desk: Desk) -> None:
-    """KONZEPT E-56: a session that waits for its person in its terminal has no prompt to carry over; its start goes on
-    on another device like any other, and names the person who started it."""
-    announce(desk, *RUNNER)
+def for_a_terminal(desk: Desk) -> tuple[str, str]:
+    """A task started without a first prompt (KONZEPT E-56) and its session."""
     task = new_id()
     meta = desk.scene.wg_event(desk.scene.writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
     body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
     response = desk.scene.writer.browser.post("/v1/tasks", json=body)
     assert response.status_code == 200, response.text
-    first = response.json()["session"]["session_id"]
+    return task, str(response.json()["session"]["session_id"])
+
+
+def test_a_session_without_a_prompt_that_only_waits_for_room_counts_as_no_start_failure(desk: Desk) -> None:
+    """Review 2 of #4588: without a prompt no attempt of a refusal follows, and the start on a full device ended
+    `stalled` after all, which counts against the device."""
+    announce(desk, *RUNNER)
+    task, first = for_a_terminal(desk)
+    device = placed_on(desk, first)
+    both = (desk.scene.device, desk.scene.other_device)
+    later(desk, watchdog.PLACE_SECONDS["requested"], still_full=both)
+    assert run(desk) == 1
+    [ended, attempt] = mains(desk, task)
+    assert ended[1:3] == ("failed", "capacity_exhausted")
+    assert attempt[1:] == ("requested", None, "capacity_exhausted")
+    with desk.hub.pool.connection() as connection:
+        assert not health.failures(connection, desk.hub.clock(), [str(device.id)])
+    later(desk, 1, still_full=both)
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 0
+    assert desk.session(attempt[0])["device_id"] is None
+    later(desk, 1, still_full=[other_of(desk, first)])  # the device of the start reports room again, the other none
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
+    assert desk.session(attempt[0])["device_id"] == device.id
+
+
+def test_a_session_started_without_a_prompt_goes_on_elsewhere_too(desk: Desk) -> None:
+    """KONZEPT E-56: a session that waits for its person in its terminal has no prompt to carry over; its start goes on
+    on another device like any other, and names the person who started it."""
+    announce(desk, *RUNNER)
+    task, first = for_a_terminal(desk)
     later(desk, watchdog.PLACE_SECONDS["requested"])
     assert run(desk) == 1
     found = mains(desk, task)
@@ -180,24 +215,44 @@ def test_otherwise_the_start_goes_on_until_the_long_limit_and_is_placed_again_th
     assert desk.rows("SELECT not_before = created_at FROM hub.session WHERE id = %s", found[1][0]) == [(True,)]
 
 
-@pytest.mark.parametrize("state", ["requested", "vm_assigning"])
-def test_a_start_that_only_waits_for_room_waits_in_the_queue(desk: Desk, state: str) -> None:
-    """2026-12-30: starts sat on full devices and ended `stalled`. Without room on its device and elsewhere the session
-    goes back to the queue as after a refusal, no start failure counts against the device, and the first device with
-    room gets it. One in `vm_assigning` keeps the long limit: its own VM may be what fills the device."""
+def test_a_start_its_device_took_up_ends_stalled_also_without_room(desk: Desk) -> None:
+    """A session in `vm_assigning` waits for no room: its device took it up instead of refusing it, and its own VM may
+    be what fills the device. It ends `stalled` after the long limit, which counts against the device."""
     announce(desk, *RUNNER)
     task, first = desk.started()
     device = placed_on(desk, first)
-    if state == "vm_assigning":
-        desk.walk(first, state, device=device)
-    for each in (desk.scene.device, desk.scene.other_device):
-        full(desk, each)
-    later(desk, watchdog.PLACE_SECONDS[state] - 1)
+    desk.walk(first, "vm_assigning", device=device)
+    both = (desk.scene.device, desk.scene.other_device)
+    later(desk, watchdog.MAX_SECONDS["vm_assigning"] - 1, still_full=both)
     assert run(desk) == 0
-    later(desk, 1)
-    if state == "vm_assigning":
-        assert run(desk) == 0
-        later(desk, watchdog.MAX_SECONDS[state] - watchdog.PLACE_SECONDS[state])
+    with desk.hub.pool.connection() as connection:
+        assert watchdog._full(connection, UUID(task), UUID(first), desk.hub.clock()) is None
+    later(desk, 1, still_full=both)
+    assert run(desk) == 1
+    [ended, attempt] = mains(desk, task)
+    assert ended[1:3] == ("failed", "stalled")
+    assert attempt[1] == "requested"
+    with desk.hub.pool.connection() as connection:
+        assert health.failures(connection, desk.hub.clock(), [str(device.id)]) == {str(device.id): 1}
+
+
+def test_a_start_that_only_waits_for_room_waits_in_the_queue(desk: Desk) -> None:
+    """2026-12-30: starts sat on full devices and ended `stalled`. Without room on its device and elsewhere the session
+    goes back to the queue as after a refusal, no start failure counts against the device, and the first device with
+    room gets it."""
+    announce(desk, *RUNNER)
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    both = (desk.scene.device, desk.scene.other_device)
+    for each in both:
+        full(desk, each)
+    # every heartbeat until the end says that the device is full: one that named room again would make the start one
+    # that goes on elsewhere or keeps the long limit, and this test would judge the wrong rule
+    later(desk, watchdog.PLACE_SECONDS["requested"] - 1, still_full=both)
+    assert run(desk) == 0
+    later(desk, 1, still_full=both)
+    with desk.hub.pool.connection() as connection:
+        assert watchdog._full(connection, UUID(task), UUID(first), desk.hub.clock()) == UUID(device.id)
     assert run(desk) == 1
     [ended, attempt] = mains(desk, task)
     assert ended[1:3] == ("failed", "capacity_exhausted")
@@ -206,10 +261,9 @@ def test_a_start_that_only_waits_for_room_waits_in_the_queue(desk: Desk, state: 
     assert (shown["state"], shown["state_reason"]) == ("scheduling", "capacity_exhausted")
     with desk.hub.pool.connection() as connection:
         assert not health.failures(connection, desk.hub.clock(), [str(device.id)])
-    later(desk, 1)
+    later(desk, 1, still_full=both)
     assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 0
-    desk.set_capacity(device, CAPACITY)
-    later(desk, 1)
+    later(desk, 1, still_full=[other_of(desk, first)])  # the device of the start reports room again, the other none
     assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
     assert desk.session(attempt[0])["device_id"] == device.id
 
@@ -219,9 +273,10 @@ def test_a_start_that_joins_a_running_vm_waits_for_no_room(desk: Desk) -> None:
     task, first = desk.started()
     device = placed_on(desk, first)
     vm = desk.full_vm(device)
-    for each in (desk.scene.device, desk.scene.other_device):
+    both = (desk.scene.device, desk.scene.other_device)
+    for each in both:
         full(desk, each)
-    later(desk, watchdog.PLACE_SECONDS["requested"])
+    later(desk, watchdog.PLACE_SECONDS["requested"], still_full=both)
     with desk.hub.pool.connection() as connection:
         now = desk.hub.clock()
         assert watchdog._full(connection, UUID(task), UUID(first), now) == UUID(device.id)
@@ -371,6 +426,15 @@ def test_resting_sessions_give_their_vm_back_sooner_while_others_wait_for_room(o
     # one that waits for another reason needs no room
     table, key = ("hub.task", task) if kind == "main" else ("hub.session", waiting)
     ops.desk.execute(f"UPDATE {table} SET state_reason = 'device_offline' WHERE id = %s", key)
+    assert idle_times(ops) == (1800, 1800, 600)
+    ops.desk.execute(f"UPDATE {table} SET state_reason = 'capacity_exhausted' WHERE id = %s", key)
+    assert idle_times(ops) == pressed
+    # nor does one whose task is closed
+    ops.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = now()"
+        " WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+        waiting,
+    )
     assert idle_times(ops) == (1800, 1800, 600)
 
 

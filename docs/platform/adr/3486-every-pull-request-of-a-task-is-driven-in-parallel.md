@@ -43,6 +43,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    `store._one_job` keeps the rule that a delivered job whose turn may still run is not replaced.
    One job still waits for the other pull requests of the task: `hand_back`, whose session then runs a whole process inside its turn.
    It comes once none of them holds an undelivered job or one whose turn has not begun; its wait is the reason `other_job`.
+   A job for the rows of the heavy runs that stale facts hide ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9) is the exception: it is handed over in no turn, so `hand_back` does not wait for it (amended on 2026-12-31).
 5. **All jobs that are due reach the session in one prompt, also while it works.**
    A second prompt would end the turn of the first, so the jobs of one session are one prompt (`texts.prompt`), named by its oldest job.
    A session in a turn gets them as every other instruction: the guest tells it that one waits.
