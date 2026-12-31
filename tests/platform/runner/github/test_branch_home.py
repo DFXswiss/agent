@@ -1,5 +1,5 @@
-"""U-RUN-github (HOT-33 addendum of 2026-12-31): a task's branch lies in the repository itself whenever an account of the
-task may write it (`agent_runner.github.branch_home`), through the operation pipeline against the GitHub double.
+"""U-RUN-github (HOT-33 addendum of 2026-12-31): a task's branch lies in the repository itself whenever an account of
+the task may write it (`agent_runner.github.branch_home`), through the operation pipeline against the GitHub double.
 
 The world: the task owner's own account signs but may only read the repository; the organization's GitHub App, enabled
 for the workgroup, may write it. Nobody names an identity. Branch, commit, push and pull request go to the repository

@@ -40,8 +40,8 @@ result of a write through a fork names it (`fork`), so the session knows where i
 `github.create_branch` and `github.create_pull_request` also say what will not run for it and what helps
 (`fork_notice`, `notice`).
 
-The way through a fork is the last one (HOT-33 addendum of 2026-12-31): `branch_home.writes_here` runs before `route` and
-`pull_route` and takes the repository itself while any account of the task may write it.
+The way through a fork is the last one (HOT-33 addendum of 2026-12-31): `branch_home.writes_here` runs before `route`
+and `pull_route` and takes the repository itself while any account of the task may write it.
 """
 
 from __future__ import annotations

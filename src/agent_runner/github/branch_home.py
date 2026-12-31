@@ -3,8 +3,8 @@
 
 The platform starts no light checks for a pull request from a fork, so its heavy runs stay refused and the hub never
 merges it. The way through a fork (`fork.route`) is therefore the last one: before a pre-check looks for a fork,
-`writes_here` asks whether another record the task owner may act with writes the repository (`identity.other_writer`: the
-rule of the signing identity, `keyed_writer`, in practice the organization's GitHub App enabled for the workgroup).
+`writes_here` asks whether another record the task owner may act with writes the repository (`identity.other_writer`:
+the rule of the signing identity, `keyed_writer`, in practice the organization's GitHub App enabled for the workgroup).
 With one it raises `identity.WriterNeeded`, and the pre-check runs once more with that record - or is
 `repo_read_only` and names it, where the reading account was chosen explicitly. Without one the fork is used as before.
 
@@ -55,9 +55,7 @@ async def writes_here(
     raise identity.WriterNeeded(fork.read_only(client, repo, "branch_here", **values))
 
 
-async def _in_fork(
-    request: PrecheckRequest, client: GitHubClient, repo: str, branch: str, commit: str | None
-) -> bool:
+async def _in_fork(request: PrecheckRequest, client: GitHubClient, repo: str, branch: str, commit: str | None) -> bool:
     """The task goes on with `branch` in the own fork (module docstring). A fork that cannot be read counts as the
     branch's place only where the repository does not hold the branch: the way through the fork then names the
     failure."""

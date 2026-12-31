@@ -768,9 +768,7 @@ async def other_writer(request: PrecheckRequest, repo: str) -> Keyed | None:
     """The record that would act in place of the identity of the running pre-check because it writes `repo` itself
     (`keyed_writer`, as `_writer` takes it), None when no other one does (`branch_home.writes_here`)."""
     context, operation, session = request.context, request.operation, request.session
-    return await keyed_writer(
-        context, operation, session, await loaded(context), repo, skip=current().identity_id
-    )
+    return await keyed_writer(context, operation, session, await loaded(context), repo, skip=current().identity_id)
 
 
 async def _writer(request: PrecheckRequest, found: Resolved, needed: WriterNeeded) -> Resolved:
