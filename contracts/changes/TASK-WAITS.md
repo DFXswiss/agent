@@ -8,6 +8,7 @@ All changes are additive (ADR-027 section 3).
 - `working` now holds only while the hub knows that a part of the task works: a session in a turn, an operation a machine carries out, or a subagent in a turn.
 - New optional field `waits` of the `task_row`: every part of the task that waits or is unknown, the oldest first, at most 20, also while another part works.
   An entry is `{cause, since, until, session_id, operation_id}` (`objects.json#/$defs/task_wait`, `common.json#/$defs/wait_cause`).
+- `state_reason` of `pending` and `unknown` is the cause of the oldest wait (`common.json#/$defs/wait_cause`).
 - `state_at` of `pending` and `unknown` is the beginning of the oldest wait, not the time the hub noticed it.
 
 ## Session rows

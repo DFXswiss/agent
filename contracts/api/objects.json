@@ -288,6 +288,9 @@
               "$ref": "../common.json#/$defs/task_waiting_reason"
             },
             {
+              "$ref": "../common.json#/$defs/wait_cause"
+            },
+            {
               "$ref": "../common.json#/$defs/model_stop_reason"
             }
           ]
