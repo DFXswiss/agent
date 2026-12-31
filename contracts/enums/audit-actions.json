@@ -1602,6 +1602,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.rules_release",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },

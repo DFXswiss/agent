@@ -1425,7 +1425,7 @@ The hub computes the figures in the background and keeps them for five minutes: 
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
-An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
+An admin's pull request is one that a task of an admin of the organization created; every other one, except a rules pull request an admin of the repository released (`pr release-rules`), waits `not_admin`, and a person asks for its merge with the commands below.
 A merge owner's pull request (`repo merge-owner`, ADR-695 addendum of 2026-12-28) the hub merges at once also with a protected path and without a class; in a core repository also without a link to a task, which it orders itself with the origin `owner`.
 A push, rebase or conflict fix of a task of anybody else makes it nobody's again; outside the core repositories only a pull request a platform task created counts.
 The commands below then serve what the hub does not merge by itself, and show what it does.
@@ -1442,6 +1442,7 @@ It answers `merged` with the merge commit, or `blocked` with one line per blocke
 It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
 The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+It also merges no rules documents mixed with other files or without their release (`pr release-rules`).
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
@@ -1458,6 +1459,19 @@ Green light checks alone are not enough: a red `heavy test rows` on the head hol
 Carry a standing order out through the hub only, never with `gh pr merge` or another call to GitHub: GitHub requires none of these checks on `develop`, so such a merge passes over a red one without a word.
 When the hub refuses, the pull request waits; past that refusal it is merged only when your user asks for this one pull request (`--own-account` below).
 No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
+
+**Rules documents** (ADR-4767): every file in a repository's top-level directory `rules/` and its root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
+A pull request changes them alone or not at all: one that mixes them with other files is never merged by the hub (`rules_mixed`); split it.
+One that changes only them waits (`rules_release`) until an admin of that repository on GitHub releases exactly it at exactly its head.
+`pr release-rules` passes that release on for your user, whose right the hub checks itself; run it only when your user explicitly releases this one pull request, never on a standing order, a merge order or a release of another pull request or task.
+Show your user what it changes first, and name the head they saw with `--head`; a later push, also one that only takes the base in, needs a new release.
+For this head it also lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
+The answer is `released`, or `blocked` with the reason (`right_missing`: GitHub does not name your user an admin there; `stale_head`: the head moved).
+An agent acting as a session is refused (`mode_needs_instruction`).
+
+```
+agent-platform pr release-rules --repo <owner>/<name> --pr <n>      # your user's release of exactly this rules pull request; --head <sha>: the head your user saw
+```
 
 **The person's own GitHub account** (ADR-3819): what GitHub lets your user do, they can do here too, also past the hub's conditions and, as an administrator, past GitHub's own rules.
 `pr merge <pull> --own-account` and `pr ready <pull> --own-account` ask your user for that act; a refused answer names it as `own_way` when it would pass over what refused it.
@@ -1633,9 +1647,10 @@ stays off on staging and production -, whatever the pull request's setting or th
 (`task create --auto-merge`) say.
 Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and takes out of draft for that, only a pull
 request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
-person merges it.
+person merges it, except a rules pull request an admin of the repository released (`pr release-rules`).
 Since the owner's decision of 2026-12-28 a merge owner's pull request (`repo merge-owner`) waits for neither
-`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze and a fork still hold it.
+`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze, a fork, `rules_mixed` and
+`rules_release` still hold it.
 A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no admin's task and no class: the hub merges it on the
 same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
@@ -1668,6 +1683,7 @@ It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
 with a person.
+Nor one that mixes rules documents with other files, or changes them without the release of its head (`pr release-rules`).
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`, for a draft what keeps the hub from marking it ready, also

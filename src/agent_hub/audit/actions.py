@@ -186,6 +186,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.person_act",  # ADR-3726
+        "pr.rules_release",  # ADR-4767
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
         "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)

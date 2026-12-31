@@ -66,6 +66,7 @@ from agent_platform import (
     prname,
     procprofile,
     profiles,
+    prrules,
     prsame,
     prwho,
     pulls,
@@ -152,6 +153,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     coordinatorfigures.register,  # after `hubleads`: a search for the coordinator finds its setting first
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    prrules.register,
     workflowruns.register,
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
