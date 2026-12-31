@@ -390,7 +390,8 @@ def test_an_open_defect_is_over_only_where_the_head_proves_it(
     assert found is not None
     named = [cause for cause in found.causes if cause.kind == held.kind and cause.kind in found.on]
     assert [cause.reason for cause in named] == [held.reason for _cause in named]
-    assert [one.checks for one in (*named, *found.kept)] == ([left] if left else [])
+    going_on = [*(cause.checks for cause in named), *(one.checks for one in found.kept)]
+    assert going_on == ([left] if left else [])
 
 
 def test_on_a_green_commit_every_failure_is_one_no_commit_brought() -> None:

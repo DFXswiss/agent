@@ -228,9 +228,7 @@ def test_a_verdict_that_waits_for_a_time_wakes_the_job_then(world: World, contex
     assert state(world) == "green"
 
 
-def test_the_sweep_names_what_no_event_announced(
-    world: World, context: Any, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_sweep_names_what_no_event_announced(world: World, context: Any, caplog: pytest.LogCaptureFixture) -> None:
     passes = red_jobs.Passes()
     passes.run(context)
     world.push("a")
