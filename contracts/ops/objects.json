@@ -9353,7 +9353,7 @@
     },
     "result_github_release_rules": {
       "type": "object",
-      "description": "the release the hub keeps for the pull request, the head it counts for and when it was given; it lifts no other condition of the merge",
+      "description": "the release the hub keeps for the pull request, the head it counts for and when it was given; it lifts rules_release, not_admin and not_eligible for that head and no other condition of the merge",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"

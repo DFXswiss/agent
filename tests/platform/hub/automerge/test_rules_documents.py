@@ -101,16 +101,62 @@ def test_no_switch_owner_admin_or_class_lifts_them(changes: dict[str, Any], reas
                 assert found == reason, (wanted, owner, admin, kind)
 
 
-def test_the_release_meets_its_own_condition_and_no_other() -> None:
-    released = broken(rules_files="only", rules_released=True)
-    assert missing(released) is None
-    for changes, reason in (
+MEMBERS: dict[str, Any] = {"from_admin": False, "change_class": "none"}
+"""A pull request of no admin whose head is in no class."""
+
+
+def test_the_release_lifts_its_own_condition_the_author_and_the_class() -> None:
+    """As a merge order does, for exactly the released head: an admin decided on this change."""
+    lifted: list[dict[str, Any]] = [{"from_admin": False}, {"change_class": "none"}, {"change_class": None}, MEMBERS]
+    for changes in lifted:
+        assert missing(broken(rules_files="only", rules_released=True, **changes)) is None, changes
+    draft = broken(rules_files="only", rules_released=True, draft=True, **MEMBERS)
+    assert ready_wanted(draft, NONE, NOW, missing(draft)) is True
+
+
+def test_the_release_lifts_no_other_condition() -> None:
+    """Every condition a released head breaks stays its reason, whoever opened it."""
+    assert set(rulesrelease.LIFTED) == {"not_admin", "not_eligible"}
+    held: list[tuple[dict[str, Any], str]] = [
+        ({"open": False}, "closed"),
+        ({"waits_for": True}, "waits_for"),
+        ({"earlier_open": True}, "earlier_open"),
+        ({"no_change_yet": True}, "no_change_yet"),
+        ({"draft": True}, "draft"),
+        ({"fork": True}, "fork"),
+        ({"base_release": True}, "release_base"),
+        ({"base_listed": False}, "base_not_allowed"),
+        ({"draft_hold": "held"}, "draft_hold"),
+        ({"guard": "failure"}, "guard"),
+        ({"review1": "missing"}, "review1"),
         ({"review2": "missing"}, "review2"),
         ({"checks": "failure"}, "checks"),
-        ({"change_class": "none"}, "not_eligible"),
+        ({"migrations": "failure"}, "migrations"),
+        ({"mergeable": False}, "not_mergeable"),
+        ({"changes_requested": True}, "changes_requested"),
+        ({"wording": False}, "pr_text"),
+        ({"criteria": False}, "merge_criteria"),
         ({"protected": True}, "protected_path"),
-    ):
+        ({"merge_methods": ()}, "merge_method"),
+    ]
+    released = broken(rules_files="only", rules_released=True, **MEMBERS)
+    for changes, reason in held:
         assert missing(replace(released, **changes)) == reason
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"rules_files": "only"},
+        {"rules_files": "none", "rules_released": True},
+        {"rules_files": "mixed", "rules_released": True},
+        {"rules_files": None, "rules_released": True},
+        {"rules_files": "only", "rules_released": "true"},
+    ],
+)
+def test_nothing_but_the_release_of_rules_documents_alone_lifts_author_or_class(changes: dict[str, Any]) -> None:
+    assert missing(broken(from_admin=False, **changes)) == "not_admin"
+    assert missing(broken(change_class="none", **changes)) == "not_eligible"
 
 
 def test_ready_and_the_light_checks_do_not_wait_for_them() -> None:
@@ -139,6 +185,7 @@ def lifting() -> Iterator[tuple[str, Any]]:
 def test_no_lifting_list_names_them() -> None:
     lists = dict(lifting())
     assert lists["agent_hub.automerge.owners.LIFTED"] is owners.LIFTED
+    assert lists["agent_hub.automerge.rulesrelease.LIFTED"] is rulesrelease.LIFTED
     for name, value in lists.items():
         named = {value} if isinstance(value, str) else set(value)
         assert named.isdisjoint(rulesrelease.REASONS), name

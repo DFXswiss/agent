@@ -9,6 +9,12 @@ follow from the changed files of a head (the kept fact `RULES_FILES`):
   released exactly this pull request at exactly this head. Only a row of `hub.rules_release` lifts it, which
   `agent_hub.personacts.rules` writes: no grant, order, mode, setting, class or owner.
 
+**What a release lifts** (`LIFTED`, `conditions.released`): besides its own condition `not_admin` and `not_eligible`, as
+a merge order does, for exactly its pull request and head. Whose pull request it is and what class it has say nothing
+once an admin of the repository decided on exactly this change. Every other condition holds as before: both reviews, the
+checks, a protected path, a hold, a workgroup that is switched off. The hub's own selections let such a pull request
+through as one under a merge order (`hubdecide.BY_ADMIN`, `prflow.ready`).
+
 **What a release counts for** (`CORE`): the repository, the number and the head it names, while the account that gave it
 still has the right `admin` there as the hub last read it (`hub.github_right`; a right that became too old is marked
 `expired_at` by the job `personacts.settle` and counts no more). A new head has no release, also one that only takes the
@@ -39,6 +45,8 @@ Connection = psycopg.Connection[Any]
 MIXED, RELEASE = "rules_mixed", "rules_release"
 """The two conditions and reasons (`agent_hub.automerge.conditions`)."""
 REASONS = (MIXED, RELEASE)
+LIFTED = ("not_admin", "not_eligible")
+"""The other conditions the release of exactly the head lifts (module docstring, `conditions.released`)."""
 RULES_FILES = "rules_files"
 """The kept fact with what the changed files are of rules documents (`rules.paths.rules_files`)."""
 RELEASED = "rules_released"
@@ -49,9 +57,10 @@ _OF_HEAD: LiteralString = (
     " AND rg.account_id = rl.account_id WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
     " AND rl.head_sha = p.head_sha AND rg.role = 'admin' AND rg.expired_at IS NULL"
 )
-CORE: LiteralString = "EXISTS (" + _OF_HEAD + ")"
-"""`RELEASED` of the core pull request `p` (its row of `hub.core_pull`): the releases of its head by the unique key of
-`hub.rules_release`, each right by its primary key."""
+CORE: LiteralString = "EXISTS (" + _OF_HEAD + " OFFSET 0)"
+"""`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number` and
+`head_sha`): the releases of its head by the unique key of `hub.rules_release`, each right by its primary key.
+`OFFSET 0` keeps the planner from one hashed read of every release (`unlinked.head_asked`)."""
 _HELD: LiteralString = (
     "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'head_release' = 'true' AND f.facts ->> 'fork' = 'false',"
     " false), EXISTS (" + _OF_HEAD + " AND rg.read_at >= %(since)s)"

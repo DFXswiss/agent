@@ -13,8 +13,8 @@ nothing else (`rules_mixed`) and an admin of the repository on GitHub released e
   names. A later push needs a new release.
 - **The account.** While the hub does not know the person's GitHub account, the tool names it and has GitHub confirm it
   as `pr merge --own-account` does (`personacts`); the first read of the right then takes up to two minutes.
-- **What follows.** The hub merges the pull request by itself once every other condition holds; the release lifts none
-  of them.
+- **What follows.** The hub merges the pull request by itself once its reviews, checks and every other condition hold,
+  whoever opened it and whatever its class (`not_admin`, `not_eligible`); the release lifts nothing else.
 
 The tool never calls GitHub and decides nothing (KONZEPT E-58).
 """

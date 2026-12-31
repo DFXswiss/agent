@@ -1446,7 +1446,7 @@ A pull request changes them alone or not at all: one that mixes them with other 
 One that changes only them waits (`rules_release`) until an admin of that repository on GitHub releases exactly it at exactly its head.
 `pr release-rules` passes that release on for your user, whose right the hub checks itself; run it only when your user explicitly releases this one pull request, never on a standing order, a merge order or a release of another pull request or task.
 Show your user what it changes first, and name the head they saw with `--head`; a later push, also one that only takes the base in, needs a new release.
-It lifts nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
+For this head it also lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
 The answer is `released`, or `blocked` with the reason (`right_missing`: GitHub does not name your user an admin there; `stale_head`: the head moved).
 An agent acting as a session is refused (`mode_needs_instruction`).
 

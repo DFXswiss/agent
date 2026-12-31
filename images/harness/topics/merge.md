@@ -10,7 +10,7 @@ What the platform refuses to you or leaves to a person you never wait for: name 
 A merge owner's pull request (`repo merge-owner`, ADR-695) the hub merges once finished, also without class or, in a
 core repository, a task, unless another person's task pushed to it; off, draft hold, `waits_for`, freeze hold it.
 Rules documents (`rules/`, root `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change in a pull request of their own, else
-`rules_mixed`; it waits for an admin of the repository to release its exact head (`rules_release`), no session can.
+`rules_mixed`; whoever opened it, the hub merges it once an admin of the repository released its head (`rules_release`).
 
 <!-- switch: hub_self_merge -->
 ## Into `develop` of a core repository

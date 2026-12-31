@@ -47,6 +47,7 @@ from agent_hub.automerge.conditions import (
     classed,
     method_of,
     owned,
+    released,
 )
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.rules.paths import RULES_ONLY
@@ -449,6 +450,9 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
 BY_OWNER = "by_owner"
 """The word kept with `not_admin` and `protected_path` of a pull request of a person whose pull requests the hub merges
 at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
+BY_RELEASE = "by_release"
+"""The word kept with `not_admin` of nobody's pull request whose rules documents an admin of the repository released at
+this head (`agent_hub.automerge.rulesrelease`): the entry shows `rules_released`, not an admin."""
 
 
 def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
@@ -467,14 +471,17 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
         # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
-        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's or a
+        # released change of rules documents
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        lifted = "not_applicable" if inputs.conditions.self_merge is True or owned(facts) else "fail"
-        rules.append(["not_eligible", "pass" if holds else lifted, word])
+        free = inputs.conditions.self_merge is True or owned(facts) or released(facts)
+        rules.append(["not_eligible", "pass" if holds else "not_applicable" if free else "fail", word])
         # whose pull request it is authorizes the merge as the class does (`assess.AUTHORIZING`)
         if owned(facts):
             rules.append([NOT_ADMIN, "pass", BY_OWNER])
+        elif released(facts) and facts.from_admin is not True:
+            rules.append([NOT_ADMIN, "pass", BY_RELEASE])
         else:
             rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
     return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
@@ -1049,9 +1056,11 @@ class Tree:
 
     def author(self) -> Node:
         """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
-        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), or an admin's merge order covers
-        it; without either a person merges it."""
-        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words={BY_OWNER: "from_owner"})
+        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), an admin of the repository released
+        its rules documents at this head (`rules_released`, `agent_hub.automerge.rulesrelease`), or an admin's merge
+        order covers it; without any of them a person merges it."""
+        words = {BY_OWNER: "from_owner", BY_RELEASE: "rules_released"}
+        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words=words)
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "ordered_by_admin", read_at=self.source.now)
         return found

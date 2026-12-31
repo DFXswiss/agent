@@ -66,6 +66,7 @@ from agent_hub.automerge.conditions import (
     method_of,
     owned,
     ready_wanted,
+    released,
     review2_holds,
 )
 from agent_hub.automerge.rules.policy import Policy
@@ -437,9 +438,11 @@ EXPLANATIONS: Mapping[str, str] = {
 
 def _unattended(facts: Facts, conditions: Conditions) -> bool:
     """The hub may merge the head without a person (module docstring): an admin's merge order covers it, it comes from
-    a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`, `conditions.owned`), or it comes
-    from an admin (`agent_hub.automerge.admins`) and is in a class or needs none (`Conditions.self_merge`)."""
-    if conditions.merge_order is True or owned(facts):
+    a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`, `conditions.owned`), an admin of
+    the repository released its rules documents at this head (`agent_hub.automerge.rulesrelease`,
+    `conditions.released`), or it comes from an admin (`agent_hub.automerge.admins`) and is in a class or needs none
+    (`Conditions.self_merge`)."""
+    if conditions.merge_order is True or owned(facts) or released(facts):
         return True
     return facts.from_admin is True and (conditions.self_merge is True or classed(facts))
 

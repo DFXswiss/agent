@@ -158,6 +158,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the organization created (the owner's decision of 2026-12-26, ADR-695, addendum of that day); every other one waits `not_admin` for a person.
 - A merge owner's pull request (ADR-695, addendum of 2026-12-28) waits for neither `not_admin`, `not_eligible` nor `protected_path`; in a core repository also without a link to a task: the hub's sweep decides a link-less one in the organization's default workgroup (merge request origin `owner`); why it waits is the audit row `pr.merge_held` with `target_kind` `pull`.
   It waits for `rules_mixed` and `rules_release` like every other one (ADR-4767).
+- A pull request whose rules documents an admin of the repository released waits for neither `not_admin` nor `not_eligible` at exactly that head, whoever's task created it (ADR-4767).
   The sweep asks once per head; after a refusal whose reason passes (`policy_changed`, `assessment_unavailable`, `assessment_failed`, `switch_off`) it asks again, at most three requests per head.
   The keys are `owner-<hash of repository, number and head>-<attempt>`, so two pull requests with the same head each get their own; a locked queue of the executor (`busy`) waits for the hub, the next pass asks again.
   After a merge, a cancel or a refusal of exactly the head (`unlinked.LASTING`, the set `store.HEAD_REFUSALS`: `github_refused`, `workflows_permission_missing`, `stale_head`, `base_mismatch`, `not_open`, and the workgroup's criteria `branch_protected`, `checks_not_green`, `approvals_missing`) a person merges it, or a new push starts over.
@@ -387,7 +388,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: nothing to do for a reason that passes (`facts_unavailable`, `stale_head`); `hub_writer_unavailable`: make the writer ready for the organization, as for `executor_unavailable` below
 - Shown: `not_admin`
   - Meaning: no task of an admin of the organization created the pull request, or the hub knows no task that created it, so the hub neither merges it nor takes it out of draft by itself (ADR-695, addendum of 2026-12-26)
-  - Remedy: an admin of the organization or a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`); the setting `on` and the mode change nothing
+  - Remedy: an admin of the organization or a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`), or an admin of the repository releases its head when it changes rules documents alone (`rules_release` above); the setting `on` and the mode change nothing
 - Shown: `waits_for`
   - Meaning: the hub keeps that the pull request waits for a person, so it neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
   - Remedy: a person with the right to it sets the pull request's auto-merge to `on` or `inherit` (its page, or `agent-platform pr auto-merge`), which ends the wait at once

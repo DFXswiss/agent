@@ -16,7 +16,7 @@ What stays with a person, a protected path, a fork or a release, the person merg
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the switch and the merge account of auto-merge and the criteria it applies belong to the repository, no longer to the workgroup.
 Auto-merge takes only pull requests of repositories assigned to the link's workgroup.
 The setting per task stays, and a pull request has one setting in place of one per link, where "off" on any link today becomes "off" of the pull request.
-Amended on 2026-12-31 by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md), for sections 3 and 4: `rules_mixed` and `rules_release` are two more conditions, and no class, order, setting or merge owner lifts them.
+Amended on 2026-12-31 by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md), for sections 3 and 4: `rules_mixed` and `rules_release` are two more conditions, and no class, order, setting or merge owner lifts them; the release of rules documents lifts `not_admin` and `not_eligible` for exactly its head.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)

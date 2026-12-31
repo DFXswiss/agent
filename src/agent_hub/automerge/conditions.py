@@ -64,7 +64,9 @@ the condition's reason.
   repository together with other files; a list of files the hub did not read whole counts as such a one. Nothing lifts
   it: no owner, order, switch, setting or class.
 - `rules_release` (ADR-4767, `agent_hub.automerge.rulesrelease`): the head changes rules documents alone and no admin of
-  the repository released exactly this pull request at exactly this head. Nothing else counts as that release.
+  the repository released exactly this pull request at exactly this head. Nothing else counts as that release. With it
+  the head also meets `not_admin` and `not_eligible` (`released`, `rulesrelease.LIFTED`), as under a merge order, and
+  nothing else: an admin decided on exactly this change.
 - `merge_method`: `method_of` finds a method GitHub allows on the base (`merge_methods`); none, or a device that did not
   measure them, does not pass (fail closed).
 - `named_checks`: only when the link names checks; then only `success` passes.
@@ -315,7 +317,8 @@ class Facts:
     `mixed`; None while the hub has not read them whole, which holds the merge as `mixed` does."""
     rules_released: bool = False
     """An admin of the repository released exactly this pull request at exactly this head (`rulesrelease.CORE`),
-    read by the deciding statement; false wherever nobody read it."""
+    read by the deciding statement; false wherever nobody read it. With `rules_files` `only` it lifts `rules_release`,
+    `not_admin` and `not_eligible` (`released`)."""
     light_open: bool = False
     """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
     reason `checks` of a draft (`draft_reason`), and asked by no decision."""
@@ -402,17 +405,25 @@ def owned(facts: Facts) -> bool:
     return getattr(facts, "from_owner", False) is True
 
 
+def released(facts: Facts) -> bool:
+    """The head changes rules documents alone and an admin of the repository released exactly it (`rules_release`,
+    module docstring); anything but exactly that is not, also facts that carry no such fields."""
+    return getattr(facts, "rules_files", None) == RULES_ONLY and getattr(facts, "rules_released", False) is True
+
+
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:
     """`not_eligible` (module docstring): the head is in no class, no merge order covers the link, the hub does not
-    merge every finished pull request by itself and the pull request is no owner's (`owned`)."""
-    lifted = conditions.merge_order is True or conditions.self_merge is True or owned(facts)
+    merge every finished pull request by itself, the pull request is no owner's (`owned`) and its head is no released
+    change of rules documents (`released`)."""
+    lifted = conditions.merge_order is True or conditions.self_merge is True or owned(facts) or released(facts)
     return not lifted and not classed(facts)
 
 
 def _not_admin(facts: Facts, conditions: Conditions) -> bool:
-    """`not_admin` (module docstring): no admin's pull request, no owner's (`owned`), and no admin's merge order covers
-    it."""
-    return conditions.merge_order is not True and facts.from_admin is not True and not owned(facts)
+    """`not_admin` (module docstring): no admin's pull request, no owner's (`owned`), no admin's merge order covers it
+    and no admin of the repository released its rules documents at this head (`released`)."""
+    lifted = conditions.merge_order is True or owned(facts) or released(facts)
+    return not lifted and facts.from_admin is not True
 
 
 def _protected(facts: Facts) -> bool:

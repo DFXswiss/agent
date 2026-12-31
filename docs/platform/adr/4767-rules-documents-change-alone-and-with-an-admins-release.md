@@ -62,7 +62,8 @@ It holds for every repository, and no organization, repository or person can set
   Every new head needs a new release.
 - **What follows.**
   The store signals the hub's decision, and the hub merges the pull request once every other condition holds.
-  The release lifts nothing else, neither a review nor a check, a class or `not_admin`.
+  The release lifts `not_admin` and `not_eligible` for this pull request and head, as a merge order does, and nothing else.
+  Both reviews, the checks, a protected path, a hold and every other condition stay.
 
 ### 3. What stays
 
@@ -79,6 +80,9 @@ It holds for every repository, and no organization, repository or person can set
   A release says what its giver saw, and a merge of the base with a conflict in a Markdown file is just where the text of a rule can change unseen.
 - **An admin of the organization on the platform is no admin of the repository.**
   The rule speaks of the repository, and the platform already takes that right from GitHub for a person's own acts.
+- **The release stands in for an admin's pull request and for a class.**
+  An admin decided on exactly this change, which says more than who opened it or what kind of change it is.
+  Without that, the release of a member's pull request would lead to no merge.
 - **The right is asked again at the merge.**
   Whoever lost it between the release and the merge no longer has a say over the rules, so the release stops counting and counts again only if the right comes back.
 - **The operation needs the head.**
@@ -99,6 +103,7 @@ It holds for every repository, and no organization, repository or person can set
 - Text the hosted orchestrator reads could trick it into passing on a release its user never gave, as it could with a merge.
   The exact head, the admin check, the audit row and the orchestrator's own rule to do it only on its user's word limit that; nothing proves the user's word to the hub.
 - No page releases yet: an admin without an agent merges the pull request with their own account on its page.
+- A pull request no open task links and no merge owner opened the hub does not take up by itself, released or not, as without this rule: after the release a person asks for its merge (`pr merge`).
 - A release cannot be withdrawn before the merge; a new head or an auto-merge set to `off` stops it.
 - Facts of a head built before this version name no `rules_files` and hold as `rules_mixed` until the hub builds them again, at the latest ten minutes later.
 

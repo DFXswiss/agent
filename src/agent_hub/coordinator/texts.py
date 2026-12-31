@@ -28,7 +28,8 @@ SHA_SHOWN = 12
 HEAD = "Platform job {kind} of the working mode coordinator for pull request {repo}#{number} at head {head} (job {id}):"
 END = (
     "Do only this job, then end your turn: the hub decides the next step. Never merge or close the pull request,"
-    " never open another pull request for it, and fix everything on its branch."
+    " never open another pull request for it, except one for its change of rules documents (ADR-4767), and fix"
+    " everything else on its branch."
 )
 END_BESIDE = END.replace("Do only this job, then end your turn:", "Do only this job for this pull request:")
 """The end of a job in a prompt after which the turn goes on (`prompt`): with further jobs, or with the work before."""

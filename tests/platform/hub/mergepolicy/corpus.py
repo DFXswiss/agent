@@ -227,7 +227,13 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
     yield Case("feature_rules_unreleased_merge_order", _inputs(repo, branch, base, alone, conditions=order))
     yield Case("feature_rules_unreleased_self_merge", _inputs(repo, branch, base, alone, conditions=itself))
     yield Case("feature_rules_unreleased_owner", _inputs(repo, branch, base, replace(owner, rules_files="only")))
-    yield Case("feature_rules_released", _inputs(repo, branch, base, replace(alone, rules_released=True)))
+    released = replace(alone, rules_released=True)
+    yield Case("feature_rules_released", _inputs(repo, branch, base, released))
+    # the release lifts whose pull request it is and its class for this head, and nothing else
+    members = replace(released, from_admin=False, change_class="none")
+    yield Case("feature_rules_released_member", _inputs(repo, branch, base, members))
+    unreviewed = replace(members, review2="missing")
+    yield Case("feature_rules_released_member_review2_missing", _inputs(repo, branch, base, unreviewed))
     yield Case("feature_review2_defects", _inputs(repo, branch, base, feature(repo, review2="defects")))
     yield Case("feature_review1_unreported", _inputs(repo, branch, base, feature(repo, review1=None)))
     yield Case(
