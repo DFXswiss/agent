@@ -530,7 +530,7 @@ def answered(
     GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, S5).
     Without `default` (GitHub failed on the default branch, `graphql.Chain.default_read`) `branch`, `tip` and `answers`
     say nothing: only another GitHub ID than the hub kept breaks the chain, the same one tells nothing (follow-up of
-    #4558)."""
+    #4558); the kept branch and tip stay as they were, also through such a break (Review 2 of #4558, point 3)."""
     row = connection.execute(_LOCKED, (repo,)).fetchone()
     if row is None:
         return False
@@ -547,8 +547,9 @@ def answered(
     # nothing; the first read of all starts the chain
     link = (True if kept_tip is None else None) if ask.tip is None else states.get(ask.tip)
     broken = other or tip is None or branch is None or link is False
-    if not default:  # GitHub failed on the default branch: its ID alone, never a confirmation
-        broken, link, branch, tip = other_id, None, None, None
+    if not default:  # GitHub failed on the default branch: its ID alone, never a confirmation; the stored branch and
+        # tip stay, so a read after a break by another ID links to the kept tip and never counts as the first of all
+        broken, link, branch, tip = other_id, None, answer_branch, kept_tip
     newer = read_at is None or read_at < began
     confirmed = confirm and default and not broken and link is True and newer and kept_tip == ask.tip
     values = {"repo": repo, "cursor": ask.cursor, "cycle": ask.cycle, "broken": broken, "now": now, "began": began}

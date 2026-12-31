@@ -501,6 +501,11 @@ class Page:
     compared: Mapping[str, bool | None] = field(default_factory=dict)
     """GitHub's answer per asked commit (`reconcile_query`'s `bases`) of the default branch at exactly `default_tip`
     (`ancestry`, `agent_hub.automerge.heads.answered`): True contained, False outside, None no answer."""
+    default_read: bool = True
+    """False when GitHub named an error of the default branch (or of no part) and left it or its tip null on an
+    otherwise whole first page: then `default_branch` and `default_tip` say nothing, every comparison is no answer, the
+    reader keeps the stored branch and the read confirms nothing (`heads.answered` with `default` false, Review 2 of
+    #4558, point 3). A default branch null without such an error is none: it breaks the chain."""
 
     @property
     def contained(self) -> tuple[str, ...]:
@@ -773,7 +778,11 @@ def parse_page(
     if not first:
         return page
     default = _get(repository, "defaultBranchRef")
-    tip, compared = ancestry(default, bases)
+    unread = bool(_failed(answer) & CHAIN_PARTS) and (not isinstance(default, dict) or default.get("target") is None)
+    if unread:  # GitHub failed on the default branch itself: nothing of it is known (Review 2 of #4558, point 3)
+        default, tip, compared = None, None, dict.fromkeys(bases)
+    else:
+        tip, compared = ancestry(default, bases)
     return Page(
         page.github_id,
         page.private,
@@ -788,6 +797,7 @@ def parse_page(
         _object_ids(answer, repository, "production", production),
         tip,
         compared,
+        default_read=not unread,
     )
 
 

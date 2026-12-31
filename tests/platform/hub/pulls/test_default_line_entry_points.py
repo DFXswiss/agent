@@ -672,6 +672,91 @@ def test_a_partial_first_page_that_failed_on_the_default_branch_keeps_another_gi
     assert proof(scene, A, "f7" * 20) is None, "the proof counted on past the other GitHub ID the partial page named"
 
 
+def whole_page_without_default(scene: Scene, monkeypatch: pytest.MonkeyPatch, *, error: bool) -> Any:
+    """GitHub answers every first page whole but with the default branch null, beside an error of it (`error`) or
+    alone (a repository without a default branch); the function that gives the answers back."""
+    original = scene.github._reconcile
+
+    def without(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        data = original(repo, variables)
+        data["defaultBranchRef"] = None
+        return data
+
+    monkeypatch.setattr(scene.github, "_reconcile", without)
+    failed = {"type": "INTERNAL", "path": ["repository", "defaultBranchRef"], "message": "Something went wrong"}
+    scene.github.part_errors = [failed] if error else []
+
+    def restore() -> None:
+        monkeypatch.setattr(scene.github, "_reconcile", original)
+        scene.github.part_errors = []
+
+    return restore
+
+
+def stored_branch(scene: Scene) -> Any:
+    """The default branch the hub keeps of the repository (`hub.core_repo.default_branch`)."""
+    return scene.one("SELECT default_branch FROM hub.core_repo WHERE id = %s", scene.repo().id)[0]
+
+
+def test_review_2_of_4558_point_3_a_whole_page_that_failed_on_the_default_branch_keeps_the_stored_branch(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4558, point 3: an otherwise whole first page whose default branch GitHub failed on (null beside its
+    error) was read as a repository without a default branch: the read broke the chain and wrote NULL over the stored
+    branch and tip. Now it keeps the stored branch, tip and answers and confirms nothing (`Page.default_read`). Red on
+    develop: the branch became NULL and the proof was void."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    before, branch = answer(scene), stored_branch(scene)
+    whole_page_without_default(scene, monkeypatch, error=True)
+    read(scene)
+    assert tuple(answer(scene)[:4]) == tuple(before[:4]), "a failure on the default branch moved the kept read"
+    assert stored_branch(scene) == branch, "a failure on the default branch wrote over the stored branch"
+    assert proof(scene, A, "e6" * 20) is not None, "a failure of GitHub on the default branch broke the chain"
+
+
+def test_review_2_of_4558_point_3_a_break_by_another_id_keeps_the_tip_so_the_next_read_is_not_the_first(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4558, point 3: a whole first page of another GitHub ID whose default branch GitHub failed on broke
+    the chain and wrote NULL over the kept branch and tip, so the next read found no kept tip, counted as the first read
+    of all and confirmed the new chain at once. Now the break keeps the stored branch and tip: it still voids every
+    answer and is a sign, and the next read is measured against the kept tip, which the new repository does not contain,
+    so it breaks again; only the read after it confirms. Red on develop: the tip became NULL and the next read proved."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    before = answer(scene)
+    restore = whole_page_without_default(scene, monkeypatch, error=True)
+    scene.github.repos[NAME].github_id = 5151
+    at(scene, C)
+    read(scene)
+    kept = answer(scene)
+    assert kept[1] == 5151, "the other GitHub ID did not break the chain"
+    assert (kept[2], kept[3]) == (before[2], before[3]), "the break wrote over the kept branch and tip"
+    assert proof(scene, A, "f7" * 20) is None, "the proof counted on past the other GitHub ID"
+    restore()
+    read(scene)
+    assert proof(scene, C, "0a" * 20) is None, "the read after the break counted as the first read of all"
+    read(scene)
+    assert proof(scene, C, "0b" * 20) is not None, "the whole reads after the break did not give the proof back"
+
+
+def test_review_2_of_4558_point_3_a_default_branch_missing_without_an_error_breaks_the_chain(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4558, point 3: a first page whose default branch is null without an error of GitHub names a
+    repository without a default branch; that still breaks the chain, as before (`heads.answered`)."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    whole_page_without_default(scene, monkeypatch, error=False)
+    read(scene)
+    assert answer(scene)[2] is None, "a repository without a default branch kept a branch"
+    assert proof(scene, A, "e6" * 20) is None, "a repository without a default branch kept the proof"
+
+
 @pytest.mark.parametrize("event", ["push of a tag", "workflow_run", "issues"])
 def test_review_2_point_3_every_delivery_of_another_github_id_is_a_sign(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, event: str

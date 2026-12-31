@@ -169,6 +169,12 @@ def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
     return branches
 
 
+def _default_branch(repo: store.Repo, page: Page) -> str | None:
+    """The default branch a first page names, or the stored one where GitHub failed on it (`Page.default_read` false,
+    Review 2 of #4558, point 3): an error never writes NULL over the branch the hub knows."""
+    return page.default_branch if page.default_read else repo.default_branch
+
+
 def _production(files: Any) -> dict[int, str]:
     """The values of production beside the list files that can have them, by the place of the file."""
     return {index: spec.production for index, spec in enumerate(files) if spec.production is not None}
@@ -469,7 +475,7 @@ class Reader:
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
                 changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
-                counting_base = derive.counting_base(repo.branches, page.default_branch)
+                counting_base = derive.counting_base(repo.branches, _default_branch(repo, page))
             for listed in page.pulls:
                 seen.add(listed.number)
                 if _differs(stored.get(listed.number), listed, counting_base, models, records=records):
@@ -601,7 +607,7 @@ class Reader:
                 began=now,
                 now=context.clock(),
                 confirm=confirm,
-                default=default,
+                default=default and page.default_read,
             )
         if began and decide:
             heads.decide_again(repo.id)
@@ -653,7 +659,7 @@ class Reader:
                 repo,
                 github_id=page.github_id,
                 private=page.private,
-                default_branch=page.default_branch,
+                default_branch=_default_branch(repo, page),
                 open_issues=int(page.open_issues or 0),
                 one_review_authors=page.guard,
                 now=now,
