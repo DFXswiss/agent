@@ -33,7 +33,8 @@ export function useFilterCard(active: number): FilterCardState {
   const show = (next: boolean) => {
     // at once: the field must be there to take the focus, and a phone opens its keyboard only within the tap
     flushSync(() => setOpen(next));
-    (next ? field : button).current!.focus();
+    // a card whose search field does not take `field` opens all the same, and the button keeps the focus
+    (next ? field : button).current?.focus();
   };
   return {
     open,

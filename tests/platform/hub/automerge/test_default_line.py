@@ -915,6 +915,99 @@ def test_a_break_voids_the_answers_of_a_reader_whose_clock_runs_ahead(checkpoint
     assert not hub.proves(), "an answer kept before the break proved the old base again after the new chain"
 
 
+def unread(hub: Hub, began: Any, branch: str | None, ask: heads.Ask) -> bool:
+    """A read whose default branch or tip GitHub failed on (`heads.answered` with `default` false), then the
+    repository's row as the reader writes it (`store.write_repo` keeps the stored branch where GitHub gave no name): it
+    names the GitHub ID and `branch` (None: GitHub gave no name), no tip and no answer."""
+    with storing(hub.desk.hub.pool) as connection:
+        found = heads.answered(
+            connection,
+            hub.repo,
+            ask=ask,
+            github_id=GITHUB_ID,
+            branch=branch,
+            tip=None,
+            answers=dict.fromkeys(ask.asked),
+            began=began,
+            now=hub.now(),
+            default=False,
+        )
+        if branch is not None:
+            connection.execute("UPDATE hub.core_repo SET default_branch = %s WHERE id = %s", (branch, hub.repo))
+    return found
+
+
+def contained(hub: Hub, base: str) -> Any:
+    """The start of the newest kept read that found `base` contained (`hub.core_default_answer.contained_at`)."""
+    rows = hub.desk.rows(
+        "SELECT contained_at FROM hub.core_default_answer WHERE repo_id = %s AND base = %s", hub.repo, base
+    )
+    return rows[0][0] if rows else None
+
+
+def kept_tip(hub: Hub) -> Any:
+    """The tip of the newest kept read (`hub.core_repo.ancestry_tip`)."""
+    [(tip,)] = hub.desk.rows("SELECT ancestry_tip FROM hub.core_repo WHERE id = %s", hub.repo)
+    return tip
+
+
+def test_review_of_4589_a_read_that_asked_the_old_tip_after_a_break_without_a_tip_confirms_nothing(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review of #4589 (to-do 188 of the task): no test ran a read that asked the tip kept before a break whose
+    read GitHub failed on the default branch (`default` false, no tip stored), with commits GitHub answers
+    contained; the generated orders never use `default` false. Such a read was asked before the break and must
+    confirm nothing: its tip is no longer the kept one, so B, which GitHub's main never contained before, gets no
+    answer."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, B)
+    hub.at(10)
+    hub.read(hub.now(), state(A))  # the chain at A; B is outside
+    assert kept_tip(hub) == A
+    stale = heads.Ask(A, (B,))  # asked before the break: the old tip and B
+    hub.at(20)
+    assert not unread(hub, hub.now(), "trunk", heads.Ask(A, (B,)))  # renamed, tip failed: a break without a tip
+    assert (hub.kept()[0], kept_tip(hub)) == ("trunk", None)
+    hub.at(20 + heads.WINDOW_S + heads.STALE_S + 1)
+    assert not hub.answered(hub.now(), GITHUB_ID, "trunk", C, {A: True, B: True}, ask=stale)
+    assert kept_tip(hub) is None, "a read that asked the old tip after a break without a tip moved the chain"
+    assert contained(hub, B) is None, "a read that asked the old tip after a break without a tip confirmed B"
+    assert not hub.proves(), "the proof against B counted"
+
+
+def test_review_of_4589_two_breaks_without_a_tip_with_a_read_between_that_asked_none(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review of #4589 (to-do 188 of the task): two breaks whose reads GitHub failed on the default branch (each under
+    another name, so each breaks the chain and stores no tip), and between them a read that asked no tip (the chain
+    started again at C). A read asked before the first break (the old tip A) and one asked before the second (the tip C
+    of the read between) each confirm nothing afterwards: after the second break no tip is kept, so neither tip they
+    asked is the kept one, and B, never found contained, stays without an answer."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, B)
+    hub.at(10)
+    hub.read(hub.now(), state(A))
+    before_first = heads.Ask(A, (B,))
+    hub.at(20)
+    assert not unread(hub, hub.now(), "trunk", heads.Ask(A, (B,)))
+    assert kept_tip(hub) is None
+    hub.at(20 + heads.WINDOW_S + heads.STALE_S + 1)
+    between = heads.Ask(None, (B,))  # the read between asked no tip: it starts the chain again at C, outside B
+    hub.answered(hub.now(), GITHUB_ID, "trunk", C, {B: False}, ask=between)
+    assert kept_tip(hub) == C
+    before_second = heads.Ask(C, (B,))
+    hub.at(2 * (heads.WINDOW_S + heads.STALE_S) + 30)
+    assert not unread(hub, hub.now(), "main", heads.Ask(C, (B,)))  # renamed back, tip failed: the second break
+    assert (hub.kept()[0], kept_tip(hub)) == ("main", None)
+    hub.at(3 * (heads.WINDOW_S + heads.STALE_S) + 40)
+    for stale in (before_first, before_second):
+        assert not hub.answered(hub.now(), GITHUB_ID, "main", C, {A: True, B: True}, ask=stale)
+        assert kept_tip(hub) is None, f"a read that asked {stale.tip} after the second break moved the chain"
+        assert contained(hub, B) is None, f"a read that asked {stale.tip} after the second break confirmed B"
+        hub.at(3 * (heads.WINDOW_S + heads.STALE_S) + 50)
+    assert not hub.proves(), "the proof against B counted"
+
+
 def test_the_first_turn_asks_the_base_of_the_push_named_first(checkpoints: Checkpoints) -> None:
     """Follow-up of #4558, point (2) of Review 2: the first turn of a read (`heads._OPEN`, lane `pushed`) ordered bases
     never asked by their SHA, so a base named later with a lower SHA went first, every time. Now it orders them by the

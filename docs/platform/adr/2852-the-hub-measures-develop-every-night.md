@@ -11,7 +11,10 @@ Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a 
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
 Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
 Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a line that changes the maximum a person set for its row, or brings a new row a higher one than the default, stays out (point 8).
+Amended on 2026-12-31 ([#4771](https://github.com/DFXswiss/agent/pull/4771)): so does a new row without a maximum in a list that has them, and one whose name stands in a line of develop the hub cannot read (point 8).
+Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub sends each text of its pull request once more, so an older one that arrives late does not stay (point 15).
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
+Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -30,6 +33,9 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
 
 1. A run belongs to one core repository and one commit: the head of develop at the start, as the hub last read it together with its two lists.
    The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
+   A run with a list the hub refused, because it does not know its form or the list is too long, fails at once with the reason `lists_refused` (amendment of 2026-12-31, [#4804](https://github.com/DFXswiss/agent/pull/4804)).
+   The hub does not read that file again until a push changes it or a release of the hub reads other columns, so waiting changes nothing.
+   The night still waits until 04:45 for a push that repairs the file (point 2), and a night without a run keeps `lists_not_read` for it.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
    It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute, and from 04:45 the night gets its run all the same, which ends with its reason on the page.
@@ -64,7 +70,9 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
    A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished; the one exception is a value of production a row takes back (point 18).
    So does a line that sets or extends an ignore, or whose good result did not end one.
    So does a line that changes, adds or drops the maximum of its row or the reason of it (`max_ms`, `max_reason`), which a person sets; the hub compares the two as they are written, with their quotes, and judges no result by them.
-   A row that gets its first line in the file may have a maximum of at most 500 ms there, the default of the owner's rule of 2026-12-30, and no reason: a person writes the reason a higher one needs, and the pull request of a run does not run the check of the lists that asks for it (point 17).
+   Below a header with the maxima, a row that gets its first line in the file has a maximum of at most 500 ms there, the default of the owner's rule of 2026-12-30, and no reason: a person writes the reason a higher one needs, and the pull request of a run does not run the check of the lists that asks for it (point 17).
+   Such a first line without a maximum stays out, because the repositories' checks of the lists are red for it; below a header without the maxima none is needed.
+   A line of develop the hub cannot read counts as the line of every row whose name stands in it, so no row gets a second line.
    A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
    A line is exactly one readable record without a line break or another control character; the hub keeps no other one.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
@@ -114,7 +122,7 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
     The device stays open to the work of people, so the VM checks itself for a disturbance and reports a disturbed row as not finished.
 15. The hub writes the commit and the pull request itself, with DFX Agent's App and the operation `measuring.results` ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
     The operation can write only the two list files, only to the branch of point 7 and only a pull request from there into develop.
-    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`); only a refresh that broke off is finished with the commit and the pull request the hub kept of it.
+    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`); only a refresh that broke off is finished, and a text sent once more, with the commit and the pull request the hub kept of it.
     The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the branch.
     The hub keeps the ID of its commit before the branch moves there, so a repeated pass takes up only a commit the hub wrote and never one that looks like it.
     A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
@@ -123,13 +131,16 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
     It keeps the ID of that commit before the branch moves too, and with it the head that commit follows: when a pass breaks off in between, that head is still the branch's, and a later pass moves the branch to the kept commit.
     So the conflict, the head and whose commit it is come from the hub's own rows, which the central synchronizer fills, and the hub asks GitHub for no commit for it (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
     What it still reads there for a new commit is what the write needs at that moment: the two heads, the open pull request and the lists.
-    It also keeps the finished text of the new commit before the branch moves, until GitHub took that text: a pass that broke off in between is finished within the same limits, also when the conflict is gone by then.
+    It also keeps the finished text of the new commit before the branch moves: a pass that broke off in between is finished within the same limits, also when the conflict is gone by then.
     That later pass reads nothing at GitHub ([E-93](../KONZEPT.md#e-93), amendment of 2026-12-31, [#4596](https://github.com/DFXswiss/agent/pull/4596)): the pull request and its head are those the central synchronizer read, the commit and the text those the hub kept.
     It sends two writes: the branch to the kept commit, never by force, which changes nothing when it is there already, so the checks of that head stay, and then the text.
     GitHub refuses the first when somebody added a commit the hub did not read yet or the branch is gone, and then no text is sent.
     The provider of the App finds the commit and the pull request in the hub's record by itself and refuses any other (`agent_hub.dfx_app.pending`, amendment of 2026-12-31, [#4631](https://github.com/DFXswiss/agent/pull/4631)).
     It looks again before each of the two writes, also for a refresh that did not break off, so a pass that another one overtook before that look sends no further write (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
-    Between the look and the request to GitHub a short moment remains: a pass overtaken in it can still write its older text, but it cannot take the branch back, because GitHub moves that only forward.
+    Between the look and the request to GitHub a short moment remains: the older text of a pass overtaken in it can arrive after the newest one, but such a pass cannot take the branch back, because GitHub moves that only forward.
+    So an older text stays for minutes at most (amendment of 2026-12-31, [#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub keeps every text it wrote, also that of a new run, and sends it once more ten minutes after GitHub took it, when no older request can still be under way.
+    It does so whether an older text arrived or not, because it keeps no texts of pull requests to compare and reads none at GitHub for it (E-93), and because an overtaken pass that ended could not tell.
+    It sends the same two writes as for a refresh that broke off, within the same limits; what a person changed in the text in these minutes is written over.
     Of two passes that write a new commit on the same head at once, the run keeps only the first commit, and the other pass ends before it moves the branch.
     A pull request that somebody pointed at another branch than develop is not refreshed, and a refresh of it that broke off is not finished: neither sends it a commit or a text.
     That holds for the refresh and its recovery alone: the next night's run still moves `measuring/results`, so the head of that pull request moves with it, and opens a pull request of its own into develop (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
