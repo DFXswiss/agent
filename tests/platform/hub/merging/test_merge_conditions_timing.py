@@ -169,7 +169,7 @@ def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_o
     task = pull(checkpoints, NUMBER)
     facts(checkpoints, not_started=[["report", False]])
     decided(checkpoints, rules(checks=("fail", "pending"), merge_blockers=("fail", None)), blockers=("checks",))
-    # the view of facts the hub reads again, with the one from before: the largest one the job stores
+    # the view of facts the hub reads again, with the one from before
     shown = tree.refreshed(tree.view(rules(checks=("fail", "pending"), merge_blockers=("fail", None)), "develop"))
     desk.execute(
         "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = facts_built_at", Jsonb(shown)
@@ -183,6 +183,18 @@ def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_o
     values |= {"user": checkpoints.scene.writer.id, "held": HELD}
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
+    # the measured view names as many excused checks as the job keeps at most
+    excused = [
+        ["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"]
+        for n in range(tree.EXCUSED_MAX)
+    ]
+    outcomes = {**rules(checks=("fail", "pending"), merge_blockers=("fail", None)), "approvals": 1}
+    desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s",
+        Jsonb(tree.refreshed(tree.view(outcomes, "develop", excused))),
+        repo,
+        NUMBER,
+    )
     quiet(migrated_db, *SEEDED)
 
     timer = Timer(hub.app.middleware_stack)

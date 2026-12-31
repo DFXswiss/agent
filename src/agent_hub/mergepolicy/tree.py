@@ -11,10 +11,18 @@ Nothing is judged here a second time:
   `unknown` unknown and `not_applicable` not needed. Rules of another commit than the current one count for nothing.
 - The outcomes come from the one view the background stored with that decision (`Source.shown_rules`, `view`): those of
   fresh facts, or, while the hub reads the facts again, those of the newest facts of exactly this head, already stored
-  as running where they held (`refreshed`), with the time of these facts and the flag that they are read again. No
-  request compares the age of facts, picks between two judgements or works out what is being refreshed (KONZEPT E-101).
-  What the hub never read of the head is unknown and says so (`never_read`).
-- What the hub's own rows hold (open, draft, reviews, blockers, checks) always comes from them, whatever the view says.
+  as running where they held (`refreshed`). The view also holds the time of these facts, the flag that they are read
+  again, the checks the passed rule excused (`excused`), the number of approvals and, with the flag, the entries of the
+  workgroup's green checks and approvals. The request only reads these (KONZEPT E-101): it compares no age of facts,
+  works out nothing that is read again, and finds an excused check by its ID, status and conclusion. Without a view of
+  this head it takes the decision's own rules where that judged fresh facts, excuses no check and knows no approvals of
+  a link. What the hub never read of the head is unknown and says so (`never_read`).
+- What the hub's own rows hold (open, draft, conflict, reviews, blockers, checks) comes from them as they are at the
+  request, whatever the view says. A passed rule on the checks or the conflict is no longer met once the pull request
+  changed after the decision (`Source.outdated`, `Tree.awaited`).
+- The request puts these together: the groups with how many entries hold, the time a check runs, why a required check
+  did not start, the minutes left of a quiet time, a link's approvals against its setting of now, and what a person's
+  merge order lifts.
 - The workgroup's own constraints are judged by the executor's check itself (`constraints.kept_states`,
   `constraints.fact_states`), the extra conditions of a link by auto-merge's own predicates (`conditions.CHECKS`).
 - The single checks and the merge blockers of a review are the rows the hub keeps; the rule of the decision stands
@@ -390,7 +398,8 @@ class Source:
     approvals_asked: int | None = 0
     """The approvals the workgroup asks for; None while the hub does not know."""
     approvals: int | None = None
-    """The approvals the kept facts of exactly this head count, whatever their age; None while they say none."""
+    """The approvals the kept facts of exactly this head count now, the figure beside the executor's own check of the
+    workgroup's constraint (`facts`); None while they say none. A link's condition reads those of the view."""
     head_at: datetime | None = None
     named_state: str = "none"
     conditions: Conditions = field(default_factory=Conditions)
@@ -481,16 +490,52 @@ HOLDING = frozenset({"pass", "not_applicable", HELD, UNASKED})
 NOT_ASKED = frozenset({"not_applicable", UNASKED})
 STILL_RUNNING = frozenset({"pending"})
 """The words of a failing rule whose fact is still on its way."""
+Excused = Mapping[tuple[str, int, str, str | None], tuple[str, str]]
+"""The stored outcome and finding of each check a passed rule excused (`excused`), by the check's kind, GitHub ID, status
+and conclusion."""
 
 
 # ---------------------------------------------------------------------------------------------- the stored view
 
 
-def view(rules: Mapping[str, Any], base: str) -> dict[str, Any]:
-    """The view of outcomes (`stored`) the page may show as they are, as `hub.core_pull_decision.shown_rules` keeps it:
-    with the base they were judged for and `refreshing` false. Only the background makes one
-    (`agent_hub.evaluation.decide`)."""
-    return {**rules, "base": base, "refreshing": False}
+EXCUSED_MAX = 256
+"""The most excused checks a view keeps; one beyond them is shown as its own row says it."""
+
+
+def shown(rules: Mapping[str, Any], facts: Facts) -> dict[str, Any]:
+    """The outcomes `rules` (`stored`) with what else the page shows of the facts behind them: how many approvals they
+    count, None while they do not say it."""
+    count = facts.approvals
+    return {**rules, "approvals": count if type(count) is int else None}
+
+
+def checks_rule(stage: object) -> str:
+    """The rule of all checks in `stage`."""
+    return "checks_without_ci" if stage == DIRECT else "checks"
+
+
+def excuses(rules: Mapping[str, Any]) -> bool:
+    """The rule of all checks passed, so it excused every check that did not succeed."""
+    return _outcomes(rules).get(checks_rule(rules.get("stage")), ("", None))[0] == "pass"
+
+
+def excused(rules: Mapping[str, Any], found: Sequence[Check]) -> list[list[Any]]:
+    """The checks among `found`, those the outcomes `rules` were judged with, that did not succeed and that the passed
+    rule of all checks excused: `[kind, github_id, status, conclusion, outcome, finding]` of each, at most
+    `EXCUSED_MAX`. The page finds a check by its first four, so one that changed since is no longer excused."""
+    kept: list[list[Any]] = []
+    for check in found if excuses(rules) else ():
+        state, word = _check_state(check, passed=True)
+        if state != MET and check.name not in check_rules.HUB_STATUSES:
+            kept.append([check.kind, check.github_id, check.status, check.conclusion, "not_applicable", word])
+    return kept[:EXCUSED_MAX]
+
+
+def view(rules: Mapping[str, Any], base: str, excused: Sequence[Sequence[Any]] = ()) -> dict[str, Any]:
+    """The view of outcomes (`stored`, `shown`) the page may show as they are, as `hub.core_pull_decision.shown_rules`
+    keeps it: with the base they were judged for, the checks they excused (`excused`) and `refreshing` false. Only the
+    background makes one (`agent_hub.evaluation.decide`)."""
+    return {**rules, "base": base, "excused": [list(one) for one in excused], "refreshing": False}
 
 
 def of_branches(rules: Sequence[Rule], head_sha: str) -> dict[str, Any]:
@@ -502,14 +547,26 @@ def of_branches(rules: Sequence[Rule], head_sha: str) -> dict[str, Any]:
 
 def refreshed(shown: Mapping[str, Any]) -> dict[str, Any]:
     """The view `shown` while the hub reads its facts again: what held is stored as running (`HELD`, `UNASKED`), so no
-    outdated value is ever shown as met, and `ended` keeps the view as it was for a pull request that ends meanwhile."""
+    outdated value is ever shown as met, and `ended` keeps the view as it was for a pull request that ends meanwhile.
+
+    With it stand the entries of the workgroup's two constraints on the facts, which the executor's check judges on
+    fresh facts alone: the green checks with the outcome of the rule of all checks, and the approvals as `HELD` when the
+    facts counted them. A check only the passed rule excused is stored as running (`UNASKED`), a skipped one stays."""
     if shown["refreshing"]:
         return dict(shown)
     held = {"pass": HELD, "not_applicable": UNASKED}
     rules = [[code, held.get(outcome, outcome), word] for code, outcome, word in shown["rules"]]
     if shown["stage"] in STAGE_RULES and "stage" not in _outcomes(shown):
         rules.append(["stage", HELD, None])
-    return {**shown, "refreshing": True, "rules": rules, "ended": dict(shown)}
+    outcome, word = _outcomes({"rules": rules}).get(checks_rule(shown["stage"]), ("unknown", None))
+    if outcome != "unknown":
+        rules.append([constraints.NOT_GREEN, outcome, word])
+    if shown.get("approvals") is not None:
+        rules.append([constraints.APPROVALS, HELD, None])
+    checks = [
+        [*one[:4], UNASKED if one[5] == "check_ignored" else one[4], one[5]] for one in shown.get("excused", ())
+    ]  # fmt: skip
+    return {**shown, "refreshing": True, "rules": rules, "excused": checks, "ended": dict(shown)}
 
 
 # ---------------------------------------------------------------------------------------------- the entries
@@ -615,6 +672,13 @@ class Tree:
         self.refreshing = found.get("refreshing") is True
         """The hub reads the facts behind `rules` again, as the background stored it."""
         self.rules: dict[str, tuple[str, str | None]] = _outcomes(found)
+        self.excused: Excused = {
+            (kind, ident, status, conclusion): (outcome, word)
+            for kind, ident, status, conclusion, outcome, word in found.get("excused", ())
+        }
+        """The checks the passed rule of all checks excused, as the background stored them; none without a view."""
+        self.approvals: int | None = found.get("approvals")
+        """The approvals the facts of the view counted; None without a view of this head."""
         self.facts_at = source.shown_at if kept else (source.facts_at if fresh else None)
         """When the facts behind `rules` were built; None while the hub never read any of this head."""
         self.path_known = self.facts_at is not None and found.get("stage") in STAGE_RULES
@@ -821,7 +885,7 @@ class Tree:
         return group("reviews", [given, self.changes()])
 
     def checks(self) -> Node:
-        code = "checks_without_ci" if self.stage == DIRECT else "checks"
+        code = checks_rule(self.stage)
         words = {
             "success": "checks_green",
             "failure": "checks_failed",
@@ -830,22 +894,16 @@ class Tree:
             "missing": "checks_none",
         }
         overall = self.rule(code, "checks_green", "checks_failed", words=words, link=CHECKS_TAB)
-        held = self.rules.get(code, ("", None))[0] == HELD
-        judged = self.source.checks if overall.state == MET or held else ()
         if self.source.outdated and overall.state in DONE:
-            # something changed since: the rule's word is of before, and it excuses no check written after its facts
+            # something changed since: the rule's word is of before
             overall = replace(overall, state=RUNNING, found="facts_waiting")
-        if self.source.outdated or held:
-            until = self.facts_at
-            judged = tuple(check for check in judged if until is not None and check.read_at <= until)
         missing = self.not_started()
         alone = check_nodes(
             self.source.checks,
-            judged=judged,
+            excused=self.excused,
             now=self.source.now,
             details=self.source.details,
             missing=[*missing, *self.ignores()],
-            refreshing=held,
         )
         if overall.state == RUNNING and missing and not any(node.found.startswith(GOING) for node in alone):
             # the rule's word for a required check without a run is "pending", but nothing runs
@@ -954,39 +1012,23 @@ class Tree:
     # ---- the workgroup
 
     def judged(self, code: str, met: str, missing: str, *, asked: bool = True, **values: str | int) -> Node:
-        """The entry of one of the workgroup's own constraints, by the executor's check (`constraints`)."""
+        """The entry of one of the workgroup's own constraints, by the executor's check (`constraints`); while the hub
+        reads the facts of the head again, that of a constraint on them as the stored view has it (`refreshed`)."""
         holds = dict((*self.source.kept, *self.source.facts)).get(code)
         if not asked:
             return Node(PLACES[code], NOT_NEEDED, "not_asked", read_at=self.source.now, link=SETTINGS)
-        if holds is None and self.refreshing:
-            # the executor judges it on fresh facts alone; what the stored view and the kept facts say stands here
-            aged = self.aged_fact(code, met, missing, values)
-            if aged is not None:
-                return aged
+        viewed = self.refreshing and self.source.approvals_asked is not None and code in self.rules
+        if viewed and code == constraints.NOT_GREEN:
+            words = {"pending": "checks_pending", "none": "checks_none"}
+            return self.rule(code, met, missing, words=words, link=SETTINGS)
+        if viewed and code == constraints.APPROVALS:
+            values = {**values, "count": self.approvals or 0}
+            return self.rule(code, "approvals_read", "approvals_read", values=values, link=SETTINGS)
         state = UNKNOWN if holds is None else (MET if holds else OPEN)
         of_facts = code in (constraints.UNREAD, constraints.NOT_GREEN, constraints.APPROVALS)
         unread = self.unread() if of_facts else "unread"
         found = unread if holds is None else (met if holds else missing)
         return Node(PLACES[code], state, found, values=values, read_at=self.source.now, link=SETTINGS)
-
-    def aged_fact(self, code: str, met: str, missing: str, values: Mapping[str, str | int]) -> Node | None:
-        """The entry of a constraint of the workgroup while the hub reads the facts of the head again: the stored
-        outcome of its checks, or how many approvals the facts counted - without a judgement whether they are enough,
-        which only fresh facts get; None for what neither says."""
-        source = self.source
-        if source.approvals_asked is None:
-            return None
-        if code == constraints.NOT_GREEN:
-            asked = "checks_without_ci" if self.stage == DIRECT else "checks"
-            outcome = self.rules.get(asked, ("unknown", None))[0]
-            if outcome == "unknown":
-                return None
-            words = {"pending": "checks_pending", "none": "checks_none"}
-            return self.rule(asked, met, missing, words=words, kind=PLACES[code], link=SETTINGS)
-        if code == constraints.APPROVALS and source.approvals is not None:
-            return Node(PLACES[code], RUNNING, "approvals_read", values=values, read_at=self.facts_at, link=SETTINGS,
-                        refreshing=True)  # fmt: skip
-        return None
 
     def criteria(self) -> list[Node]:
         source = self.source
@@ -1013,21 +1055,21 @@ class Tree:
         ]
 
     def extra(self) -> Node:
-        """The extra conditions of the pull request's links, by auto-merge's own predicates. The approvals are those of
-        the kept facts, so they carry the time of these facts and are not judged while the hub reads these again;
-        the named checks are the rows of now, and the quiet time counts from the commit itself."""
+        """The extra conditions of the pull request's links, by auto-merge's own predicates. The approvals are the count
+        of the stored view with the time of its facts: not judged while the hub reads these again, and unknown without
+        a view of this head. The named checks are the rows of now, and the quiet time counts from the commit itself."""
         source, wanted = self.source, self.source.conditions
         facts = cast(
             Facts,
             SimpleNamespace(
-                approvals=source.approvals,
+                approvals=self.approvals,
                 named_checks=source.named_state,
                 head_at=source.head_at or source.now,
             ),
         )
         tests = dict(CHECKS)
         minutes = wanted.quiet_minutes
-        approvals = {"count": source.approvals or 0, "needed": wanted.github_approvals}
+        approvals = {"count": self.approvals or 0, "needed": wanted.github_approvals}
         named = "checks_pending" if source.named_state in ("pending", "missing") else "checks_failed"
         left = 0
         if minutes and source.head_at is not None:
@@ -1042,20 +1084,16 @@ class Tree:
             if not asked:
                 entries.append(Node(PLACES[code], NOT_NEEDED, "not_asked", read_at=source.now))
                 continue
+            if code == "approvals" and (self.refreshing or self.approvals is None):
+                read = "approvals_read"
+                entries.append(self.rule(constraints.APPROVALS, read, read, values=values, kind=PLACES[code]))
+                continue
             misses = tests[code](facts, wanted, source.now)
             waits = missing in ("checks_pending", "quiet_waits")
             state = (RUNNING if waits else OPEN) if misses else MET
-            entry = Node(PLACES[code], state, missing if misses else met, values=values, read_at=source.now)
-            entries.append(self.counted(entry) if code == "approvals" else entry)
+            at = self.facts_at if code == "approvals" else source.now
+            entries.append(Node(PLACES[code], state, missing if misses else met, values=values, read_at=at))
         return group("extra", entries)
-
-    def counted(self, node: Node) -> Node:
-        """`node`, the entry of the approvals a link asks for, as the kept facts of the head say it (`extra`)."""
-        source = self.source
-        if source.approvals is None:
-            return replace(node, state=UNKNOWN, found=self.unread())
-        node = replace(node, read_at=self.facts_at or source.now)
-        return replace(node, state=RUNNING, found="approvals_read", refreshing=True) if self.refreshing else node
 
     def author(self) -> Node:
         """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
@@ -1321,25 +1359,21 @@ def _progress(check: Check, now: datetime) -> tuple[str, dict[str, str | int]]:
 def check_nodes(
     found: Sequence[Check],
     *,
-    judged: Sequence[Check],
+    excused: Excused,
     now: datetime,
     details: Details | None = None,
     missing: Sequence[Node] = (),
-    refreshing: bool = False,
 ) -> list[Node]:
     """Every check of the head and of GitHub's merge commit, open and running ones first, with the required ones that
-    never started (`missing`). A check of both commits is one entry with the worse state. `judged` are those the
-    passed rule of all checks read: one of them that did not pass is not needed. While the hub reads the facts of that
-    rule again (`refreshing`), such a check runs with that mark: only the rule excused it."""
+    never started (`missing`). A check of both commits is one entry with the worse state. One of `excused` has the
+    stored outcome and finding: not needed, or running with the mark while the hub reads the facts of the rule that
+    excused it again. Every other check says what its own row says."""
     entries: dict[str, Node] = {node.key: node for node in missing}
-    excused = frozenset(judged)
     for check in found:
-        passed = check in excused
-        if _no_check(check, details, passed=passed):
+        stored = excused.get((check.kind, check.github_id, check.status, check.conclusion))
+        if _no_check(check, details, passed=stored is not None):
             continue
-        state, word = _check_state(check, passed=passed)
-        excused_again = refreshing and passed and word == "check_ignored"
-        state = RUNNING if excused_again else state
+        state, word = _check_state(check, passed=False) if stored is None else (OUTCOMES[stored[0]], stored[1])
         values: Mapping[str, str | int] = {}
         if word == "check_running":
             word, values = _progress(check, now)
@@ -1350,7 +1384,7 @@ def check_nodes(
             link = {"kind": "run", "id": check.github_id}
         key = _slug(check.kind, check.workflow, check.name)
         node = Node("check", state, word, key=key, values=values, name=check.name, read_at=check.read_at, link=link)
-        node = replace(node, refreshing=excused_again)
+        node = replace(node, refreshing=stored is not None and stored[0] == UNASKED)
         known = entries.get(key)
         if known is None or ORDER.index(state) < ORDER.index(known.state):
             entries[key] = node

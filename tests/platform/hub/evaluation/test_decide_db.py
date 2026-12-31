@@ -275,6 +275,78 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     assert decided(later + timedelta(hours=2)) == ("unknown", ["facts"], None, None, None)
 
 
+def _check(owner: psycopg.Connection[Any], repo: UUID, ident: int, conclusion: str, *, head: str, at: Any) -> None:
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'CI', %s, 'completed', %s, %s, %s)",
+        (uuid7(), ORG, repo, head, f"check {ident}", conclusion, ident, at),
+    )
+
+
+def _view(
+    owner: psycopg.Connection[Any], pool: ConnectionPool[psycopg.Connection[Any]], repo: UUID, at: Any
+) -> tuple[decide.Decision, Any, Any]:
+    """Decide at `at`: the decision, the view it stored and the time of the facts behind it."""
+    with pool.connection() as connection, connection.transaction():
+        found = decide.decided(connection, repo, OPEN_WITH_FACTS, at, Switches("dev", frozenset(ALL_ON)))
+    assert found is not None
+    [(view, built)] = owner.execute(
+        "SELECT shown_rules, shown_facts_built_at FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s",
+        (repo, OPEN_WITH_FACTS),
+    ).fetchall()
+    return found, view, built
+
+
+def test_the_view_names_exactly_the_checks_its_facts_read(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """`decide._EXCUSED`, KONZEPT E-101: the checks of the head and of GitHub's merge commit the facts read, whatever
+    was read again since without a change, and none that turned red after them, so no request compares these times."""
+    repo, merged = _seed(owner), "c" * 40
+    before, late = NOW - timedelta(minutes=10), NOW + timedelta(hours=1)
+    owner.execute("UPDATE hub.core_pull_facts SET merge_sha = %s WHERE repo_id = %s", (merged, repo))
+    for ident, conclusion, head in ((1, "failure", HEAD), (2, "success", HEAD), (3, "skipped", merged)):
+        _check(owner, repo, ident, conclusion, head=head, at=before)
+    _check(owner, repo, 4, "failure", head=merged, at=NOW)  # of a later build of the facts
+    _check(owner, repo, 5, "failure", head="d" * 40, at=before)
+    owner.execute("UPDATE hub.core_check SET read_at = %s WHERE repo_id = %s AND github_id = 1", (NOW, repo))
+
+    def excused(at: Any) -> dict[int, str]:
+        return {one[1]: one[4] for one in _view(owner, hub_pool, repo, at)[1]["excused"]}
+
+    assert excused(NOW) == {1: "not_applicable", 3: "not_applicable"}
+    assert excused(late) == {1: "unasked", 3: "not_applicable"}, "facts too old keep what the view before names"
+    owner.execute("UPDATE hub.core_pull_decision SET shown_rules = NULL, shown_facts_built_at = NULL")
+    assert excused(late) == {3: "not_applicable"}, "without it only what the row's own time proves"
+    # a check that turns red between the decision's read and this one moved the pull request: it excuses nothing
+    keys = {"repo": repo, "number": OPEN_WITH_FACTS, "head": HEAD, "built": NOW - timedelta(minutes=1), "fresh": True}
+    changed = _changed_at(owner, repo)
+    _check(owner, repo, 6, "failure", head=HEAD, at=NOW)
+    rows = owner.execute(decide._EXCUSED, {**keys, "changed": changed}).fetchall()
+    assert [row[5] for row in rows] == [3]
+
+
+@pytest.mark.parametrize("statement", ["_EXCUSED", "_KEPT_VIEW"])
+def test_a_statement_that_fails_for_the_view_neither_loses_nor_changes_the_decision(
+    owner: psycopg.Connection[Any],
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    statement: str,
+) -> None:
+    """Red before: the error of PostgreSQL ended the transaction of the decision with the view (`decide.page_view`). The
+    savepoint takes it: the decision is stored, and the page keeps the view of before while the kept one can be read."""
+    repo = _seed(owner)
+    late = NOW + timedelta(hours=1)
+    _whole, fresh, built = _view(owner, hub_pool, repo, NOW)
+    whole, before, _built = _view(owner, hub_pool, repo, late)
+    owner.execute("UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s", (Jsonb(fresh), repo))
+    monkeypatch.setattr(decide, statement, "SELECT 1 / 0")
+    found, view, at = _view(owner, hub_pool, repo, late)
+    assert (found, found.rules, found.stored) == (whole, whole.rules, True)
+    assert _rows(owner, repo)[OPEN_WITH_FACTS][:4] == (HEAD, None, "unknown", ["facts"])
+    assert (view, at) == ((before, built) if statement == "_EXCUSED" else (None, None))
+
+
 def test_the_number_of_blockers_is_kept_with_every_write_of_a_decision(owner: psycopg.Connection[Any]) -> None:
     """KONZEPT E-101, migration 20261229125830_decision_blockers_total: the row holds the number, also after a write of
     the previous hub code, which names no number, and a writer never sets it. The fill of the rows of before the
@@ -393,7 +465,16 @@ def _before(owner: psycopg.Connection[Any], freezing: bool, existing: bool) -> i
     return _freeze_revision(owner)
 
 
-class _Freezing:
+class _Wrapped:
+    """A connection of the pool whose statements a test sees first; its savepoints are the connection's own."""
+
+    connection: Any
+
+    def transaction(self) -> Any:
+        return self.connection.transaction()
+
+
+class _Freezing(_Wrapped):
     """A connection on which the freeze changes (`freezing`) and commits right before the decision's write, after the
     decision read the freeze and its revision."""
 
@@ -543,7 +624,7 @@ def _repo_revision(owner: psycopg.Connection[Any], repo: UUID) -> int:
     return int(row[0])
 
 
-class _ReadFailing:
+class _ReadFailing(_Wrapped):
     """A connection on which the reader commits a read error of the repository right before the decision's write,
     after the decision read the repository's row and its revision."""
 
@@ -738,7 +819,7 @@ def test_an_older_computation_never_replaces_the_decision_of_a_newer_one(
     assert _write(owner, repo, newer) == 1  # the newer one's own repetition still writes
 
 
-class _Moving:
+class _Moving(_Wrapped):
     """A connection on which another writer moves the pull request's `changed_at` right before the decision's write,
     after the decision read its inputs (a check or a review record that arrived meanwhile)."""
 

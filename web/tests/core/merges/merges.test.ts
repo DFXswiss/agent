@@ -300,15 +300,15 @@ describe('the tree of the merge conditions', () => {
       expect(treeOf(bad, 'dfxswiss/agent', 42), JSON.stringify(bad)?.slice(0, 200)).toBeNull();
   });
 
-  it('tells whether the hub ever read the head and since when the facts shown are outdated', () => {
+  it('takes over whether the hub ever read the head, the time of the facts shown and the flag that it reads them again', () => {
     const of = (changes: Record<string, unknown>) => treeOf(treeAnswer(metPoints(), changes), 'dfxswiss/agent', 42);
-    expect(of({})).toMatchObject({ read: true, outdatedSince: null });
-    expect(of({ facts_outdated: true })).toMatchObject({ read: true, outdatedSince: READ_AT });
-    expect(of({ facts_built_at: null })).toMatchObject({ read: false, outdatedSince: null });
+    expect(of({})).toMatchObject({ read: true, factsAt: READ_AT, outdated: false });
+    expect(of({ facts_outdated: true })).toMatchObject({ read: true, factsAt: READ_AT, outdated: true });
+    expect(of({ facts_built_at: null })).toMatchObject({ read: false, factsAt: null, outdated: false });
     // a hub from before these fields: the judged head was read
     const before = { facts_built_at: undefined, facts_outdated: undefined };
-    expect(of(before)).toMatchObject({ read: true, outdatedSince: null });
-    expect(of({ ...before, judged: false })).toMatchObject({ read: false, outdatedSince: null });
+    expect(of(before)).toMatchObject({ read: true, factsAt: null, outdated: false });
+    expect(of({ ...before, judged: false })).toMatchObject({ read: false, factsAt: null, outdated: false });
   });
 
   it('names the places of an address, and what changed between two answers', () => {

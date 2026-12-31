@@ -43,8 +43,10 @@ export interface ConditionTree {
   readonly judged: boolean;
   /** Whether the hub ever read facts of this head. */
   readonly read: boolean;
-  /** When the facts shown were read while the hub reads them again, else null. */
-  readonly outdatedSince: string | null;
+  /** When the facts shown were read, as the hub stored it; null while it never read any, or for a hub that names none. */
+  readonly factsAt: string | null;
+  /** Whether the hub reads these facts again, as it stored it with them. */
+  readonly outdated: boolean;
   /** The points that are met or need nothing, as the hub counted them. */
   readonly done: number;
   readonly points: readonly Entry[];
@@ -138,8 +140,15 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
     (done as number) > points.length
   )
     return null;
-  const outdatedSince = outdated ? (factsAt ?? null) : null;
-  return { headSha, judged, read: factsAt !== null, outdatedSince, done: done as number, points };
+  return {
+    headSha,
+    judged,
+    read: factsAt !== null,
+    factsAt: factsAt ?? null,
+    outdated,
+    done: done as number,
+    points,
+  };
 }
 
 /** Whether the entry counts as fulfilled: met, or without a meaning for this pull request. */

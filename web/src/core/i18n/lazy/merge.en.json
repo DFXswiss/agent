@@ -27,6 +27,7 @@
   "tree.head.more": "{names} and {count} more",
   "tree.head.refreshing": "{done} of {total} met – open or being refreshed: {names}",
   "tree.unjudged": "The hub has not read the newest commit yet; some points stay unknown until it has.",
+  "tree.facts": "State read by the hub:",
   "tree.outdated": "The hub reads its data again. Shown is the last state it read:",
   "tree.refreshing": "Being refreshed",
   "tree.refreshing.note": "The hub reads this again; until then it does not count as met.",

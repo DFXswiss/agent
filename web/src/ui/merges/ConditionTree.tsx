@@ -13,6 +13,8 @@
 // - What the hub reads again now says so ("Being refreshed") with the time of what is shown, by the flag the hub stored
 //   with it. The head then names every point that does not hold as open or being refreshed: which of the two each one is
 //   stands in its rows, and no count of them is made here. What it means stands behind the (i) beside the time.
+// - The time of the data shown, as the hub stored it, always stands below the answer, so an old state never reads as the
+//   one of now.
 // Nothing is judged or computed here beyond picking what is shown.
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -426,7 +428,7 @@ export function ConditionTree({
   const names =
     missing.length > NAMED ? t('merge.tree.head.more', { names: named, count: String(missing.length - NAMED) }) : named;
   const shared: Shared = { place, opened, changed, onlyOpen, toggle };
-  const unmet = tree.outdatedSince === null ? 'merge.tree.head.missing' : 'merge.tree.head.refreshing';
+  const unmet = tree.outdated ? 'merge.tree.head.refreshing' : 'merge.tree.head.missing';
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="merge.conditions" data-judged={tree.judged}>
       <p
@@ -465,10 +467,10 @@ export function ConditionTree({
               {t('merge.tree.unjudged')}
             </p>
           )}
-          {tree.outdatedSince !== null && (
-            <p className="m-0" data-testid="merge.conditions.outdated">
-              {t('merge.tree.outdated')}{' '}
-              <TimeLabel at={Date.parse(tree.outdatedSince)} testId="merge.conditions.facts_at" />
+          {tree.factsAt !== null && (
+            <p className="m-0" data-testid="merge.conditions.facts">
+              {t(tree.outdated ? 'merge.tree.outdated' : 'merge.tree.facts')}{' '}
+              <TimeLabel at={Date.parse(tree.factsAt)} testId="merge.conditions.facts_at" />
             </p>
           )}
         </div>

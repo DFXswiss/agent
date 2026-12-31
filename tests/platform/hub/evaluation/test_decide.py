@@ -124,6 +124,8 @@ class FakePool:
         self.asked: list[tuple[str, Any]] = []
         self.kept: tuple[Any, ...] = ("develop", None, None)
         """The answer of `decide._KEPT_VIEW`: the base of the kept facts, the stored view and the time of its facts."""
+        self.checks: list[tuple[Any, ...]] = []
+        """The rows of `decide._EXCUSED`: the checks that did not succeed and that the facts read."""
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
@@ -140,6 +142,8 @@ class FakePool:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
                 if sql == decide._KEPT_VIEW:
                     return SimpleNamespace(fetchone=lambda: pool.kept)
+                if sql == decide._EXCUSED:
+                    return SimpleNamespace(fetchall=lambda: pool.checks)
                 if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
                 return SimpleNamespace(rowcount=pool.ended if sql == decide._END else pool.written_rows)
@@ -553,14 +557,16 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
         assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == decide.SUPERSEDED
     assert found is not None
     assert found.stored is False
-    assert [sql for sql, _params in lost.asked[:2]] == [decide._ROW_RECORDED, decide._WRITE_GUARDED]
-    assert len(lost.asked[1][1]) == 17
+    read = [sql for sql, _params in lost.asked[:3]]
+    assert read == [decide._ROW_RECORDED, decide._EXCUSED, decide._WRITE_GUARDED]
+    written = lost.written()[0]
+    assert len(written) == 17
     assert found.rules is not None
-    shown = tree.view(found.rules, "develop")
-    assert (lost.asked[1][1][15].obj, lost.asked[1][1][16]) == (shown, rows[42][7])  # type: ignore[index]
-    assert lost.asked[1][1][14] == HEAD  # the head the decision found ready
-    assert lost.asked[1][1][11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
-    assert lost.asked[1][1][13].obj == found.rules
+    shown = tree.view({**found.rules, "approvals": facts["approvals"]}, "develop")
+    assert (written[15].obj, written[16]) == (shown, rows[42][7])  # type: ignore[index]
+    assert written[14] == HEAD  # the head the decision found ready
+    assert written[11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
+    assert written[13].obj == found.rules
     won = FakePool([], rows)
     with won.connection() as connection:
         kept = decide.decided(connection, REPO_ID, 42, NOW, switches)
@@ -690,7 +696,8 @@ def test_the_view_of_the_page_is_made_with_the_decision_and_says_itself_what_is_
         with pool.connection() as connection:
             decide.decided(connection, REPO_ID, 42, NOW, switches)
     assert decide._KEPT_VIEW not in [sql for sql, _params in fresh.asked], "fresh facts need no second read"
-    assert [sql for sql, _params in late.asked] == [decide._ROW, decide._KEPT_VIEW, decide._WRITE]
+    late_read = [sql for sql, _params in late.asked]
+    assert late_read == [decide._ROW, decide._KEPT_VIEW, decide._EXCUSED, decide._WRITE]
     now, before = fresh.written()[0][13].obj, late.written()[0][13].obj
     assert (now["refreshing"], now["head"], now["base"], now["stage"]) == (False, HEAD, "develop", "feature")
     assert (before["refreshing"], before["ended"]) == (True, now)
@@ -703,6 +710,86 @@ def test_the_view_of_the_page_is_made_with_the_decision_and_says_itself_what_is_
 VIEW = tree.view(
     {"head": HEAD, "stage": "feature", "authorization": None, "rules": [["pr_text", "pass", None]]}, "develop"
 )
+
+
+def test_the_view_keeps_the_checks_the_passed_rule_excused_and_the_approvals_of_its_facts() -> None:
+    """KONZEPT E-101: the request compares no time of a check. Facts that decide bring the checks they read; the same
+    facts grown too old keep the ones the view before names, also when their rows can no longer be told from newer
+    ones; a rule that failed excuses none, so nothing is read for it."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+    facts = stored(feature_facts(APP, change_class="tests"))
+
+    def decided(found: tuple[Any, ...], kept: Any = None, *checks: tuple[Any, ...]) -> tuple[Any, list[Any]]:
+        pool = FakePool([], {42: found})
+        pool.kept, pool.checks = ("develop", kept, None if kept is None else NOW - HOUR), list(checks)
+        with pool.connection() as connection:
+            decide.decided(connection, REPO_ID, 42, NOW, switches)
+        return pool.written()[0][13].obj, [params for sql, params in pool.asked if sql == decide._EXCUSED]
+
+    red = ("check_run", "cancel", "CI", "completed", "failure", 7, NOW)
+    now, [read] = decided(row(facts), None, red)
+    assert now["excused"] == [["check_run", 7, "completed", "failure", "not_applicable", "check_ignored"]]
+    assert now["approvals"] == facts["approvals"]
+    assert (read["head"], read["built"], read["fresh"]) == (HEAD, row(facts)[7], True)
+    before, [read] = decided(aged(facts), now)
+    assert before["excused"] == [["check_run", 7, "completed", "failure", tree.UNASKED, "check_ignored"]]
+    assert (read["fresh"], read["built"]) == (False, NOW - HOUR)
+    assert decided(aged(facts), before)[0] == before, "the next cycle finds the same"
+    newer, _read = decided(aged(facts, built_at=NOW - 2 * HOUR), now)
+    assert newer["excused"] == [], "a view of other facts says nothing of these"
+    failed, read_none = decided(row(stored(feature_facts(APP, checks="failure", red_checks=True))), None, red)
+    assert (failed["excused"], read_none) == ([], [])
+
+
+def _broken(*_args: Any, **_named: Any) -> Any:
+    raise ValueError("not for the log")
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "found", "view"),
+    [
+        (tree, "shown", row(stored(feature_facts(APP, change_class="tests"))), True),
+        (tree, "excuses", row(stored(feature_facts(APP, change_class="tests"))), True),
+        (tree, "view", row(stored(feature_facts(APP, change_class="tests"))), True),
+        (tree, "view", aged(stored(feature_facts(APP))), True),
+        (tree, "refreshed", aged(stored(feature_facts(APP))), False),
+        (decide, "branch_rules", row(None), True),
+        (decide, "view_of", row(None), True),
+    ],
+    ids=["the outcomes", "the excused checks", "the view", "the view of aged facts", "the mark", "the branches",
+         "the choice of the view"],
+)  # fmt: skip
+def test_an_error_while_the_view_is_built_neither_loses_nor_changes_the_decision(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    module: Any,
+    name: str,
+    found: tuple[Any, ...],
+    view: bool,
+) -> None:
+    """Red before: the exception ended the pass of this pull request and its decision was not stored. The view of before
+    stays, marked as being read again with the time of its facts; when that fails too, there is none."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+
+    def decided() -> tuple[Any, Any]:
+        pool = FakePool([], {42: found})
+        pool.kept = ("develop", VIEW, NOW - HOUR)
+        with pool.connection() as connection:
+            decision = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        return decision, pool.written()[0]
+
+    expected = (tree.refreshed(VIEW), NOW - HOUR)
+    whole, before = decided()
+    monkeypatch.setattr(module, name, _broken)
+    decision, written = decided()
+    assert decision == whole
+    assert decision.rules == whole.rules
+    assert written[:11] == before[:11]
+    assert (written[11].obj, written[12]) == (before[11].obj, before[12])
+    kept = None if written[13] is None else written[13].obj
+    assert (kept, written[14]) == (expected if view else (None, None))
+    assert "ValueError" in caplog.text
+    assert "not for the log" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -779,7 +866,7 @@ def test_with_records_off_the_write_has_no_guard_and_the_decision_is_always_stor
         assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == "merge"
     assert found is not None
     assert (found.verdict, found.stored) == ("merge", True)
-    assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._WRITE] * 2
+    assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._EXCUSED, decide._WRITE] * 2
     assert decide._WRITE.endswith("rules = EXCLUDED.rules, " + decide.READY_KEPT + ", " + decide.SHOWN_KEPT)
     assert f" VALUES ({', '.join(['%s'] * 15)}) ON CONFLICT" in decide._WRITE
     assert "WHERE" not in decide._WRITE

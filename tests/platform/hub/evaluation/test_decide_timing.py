@@ -7,8 +7,8 @@ numbered below the `OPEN` open ones (the read of the open ones must not walk the
 of every open one, and `ENDED_LIVE` live decisions of closed pull requests that the job ends `decide.ENDED_BATCH` at a
 time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
-one pull request by its key and of the view its page shows, the write of its decision (a changed verdict, so
-its history row is written too) and the end of the ended decisions - every call, never an average.
+one pull request by its key, of the view its page shows and of the checks this view excuses, the write of its decision
+(a changed verdict, so its history row is written too) and the end of the ended decisions - every call, never an average.
 The reads of the switch `records_decide` join the
 organization's freeze and its revision by its key (ADR-2363) and are measured without a freeze row, frozen and thawed.
 The write of the switch off is the one from before; with the switch on, the guarded write, which compares the inputs it
@@ -38,7 +38,14 @@ from agent_hub.mergepolicy import engine, tree
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_decision", "hub.pull_record")
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.core_pull_facts",
+    "hub.core_pull_decision",
+    "hub.core_check",
+    "hub.pull_record",
+)
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BOUND = 0.100
 CALLS = 20
@@ -56,8 +63,16 @@ OUTCOMES: dict[str, Any] = {
 RULES = Jsonb(OUTCOMES)
 """The outcome of every rule of a feature branch, as a decision keeps them (`tree.stored`)."""
 VIEW = Jsonb(tree.refreshed(tree.view(OUTCOMES, "develop")))
-SHOWN = (VIEW, None)
-"""The view of the page beside the decision in its largest form, with the one from before (`decide.view_of`)."""
+"""The view of the page beside each seeded decision."""
+EXCUSED = [
+    ["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"]
+    for n in range(tree.EXCUSED_MAX)
+]
+LARGEST = Jsonb(tree.refreshed(tree.view({**OUTCOMES, "approvals": 1}, "develop", EXCUSED)))
+SHOWN = (LARGEST, None)
+"""The view of the measured decision in its largest form, with the one from before (`decide.view_of`)."""
+CHECKS_OF_A_COMMIT = 10
+"""The checks of the head of every open pull request, and as many of GitHub's merge commit; every second one failed."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -79,10 +94,18 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     )
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'develop',"
-        ' \'{"fork": false, "heavy_rows_v2": "success"}\', true, %s, %s'
+        " source_read_at, merge_sha) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'develop',"
+        ' \'{"fork": false, "heavy_rows_v2": "success"}\', true, %s, %s, md5(n::text) || repeat(\'1\', 8)'
         " FROM generate_series(%s::integer, %s::integer) AS n",
         (repo, ORG, now, now, CLOSED + 1, CLOSED + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT gen_random_uuid(), %s, %s, h.sha, 'check_run', 'CI', 'check-' || c, 'completed',"
+        " CASE WHEN c %% 2 = 0 THEN 'success' ELSE 'failure' END, n * 100 + h.place * 50 + c, %s"
+        " FROM generate_series(%s::integer, %s::integer) AS n CROSS JOIN generate_series(1, %s::integer) AS c"
+        " CROSS JOIN LATERAL (VALUES (0, lpad(to_hex(n), 40, '0')), (1, md5(n::text) || repeat('1', 8))) h (place, sha)",
+        (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, CHECKS_OF_A_COMMIT),
     )
     # a live decision of every open pull request and of the `ENDED_LIVE` newest closed ones
     owner.execute(
@@ -104,7 +127,7 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " (VALUES (false), (true)) AS h (old)",
         (ORG, ORG, repo, now, CLOSED + 1, CLOSED + OPEN),
     )
-    owner.execute("ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_repo, hub.core_pull_decision, hub.pull_record")
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
     return repo
 
 
@@ -117,7 +140,7 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
 
 
-def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...]) -> str:
+def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...] | dict[str, Any]) -> str:
     return " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
 
 
@@ -266,9 +289,18 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
         plan = _plan(writer, statement, (repo, middle))
         assert "pull_record_review" in plan or "pull_record_head" in plan  # the head's records by key (#2383)
         _each_call(name, reading(statement))
-    kept = {"repo": repo, "number": middle}
-    assert writer.execute(decide._KEPT_VIEW, kept).fetchone() == ("develop", VIEW.obj, now)
+    kept: dict[str, Any] = {"repo": repo, "number": middle}
+    writer.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s", (LARGEST, repo, middle)
+    )
+    assert writer.execute(decide._KEPT_VIEW, kept).fetchone() == ("develop", LARGEST.obj, now)
     _each_call("kept view", lambda: writer.execute(decide._KEPT_VIEW, kept).fetchone())
+    for fresh in (True, False):
+        read = {**kept, "head": found[2], "built": now, "fresh": fresh, "changed": found[9]}
+        assert len(writer.execute(decide._EXCUSED, read).fetchall()) == CHECKS_OF_A_COMMIT  # half of both commits'
+        plan = _plan(writer, decide._EXCUSED, read)
+        assert "core_check_repo_id_head_sha" in plan, plan
+        _each_call("excused checks", lambda read=read: writer.execute(decide._EXCUSED, read).fetchall())  # type: ignore[misc]
     _frozen_reads(writer, owner, repo, middle, clock)
     _writes(writer, repo, middle, tuple(found), now, revision=2)  # the freeze revision after the freeze and the thaw
     ended: list[int] = []

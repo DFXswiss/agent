@@ -281,7 +281,7 @@ def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop", m
     `head` and `base` from `minutes` ago; the time of these facts as the answer has it."""
     built = checkpoints.outbox.hub.clock() - timedelta(minutes=minutes)
     decided(checkpoints, {**rules(), "rules": [["facts", "unknown", "not_read_yet"]]}, blockers=("facts",))
-    shown = {**rules(), "head": head, "rules": [*rules()["rules"], ["not_admin", "pass", None]]}
+    shown = {**rules(), "head": head, "rules": [*rules()["rules"], ["not_admin", "pass", None]], "approvals": 1}
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_pull_decision SET verdict = 'unknown', assessed_sha = NULL, shown_rules = %s,"
         " shown_facts_built_at = %s WHERE number = %s",
@@ -641,6 +641,13 @@ def test_a_check_of_the_merge_commit_that_turns_red_after_the_decision_is_shown_
     decided(checkpoints, rules())
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.core_pull_facts SET merge_sha = %s WHERE repo_id = %s", NEW_HEAD, repo_id(checkpoints))
+    # the view the background stores with the decision names the red check only when its facts read it
+    red = tree.Check("check_run", "merged", "CI", "completed", conclusion, 102, checkpoints.outbox.hub.clock())
+    desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = facts_built_at WHERE number = %s",
+        Jsonb(tree.view(rules(), "develop", tree.excused(rules(), () if later else (red,)))),
+        NUMBER,
+    )
     if later:
         desk.execute(
             "UPDATE hub.core_check SET read_at = read_at + interval '5 minutes' WHERE repo_id = %s AND name = 'merged'",

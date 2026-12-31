@@ -42,9 +42,10 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). Beside
    them, for the page alone, stands the view of the merge conditions (`view_of`, KONZEPT E-101): the outcomes on the
-   newest kept facts of the head in the form the page shows them, whether the hub reads these facts again, and their
-   time; it changes nothing of the decision. So no request works any of it out, and the view turns to "read again" with
-   the decision that finds the facts too old, at most one cycle after they are.
+   newest kept facts of the head in the form the page shows them, the checks the passed rule of all checks excused
+   (`_EXCUSED`), the approvals, whether the hub reads these facts again, and their time. It changes nothing of the
+   decision, and an error while it is built costs only the view (`page_view`). So no request works any of it out, and
+   the view turns to "read again" with the decision that finds the facts too old, at most one cycle after they are.
    A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as `unknown`
    with `decision_contradictory` first (fail closed).
    While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
@@ -74,9 +75,10 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from itertools import dropwhile
 from typing import Any, cast
 from uuid import UUID
@@ -227,7 +229,22 @@ _KEPT_VIEW = (
     " LEFT JOIN hub.core_pull_decision d ON d.repo_id = k.repo_id AND d.number = k.number"
 )
 """The base the kept facts were built for and the stored view with the time of its facts, by the pull request's key;
-read only for a head whose facts are not fresh (`view_of`)."""
+read only for a head whose facts are not fresh (`view_of`), and when building the view failed (`_kept_view`)."""
+_EXCUSED = (
+    "SELECT c.kind, c.name, c.workflow, c.status, c.conclusion, c.github_id, c.read_at FROM hub.core_check c"
+    " WHERE c.repo_id = %(repo)s AND c.head_sha = ANY(ARRAY[%(head)s::text, (SELECT f.merge_sha"
+    " FROM hub.core_pull_facts f WHERE f.repo_id = %(repo)s AND f.number = %(number)s AND f.head_sha = %(head)s"
+    " AND f.built_at = %(built)s::timestamptz)])"
+    " AND c.kind IN ('check_run', 'status') AND c.conclusion IS DISTINCT FROM 'success'"
+    " AND (c.read_at <= %(built)s::timestamptz OR (%(fresh)s AND c.head_sha = %(head)s AND EXISTS (SELECT 1"
+    " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+    " AND p.changed_at IS NOT DISTINCT FROM %(changed)s::timestamptz)))"
+    " ORDER BY c.github_id LIMIT " + str(tree.EXCUSED_MAX)
+)
+"""The checks of the head and of GitHub's merge commit that did not succeed and that the facts of the view already read,
+by the unique key of `hub.core_check` (`repo_id`, `head_sha`, ...); read only when the rule of all checks passed on
+these facts (`tree.excused`). A row not newer than the facts is one of them; with fresh facts so is every one of the
+head while `p.changed_at`, which each change of a check of the head moves, is the one the decision read."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at, rules, ready_sha, shown_rules,"
@@ -348,9 +365,9 @@ class Decision:
     """The assessment found the pull request to be a merge owner's and lifted that person's exemption (provenance
     `from_owner`); not stored, the merge executor reads it (`engine.judged`, `executor._owner_gone`)."""
     shown: dict[str, Any] | None = field(default=None, compare=False)
-    """The outcomes of the rules on the newest kept facts of the head whatever their age, for the page alone
-    (`shown_of`): `rules` themselves when the decision judged the head, None when the hub keeps no facts of it. Nothing
-    that merges, hands over or orders a Ready reads them."""
+    """The outcomes of the rules on the newest kept facts of the head whatever their age, with the approvals these count
+    (`tree.shown`), for the page alone: those of `rules` when the decision judged the head, else `shown_of`; None when
+    the hub keeps no facts of it. Nothing that merges, hands over or orders a Ready reads them."""
     aged: bool = field(default=False, compare=False)
     """The decision judged no fresh facts: what `shown` says is read again (`view_of`)."""
     branches: dict[str, Any] | None = field(default=None, compare=False)
@@ -387,22 +404,42 @@ def gates(switches: Switches) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _for_page[T](what: str, repo: str, number: int, made: Callable[[], T]) -> T | None:
+    """What `made` gives for the page alone, None when it fails: the decision stands without it, so an error is logged
+    by its type and never raised."""
+    try:
+        return made()
+    except Exception as error:
+        LOG.warning("evaluation.decide %s repo=%s number=%s failed: %s", what, repo, number, type(error).__name__)
+        return None
+
+
 def shown_of(
     row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool, records: bool
 ) -> dict[str, Any] | None:
     """The outcomes of the rules on the kept facts of exactly the head although they are too old to decide on
-    (`hubfacts.of_head`), as `tree.stored` keeps them, for the tree of the merge conditions, which shows them with the
+    (`hubfacts.of_head`), as `tree.shown` keeps them, for the tree of the merge conditions, which shows them with the
     time of these facts as being read again. The same assessment as the decision's, whose verdict nobody reads here;
-    None without such facts, and for facts of an older hub the assessment cannot read, which never costs the decision
-    itself."""
-    try:
-        inputs, _origin = engine.inputs_of(row, request, now, classes=classes, records=records, shown=True)
-        return None if inputs.facts is None else tree.stored(assess(inputs), inputs, request.head_sha)
-    except Exception as error:  # shown only: the decision stands without it
-        LOG.warning(
-            "evaluation.decide shown repo=%s number=%s failed: %s", request.repo, request.number, type(error).__name__
-        )
+    None without such facts. Facts of an older hub the assessment cannot read raise, which never costs the decision
+    itself (`_for_page`)."""
+    inputs, _origin = engine.inputs_of(row, request, now, classes=classes, records=records, shown=True)
+    if inputs.facts is None:
         return None
+    return tree.shown(tree.stored(assess(inputs), inputs, request.head_sha), inputs.facts)
+
+
+Kept = tuple[str | None, Any, datetime | None]
+"""A row of `_KEPT_VIEW`."""
+View = tuple[dict[str, Any] | None, datetime | None]
+"""A view of the page and the time of the facts behind it (`view_of`)."""
+
+
+def _known(kept: Kept, head_sha: str, base: str) -> Mapping[str, Any]:
+    """The stored view of `kept` when it is one of facts of exactly the head and base, else nothing."""
+    _facts_base, stored, stored_at = kept
+    if stored_at is None or not isinstance(stored, Mapping) or "refreshing" not in stored:
+        return {}
+    return stored if (stored.get("head"), stored.get("base")) == (head_sha, base) else {}
 
 
 def view_of(
@@ -410,23 +447,65 @@ def view_of(
     head_sha: str,
     base: str,
     built_at: datetime | None,
-    kept: tuple[str | None, Any, datetime | None],
-) -> tuple[dict[str, Any] | None, datetime | None]:
+    kept: Kept,
+    checks: Sequence[tree.Check] = (),
+) -> View:
     """The view the page shows of the pull request (`tree.view`, `tree.refreshed`) and the time of the facts behind it
     (KONZEPT E-101): the decision's own outcomes; else, marked as being read again, those of the newest kept facts of
     exactly the head and base, or those the stored view of the same head and base still names, for example after a
     failed build; else, without a time, what the branches alone answer. `built_at` is the time of the kept facts, `kept`
-    the row of `_KEPT_VIEW`, read for a decision without fresh facts only."""
+    the row of `_KEPT_VIEW`, read for a decision without fresh facts only, `checks` the rows of `_EXCUSED`: the view
+    keeps those the passed rule excused, and for the facts of the stored view those that one already names."""
     if decision.shown is not None and not decision.aged:
-        return tree.view(decision.shown, base), built_at
-    facts_base, stored, stored_at = kept
-    if decision.shown is not None and facts_base == base:
-        return tree.refreshed(tree.view(decision.shown, base)), built_at
-    known = stored if stored_at is not None and isinstance(stored, Mapping) and "refreshing" in stored else {}
-    if (known.get("head"), known.get("base")) == (head_sha, base):
-        return tree.refreshed(known), stored_at
+        return tree.view(decision.shown, base, tree.excused(decision.shown, checks)), built_at
+    known = _known(kept, head_sha, base)
+    if decision.shown is not None and kept[0] == base:
+        excused = tree.excused(decision.shown, checks)
+        if known and kept[2] == built_at and tree.excuses(decision.shown):
+            excused = known.get("ended", known).get("excused", excused)
+        return tree.refreshed(tree.view(decision.shown, base, excused)), built_at
+    if known:
+        return tree.refreshed(known), kept[2]
     if decision.branches is not None:
         return tree.view(decision.branches, base), None
+    return None, None
+
+
+def _new_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], decision: Decision) -> View:
+    """`view_of` for the decision on `row`, with the reads it needs."""
+    head_sha, base, built_at = str(row[2]), str(row[17]), row[7]
+    keys = {"repo": repo_id, "number": number}
+    kept: Any = (None, None, None)
+    if decision.shown is None or decision.aged:
+        kept = connection.execute(_KEPT_VIEW, keys).fetchone()
+    checks: tuple[tree.Check, ...] = ()
+    if decision.shown is not None and tree.excuses(decision.shown):
+        read = {**keys, "head": head_sha, "built": built_at, "fresh": not decision.aged, "changed": row[9]}
+        checks = tuple(tree.Check(*found) for found in connection.execute(_EXCUSED, read).fetchall())
+    return view_of(decision, head_sha, base, built_at, cast(Kept, kept), checks)
+
+
+def _kept_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], _decision: Decision) -> View:
+    """The stored view of the same head and base with its own time, marked as being read again; what the page keeps when
+    the new one could not be built."""
+    kept = cast(Kept, connection.execute(_KEPT_VIEW, {"repo": repo_id, "number": number}).fetchone())
+    known = _known(kept, str(row[2]), str(row[17]))
+    return (tree.refreshed(known), kept[2]) if known else (None, None)
+
+
+def page_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], decision: Decision) -> View:
+    """The view to store with the decision on `row`: the new one, else the kept one, else none. It is for the page
+    alone, so whatever fails here, also a statement, whose savepoint it ends, neither loses nor changes the decision;
+    the error is logged by its type."""
+
+    def built(make: Callable[[Any, UUID, int, Sequence[Any], Decision], View]) -> View:
+        with connection.transaction():
+            return make(connection, repo_id, number, row, decision)
+
+    for what, make in (("view", _new_view), ("kept view", _kept_view)):
+        found = _for_page(what, str(row[16]), number, partial(built, make))
+        if found is not None:
+            return found
     return None, None
 
 
@@ -470,8 +549,16 @@ def decision_of(
         LOG.warning("evaluation.decide assessment repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
         return Decision("unknown", None, _blockers((*hub_gates, FAILED)))
     judged = inputs.facts is not None
-    shown = rules if judged else shown_of(read, request, now, classes=classes, records=records)
-    of_branches = () if judged else branch_rules(inputs)
+
+    def on_facts() -> dict[str, Any] | None:
+        if inputs.facts is not None:
+            return tree.shown(rules, inputs.facts)
+        return shown_of(read, request, now, classes=classes, records=records)
+
+    def on_branches() -> dict[str, Any] | None:
+        of_branches = () if judged else branch_rules(inputs)
+        return tree.of_branches(of_branches, head_sha) if of_branches else None
+
     assessed = found.head_sha if isinstance(found.head_sha, str) and _SHA.fullmatch(found.head_sha) else None
     blockers: tuple[str, ...] = tuple(engine.failing(found))
     verdict = found.verdict if found.verdict in contract.VERDICTS else "unknown"
@@ -490,9 +577,9 @@ def decision_of(
         stage=found.stage,
         rules=rules,
         owned=found.provenance.get("from_owner") is True,
-        shown=shown,
+        shown=_for_page("shown", repo, request.number, on_facts),
         aged=not judged,
-        branches=tree.of_branches(of_branches, head_sha) if of_branches else None,
+        branches=_for_page("branches", repo, request.number, on_branches),
     )
 
 
@@ -527,10 +614,7 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     )
     rules = None if decision.rules is None else Jsonb(decision.rules)
     ready = decision.ready()
-    kept: tuple[Any, ...] = (None, None, None)
-    if decision.shown is None or decision.aged:
-        kept = connection.execute(_KEPT_VIEW, {"repo": repo_id, "number": number}).fetchone()
-    view, view_at = view_of(decision, str(row[2]), str(row[17]), row[7], cast(Any, kept))
+    view, view_at = page_view(connection, repo_id, number, row, decision)
     shown = (None if view is None else Jsonb(view), view_at)
     if not records:
         connection.execute(_WRITE, (*params, rules, ready, *shown))

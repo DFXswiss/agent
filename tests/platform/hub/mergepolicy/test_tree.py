@@ -190,18 +190,31 @@ AGED = NOW - timedelta(minutes=20)
 
 
 def aged(stage: str = tree.FEATURE, *, shown: dict[str, Any] | None = None, **changes: Any) -> tree.Source:
-    """A pull request the hub decided without fresh facts, with the outcomes on the older facts of its head."""
+    """A pull request the hub decided without fresh facts, with the outcomes on the older facts of its head, which
+    counted one approval and read the checks that are not newer."""
     unread = {"head": HEAD, "stage": stage, "authorization": "person_order", "rules": [["facts", "unknown", "x"]]}
     kept: dict[str, Any] = {"rules": unread, "decision_blockers": ("facts",), "reviewed": ("clean", "clean")}
     of_facts = tuple((code, None) for code in (constraints.UNREAD, constraints.NOT_GREEN, constraints.APPROVALS))
     base = str(changes.get("base", source(stage).base))
-    kept |= {"shown_rules": view_of(shown or rules_of(stage), base), "shown_at": AGED, "facts": of_facts}
+    seen = tuple(one for one in changes.get("checks", ()) if one.read_at <= AGED)
+    view = view_of({"approvals": 1, **(shown or rules_of(stage))}, base, seen)
+    kept |= {"shown_rules": view, "shown_at": AGED, "facts": of_facts}
     return source(stage, **{**kept, **changes})
 
 
-def view_of(outcomes: dict[str, Any], base: str = "develop") -> dict[str, Any]:
-    """What the background stores of `outcomes` while the hub reads their facts again, as the route selects it."""
-    return {key: value for key, value in tree.refreshed(tree.view(outcomes, base)).items() if key != "ended"}
+def view_of(outcomes: dict[str, Any], base: str = "develop", seen: tuple[tree.Check, ...] = ()) -> dict[str, Any]:
+    """What the background stores of `outcomes` while the hub reads their facts again, as the route selects it; `seen`
+    are the checks these facts read."""
+    view = tree.refreshed(tree.view(outcomes, base, tree.excused(outcomes, seen)))
+    return {key: value for key, value in view.items() if key != "ended"}
+
+
+def viewed(found: tree.Source, seen: tuple[tree.Check, ...] | None = None, *, approvals: int = 1) -> tree.Source:
+    """`found` with the view the background stores with a decision on fresh facts, which read the checks `seen` (else
+    all of `found`) and counted `approvals`."""
+    outcomes = {**(found.rules or {}), "approvals": approvals}
+    excused = tree.excused(outcomes, found.checks if seen is None else seen)
+    return replace(found, shown_rules=tree.view(outcomes, found.base, excused), shown_at=AGED)
 
 
 @pytest.mark.parametrize("stage", list(tree.STAGE_RULES))
@@ -286,27 +299,48 @@ def test_the_green_checks_of_a_direct_change_of_main_are_those_of_its_own_rule(w
 @pytest.mark.parametrize(
     ("found", "expected"),
     [
-        (source(), (tree.MET, "approvals_reached", False, NOW)),
+        (viewed(source()), (tree.MET, "approvals_reached", False, AGED)),
+        (viewed(source(approvals=5), approvals=0), (tree.OPEN, "approvals_short", False, AGED)),
         (aged(), (tree.RUNNING, "approvals_read", True, AGED)),
-        (aged(approvals=0), (tree.RUNNING, "approvals_read", True, AGED)),
-        (source(rules=None, approvals=None), (tree.UNKNOWN, "never_read", False, NOW)),
-        (source(state="merged", rules=None, shown_rules=tree.view(rules_of(tree.FEATURE), "develop"), shown_at=AGED),
-         (tree.MET, "approvals_reached", False, AGED)),
+        (aged(shown={**rules_of(tree.FEATURE), "approvals": 0}), (tree.RUNNING, "approvals_read", True, AGED)),
+        (aged(shown={**rules_of(tree.FEATURE), "approvals": None}), (tree.UNKNOWN, "unread", True, AGED)),
+        (source(), (tree.UNKNOWN, "unread", False, NOW)),
+        (source(rules=None), (tree.UNKNOWN, "never_read", False, None)),
+        (viewed(source(state="merged")), (tree.MET, "approvals_reached", False, AGED)),
     ],
-    ids=["fresh", "aged", "aged and too few", "never read", "merged"],
+    ids=["fresh", "too few in the view", "aged", "aged and too few", "aged without a count", "no view", "never read",
+         "merged"],
 )  # fmt: skip
-def test_the_approvals_a_link_asks_for_are_those_of_the_kept_facts_with_their_time(
+def test_the_approvals_a_link_asks_for_are_those_of_the_stored_view_with_its_time(
     found: tree.Source, expected: tuple[str, str, bool, Any]
 ) -> None:
-    """Red before: approvals of facts of any age were met and read now. While the facts are read again the entry says
-    how many they counted and does not judge them, not even as too few."""
+    """Red before: approvals of the kept facts were met and read now, also without a view of the head. While the facts
+    are read again the entry says how many they counted and does not judge them, not even as too few."""
     answered = answer(replace(found, conditions=Conditions(github_approvals=1)))
     assert_shape(answered)
     path = path_of(answered, "extra_approvals")
     node, (state, code, refreshing, at) = path[-1], expected
     assert (node["state"], node["found"]["code"], node["refreshing"]) == (state, code, refreshing)
-    assert node["read_at"] == format_time(at)
+    assert node["read_at"] == (None if at is None else format_time(at))
     assert (path[-2]["state"] in tree.DONE) is (state == tree.MET), "the group counts it as its entry says"
+
+
+def test_while_the_facts_are_read_again_the_workgroups_checks_and_approvals_are_the_stored_entries() -> None:
+    """KONZEPT E-101: the background stores both entries with the view; the executor's answer of now and the kept facts
+    of now change nothing of them."""
+    shown = {**rules_of(tree.FEATURE), "approvals": 3}
+    stored = {code: (outcome, word) for code, outcome, word in view_of(shown)["rules"]}
+    assert (stored[constraints.NOT_GREEN], stored[constraints.APPROVALS]) == (
+        (tree.HELD, "success"), (tree.HELD, None),
+    )  # fmt: skip
+    for facts, approvals in ((source().facts, 7), (aged().facts, None)):
+        found = answer(aged(shown=shown, facts=facts, approvals=approvals))
+        green, given = (path_of(found, kind)[-1] for kind in ("green_checks", "github_approvals"))
+        assert (green["state"], green["found"]["code"], green["refreshing"]) == (tree.RUNNING, "checks_green", True)
+        assert (given["state"], given["refreshing"]) == (tree.RUNNING, True)
+        assert given["found"] == {"code": "approvals_read", "values": {"count": 3, "needed": 1}}
+        assert {green["read_at"], given["read_at"]} == {format_time(AGED)}
+    assert constraints.NOT_GREEN not in {rule[0] for rule in tree.view(shown, "develop")["rules"]}
 
 
 def test_the_checks_of_a_group_keep_the_mark_of_what_is_read_again() -> None:
@@ -389,10 +423,11 @@ HOLDS: list[tuple[str, dict[str, Any], str]] = [
     ("executor_unavailable", {"executor_ready": False}, tree.OPEN),
     ("github_refused", {"attempt": tree.Attempt(HEAD, "auto_merge", "refused", "github_refused", NOW)}, tree.OPEN),
     ("not_found", {"attempt": tree.Attempt(HEAD, "auto_merge", "failed", "not_found", NOW)}, tree.OPEN),
-    ("approvals", {"conditions": Conditions(github_approvals=2)}, tree.OPEN),
+    ("approvals", {"conditions": Conditions(github_approvals=2), "shown_rules": viewed(source()).shown_rules,
+                   "shown_at": NOW}, tree.OPEN),
     ("named_checks", {"conditions": Conditions(checks=("tests",)), "named_state": "failure"}, tree.OPEN),
     ("quiet_time", {"conditions": Conditions(quiet_minutes=90)}, tree.RUNNING),
-]
+]  # fmt: skip
 
 
 @pytest.mark.parametrize(("code", "changes", "state"), HOLDS, ids=[code for code, _changes, _state in HOLDS])
@@ -668,11 +703,47 @@ def test_a_check_of_both_commits_is_one_entry_with_the_worse_state_and_the_hubs_
 
 
 def test_a_check_the_passed_rule_does_not_count_needs_nothing() -> None:
-    found = answer(source(checks=(check("tests"), check("cancel", "failure"), check("extra", "skipped"))))
+    details = tree.Details()
+    checks = (check("tests"), check("cancel", "failure", ident=8), check("extra", "neutral", ident=9))
+    found = answer(viewed(source(checks=checks, details=details)))
     assert_shape(found)
     entries = {entry["name"]: entry for entry in path_of(found, "checks")[-1]["children"]}
     assert (entries["cancel"]["state"], entries["cancel"]["found"]["code"]) == (tree.NOT_NEEDED, "check_ignored")
     assert (entries["extra"]["state"], entries["extra"]["found"]["code"]) == (tree.NOT_NEEDED, "check_skipped")
+
+
+def test_the_background_names_the_checks_the_passed_rule_excused_and_the_page_only_finds_them() -> None:
+    """KONZEPT E-101. Red before: the request worked out from the times of the rows which checks the rule had read."""
+    own = tree.Check("status", "agent/hub", "", "completed", "failure", 3, NOW)
+    checks = (check("tests"), check("cancel", "failure", ident=8), check("extra", "neutral", ident=9), own)
+    rules = rules_of(tree.FEATURE)
+    kept = [
+        ["check_run", 8, "completed", "failure", "not_applicable", "check_ignored"],
+        ["check_run", 9, "completed", "neutral", "not_applicable", "check_skipped"],
+    ]
+    assert tree.excused(rules, checks) == kept
+    assert tree.excused(rules_of(tree.FEATURE, checks=("fail", "failure")), checks) == []
+    many = tuple(check(f"check {index}", "failure", ident=index + 1) for index in range(tree.EXCUSED_MAX + 1))
+    assert len(tree.excused(rules, many)) == tree.EXCUSED_MAX
+    again = tree.refreshed(tree.view(rules, "develop", kept))
+    assert [one[4] for one in again["excused"]] == [tree.UNASKED, "not_applicable"], "a skipped one is skipped anyway"
+    assert again["ended"]["excused"] == kept
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"github_id": 11}, {"conclusion": "timed_out"}, {"status": "in_progress", "conclusion": None}, None],
+    ids=["another run", "another conclusion", "running again", "no view"],
+)
+def test_a_check_the_view_does_not_name_as_it_is_now_is_never_excused(changes: dict[str, Any] | None) -> None:
+    red = check("cancel", "failure", ident=8)
+    given = source(checks=(check("tests"), red), details=tree.Details())
+    assert named(answer(viewed(given)))["cancel"]["state"] == tree.NOT_NEEDED
+    now = given if changes is None else viewed(replace(given, checks=(check("tests"), replace(red, **changes))), (red,))
+    found = named(answer(now))["cancel"]
+    assert (found["state"], found["refreshing"]) == (
+        tree.RUNNING if changes and "status" in changes else tree.OPEN, False,
+    )  # fmt: skip
 
 
 def named(found: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -855,22 +926,23 @@ def test_a_release_into_staging_asks_for_no_approval() -> None:
 
 
 @pytest.mark.parametrize(
-    ("written", "conclusion", "state", "code"),
+    ("read", "conclusion", "state", "code"),
     [
-        (1, "failure", tree.OPEN, "check_failed"),
-        (1, "success", tree.MET, "check_passed"),
-        (-1, "failure", tree.NOT_NEEDED, "check_ignored"),
-        (-1, "skipped", tree.NOT_NEEDED, "check_skipped"),
+        (False, "failure", tree.OPEN, "check_failed"),
+        (False, "success", tree.MET, "check_passed"),
+        (True, "failure", tree.NOT_NEEDED, "check_ignored"),
+        (True, "neutral", tree.NOT_NEEDED, "check_skipped"),
     ],
 )
 def test_checks_that_changed_after_the_decision_are_never_shown_as_met(
-    written: int, conclusion: str, state: str, code: str
+    read: bool, conclusion: str, state: str, code: str
 ) -> None:
     """Red on the old state: the decision had passed, a check turned red after it, and the tree called the checks
-    fulfilled and the red one ignored until the next decision. A check the decision's facts already read stays as the
-    decision took it."""
-    one = replace(check("tests", conclusion), read_at=NOW + timedelta(seconds=written))
-    found = answer(source(outdated=True, checks=(one, check("lint"))))
+    fulfilled and the red one ignored until the next decision. A check the decision's facts already read (`read`) stays
+    as the decision took it, whatever the time of its row."""
+    one = replace(check("tests", conclusion), read_at=NOW + timedelta(seconds=1))
+    given = source(outdated=True, checks=(one, check("lint")), details=tree.Details())
+    found = answer(viewed(given, (one,) if read else ()))
     assert_shape(found)
     overall = path_of(found, "all_checks")[-1]
     assert (overall["state"], overall["found"]["code"]) == (tree.RUNNING, "facts_waiting")

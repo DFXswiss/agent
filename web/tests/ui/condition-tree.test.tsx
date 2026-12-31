@@ -82,6 +82,17 @@ describe('the tree of the merge conditions', () => {
       '0 of 10 met – missing: Open and ready, Source and target, No conflict, Title and text and 6 more',
     );
     expect(screen.getByTestId('merge.conditions.unjudged')).toBeVisible();
+    expect(screen.queryByTestId('merge.conditions.facts')).toBeNull();
+  });
+
+  it('always says when the data shown was read, whether the hub reads it again or not', () => {
+    const { unmount } = show(metPoints());
+    expect(screen.getByTestId('merge.conditions.facts')).toHaveTextContent('State read by the hub:');
+    const time = screen.getByTestId('merge.conditions.facts_at').outerHTML;
+    unmount();
+    show(metPoints(), '/', { facts_outdated: true });
+    expect(screen.getByTestId('merge.conditions.facts')).toHaveTextContent('Shown is the last state it read:');
+    expect(screen.getByTestId('merge.conditions.facts_at').outerHTML).toBe(time);
   });
 
   it('says what the hub reads again by the stored flag, with its time, and counts none of it', () => {

@@ -32,7 +32,11 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Only that card reads the two columns, marked as being read again and never as met (`contracts/changes/HUB-MERGE-REQUESTS.md`); no merge, no Ready and no other decision does.
    Amended on 2026-12-31 (#4664, KONZEPT E-101): `shown_rules` holds the finished view of that card, made with the decision (`decide.view_of`): the outcomes with their head and base, the flag `refreshing` that the hub reads the facts again, and with that flag every outcome that held as `held` or `unasked`, so the card shows it as running and never as met.
    A decision without fresh facts reads the view stored before by its key and keeps it for the same head and base; a head without any facts gets what its branches and the approval policy answer alone; the end of a pull request brings back the view from before the last reading (`ended`).
-   The request only reads the view: it compares no time, chooses between no two judgements and counts nothing of it, so the card may name facts as current for up to one cycle of the job after they grew too old, while every merge still refuses them at once.
+   With them it holds each check the passed rule of all checks excused (`tree.excused`, read by `decide._EXCUSED`), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
+   The request only reads these: it compares no age of facts and works out nothing that is read again, so the card may name facts as current for up to one cycle of the job after they grew too old, while every merge still refuses them at once.
+   The card always shows the stored time of these facts.
+   What the request still puts together from the hub's rows of now, such as the groups, the pull request's own row, the reviews and a link's conditions, is listed in `contracts/changes/HUB-MERGE-REQUESTS.md`.
+   An error while the view is built costs only the view (`decide.page_view`): the decision is stored unchanged, the view of before stays as being read again, and the error is logged.
    A row the hub before wrote has no flag and counts as no view until its next decision, so no migration changes it.
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:
