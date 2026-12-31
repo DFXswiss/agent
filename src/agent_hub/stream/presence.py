@@ -96,21 +96,19 @@ WORKED_KEPT_SECONDS = 7200
 """How long `worked_at` keeps the time a heartbeat last named a session `working`: longer than the watchdog holds an
 undelivered prompt back (`agent_hub.failover.watchdog.HELD_SECONDS` after `PROMPT_SECONDS`), and no longer, so
 the column stays small."""
-APART_SECONDS = 10
-"""Frames of one connection this far apart belong to two heartbeats: a device sends one every 15 s, and an early one
-after a change of its VMs, which counts with the one before it. A connection delivers its frames in order, so the first
-frame of a later heartbeat proves that every frame of the earlier one arrived."""
 NAMED_KEPT_SECONDS = 30
 """How long before the newest complete heartbeat (`WHOLE`) what a frame named of a session still counts: two heartbeats,
 so in a steady contact two complete ones leave a session out before its word goes, 45 s after the frame that named it.
 No time alone ends a word: without a complete heartbeat the device did not say that it has the session no more."""
 FRAME, BACK, WHOLE, UNSTEADY = "frame", "back", "whole", "unsteady"
 """The entries of `reported_states` beside the sessions, each a time of the hub or null: of the device's newest
-heartbeat frame; of the first frame of the present connection's newest heartbeat (null until one came); of the first
-frame of the newest heartbeat known to be complete (`APART_SECONDS`); and since when none was known to be: the time the
-newest one was proved, or the first connect after the device was away. A connect moves none of the first three forward
-and keeps `WHOLE`, so what a complete heartbeat said stays said however the device connects. A row without `WHOLE` was
-written by a hub process of a release before."""
+heartbeat frame; of the first frame of the present connection's newest regular heartbeat (null until one came); of the
+first frame of the newest heartbeat known to be complete; and since when none was known to be: the time the newest one
+was proved, or the first connect after the device was away. Only the first frame of a regular heartbeat carries the load
+measurement (`agent_runner.sync.ws.split_heartbeat`), and a connection handles its frames in order, so the next measured
+frame proves that every frame of the heartbeat before arrived, however late each came. A frame without a measurement
+proves nothing. A connect moves none of the first three forward and keeps `WHOLE`, so what a complete heartbeat said
+stays said however the device connects. A row without `WHOLE` was written by a hub process of a release before."""
 BEFORE = "before"
 """The entry of `reported_states` with what the frames of earlier connections named, by session ID as beside it: a
 connect moves the entries there. The watchdog of the release before looks for a session beside it alone, so during a
@@ -120,9 +118,10 @@ AWAY_SECONDS = 300
 and not unsteady. The default of `AGENT_HUB_DEVICE_FAILOVER_SECONDS`, after which its sessions go to other devices."""
 KEPT_SESSIONS = 2_000
 """How many sessions `worked_at`, the entries of the present connection in `reported_states` and those of `BEFORE` hold
-at most each, the ones named last: two full frames (03-api.md section 6.2). A device names its sessions itself and the
-hub does not check them here, so without a bound a faulty one could make every heartbeat and every read of the watchdog
-slow."""
+at most each, the ones named last: two full frames (03-api.md section 6.2). From a connect until its first frame
+`BEFORE` holds up to twice as many, because the connect joins the two without a sort (`_MOVED`). A device names its
+sessions itself and the hub does not check them here, so without a bound a faulty one could make every heartbeat and
+every read of the watchdog slow."""
 
 
 def _kept(column: str, at: str, since: str = "%s") -> str:
@@ -150,10 +149,10 @@ _NAMED = (
     + _kept(_words(), _NAMED_AT, _NAMED_SINCE)
     + f" || jsonb_build_object('{FRAME}', n.at, '{BACK}', n.back, '{WHOLE}', n.whole, '{UNSTEADY}', n.unsteady,"
     f" '{BEFORE}', " + _kept(f"(reported_states -> '{BEFORE}')", _NAMED_AT, _NAMED_SINCE) + ") FROM (SELECT r.at,"
-    f" CASE WHEN r.at - r.back < {APART_SECONDS} THEN r.back ELSE r.at END AS back,"
-    f" CASE WHEN r.at - r.back >= {APART_SECONDS} THEN r.back ELSE r.whole END AS whole,"
-    f" CASE WHEN r.at - r.back >= {APART_SECONDS} THEN r.at ELSE COALESCE(r.unsteady, r.at) END AS unsteady"
-    f" FROM (SELECT %s::float8 AS at, (reported_states ->> '{BACK}')::float8 AS back,"
+    " CASE WHEN r.measured THEN r.at ELSE r.back END AS back,"
+    " CASE WHEN r.measured AND r.back IS NOT NULL THEN r.back ELSE r.whole END AS whole,"
+    " CASE WHEN r.measured AND r.back IS NOT NULL THEN r.at ELSE COALESCE(r.unsteady, r.at) END AS unsteady"
+    f" FROM (SELECT %s::float8 AS at, %s::boolean AS measured, (reported_states ->> '{BACK}')::float8 AS back,"
     f" (reported_states ->> '{WHOLE}')::float8 AS whole, (reported_states ->> '{UNSTEADY}')::float8 AS unsteady"
     " OFFSET 0) r OFFSET 0) n)"
 )
@@ -353,6 +352,7 @@ def heartbeat(
     at = now.timestamp()
     named = {session: [state, at] for session, state in (states or {}).items()}
     worked = {session: at for session, state in (states or {}).items() if state == WORKING}
+    found = measurement(capacity)  # only the first frame of a regular heartbeat carries one (`BACK`)
     owned = connection.execute(
         f"UPDATE hub.device_presence SET last_heartbeat_at = %s, reported_states = {_NAMED}, worked_at = {_WORKED}"
         " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",
@@ -363,6 +363,7 @@ def heartbeat(
             Jsonb({}),
             KEPT_SESSIONS,
             at,
+            found is not None,
             Jsonb(worked),
             at - WORKED_KEPT_SECONDS,
             KEPT_SESSIONS,
@@ -388,7 +389,6 @@ def heartbeat(
         connection.execute(
             "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
         )
-    found = measurement(capacity)
     # the device had no fresh score and has one now: it became eligible, so the placement runs again
     revived = (
         found is not None

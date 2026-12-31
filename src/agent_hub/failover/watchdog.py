@@ -357,8 +357,9 @@ def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timede
 def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) -> datetime:
     """Since when the age of a transitional state counts for the hub's judgment (module docstring): from `worked`, the
     newest operation of a session that works (`worked_since`), and, for a state of `LAGGING` or one such an operation
-    moved, later by `lag`, what the reports of its device run behind (`report_lag`) - the hub judges a state only once
-    it holds the device's reports up to the end of the state's limit. A state that is not transitional keeps
+    moved, later by `lag`, the longer of what the reports of its device run behind (`report_lag`) and of the age of its
+    newest complete heartbeat (`Heard.late`) - the hub judges a state only once it holds the device's reports up to the
+    end of the state's limit. A state that is not transitional keeps
     `since`."""
     if state not in MAX_SECONDS or (state not in LAGGING and worked == since):
         return since
@@ -761,7 +762,7 @@ def _weighed(found: Watched, read: tuple[UUID, str, datetime], judgment: Judged,
     if found.state != STOPPING and (said.named != judgment.named or said.works):
         return None
     # the newest operation as the locked row shows it: one registered since the evidence was read counts too, here
-    # without the delay of the device's reports, which the next pass adds (`judged`)
+    # without the delay of the device's reports or of its complete heartbeats, which the next pass adds (`judged`)
     worked = proved_at(found.state, found.since, found.worked, now)
     return replace(found, since=max(judgment.since, worked), judgment=judgment, began=found.since)
 

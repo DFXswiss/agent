@@ -81,7 +81,10 @@ def test_the_login_the_gate_counts_is_the_one_the_controller_named() -> None:
 
 
 def _context(home: Path) -> Any:
-    return SimpleNamespace(config=SimpleNamespace(home=home), log=io.StringIO(), stopping=asyncio.Event())
+    """The daemon's context on a device that is not enrolled."""
+    return SimpleNamespace(
+        config=SimpleNamespace(home=home), log=io.StringIO(), stopping=asyncio.Event(), identity=None
+    )
 
 
 def test_the_hub_links_need_an_enrolled_device(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

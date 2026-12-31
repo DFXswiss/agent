@@ -72,6 +72,7 @@ UIDS = [
     "agent-hub-device-prompts-late",
     "agent-hub-start-undecided",
     "agent-hub-access-queue-still",
+    "agent-hub-device-operations-waiting",
     "agent-hub-restarts-unclean",
     "agent-hub-github-budget-low",
     "agent-hub-github-quota-wait",

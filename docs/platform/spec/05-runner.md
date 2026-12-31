@@ -553,6 +553,7 @@ Any failure leaves no partial identity (keys written last-but-one, `device.json`
 Triggers: every WebSocket hint, every 30 s, after reconnect.
 A run has two parts ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `reconcile/engine.py`).
 The start part holds the steps up to the sessions and the subagents: the state, the logs, the keys, the assignments and what a session starts with.
+It ends with the steps that follow the test runs and work VMs the hub placed on the device (`run_placements`, `work_placements`): they only begin or end tasks, and a placement the device does not confirm within its lease is lost.
 The rest holds every other step, among them those whose work waits for a VM, a provider or GitHub (`workvm`, `mac`, the prompts, the central builds, the model accounts, the wipes).
 While a rest runs, a hint that may announce a start (`session.start`, `reconcile`) begins the start part of the next run at once, and without a hint it begins after 30 s.
 So a session's start waits for the start part before it at most, never for the rest.
