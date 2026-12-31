@@ -274,10 +274,11 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collec
     for name, entry, verdict, milliseconds, was, becomes, entered, why, *held in rows:
         develop = _develop(entry, held)
         change = None if was is None else store.Change(name, entry, was, becomes)
-        if change is not None:
-            if (name, entry) in refused or not sound(change, verdict, milliseconds, develop, run.created_at):
-                unfinished.append(text.Row(entry))
-                continue
+        if change is not None and (
+            (name, entry) in refused or not sound(change, verdict, milliseconds, develop, run.created_at)
+        ):
+            unfinished.append(text.Row(entry))
+            continue
         if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
             holds = develop if change is None else lists.row_of(name, becomes)
             value = holds.duration if holds is not None and name == lists.TIMES else None

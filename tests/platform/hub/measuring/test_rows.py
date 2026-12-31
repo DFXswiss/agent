@@ -86,7 +86,7 @@ def test_a_row_renewed_on_develop_is_newer_whatever_its_line_brings() -> None:
     assert (carried.text, carried.newer, carried.refused) == (text, ("GET /a",), ())
 
 
-@pytest.mark.parametrize("becomes", ["\rGET /a,7,y,,900,", "\nGET /a,7,y,,900,","", '"GET /a"b,7,y,', '"GET /a,7'])
+@pytest.mark.parametrize("becomes", ["\rGET /a,7,y,,900,", "\nGET /a,7,y,,900,", "",'"GET /a"b,7,y,', '"GET /a,7'])
 @pytest.mark.parametrize("columns", ["", ",max_ms,max_reason"])
 def test_a_line_that_is_not_one_readable_record_stays_out(becomes: str, columns: str) -> None:
     text = f"endpoint,duration_ms,measured_at,ignored_until{columns}\nGET /a,9,x,\n"

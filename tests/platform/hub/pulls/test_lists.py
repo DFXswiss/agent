@@ -646,11 +646,11 @@ def test_the_migration_takes_the_mark_from_the_unreadable_lists_of_response_time
             (SHA, code, branch, name),
         )
     before = _files(held)
-    [file] = Path(migrate.__file__).with_name("migrations").glob("*_response_times_read_again.sql")
-    held.writer.execute(file.read_text(encoding="utf-8"))
+    [migration] = Path(migrate.__file__).with_name("migrations").glob("*_response_times_read_again.sql")
+    held.writer.execute(migration.read_text(encoding="utf-8"))
     cleared = ("develop", TIMES)
     assert _files(held) == {**before, cleared: (*before[cleared][:4], None, None)}
-    assert [_files(held)[key][4:] for key in list(marks)[1:]] == [(SHA, "too_large"), (SHA, "unreadable")]
+    assert [_files(held)[file][4:] for file in list(marks)[1:]] == [(SHA, "too_large"), (SHA, "unreadable")]
 
 
 def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
