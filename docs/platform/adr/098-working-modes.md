@@ -22,6 +22,7 @@ Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-
 A person switches it off as every mode, and it then stays off.
 Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-27, addendum "A session leaves the mode on"): §3 "Revocable" - a session no longer switches `coordinator` off while its task has an open pull request; a person still does.
 Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-28, addendum "Whether the hub leads is a setting of the workgroup"): §§2-3 - the hub switches the mode on by itself only for the tasks of a workgroup whose setting `hub_leads` an admin of the organization switched on (off without a row); the switch `hub_leads_pulls` is gone.
+Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-31, addendum "The way back"): §3 - when that setting goes off, the hub switches the modes it switched on itself off again (`hub_leads_off`).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no

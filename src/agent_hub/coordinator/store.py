@@ -1851,11 +1851,70 @@ def _swapped(
     before goes on from its own, any other one starts from its own empty state - its rounds are its own, never those
     of the pull request before (the addendum "Every open pull request"); a closed one too: its carried runs count for
     its merged head (`carry.covered`)."""
-    if read is None or before.number is None or (before.repo, before.number) == (read.repo, read.number):
+    if read is None or (before.repo, before.number) == (read.repo, read.number):
+        return before, False
+    if before.number is not None:
+        kept[key_of(cast(str, before.repo), before.number)] = before.json(now)
+    earlier = kept.pop(key_of(read.repo, read.number), None)
+    if earlier is None and before.number is None:
+        return before, False
+    return (machine.State.of(earlier) if earlier is not None else machine.State()), True
+
+
+_KEPT_ELSEWHERE = (
+    " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " JOIN hub.core_pull_task ot ON ot.repo_id = ct.repo_id AND ot.number = ct.number AND ot.task_id <> ct.task_id"
+    f" JOIN hub.task_mode om ON om.task_id = ot.task_id AND om.mode = '{MODE}' JOIN hub.task o ON o.id = om.task_id"
+    " CROSS JOIN LATERAL (SELECT CASE WHEN om.driver_state ->> 'repo' = r.full_name"
+    f" AND om.driver_state ->> 'number' = ct.number::text THEN om.driver_state - '{OTHERS}'"
+    f" ELSE om.driver_state -> '{OTHERS}' -> (r.full_name || '#' || ct.number) END AS state) s"
+    " WHERE ct.task_id = %(task)s AND r.full_name = %(repo)s AND ct.number = %(number)s AND p.state = 'open'"
+    " AND s.state ->> 'head' = p.head_sha AND p.head_sha = %(head)s"
+)
+"""The states other tasks keep of an open pull request of the task at exactly its present head, also a task that is
+closed or left the mode, by the index `core_pull_task_pull`."""
+_TAKEN_OVER = "SELECT s.state" + _KEPT_ELSEWHERE + " ORDER BY s.state ->> 'at' DESC LIMIT 1"
+_AWAITED = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number WHERE ct.task_id = %(task)s"
+    " AND r.full_name = %(repo)s AND ct.number = %(number)s AND p.state = 'open' AND p.head_sha = %(head)s"
+    f" AND {_TASK_LINK}{UNHANDED} AND NOT (true{SOLE}))"
+    f" AND NOT EXISTS (SELECT 1{_KEPT_ELSEWHERE} AND om.state = 'on' AND o.state <> 'closed')"
+)
+"""Another task drives the open pull request of the task now (`SOLE`) and has not taken its state over yet."""
+
+
+def _taken_over(connection: Connection, task_id: UUID, found: machine.Facts, now: datetime) -> machine.State | None:
+    """The state of a pull request the task drives for the first time, when another task drove it at this very head
+    before (`_TAKEN_OVER`; ADR-1417 addendum "The way back"): the newest one, handed over (`machine.handed_over`), so a
+    review of the head that was ordered is never ordered a second time for the new task. None without one."""
+    named = {"task": task_id, "repo": found.repo, "number": found.number, "head": found.head}
+    row = connection.execute(_TAKEN_OVER, named).fetchone()
+    return None if row is None else machine.handed_over(machine.State.of(row[0]), now)
+
+
+def _awaited(connection: Connection, task_id: UUID, state: machine.State) -> bool:
+    """The state of a pull request another task drives now waits for that task to take it over (`_AWAITED`): kept until
+    then, else the pass of this task, when it comes first, would drop what the other one is to go on from. A new head
+    ends it."""
+    named = {"task": task_id, "repo": state.repo, "number": state.number, "head": state.head}
+    return bool(cast(tuple[bool], connection.execute(_AWAITED, named).fetchone())[0])
+
+
+def _released(
+    connection: Connection, task_id: UUID, read: machine.Facts | None, before: machine.State, kept: Kept, now: datetime
+) -> tuple[machine.State, bool]:
+    """The state the task's newest pull request is decided from when it changed hands, and whether it did: the one of
+    the task that drove it before (`_taken_over`), or, for a task that has none left because another one drives its last
+    one, the start - its state goes among the others (`kept`, changed in place) until it is taken over."""
+    if read is not None:
+        taken = _taken_over(connection, task_id, read, now) if before.number is None else None
+        return (before, False) if taken is None else (taken, True)
+    if before.number is None or before.step == machine.CLOSED or not _awaited(connection, task_id, before):
         return before, False
     kept[key_of(cast(str, before.repo), before.number)] = before.json(now)
-    earlier = kept.pop(key_of(read.repo, read.number), None)
-    return (machine.State.of(earlier) if earlier is not None else machine.State()), True
+    return machine.State(), True
 
 
 def step(
@@ -1883,6 +1942,8 @@ def step(
     main = newest_main(connection, task_id)
     stored_keys = set(stored_others)
     before, swapped = _swapped(before, None if read is None else read[0], kept, now)
+    before, changed_hands = _released(connection, task_id, None if read is None else read[0], before, kept, now)
+    swapped = swapped or changed_hands
     # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
     wakes = {"online_seconds": online_seconds, "effects": effects}
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
@@ -1893,9 +1954,10 @@ def step(
     # every other open pull request of the task: decided with its own state, its rows naming its number
     for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
         key = key_of(found.repo, found.number)
-        was = machine.State.of(kept.get(key))
+        taken = None if key in kept else _taken_over(connection, task_id, found, now)
+        was = machine.State.of(kept.get(key)) if taken is None else taken
         decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
-        if key not in kept:
+        if key not in kept and taken is None:
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(
@@ -2218,12 +2280,15 @@ def _closed(
     its state stays kept, so its carried runs count for its merged head (`carry.covered`); a kept `closed` one is not
     read again. One the hub no longer keeps as the task's (its link or its repository gone) is no pull request of the
     task any more, and one still open is the task's newest (a kept state of it beside the newest one's own): both drop
-    without a decision (None)."""
+    without a decision (None). One another task drives now stays kept, without a job a session could still get
+    (`machine.handed_over`), until that task took it over (`_awaited`)."""
     repo, _, number = key.rpartition("#")
     pull = connection.execute(_ONE, (task_id, repo, int(number))).fetchone()
+    was = machine.State.of(value)
+    if pull is None and was.step != machine.CLOSED and _awaited(connection, task_id, was):
+        return Decision(key, {"number": int(number)}, was, machine.handed_over(was, now))
     if pull is None or pull[3] == "open":
         return None
-    was = machine.State.of(value)
     if was.step == machine.CLOSED:
         return Decision(key, {"number": int(number)}, was, was)
     found = _facts_of(connection, task_id, pull, switches, now, own=False, leads=leads)[0]

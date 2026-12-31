@@ -30,6 +30,8 @@ The setting is behind no feature switch.
   - auto-fix (`coordinator.store.leading`).
 - The pull request flow and auto-fix read the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led.
 - The way `hub` of `common.json#/$defs/mode_way` stays: it names a mode the hub switched on itself, now in a workgroup whose setting is on.
+- Since 2026-12-31 the setting switched off ends these modes: the job `coordinator.withdraw` switches each mode of the way `hub` off in the workgroup, and the modes a person chose stay on (ADR-1417, addendum "The way back").
+  `audit/task.mode_off.json` gets the reason `hub_leads_off` (additive), and `hub.task_mode.reason` takes it with a hub migration.
 
 ## Clients
 

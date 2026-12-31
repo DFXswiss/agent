@@ -1062,7 +1062,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
 - **Nachtrag (Auftrag des Owners vom 2026-12-28):** Ob der Hub die Pull Requests einer Arbeitsgruppe führt, ist eine Einstellung dieser Arbeitsgruppe statt eines Schalters.
   Das ändert den Nachtrag vom 2026-12-24: Der Schalter `hub_leads_pulls` entfällt, und der Hub schaltet `coordinator` nur für Aufgaben einer Arbeitsgruppe ein, in der ein Admin der Organisation die Einstellung in den Einstellungen der Arbeitsgruppe eingeschaltet hat (`hub_leads`, ohne Einstellung aus).
-  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein; die schon eingeschalteten bleiben an, bis eine Person sie ausschaltet ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „Whether the hub leads is a setting of the workgroup“).
+  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein, und die von ihm selbst eingeschalteten schaltet er wieder aus; eine, die eine Person gewählt hat, bleibt an ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachträge „Whether the hub leads is a setting of the workgroup“ und „The way back“).
 
 <a id="e-33"></a>
 

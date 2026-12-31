@@ -30,14 +30,16 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import carry, enrol, machine, store, texts
+from agent_hub.coordinator import carry, enrol, machine, store, texts, withdraw
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.modes import catalog
 from agent_hub.notices import coordinator as coordinator_notices
+from agent_hub.openpulls import store as guard
 from agent_hub.prflow.facts import time_limited
 from agent_hub.pulls import handoff
 from agent_hub.sessions.effects import Effects
+from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.support import lead
@@ -749,6 +751,101 @@ def test_the_enrolment_stays_below_100_ms(
     _timed((("wanted (other workgroups lead)", nobody, lambda: None),))
     lead(ops.desk)
     _timed((("wanted", found, lambda: None), ("switch on", switched, removed)))
+
+
+ENROLLED = 20_000
+"""Tasks of other workgroups in the mode, switched on by the hub (the way back's timing test)."""
+_ENROLLED = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT md5('led-' || n)::uuid, %(org)s, md5('led-wg-' || (n %% 100))::uuid, %(owner)s, 'idle', now(), now(), now()
+  FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)
+SELECT md5('led-' || n)::uuid, 'coordinator', 1, 'on', %(owner)s, 'hub', now(), %(state)s
+  FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)
+SELECT md5('led-wg-' || n)::uuid, %(org)s, true, %(owner)s, now() FROM generate_series(0, 99) n;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + n, md5('led-' || n)::uuid, 'title', now()
+  FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT gen_random_uuid(), %(org)s, %(repo)s, {NUMBER}, md5('led-' || n)::uuid, 'title', now()
+  FROM generate_series(1, {JOBS}) n
+"""
+
+
+@pytest.mark.timing
+def test_the_way_back_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task
+    (`coordinator.withdraw`), the takeover of a state another task keeps and whether one is still awaited
+    (`store._taken_over`, `store._awaited`), and whether the hub stopped leading a pull request
+    (`openpulls.store._left_by_hub`), each in every one of `CALLS` calls: beside `ENROLLED` tasks of workgroups that
+    lead, each with a driver state of `KEPT` other pull requests, `JOBS` of them with the measured pull request too."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    kept = {store.key_of(REPO, 100 + n): {"repo": REPO, "number": 100 + n, "head": f"{n:040x}"} for n in range(KEPT)}
+    now = _now(ops)
+    state = machine.State(step="review_1", repo=REPO, number=NUMBER, head=HEAD, since=store.in_ms(now))
+    named = {"org": ops.desk.org, "owner": ops.scene.writer.id, "repo": repo, "count": ENROLLED}
+    with statement_budget.fixture_setup("volume"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")  # rows of the past: no trigger runs for them
+        for statement in _ENROLLED.split(";"):
+            admin.execute(statement, {**named, "state": Jsonb({**state.json(now), store.OTHERS: kept})})
+    lead(ops.desk)
+    assert enrol._switch_on(
+        SimpleNamespace(pool=ops.hub.pool, clock=ops.hub.app.state.hub.clock),
+        UUID(task),
+        cast(Any, catalog.find(store.MODE, False)),
+        Effects(),
+    )
+    lead(ops.desk, enabled=False)
+    tables = ("task", "task_mode", "wg_hub_leads", "core_pull_task", "core_pull", "core_repo", "core_pull_order")
+    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    pool, task_id = ops.hub.pool, UUID(task)
+    context = SimpleNamespace(pool=pool, clock=ops.hub.app.state.hub.clock)
+    found = SimpleNamespace(repo=REPO, number=NUMBER, head=HEAD)
+    monkeypatch.setattr(withdraw, "wake", lambda *_args, **_options: None)
+
+    def page() -> None:
+        assert list(withdraw._pages(context)) == [task_id]
+
+    def switched() -> None:
+        assert withdraw._switch_off(context, task_id, Effects())
+
+    def on_again() -> None:
+        ops.desk.execute("UPDATE hub.task_mode SET state = 'on', reason = NULL WHERE task_id = %s", task)
+
+    def taken() -> None:
+        with transaction(pool) as connection:
+            assert store._taken_over(connection, task_id, cast(Any, found), now) == state
+
+    def awaited() -> None:
+        with transaction(pool) as connection:
+            assert not store._awaited(connection, task_id, state)  # the others hold it already
+
+    def left() -> None:
+        with transaction(pool) as connection:
+            assert guard._left_by_hub(connection, pulled)
+
+    def unchanged() -> None:
+        return None
+
+    _timed(
+        (
+            ("withdraw._PAGE", page, unchanged),
+            ("withdraw._switch_off", switched, on_again),
+            ("store._taken_over", taken, unchanged),
+            ("store._awaited", awaited, unchanged),
+        )
+    )
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET state = 'off', driver_state = %s WHERE task_id = %s", Jsonb(state.json(now)), task
+    )
+    ops.desk.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", task, repo)
+    with transaction(pool) as connection:
+        pulled = cast(guard.Pull, guard.read_pull(connection, UUID(repo), NUMBER))
+    _timed((("openpulls._left_by_hub", left, unchanged),))
 
 
 WORKGROUPS = 10_000

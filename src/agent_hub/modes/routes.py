@@ -17,7 +17,9 @@ ADR-1528).
 fails safe), reason `person` (`session` for a session agent, `modes.choice.session_agent`; the user's hosted
 orchestrator acts for its user, reason `person`, ADR-1528). One exception (`stays_on`, ADR-1417 addendum "A session
 leaves the mode on"): a session - by its agent or by the operation `task.mode` - never switches `coordinator` off while
-the task has an open pull request (`403 mode_stays_on`); a person still does.
+the task has an open pull request (`403 mode_stays_on`); a person still does. The guard of open pull requests is woken
+after the commit then: it tells the session at once that it leads the task's pull requests itself
+(`agent_hub.openpulls.store`, "Left by the hub").
 
 **The device route** accepts the outcome only for an operation `task.mode` of this task that the calling device
 registered and that is `accepted` or `executing` (the `executing` transition travels through the outbox and may
@@ -48,9 +50,11 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.jobs import wake
 from agent_hub.modes import catalog, store
 from agent_hub.modes.choice import announce, choose, offered_mode, session_agent
 from agent_hub.modes.store import Choice
+from agent_hub.openpulls import SWEEP_JOB
 from agent_hub.orgs import rights
 from agent_hub.release import review_runs
 from agent_hub.sessions.effects import Effects
@@ -138,7 +142,10 @@ async def put_task_mode(
 async def delete_task_mode(context: Context, principal: CurrentPrincipal, task: str, mode: str) -> dict[str, Any]:
     user, task_id, name = cast(UUID, principal.principal_id), path_id(task), mode_name(mode)
 
+    changed = False
+
     def work(connection: Any) -> Effects:
+        nonlocal changed
         writable(connection, user, task_id)
         if not store.is_on(connection, task_id, name):
             # a mode that is off already changes nothing: answered without the global audit lock and the task's row,
@@ -149,11 +156,14 @@ async def delete_task_mode(context: Context, principal: CurrentPrincipal, task: 
         reason = store.SESSION if session_agent(connection, principal) else store.PERSON
         stays_on(connection, task_id, name, reason)
         effects = Effects()
-        if store.switch_off(connection, row, name, actor=Actor("user", user), now=context.clock(), reason=reason):
+        changed = store.switch_off(connection, row, name, actor=Actor("user", user), now=context.clock(), reason=reason)
+        if changed:
             announce(connection, effects, row)
         return effects
 
     (await _in_transaction(context, work)).flush()
+    if changed and name == coordinator.MODE:
+        wake(SWEEP_JOB)  # the guard answers for the task's pull requests from now on (ADR-1517)
     return {}
 
 

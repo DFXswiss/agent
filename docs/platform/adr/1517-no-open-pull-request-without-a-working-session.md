@@ -9,6 +9,7 @@ Amended by the ADR-1882 amendment of 2026-12-23: a head whose Review 2 names the
 Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a task of the pull request cannot start the preferred model at all, and a Review 2 due for such a pull request names the base's `review2_model` (`openpulls.store._unstartable`).
 Amended on 2026-12-27 (section 8): who a pull request waits for stands only in the hub, never as a label or a text on GitHub, and no session records a wait.
 Amended on 2026-12-28 (section 9): a head with a refused row of the test runs is told at once, with the rows and their reasons.
+Amended on 2026-12-31 (section 10): the mode `coordinator` of a closed task counts for nothing, and a pull request the hub no longer leads because the mode went off is ordered at once.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -46,10 +47,10 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 ### 2. The rule (`agent_hub.openpulls.store`, job `openpulls.sweep` every minute)
 
 - A pull request is left alone while the hub keeps that it waits for a person (section 8; before 2026-12-27 a label `waits-for:<GitHub login>`).
-- It is left alone while the task is in the working mode `coordinator` (its hub drives it), while an agent of the task works (a session of any depth in a running state, or an operation the session waits for), while the newest main session is `stopping`, and for ten minutes after it ended its turn or ended.
+- It is left alone while the task is open and in the working mode `coordinator` (its hub drives it; section 10), while an agent of the task works (a session of any depth in a running state, or an operation the session waits for), while the newest main session is `stopping`, and for ten minutes after it ended its turn or ended.
 - Amended by the ADR-1417 addendum "The hand-back": a task in the working mode `coordinator` that handed this pull request back counts as a task without the mode for it.
   The same holds while its head adds nothing to its base (addendum "A draft without a change stands still for nobody"), here and in section 3.
-- These rules hold for an open and a closed task alike.
+- These rules hold for an open and a closed task alike, but for the working mode, which counts only while the task is open (section 10).
 - Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`); since section 6 a notice and a start follow again an hour after the last one:
   - `notice`: the newest main session of the open task has ended its turn (`idle`, `suspended`); the device hands the hub's notice to it, which starts its next turn.
   - `start`: the task is closed, or its newest main session ended, or it has none; the hub starts a new main session with the reason `platform_open_pull`, reopening a closed task as a person's prompt does, and the notice goes to that session.
@@ -148,6 +149,15 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - Each notice names at most ten refused rows with their reasons and the number of the rest, as the kept facts of exactly this head have them when it is handed, and how to repair them.
 - An entry the hub could not read yet is not told: the hub reads it again.
 - The notice keeps the kind `pull`, so no runner version is raised for it.
+
+### 10. When the hub stops leading a pull request (2026-12-31)
+
+- The working mode `coordinator` counts only while the task is open: the hub drives nothing for a closed task, so its open pull request gets the start of section 2 also while the mode's row is still on.
+- When the mode goes off, the first order of each pull request the machine drove for the task waits neither for the ten minutes of section 2 nor for the hour of section 6 (`openpulls.store._left_by_hub`).
+  Every other rule holds: a person's wait, a running session and a running operation still leave it alone.
+- The notice of that order says first that the hub no longer leads the pull request and the session leads it itself again.
+- The switch-off wakes the job `openpulls.sweep` after its commit; its interval stays the safety net.
+- The rules of the switch-off are in the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The way back".
 
 ## Consequences
 

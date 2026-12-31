@@ -74,7 +74,7 @@ describe('the card “Hub leads pull requests”', () => {
     expect(card()).not.toHaveTextContent('leads it to the merge');
     fireEvent.click(screen.getByTestId('wg-settings.hub-leads.info'));
     expect(screen.getByTestId('wg-settings.hub-leads.info.text')).toHaveTextContent(
-      'stays on until a person switches it off',
+      'off again where it switched it on itself',
     );
   });
 

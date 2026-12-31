@@ -13,14 +13,16 @@ pull request qualifies (`_WANTED`) when
   the machine to give, so its task keeps the rules of a task without the mode until its first push;
 - its responsible task (`hub.core_pull.responsible_task`, the one rule of ADR-1137 section 6) opened it or is named by
   its title, so the machine decides it (`store._TASK_LINK`), and is not closed;
-- the task has no row of the mode yet, or one that ended because its chooser lost the right to write (`chooser_left`):
-  a mode a person switched off stays off, which is how a person takes a task out of the hub's hands;
+- the task has no row of the mode yet, or one that ended because its chooser lost the right to write (`chooser_left`) or
+  because the workgroup's setting went off (`hub_leads_off`, `agent_hub.coordinator.withdraw`): a mode a person switched
+  off stays off, which is how a person takes a task out of the hub's hands;
 - the task does not have the mode `monitor` on, whose turns are its check's;
 - the task is no running review of a release (`agent_hub.release.review_runs`), which takes no working mode.
 
-An open pull request left out here has no job of the machine, but it does not rest: ADR-1517's guard orders its task's
-session every hour, or starts one, and reopens a closed task (ADR-3398 names each case). Only a pull request no task is
-responsible for has nobody.
+An open pull request left out here has no job of the machine, but it does not rest while the switch `open_pull_guard` is
+on: ADR-1517's guard orders its task's session every hour, or starts one, and reopens a closed task, whether the mode is
+still on its row or not (ADR-3398 names each case). It leaves alone a pull request that waits for a person, and one no
+task is responsible for has nobody.
 
 The mode is recorded with the way `hub` and the task's owner as its chooser, audited `task.mode_on` with the hub as its
 actor, and the task's devices are told as for every other change of a mode (`modes.choice.announce`). At most `LIMIT`
@@ -49,6 +51,8 @@ from . import hubleads, store
 LOG = logging.getLogger("agent_hub.coordinator")
 LIMIT = 20
 MONITOR = "monitor"
+ENDED_BY_HUB = (modes.CHOOSER_LEFT, modes.HUB_LEADS_OFF)
+"""The reasons of a mode the hub switched off itself: no person's no, so the hub takes the task again."""
 _WANTED = (
     "SELECT DISTINCT t.id FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.task t ON t.id = p.responsible_task"
@@ -58,7 +62,7 @@ _WANTED = (
     " AND NOT "
     + store.UNCHANGED
     + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND ((m.mode = %(mode)s"
-    " AND NOT (m.state = 'off' AND m.reason = %(left)s)) OR (m.mode = %(monitor)s AND m.state = 'on')))"
+    " AND NOT (m.state = 'off' AND m.reason = ANY(%(ended)s))) OR (m.mode = %(monitor)s AND m.state = 'on')))"
     " AND NOT EXISTS (SELECT 1 FROM hub.release_review_run v WHERE v.task_id = t.id"
     " AND (v.state = 'running' OR v.closing))"
     " ORDER BY t.id LIMIT %(limit)s"
@@ -69,7 +73,7 @@ _ONE = _WANTED.format(task=" AND t.id = %(task)s")
 
 
 def _params(limit: int, task: UUID | None = None) -> dict[str, Any]:
-    return {"mode": store.MODE, "left": modes.CHOOSER_LEFT, "monitor": MONITOR, "limit": limit, "task": task}
+    return {"mode": store.MODE, "ended": list(ENDED_BY_HUB), "monitor": MONITOR, "limit": limit, "task": task}
 
 
 def wanted(connection: store.Connection, limit: int = LIMIT) -> list[UUID]:

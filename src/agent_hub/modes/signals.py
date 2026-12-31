@@ -27,8 +27,10 @@ from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.device import signals as device_signals
 from agent_hub.http import timing
+from agent_hub.jobs import wake
 from agent_hub.modes import store
 from agent_hub.modes.choice import announce
+from agent_hub.openpulls import SWEEP_JOB
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
@@ -63,8 +65,10 @@ def run(context: Any, org_id: UUID) -> None:
     try:
         effects = Effects()
         with transaction(context.pool) as connection:
-            revoke_left(connection, org_id, context.clock(), effects)
+            ended = revoke_left(connection, org_id, context.clock(), effects)
         effects.flush()
+        if ended:
+            wake(SWEEP_JOB)  # a pull request the hub led is its task's own again (ADR-1517)
     except Exception:
         LOG.error("modes of a chooser without write access could not be switched off", exc_info=True)
 

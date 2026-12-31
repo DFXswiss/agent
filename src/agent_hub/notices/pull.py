@@ -4,6 +4,7 @@
   that is not delivered and whose session is its open task's newest main session, runs on the requesting device and has
   ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`; for an
   order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended;
+  for a task whose mode `coordinator` is off again it says that the session leads the pull request itself;
   for a head with rows it may not ignore it names them with their reasons as the kept facts have them now,
   `ignores.told`). `covers` is the order's ID and then the mark of each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
@@ -51,7 +52,8 @@ RULE = "This is a notice of the platform, not an instruction of a person."
 _OPEN = (
     "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated,"
     " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
-    " AND f.number = o.number AND f.head_sha = o.head_sha) FROM hub.session s"
+    " AND f.number = o.number AND f.head_sha = o.head_sha), EXISTS (SELECT 1 FROM hub.task_mode w"
+    " WHERE w.task_id = o.task_id AND w.mode = 'coordinator' AND w.state = 'off') FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
@@ -125,6 +127,12 @@ def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = Fals
     )
 
 
+LEFT_BY_HUB = (
+    "The working mode coordinator of this task is off: no job of the hub follows for its pull requests any more, so you"
+    " lead this one yourself, also the steps a job before said the hub decides. First read what is there already: the"
+    " reviews and checks of this head, and your running subagents and operations.\n"
+)
+"""What the notice of a task whose mode `coordinator` was switched off adds (ADR-1517, amendment of 2026-12-31)."""
 COMMENT_POSTED = "its comment posted for this head as the repository's rules say"
 RECORD_GIVEN = "its review record given with review.verdict for this head and no review comment posted"
 """How the new Review 2 of an order is given (`_work`): as a comment, or while the record decides as its record."""
@@ -140,11 +148,12 @@ def text(
     records: bool = False,
     recorded: bool = False,
     refused: Sequence[tuple[str, str]] = (),
+    left: bool = False,
 ) -> str:
-    """The prompt of an order (module docstring): what is open, the rows the hub refuses (`ignores.told`), what the
-    session does (`_work`; with `records` the review is a record), and that it waits for no person (`ALONE`); with
-    `recorded` (the switches `pull_records_notice` and `records_decide`) the session closes one with its notice record
-    instead of a note."""
+    """The prompt of an order (module docstring): what is open, that the hub no longer leads it (`left`,
+    `LEFT_BY_HUB`), the rows the hub refuses (`ignores.told`), what the session does (`_work`; with `records` the
+    review is a record), and that it waits for no person (`ALONE`); with `recorded` (the switches `pull_records_notice`
+    and `records_decide`) the session closes one with its notice record instead of a note."""
     waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
@@ -154,6 +163,7 @@ def text(
     )
     return (
         f"{opened}{restarted}\n"
+        f"{LEFT_BY_HUB if left else ''}"
         f"{ignores.told(refused)}"
         f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records)}"
         f"{ALONE}"
@@ -187,11 +197,12 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
                 records=records,
                 recorded=deciding and coordinated is True,
                 refused=ignores.refused(rows_kept),
+                left=left is True,
             ),
             "line": LINE,
             "covers": [str(order), *(str(UUID(mark)) for mark in ignores.marks(ignores.refused(rows_kept)))],
         }
-        for order, kind, session, number, head, repo, model, coordinated, rows_kept in rows
+        for order, kind, session, number, head, repo, model, coordinated, rows_kept, left in rows
     ]
 
 

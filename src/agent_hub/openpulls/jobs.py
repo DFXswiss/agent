@@ -5,7 +5,9 @@ needs longer than one decision (ADR-1191 section 3). A notice is told to the dev
 (the hint `notice_now`, ADR-1316 P4); a started session is placed by the scheduler, whose hint the start sends. A pull
 request whose decision fails is logged with its repository and number and its transaction rolled back; the pass goes
 on with the next one. While the switch `pull_supervision` is also on, a head the supervision of ADR-1490 woke or
-escalated is left to it (rule 5 of `store`).
+escalated is left to it (rule 5 of `store`). The job is wakeable: whoever switches the working mode `coordinator` of a
+task off wakes it after the commit, so the guard takes the task's pull requests over at once ("Left by the hub" of
+`store`).
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.records import kinds
 from agent_hub.sessions.effects import Effects
 
-from . import store
+from . import SWEEP_JOB, store
 
 LOG = logging.getLogger("agent_hub.openpulls")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -76,4 +78,4 @@ def sweep(context: Any) -> dict[str, int]:
     return counted
 
 
-JOBS = (Job("openpulls.sweep", SWEEP_INTERVAL_SECONDS, sweep),)
+JOBS = (Job(SWEEP_JOB, SWEEP_INTERVAL_SECONDS, sweep, wakeable=True),)

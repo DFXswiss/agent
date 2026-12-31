@@ -4,9 +4,8 @@ Every write goes through `switch_on` or `switch_off` in the caller's transaction
 the only callers are the three ways of ADR-098 section 3: the person routes and task creation (`modes.routes`,
 `tasks.service`: ways `web`, `tool`, `inherited`), the device route of an executing `task.mode` (way `sentence`), the
 revocation when a chooser loses `wg:write` (`modes.signals`) and, for the mode `coordinator` alone and only for a task
-of a workgroup whose setting `coordinator.hubleads` is on, the hub's enrolment (`coordinator.enrol`, way `hub`). A test
-holds this list closed
-(no default, E-19).
+of a workgroup whose setting `coordinator.hubleads` is on, the hub's enrolment (`coordinator.enrol`, way `hub`), with its
+way back, which only switches off (`coordinator.withdraw`). A test holds this list closed (no default, E-19).
 
 - `switch_on`: a mode that is on already is answered unchanged (no audit); otherwise the row becomes `on` with the
   chooser, the way, the operation and the originating task, and `task.mode_on` is audited with the acting principal.
@@ -47,6 +46,9 @@ every one of its workgroup (`agent_hub.coordinator.hubleads`, `agent_hub.coordin
 2026-12-24): no person's
 choice, recorded with the task's owner."""
 PERSON, SESSION, CHOOSER_LEFT = "person", "session", "chooser_left"
+HUB_LEADS_OFF = "hub_leads_off"
+"""Why the hub ended a mode of its own way `hub`: the setting of the task's workgroup went off
+(`agent_hub.coordinator.withdraw`)."""
 _COLUMNS = "mode, version, chosen_by, way, origin_task, changed_at"
 
 

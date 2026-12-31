@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.device import signals as device_signals
 from agent_hub.modes import signals
+from agent_hub.openpulls import SWEEP_JOB
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows, frames
@@ -51,9 +52,14 @@ def test_a_mode_stays_while_its_chooser_may_write(ops: Ops, bound: None) -> None
 
 
 def test_the_mode_goes_off_when_the_chooser_loses_write_access(
-    ops: Ops, bound: None, published: MemoryPublisher
+    ops: Ops, bound: None, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    woken: list[str] = []
+    monkeypatch.setattr(signals, "wake", woken.append)
     task = _on(ops)
+    signals.on_log_appended("log.appended", {"org_id": ops.desk.org, "seq": 0})
+    signals.wait()
+    assert woken == []
     _narrow(ops)
     published.clear()
     signals.on_log_appended("log.appended", {"org_id": ops.desk.org, "seq": 1})
@@ -65,6 +71,7 @@ def test_the_mode_goes_off_when_the_chooser_loses_write_access(
         ("off", "chooser_left")
     ]
     assert [frame.get("modes") for frame in frames(published, "task")] == [None]
+    assert woken == [SWEEP_JOB]  # a pull request the hub led is its task's own again (ADR-1517)
 
 
 def test_nothing_happens_without_a_bound_context(ops: Ops) -> None:

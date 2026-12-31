@@ -1972,6 +1972,21 @@ def repeated(order: Order, now: datetime, make_id: MakeId) -> Order:
     )
 
 
+def handed_over(state: State, now: datetime) -> State:
+    """The state of a pull request another task drives from now on (`store._taken_over`, `store._closed`). What the
+    machine knows of the head stays - its rounds, judgements and writes, and a delivered review, re-run or closing job,
+    whose result comes to the head whoever got it -, so no review of the head is ordered twice. A job no session got yet
+    is withdrawn, and a fix, conflict or ask job of the task before ends: its session no longer writes the head, so the
+    facts of the head give the new task its own job."""
+    state = replace(state, taken=None, late_since=None, late=None)
+    order = state.order
+    if order is None or (order.delivered_at is not None and order.kind not in REST_KINDS):
+        return state
+    if order.delivered_at is None:
+        state = _withdrawn(state)
+    return _anew(replace(state, conflict_given=False), now)
+
+
 def outdated(order: Order) -> bool:
     """Whether `order` is a review job from before the review records decided, for the time they do: it asks for a
     review comment, or carries a scope of ADR-1476. A comment and not a record may have allowed it, so it is handed to

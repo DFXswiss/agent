@@ -23,7 +23,7 @@
   "closed": [
     ["state", ["on", "off"]],
     ["way", ["web", "tool", "sentence", "inherited", "hub"]],
-    ["reason", ["person", "session", "chooser_left"]]
+    ["reason", ["person", "session", "chooser_left", "hub_leads_off"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [

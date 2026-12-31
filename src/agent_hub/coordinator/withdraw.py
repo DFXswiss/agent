@@ -1,0 +1,106 @@
+"""The way back when the hub stops leading the pull requests of a workgroup (ADR-1417, addendum "The way back").
+
+The job `coordinator.withdraw` switches the working mode `coordinator` off for every task the hub itself enrolled (way
+`hub`, `agent_hub.coordinator.enrol`) in a workgroup whose setting is not on (`hubleads`), open or closed. A mode a
+person chose - in the web, with the agent tool, by a sentence, by default or passed on - stays on, whatever the setting
+says. The reason is `hub_leads_off`, which `enrol` takes for no person's no: once the setting is on again the task is
+enrolled again. The hub is the actor of the audit row `task.mode_off`, and the task's devices are told as for every
+other change of a mode (`modes.choice.announce`).
+
+With the mode off
+
+- no device gets a job of the task any more, also one ordered and not delivered yet (`agent_hub.notices.coordinator`
+  lists only tasks with the mode on); the driver state stays with the row (E-66) and nobody acts on it;
+- the guard of ADR-1517 answers for the task's pull requests. Its job is woken after the pass and tells a session at
+  rest at once that it leads them itself now, one at work when its turn ended (`agent_hub.openpulls.store`, "Left by
+  the hub").
+
+`PUT /v1/workgroups/{wg}/hub-leads` wakes the job after its commit (`agent_hub.coordinator.routes`), so no request waits
+for the tasks. The pass every `INTERVAL_SECONDS` is the safety net: for a wake a restart of the hub lost, and for a task
+`enrol` took in the moment the setting went off. A pass decides each task once, read in pages of `PAGE`, each in a
+transaction of its own that only tries the task's row and reads the setting again under it (ADR-1191 section 3). A task
+whose row another transaction holds is tried again after `RETRY_SECONDS`; one whose switch fails is logged with its ID
+and left for the next pass.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.db.pool import transaction
+from agent_hub.jobs import Job, wake
+from agent_hub.modes import choice
+from agent_hub.modes import store as modes
+from agent_hub.openpulls import SWEEP_JOB
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, try_lock_task
+
+from . import hubleads, store
+
+LOG = logging.getLogger("agent_hub.coordinator")
+JOB = "coordinator.withdraw"
+INTERVAL_SECONDS = 60.0
+RETRY_SECONDS = 1.0
+PAGE = 100
+_ENROLLED = (
+    "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %(mode)s"
+    f" AND tm.state = 'on' AND tm.way = %(way)s AND NOT {hubleads.on('t.wg_id')}"
+)
+"""The tasks the hub enrolled whose workgroup it does not lead (module docstring)."""
+_PAGE = _ENROLLED + " AND tm.task_id > %(after)s ORDER BY tm.task_id LIMIT %(limit)s"
+_ONE = _ENROLLED + " AND tm.task_id = %(task)s"
+_OF = {"mode": store.MODE, "way": modes.HUB_WAY}
+
+
+def _switch_off(context: Any, task_id: UUID, effects: Effects) -> bool:
+    """The mode off for one task, in a transaction of its own (module docstring); whether it changed."""
+    with transaction(context.pool) as connection:
+        task = try_lock_task(connection, task_id)
+        if task is None or connection.execute(_ONE, {**_OF, "task": task_id}).fetchone() is None:
+            return False  # the setting is on again, or the mode is off already
+        modes.switch_off(connection, task, store.MODE, actor=HUB, now=context.clock(), reason=modes.HUB_LEADS_OFF)
+        choice.announce(connection, effects, task)
+        return True
+
+
+def _pages(context: Any) -> Any:
+    """The tasks of the pass, page by page (`_PAGE`)."""
+    after = store.FIRST
+    while True:
+        with transaction(context.pool) as connection:
+            rows = connection.execute(_PAGE, {**_OF, "after": after, "limit": PAGE}).fetchall()
+        yield from (cast(UUID, row[0]) for row in rows)
+        if len(rows) < PAGE:
+            return
+        after = cast(UUID, rows[-1][0])
+
+
+def run(context: Any) -> int:
+    """One pass (module docstring); the number of tasks whose mode it switched off."""
+    changed, held = 0, False
+    for task_id in _pages(context):
+        effects = Effects()
+        try:
+            switched = _switch_off(context, task_id, effects)
+        except psycopg.errors.LockNotAvailable:  # another transaction holds the task
+            held = True
+            continue
+        except Exception:  # one task's failure is logged with its ID and never stops the others
+            LOG.exception("coordinator.withdraw task=%s failed", task_id)
+            continue
+        effects.flush()
+        changed += switched
+    if changed:
+        LOG.info("coordinator.withdraw switched_off=%d", changed)
+        wake(SWEEP_JOB)  # the guard answers for their pull requests from now on
+    if held:
+        wake(JOB, after=RETRY_SECONDS)
+    return changed
+
+
+JOBS = (Job(JOB, INTERVAL_SECONDS, run, wakeable=True),)
+"""The job of this module, which `agent_hub.coordinator.jobs` registers."""

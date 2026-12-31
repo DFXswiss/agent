@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/task.mode_off.json",
   "title": "audit detail task.mode_off",
-  "description": "detail of audit rows with action task.mode_off: a working mode was switched off for a task (target the task; ADR-098 section 3). reason: person (a writer or their agent), session (task.mode off asked by a session; operation_id names it), chooser_left (the person who chose it lost write access to the workgroup). Metadata only; every value is flat.",
+  "description": "detail of audit rows with action task.mode_off: a working mode was switched off for a task (target the task; ADR-098 section 3). reason: person (a writer or their agent), session (task.mode off asked by a session; operation_id names it), chooser_left (the person who chose it lost write access to the workgroup), hub_leads_off (the hub switched it on itself and the workgroup's setting hub_leads went off; ADR-1417, addendum The way back). Metadata only; every value is flat.",
   "type": "object",
   "properties": {
     "mode": {
@@ -13,7 +13,8 @@
       "enum": [
         "person",
         "session",
-        "chooser_left"
+        "chooser_left",
+        "hub_leads_off"
       ]
     },
     "chosen_by": {
