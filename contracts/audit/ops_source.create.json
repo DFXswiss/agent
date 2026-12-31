@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/ops_source.create.json",
+  "title": "audit detail ops_source.create",
+  "description": "detail of audit rows with action ops_source.create: a platform operator (actor_id) registered an operations source (target) of the kind kind with POST /v1/platform/ops-sources (ADR-4755, 03-api.md section 4.11c); its name and origin stand only in its own row. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "hub_env",
+        "live_tests"
+      ]
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "additionalProperties": false
+}

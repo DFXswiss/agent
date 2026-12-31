@@ -150,7 +150,7 @@ from agent_hub.jobs import next_pass, wake
 from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess, branch_rules
 from agent_hub.merging import policy
-from agent_hub.merging.policy import Pinned
+from agent_hub.merging.policy import Generation, Pinned
 from agent_hub.pulls import frames
 
 LOG = logging.getLogger("agent_hub.evaluation")
@@ -539,6 +539,9 @@ class Decision:
     found: bool = field(default=False, compare=False)
     """It changed a view that called its facts current, at the same head and rules: without an event that named the pull
     request, the cycle found what the event path missed (`_Pass.decide`)."""
+    generation: Generation | None = field(default=None, compare=False)
+    """The generation of the kept facts in the very row the decision was taken on (`decided`), None without a build:
+    the merge executor writes only while exactly these are kept (`merging.policy.Assessment.generation`)."""
 
     def ready(self) -> str | None:
         """The head when the decision found it ready, as `agent_hub.attention.pulls` reads it: nothing is open, or only
@@ -840,6 +843,8 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     if row is None or row[18] != "open" or not row[19]:
         return None
     decision = decision_of(row, str(row[16]), str(row[17]), now, gates(switches), classes=classes, records=records)
+    # the row lacks the origin the executor's row begins with (`decision_of`)
+    decision = replace(decision, generation=engine.generation_of((ORIGIN, *row)))
     params = (
         repo_id,
         number,
