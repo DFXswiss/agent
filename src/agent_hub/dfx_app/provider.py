@@ -673,6 +673,20 @@ class DfxAppProvider:
         head = self._head  # read once: another thread may end it meanwhile
         return RateGuard() if head is None else self.guard_of(head.installation_id)
 
+    def guards(self) -> dict[int, RateGuard]:
+        """The rate guard of every installation the provider sent a request for, its own always, from memory: what the
+        hub and the mirror process tell each other of the quota they share (`agent_hub.mirror.quota`, ADR-4716)."""
+        return {**dict(self._guards), self._app.installation_id: self.guard}
+
+    @property
+    def ledger_hold(self) -> float:
+        """Until when a rate limit answer holds the requests of the ledger (`_send`), 0 without one."""
+        return self._ledger_hold
+
+    def hold_ledger(self, until: float) -> None:
+        """Hold the ledger's requests until `until` at least: a rate limit another process of the hub was answered."""
+        self._ledger_hold = max(self._ledger_hold, until)
+
     def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False, installation: int | None = None) -> None:
         now = self._clock()
         guard = self.guard_of(installation)

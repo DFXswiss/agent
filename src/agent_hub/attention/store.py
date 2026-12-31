@@ -671,7 +671,7 @@ def moved(
     connection: Connection, task_ids: Sequence[UUID], now: datetime, *, pull_known: Mapping[UUID, str] | None = None
 ) -> list[UUID]:
     """The tasks of `task_ids` whose record `refresh_all` would change or make, read without any lock (ADR-4716
-    section 4), by ID. The answer is a look, not the decision: `refresh_all` derives everything again under the
+    section 7), by ID. The answer is a look, not the decision: `refresh_all` derives everything again under the
     locks."""
     ids = sorted(set(task_ids))
     if not ids:

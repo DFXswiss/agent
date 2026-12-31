@@ -814,7 +814,7 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
 
 def _done_report(connection: Connection, task: TaskRow) -> tuple[UUID, UUID, UUID | None] | None:
     """The report (`_reported`) that books the task as done now, None while a step of `agent_done` does not hold. Reads
-    alone: `agent_done` asks with the task locked, `recheck_reports` first without a lock (ADR-4716 section 4)."""
+    alone: `agent_done` asks with the task locked, `recheck_reports` first without a lock (ADR-4716 section 7)."""
     if task.state != IDLE:
         return None
     reported = _reported(connection, task.id)

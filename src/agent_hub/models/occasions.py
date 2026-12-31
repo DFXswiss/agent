@@ -55,7 +55,7 @@ module names the sessions of each occasion:
   short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
   (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
   organization that fails is logged and does not stop the others. A step that finds a lock held longer than a moment is
-  left for a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 4).
+  left for a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7).
 
 The worker and `review` bind the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the
 platform root key and the model catalog), so an occasion decides in a hub process that placed no session yet. Every
@@ -339,9 +339,7 @@ def review(context: Any) -> int:
     return len(due)
 
 
-def _review_session(
-    context: Any, connection: Connection, session: UUID, verified: access.Pass, wait_ms: int
-) -> None:
+def _review_session(context: Any, connection: Connection, session: UUID, verified: access.Pass, wait_ms: int) -> None:
     """Decide one session of the review again when its order would change; a failure is logged and stops no other
     session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
     effects, notices = Effects(), list[Notification]()

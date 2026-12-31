@@ -1192,7 +1192,7 @@ def due(connection: Connection, now: datetime) -> list[Pull]:
 
 def moves(connection: Connection, pull: Pull) -> tuple[bool, Obligation | None]:
     """Whether `sweep_pull` would write something for the pull request, and its obligation as it stands: the reads of
-    `observe_core` and `settle` without any lock (ADR-4716 section 4). Most of the due pull requests did not move since
+    `observe_core` and `settle` without any lock (ADR-4716 section 7). Most of the due pull requests did not move since
     the last pass, and each of them took the global audit lock before. The answer is a look, not the decision:
     `sweep_pull` reads everything again under the locks."""
     row = connection.execute(_CORE_PULL, pull).fetchone()

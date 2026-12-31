@@ -1,4 +1,4 @@
-"""The steps of a job that waits for no lock longer than a moment (ADR-4716 section 4).
+"""The steps of a job that waits for no lock longer than a moment (ADR-4716 section 7).
 
 Nearly every writer of the hub takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) and holds it to its
 commit. A job whose steps waited for it without a bound held a thread of the job runner and a connection of the general

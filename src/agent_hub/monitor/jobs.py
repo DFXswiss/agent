@@ -14,7 +14,7 @@ notice, a restart prompt or a dead-man message gets `notice_now`. Last, for ever
 messages wait while the newest main session of the owner's hosted orchestrator has ended, that session is placed again,
 each in its own transaction with the orchestrator's task locked (`agent_hub.monitorops.orchestrator`, ADR-1495).
 A step waits for a lock only for a moment; one left over comes first in a pass that follows soon
-(`agent_hub.jobs.turns`, ADR-4716 section 4).
+(`agent_hub.jobs.turns`, ADR-4716 section 7).
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def sweep(context: Any) -> int:
     """One pass (module docstring); the number of runs and wakes it told a device of."""
     now = context.clock()
     online = context.config.device_online_seconds
-    with ORPHANS.round() as pass_, pass_.step("orphans") as wait_ms, transaction(context.pool) as connection:
+    with ORPHANS.round() as first, first.step("orphans") as wait_ms, transaction(context.pool) as connection:
         bound(connection, wait_ms)
         store.end_orphans(connection, now)
     with transaction(context.pool) as connection:

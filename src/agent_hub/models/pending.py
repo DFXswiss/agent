@@ -34,7 +34,7 @@ grace: a row left over by a restart or retried is not decided at a time long pas
 (`agent_hub.models.jobs`) drains the rows older than `GRACE_SECONDS` every `JOB_SECONDS`, so a row whose signal was
 lost (a hub process that stopped after the commit) or whose retry is due is decided within that period. The job waits
 for a lock only for a moment: a row it left over because of one stays open without a failed attempt and comes first in
-a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 4).
+a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7).
 
 `user_id` names the person whose live sessions a row concerns (migration `20261218193348_access_pending`): the owner
 of the settings or the record, also for a device's write of it, the person who changed the task, the owner of the
@@ -84,8 +84,8 @@ RETRY_MAX_SECONDS = 3600.0
 LEFT: turns.Turns[int] = turns.Turns("models.access_pending")
 """The versions (`pos`) of the rows another transaction's lock left over in a pass of the job."""
 _PART: dict[int, set[UUID]] = {}
-"""The sessions the job decided already of a row it left over, by the row's version; only the job's one pass uses it, and
-a restart decides them once more."""
+"""The sessions the job decided already of a row it left over, by the row's version; only the job's one pass uses it,
+and a restart decides them once more."""
 
 _REOPEN = (
     " ON CONFLICT (occasion, subject, trigger) DO UPDATE SET user_id = EXCLUDED.user_id, kind = EXCLUDED.kind,"

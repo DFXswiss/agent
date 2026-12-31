@@ -29,7 +29,7 @@ Last it books the tasks whose agent reported them done while something was still
 
 Both parts look first without a lock (`store.moved`, `completion.report_holds`) and take the global audit lock only for
 a task they would change, each wait for it bounded and a refused one repeated soon (`agent_hub.jobs.turns`, ADR-4716
-section 4).
+section 7).
 """
 
 from __future__ import annotations
