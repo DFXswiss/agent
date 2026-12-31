@@ -257,6 +257,38 @@ describe('every open step on the sub-page of the situations', () => {
     await waitFor(() => expect(shown()).toEqual([id(1)]));
   });
 
+  it('orders by title once the last page is read: a late and a failed page keep the order of the hub', async () => {
+    const waiting: { resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
+    const t = await world((w, before) =>
+      before === null
+        ? { items: [step(w, 2), step(w, 3)], next_before: 'c', total: 3 }
+        : new Promise((resolve, reject) => waiting.push({ resolve, reject })),
+    );
+    const titled = (seq: number, title: string) => {
+      const entry = verified(t, 'task.meta', { title }, { seq });
+      return { ...entry, header: { ...entry.header, task: id(seq) } } as typeof entry;
+    };
+    putEvents(t.store, t.wg, [titled(1, 'Approve the release'), titled(2, 'Sign in'), titled(3, 'Check the mail')]);
+    full(t);
+    await screen.findByText('Sign in');
+    const shown = () => screen.getAllByTestId('home.steps.open').map((link) => link.dataset.task);
+    fireEvent.change(screen.getByTestId('home.steps.page.sort'), { target: { value: 'title' } });
+    // the last page is late: the rows stand as the hub gave them, and the page says so
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(screen.getByTestId('home.steps.page.reading')).toHaveTextContent('once the whole list is loaded');
+    expect(shown()).toEqual([id(2), id(3)]);
+    // it fails: still no order over a part of the list, and nothing is asked for again by itself
+    await act(async () => waiting[0]!.reject(new Error('offline')));
+    const retry = await screen.findByTestId('home.steps.page.rows.retry');
+    expect(shown()).toEqual([id(2), id(3)]);
+    expect(waiting).toHaveLength(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.resolve({ items: [step(t, 1)], next_before: null, total: 3 }));
+    await waitFor(() => expect(shown()).toEqual([id(1), id(3), id(2)]));
+    expect(screen.queryByTestId('home.steps.page.reading')).toBeNull();
+  });
+
   it('says so while none waits', async () => {
     const t = await world(() => ({ items: [], next_before: null }));
     full(t);
