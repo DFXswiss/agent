@@ -427,7 +427,9 @@
   Also `agent_runner.github.fork:app_writes_itself`.
   Constants: `agent_runner.github.fork:READY_DELAYS`, `agent_runner.github.fork:KEEP`, `agent_runner.github.fork:REFUSED`
 - kind: choose, fallback, retry-policy, threshold
-- decides: whether a write of an account that may only read the repository goes through a fork, once the hub named no account that writes it (`branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out), which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+- decides: that a write goes through a fork once the hub named no account that writes the repository.
+  `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
+  Also which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
   A pull request is changed with the account the hub names for it (`branch_home.changes_here`).
 - inputs: `permissions` of GitHub's repository answer, the hub's answer, the token's login, the fork list, `allow_forking`.
 - hub knows today: which account writes the repository and whether a branch stays in a fork (`agent_hub.pulls.device_writer`), the outcome (results name `fork`); the conflict watch knows the link.
