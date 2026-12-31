@@ -79,7 +79,7 @@ INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft,
   fact_digest, seq, as_of, written_at, source)
 SELECT r.github_id * 10000 + p.number, 'dfxswiss', r.github_id, p.number, 'open', false, false,
   7001 + p.number %% {owners.OWNERS_MAX}, 'owner-' || p.number %% {owners.OWNERS_MAX}, 'feature', p.head_sha,
-  'develop', repeat('c', 40), '{{}}', '{{}}', %(now)s, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
+  'develop', repeat('c', 40), '{{}}', '{{}}', p.created_at, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
   decode(repeat('00', 32), 'hex'), 1, %(now)s, %(now)s, 'delivery'
 FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
