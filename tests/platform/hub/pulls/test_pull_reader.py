@@ -7,12 +7,13 @@ guard and the dirty queue. No repository or person here is real.
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -27,9 +28,11 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
+from agent_hub.merging import executor
 from agent_hub.pulls import core_repos, derive, handoff, jobs, leftovers, locks, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
+from agent_hub.pulls.graphql import Branch
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
@@ -489,13 +492,22 @@ def hand(scene: Scene, *payloads: dict[str, Any]) -> None:
             assert handoff.hand_off_safely(scene.writer, "push", payload, seq, scene.clock())
 
 
-def overtaken(scene: Scene, monkeypatch: pytest.MonkeyPatch, number: int, *payloads: dict[str, Any]) -> None:
-    """Read the pull request once; the pushes come after GitHub computed its answer and before the hub has it."""
+STATE = "mergeable, mergeable_current, mergeable_pending_since IS NOT NULL"
+
+
+def overtaken(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, number: int, happens: Callable[[], object], *, times: int = 1
+) -> list[tuple[Any, ...]]:
+    """Have the pull request read; `happens` comes after GitHub computed an answer and before the hub has it, for the
+    first `times` answers. The row (`STATE`, `merge_ready`) as each further request of the same read finds it."""
     answer = scene.github._pull
+    asked: list[tuple[Any, ...]] = []
 
     def late(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        asked.append(scene.pull(number, f"{STATE}, merge_ready"))
         found = answer(repo, variables)
-        hand(scene, *payloads)
+        if len(asked) <= times:
+            happens()
         return found
 
     scene.reader.queue.enqueue(Key.pull(scene.repo().id, number), "pull_request")
@@ -503,10 +515,12 @@ def overtaken(scene: Scene, monkeypatch: pytest.MonkeyPatch, number: int, *paylo
         patch.setattr(scene.github, "_pull", late)
         count = len(scene.github.queries)
         scene.run(3)
-    assert scene.operations()[count:] == ["pull"]
+    assert scene.operations()[count:] == ["pull"] * len(asked)
+    return asked[1:]
 
 
-STATE = "mergeable, mergeable_current, mergeable_pending_since IS NOT NULL"
+NOT_CURRENT = ("clean", False, True, False)
+"""The row after an answer the base moved under: the state before, not current, waiting, not ready."""
 
 
 @pytest.mark.parametrize(("answered", "kept"), [("MERGEABLE", "clean"), ("CONFLICTING", "conflict")])
@@ -531,20 +545,16 @@ def test_an_answer_the_base_moved_under_is_no_current_merge_state(
 ) -> None:
     """Review 2 of #4601: the push invalidated the merge state while GitHub's answer, computed for the tip before, was
     under way, and the write made it current again; its readers then name the listed tip as its base. Now the answer is
-    kept out, and the read is asked again; that one began after the move and is written."""
+    kept out, and GitHub is asked again in the same read (Review 2 of #4721: no wait); that request began after the move
+    and its answer is written."""
     pull = scene.github.repos[NAME].pulls[11]
     pull.base = pushes[0]["ref"].removeprefix("refs/heads/")
     scene.run()
-    scene.run(3)  # a pull request into an unlisted base the hub did not know is read twice
     assert scene.pull(11, STATE) == ("clean", True, False)
     if not current:
         hand(scene, push_to(pull.base, S_SHA, D_SHA))
     pull.mergeable = answered
-    overtaken(scene, monkeypatch, 11, *pushes)
-    assert scene.pull(11, f"{STATE}, merge_ready") == ("clean", False, True, False)
-    count = len(scene.github.queries)
-    scene.run(4)
-    assert scene.operations()[count:] == ["pull"]
+    assert overtaken(scene, monkeypatch, 11, lambda: hand(scene, *pushes)) == [NOT_CURRENT]
     assert scene.pull(11, STATE) == (kept, True, False)
 
 
@@ -553,18 +563,165 @@ def test_a_push_to_another_branch_leaves_an_answer_under_way_current(
 ) -> None:
     scene.run()
     scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
-    overtaken(scene, monkeypatch, 11, push_to("staging", S_SHA, R_SHA))
+    assert overtaken(scene, monkeypatch, 11, lambda: hand(scene, push_to("staging", S_SHA, R_SHA))) == []
     assert scene.pull(11, STATE) == ("conflict", True, False)
 
 
-def test_the_first_read_of_a_pull_request_into_an_unlisted_base_is_asked_again(scene: Scene) -> None:
-    """A push to a base the hub does not list leaves its trace on the pull requests into it alone, so the first read of
-    an unknown one could not tell; the second one can."""
+def test_the_first_answer_of_a_pull_request_into_an_unlisted_base_is_current_at_once(scene: Scene) -> None:
+    """Review 2 of #4721, finding 1: a push to a base the hub does not list left its trace on the pull requests into it
+    alone, so the definite answer to the first read of an unknown one waited two seconds for a second read. The number
+    of the moves stands for every base, so no answer waits (KONZEPT E-105)."""
     scene.github.repos[NAME].pulls[11].base = NEXT
     scene.run()
-    assert scene.pull(11, STATE) == (None, False, True)
-    scene.run(3)
+    assert scene.operations() == ["reconcile", "pull", "pull", "pull"]
     assert scene.pull(11, STATE) == ("clean", True, False)
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["state = 'closed', closed_at = updated_at", "base = 'main'"],
+    ids=["closed at the hub, open at GitHub", "on another base at the hub"],
+)
+def test_a_push_the_row_did_not_show_keeps_the_answer_out(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    """Review 2 of #4721, finding 2: a push outdates the open pull requests into its branch. One the hub holds as closed
+    or on another base is none of them, so its row stays as it was, and the answer for the tip before the push became
+    current with the reopening or the new base that same answer brought."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.base = NEXT
+    scene.run()
+    scene.writer.execute(f"UPDATE hub.core_pull SET {before} WHERE number = 11")
+    pull.mergeable = "CONFLICTING"
+    moved = push_to(NEXT, D_SHA, R_SHA)
+    assert overtaken(scene, monkeypatch, 11, lambda: hand(scene, moved)) == [NOT_CURRENT]
+    assert scene.pull(11, f"state, base, {STATE}") == ("open", NEXT, "conflict", True, False)
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["state = 'closed', closed_at = updated_at", "base = 'main'"],
+    ids=["closed at the hub, open at GitHub", "on another base at the hub"],
+)
+def test_a_state_of_before_the_reopening_or_the_new_base_is_not_current(scene: Scene, before: str) -> None:
+    """The same finding: such a push may have come while the row was closed or on the other base, and GitHub still
+    computes. The answer without a state then kept the last one current, though its base may have moved since."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.base = NEXT
+    scene.run()
+    scene.writer.execute(f"UPDATE hub.core_pull SET {before} WHERE number = 11")
+    hand(scene, push_to(NEXT, D_SHA, R_SHA))
+    pull.mergeable = "UNKNOWN"
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    scene.run(3)
+    assert scene.pull(11, STATE) == ("clean", False, True)
+
+
+def found_at(scene: Scene, head: str) -> None:
+    """The reconciliation of the other process finds `develop` at `head`."""
+    branches = (Branch("develop", head, "SUCCESS", ()),)
+    with scene.writer.transaction():
+        repo = next(repo for repo in store.listed(scene.writer) if repo.full_name == NAME)
+        store.lock_branches(scene.writer, repo, branches)
+        store.lock_pulls(scene.writer, repo, branches)
+        store.write_branch(scene.writer, repo, branches[0], scene.clock())
+
+
+def test_a_base_the_reconciliation_found_elsewhere_and_back_again_keeps_the_answer_out(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4721, finding 3: the listed branch went to another head and back, both found by a reconciliation
+    without a delivery, so its row was the same before and after GitHub's answer, which may be the one for the head in
+    between."""
+    scene.run()
+    scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
+
+    def away_and_back() -> None:
+        found_at(scene, R_SHA)
+        found_at(scene, D_SHA)
+
+    assert overtaken(scene, monkeypatch, 11, away_and_back) == [NOT_CURRENT]
+    assert scene.pull(11, STATE) == ("conflict", True, False)
+
+
+def test_a_late_page_of_a_reconciliation_takes_no_push_back(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same finding: the page was computed before the push whose delivery came first. It set the branch back to the
+    head before the push, and the state of the pull requests into it with it. The other branches of the page are written,
+    and the next reconciliation writes this one."""
+    scene.run()
+    github = scene.github.repos[NAME]
+    github.branches["staging"] = FakeBranch("8" * 40, "SUCCESS", [check_run("lint", 5, suite_id=901)])
+    answer = scene.github._reconcile
+
+    def late(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        found = answer(repo, variables)
+        if repo is github:
+            hand(scene, push_to("develop", D_SHA, R_SHA))
+        return found
+
+    heads = "SELECT head_sha FROM hub.core_branch WHERE name = %s AND head_sha IS NOT NULL"
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "_reconcile", late)
+        scene.run(60)
+    assert (scene.one(heads, "develop"), scene.one(heads, "staging")) == ((R_SHA,), ("8" * 40,))
+    github.branches["develop"] = FakeBranch("9" * 40, "SUCCESS", [check_run("lint", 1)])
+    scene.run(60)
+    assert scene.one(heads, "develop") == ("9" * 40,)
+
+
+REVIEWED = (
+    "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, model_read,"
+    " author, at, read_at) SELECT gen_random_uuid(), p.org_id, p.repo_id, p.number, %s, 1, p.head_sha, 'no_defect', 0,"
+    " true, 'dev-four', p.changed_at, p.changed_at + interval '1 second' FROM hub.core_pull p WHERE p.number = 11"
+)
+
+
+def test_reviews_during_each_read_keep_no_merge_state_out(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4721, finding 6: every change of a pull request into an unlisted base counted as a move of the base,
+    so reviews that arrived during each read kept the merge state of a base at rest from ever being current."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.base = NEXT
+    scene.run()
+    comments = itertools.count(900)
+
+    def reviewed() -> None:
+        before = scene.pull(11, "changed_at")
+        scene.writer.execute(REVIEWED, (next(comments),))
+        assert scene.pull(11, "changed_at") > before
+
+    for answered, kept in (("CONFLICTING", "conflict"), ("MERGEABLE", "clean")):
+        pull.mergeable = answered
+        assert overtaken(scene, monkeypatch, 11, reviewed) == []
+        assert scene.pull(11, STATE) == (kept, True, False)
+
+
+def test_a_base_that_moves_under_every_answer_goes_back_into_the_queue_without_a_delay(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read asks at most `reader.OVERTAKEN_READS` times, so a base that never rests keeps no other read waiting;
+    then the pull request is due again at once, and the first answer no push overtakes is current."""
+    pull = scene.github.repos[NAME].pulls[11]
+    scene.run()
+    pull.mergeable = "CONFLICTING"
+    queued: list[tuple[str, float]] = []
+    enqueue = scene.reader.queue.enqueue
+
+    def noted(key: Key, reason: str, *, delay: float = 0.0) -> bool:
+        queued.append((reason, delay))
+        return enqueue(key, reason, delay=delay)
+
+    monkeypatch.setattr(scene.reader.queue, "enqueue", noted)
+    moves = itertools.count(1)
+
+    def moved() -> None:
+        hand(scene, push_to("develop", D_SHA, f"{next(moves):040x}"))
+
+    asked = overtaken(scene, monkeypatch, 11, moved, times=reader.OVERTAKEN_READS)
+    assert asked == [NOT_CURRENT] * (reader.OVERTAKEN_READS - 1)
+    assert scene.pull(11, STATE) == ("clean", False, True)
+    assert queued == [("pull_request", 0.0), ("base_moved", 0.0)]
+    scene.run(3)
+    assert scene.pull(11, STATE) == ("conflict", True, False)
 
 
 # --- the lock order of the writers of a repository's heads (`agent_hub.pulls.locks`) --------------------------------
@@ -688,6 +845,24 @@ def test_every_writer_of_the_heads_takes_its_locks_in_one_order(scene: Scene, mo
     assert scene.one(rows) == (1,)
     assert handed("check_run", check("dfx-agent", "2026-11-21T12:03:00Z", id=8)) == {(0, 1, 2, 4)}
     assert scene.one(rows) == (0,)
+    # a delivery of a pull request takes no lock of the heads, but that of its head's commit before everything else
+    pull = pull_payload(title="Hub pulls: a third title")
+    assert handed("pull_request", {**pull, "repository": {"full_name": NAME, "id": 8}}) == set()
+    [order] = [[step for step, _ in locked] for locked in taken.values() if locked]
+    assert order == sorted(order)
+    assert tuple(dict.fromkeys(order)) == (0, 1, 3, 4)
+
+
+def pull_payload(action: str = "edited", **change: Any) -> dict[str, Any]:
+    """GitHub's delivery of pull request 11, newer than the row the first reads leave."""
+    pull = {
+        **{"number": 11, "title": "01a273cf - Hub pulls: an invented change", "draft": False, "state": "open"},
+        **{"user": {"login": "dev-two"}, "labels": [], "base": {"ref": "develop"}},
+        **{"head": {"ref": "feat/invented", "sha": HEAD}, "created_at": "2026-11-20T10:00:00Z"},
+        "updated_at": "2026-11-21T12:00:30Z",
+        **change,
+    }
+    return {"action": action, "pull_request": pull, "repository": {"full_name": NAME}}
 
 
 def moved_main(scene: Scene) -> None:
@@ -733,13 +908,7 @@ def test_a_pull_request_delivery_beside_a_reconciliation_is_no_deadlock(
     scene.run()
     scene.run(5)
     scene.github.repos[NAME].branches["develop"] = FakeBranch(OTHER, "SUCCESS", [check_run("lint", 1)])
-    pull = {
-        **{"number": 11, "title": "01a273cf - Hub pulls: an invented change", "draft": True, "state": "open"},
-        **{"user": {"login": "dev-two"}, "labels": [], "base": {"ref": "develop"}},
-        **{"head": {"ref": "feat/invented", "sha": HEAD}, "created_at": "2026-11-20T10:00:00Z"},
-        "updated_at": "2026-11-21T12:00:30Z",
-    }
-    payload = {"action": "converted_to_draft", "pull_request": pull, "repository": {"full_name": NAME}}
+    payload = pull_payload("converted_to_draft", draft=True)
 
     def deliver(connection: Any) -> None:
         handoff.hand_off(connection, "pull_request", payload, 1, scene.clock())
@@ -812,6 +981,63 @@ def test_a_push_beside_the_read_of_a_pull_request_is_no_deadlock(
     assert scene.pull(11, "ci, mergeable_current") == ("failure", False)
     assert scene.pull(9, "mergeable_current") == (False,)
     assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'") == (moved,)
+
+
+def test_the_hub_s_own_merge_beside_the_read_of_a_pull_request_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4721, finding 4: the same two pull requests. The merge of a third one into `develop` makes the facts
+    of both old in the order of their numbers and takes no lock of the heads, so it held 9 and waited for 11, which the
+    read held while its changed check asked for 9."""
+    repo = scene.github.repos[NAME]
+    repo.pulls[9] = FakePull(9, HEAD, contexts=ready_pull().contexts)
+    scene.run()
+    scene.run(30)
+    failed = [check_run("test", 2, conclusion="FAILURE", workflow="platform-pr-check"), status("agent/migrations")]
+    repo.pulls[11].contexts, repo.pulls[11].rollup = failed, "FAILURE"
+    later = scene.clock() + timedelta(hours=1)
+
+    def merged(connection: Any) -> None:
+        keys = {"org": ORG, "repo": NAME, "base": "develop", "number": 1, "now": later, "every": True}
+        assert connection.execute(executor._BASE_MOVED, keys).rowcount == 3  # 9, 11 and the draft 12
+
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    beside(migrated_db, scene, monkeypatch, after=("_before", 11), work=merged, seconds=3)
+    assert scene.pull(11, "ci, changed_at") == ("failure", later)
+    assert scene.pull(9, "changed_at") == (later,)
+
+
+@pytest.mark.parametrize("signs", [False, True], ids=["its states", "its signs, then its states"])
+def test_a_pass_locks_the_repositories_in_the_order_of_their_ids(
+    scene: Scene, migrated_db: HubDatabase, *, signs: bool
+) -> None:
+    """Review 2 of #4721, finding 7A: the pass locked the rows in the order of the listing, the signs of a delivery and
+    the sync in that of the IDs. While it waits for the row of the lowest ID it holds no other: none a later listing
+    puts first, and none whose sign of the ancestry it wrote before."""
+    ids = [row[0] for row in scene.writer.execute("SELECT id FROM hub.core_repo ORDER BY id").fetchall()]
+    order = "UPDATE hub.core_repo SET listed_at = listed_at - make_interval(secs => %s) WHERE id = %s"
+    for place, repo in enumerate(ids):
+        scene.writer.execute(order, (place, repo))
+    if signs:
+        scene.writer.execute("UPDATE hub.core_repo SET ancestry_read_at = '2026-01-01' WHERE id = %s", (ids[-1],))
+    thread = threading.Thread(target=scene.run, daemon=True)
+    taken = "SELECT id FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE"
+    with migrated_db.connect(migrated_db.writer_role) as holder:
+        holder.execute(taken, (ids[0],))
+        thread.start()
+        blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid)))"
+        deadline = time.monotonic() + 20
+        while not scene.one(blocked, holder.info.backend_pid)[0]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        try:
+            for repo in ids[1:]:
+                holder.execute(f"{taken} NOWAIT", (repo,))
+        finally:
+            holder.rollback()
+            thread.join(20)
+    assert not thread.is_alive()
+    assert scene.one("SELECT count(*) FROM hub.core_repo WHERE reader = 'ok'") == (3,)
 
 
 def claims_are_free(db: HubDatabase, scene: Scene, *, held: Any, waits: Any) -> bool:

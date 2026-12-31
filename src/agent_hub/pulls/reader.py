@@ -687,9 +687,9 @@ class Reader:
         (follow-up of #4589). A listed branch that moved after `mark`, the newest move before the read asked GitHub
         (`moves.newest`), is left out with its lists: the page may name the head it had before, and writing that one
         would take the move back. What moved it wrote its head or queued its read, and the next reconciliation compares
-        it again (ADR-3826, fourth amendment). Whether an answer changed, the open pull requests into a branch found at another head
-        (`store.write_branch`), which this reconciliation reads again, and the default branch the row has now, which
-        the reconciliation counts with."""
+        it again (ADR-3826, fourth amendment). Whether an answer changed, the open pull requests into a branch found at
+        another head (`store.write_branch`), which this reconciliation reads again, and the default branch the row has
+        now, which the reconciliation counts with."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:

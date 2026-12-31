@@ -21,7 +21,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
 from agent_hub.coordinator import light
-from agent_hub.pulls import derive, device_pull, graphql, handoff, leftovers, sync, told
+from agent_hub.pulls import derive, device_pull, graphql, handoff, leftovers, moves, sync, told
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.graphql import Branch, Check
@@ -201,6 +201,24 @@ def test_a_new_base_makes_the_merge_state_not_current(writer: Connection) -> Non
     hand(writer, "pull_request", gh.pull_request(double(), pull(base="main"), "edited", 1100), 2)
     found = row(writer)
     assert (found["base"], found["mergeable_current"], found["counted"]) == ("main", False, False)
+
+
+def test_a_reopening_makes_the_merge_state_not_current(writer: Connection) -> None:
+    """Review 2 of #4721, finding 2: a push outdates the open pull requests into its branch, so nothing says whether the
+    base of a closed one moved meanwhile. A delivery that leaves it closed changes nothing of its merge state."""
+    listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
+    closed = pull(state="closed", closed=1200)
+    hand(writer, "pull_request", gh.pull_request(double(), closed, "closed", 1200), 2)
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1250), 3)
+    assert row(writer, columns="state, mergeable_current") == {"state": "closed", "mergeable_current": True}
+    hand(writer, "pull_request", gh.pull_request(double(), pull(), "reopened", 1300), 4)
+    assert row(writer, columns="state, mergeable, mergeable_current") == {
+        "state": "open",
+        "mergeable": "clean",
+        "mergeable_current": False,
+    }
 
 
 def test_the_same_head_and_base_keep_the_merge_state_and_the_ci(writer: Connection) -> None:
@@ -1710,7 +1728,7 @@ def test_a_push_writes_the_pull_requests_into_its_base_in_the_same_few_statement
     assert row(writer, 12)["changed_at"] == (outdated if platform else pushed)
     # not current before: what the push does to it is the outdating alone, if any
     later = row(writer, 19)["changed_at"]
-    assert later == outdated if platform or base != "develop" else later < pushed
+    assert later == outdated if platform else later < pushed
 
 
 def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(
@@ -1792,10 +1810,14 @@ def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_liste
     assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
     assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
     assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
-    # the merge state is not current any more: only the outdating itself is left to do. It tells a read under way of the
-    # push in every repository, since the hub keeps no row of the branch that could (Review 2 of #4601)
+    # the merge state is not current any more: only the outdating itself is left to do, where the platform runs the light
+    # checks. What tells a read under way of the push is the number of the move, of any branch (`moves.move`)
+    marks = [moves.newest(writer, repo)]
     hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
-    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)
+    assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform
+    marks.append(moves.newest(writer, repo))
+    assert marks == [1, 2]
+    assert moves.since(writer, repo, ["develop", "release/next"], 1) == {"release/next"}
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:
