@@ -23,13 +23,15 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 ## Decision
 
 1. While the hub leads, a head that replaces one whose Review 1 or Review 2 found defects counts one round, whoever pushed it.
-   A head whose own job counted a round already counts no second one.
+   A head whose own job counted a round already counts no second one, and neither does one whose newer review is clean.
+   Such a round raises the total of point 2 alone.
+   The rounds of the cycle, after which the job `ask` comes, count the machine's own jobs as before: a head that converged late still gets the job for its conflict, its red check or its rows.
 2. The driver state keeps `total`, the rounds of the pull request over all its heads.
    It survives the job `ask`, after which the rounds of the cycle start from zero as before.
    A state stored earlier has the rounds it had.
    Another pull request, and one that is reopened, starts from zero.
 3. From `ROUNDS` (10) rounds in all on a pull request counts as one that does not converge.
-   That is the number after which the machine gives the job `ask`: the first cycle runs exactly as before, and no second number has to be kept in step with it.
+   That is the number of the machine's own jobs after which it gives the job `ask`: no job of the first cycle changes, and no second number has to be kept in step with it.
 4. From then on the first Review 1 of each new head waits with the reason `rounds_pause`: 15, 30, 60 and then every time 120 minutes after the head came, the growing times of an unconfirmed job (ADR-3370).
    Every job after that review follows from it, so this one wait slows the whole cycle.
    A conflict waits for nothing.
@@ -49,7 +51,8 @@ There is no feature switch of its own.
 
 - A pull request with many rounds costs at most one cycle more every two hours, plus the time of the cycle itself.
 - The driver state gets four fields, each left out while it says nothing; no table, column or migration changes.
-- An older web client shows the step `rounds_pause` as a step it does not know and leaves `repeats` out.
+- A page loaded before the deployment refuses the whole list for a step it does not know.
+  So the hub sends `rounds_pause` as the step `unknown` with its word (`agent_hub.pulls.every.LATER_STEPS`): that page shows a step it does not know and leaves `repeats` out, and the present one reads the word as the step.
 
 ## Alternatives considered
 

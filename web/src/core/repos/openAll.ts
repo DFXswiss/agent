@@ -234,10 +234,12 @@ function work(value: unknown): OpenWork | null {
   ) {
     invalid();
   }
+  // a step added after a page may have been loaded comes as `unknown` with its word (`agent_hub.pulls.every._work`)
+  const later = value.step === 'unknown' && oneOf(WORK_STEPS, value.unknown) ? value.unknown : null;
   return {
     kind: value.kind,
-    step: value.step,
-    unknown: value.unknown,
+    step: later ?? value.step,
+    unknown: later === null ? value.unknown : null,
     by: actor(value.by),
     since: value.since,
     until: value.until,

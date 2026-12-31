@@ -89,11 +89,12 @@ def _shown(ops: Ops, repo: str) -> dict[str, Any]:
 
 
 def test_a_head_pushed_within_its_review_job_counts_a_round(ops: Ops) -> None:
-    """Red on the old state: no job but `review_1` came, so the rounds stayed 0 for ever."""
+    """Red on the old state: no job but `review_1` came, so nothing counted the round. It counts in the total alone: the
+    rounds that end in the job `ask` stay those of the machine's own jobs."""
     task, session, repo = _first(ops)
     _round(ops, task, session, repo, 0)
     state = _state(ops, task)
-    assert (state.head, state.rounds, state.total, state.defective) == (_head(1), 1, 1, False)
+    assert (state.head, state.rounds, state.total, state.defective) == (_head(1), 0, 1, False)
     _after(ops, 1)
     assert order_of(_state(ops, task)).kind == "review_1"  # few rounds: the next cycle comes at once
     assert "repeats" not in _shown(ops, repo)
@@ -183,7 +184,7 @@ def test_only_a_hub_that_leads_counts_the_head_and_a_round_counts_once() -> None
     assert (open_turn.rounds, open_turn.defective) == (0, True)
     assert State.of(open_turn.json(NOW)) == open_turn
     pushed = step(led(head=OTHER), open_turn, 2 * MINUTE)
-    assert (pushed.rounds, pushed.total) == (1, 1)
+    assert (pushed.rounds, pushed.total) == (0, 1)
     # the machine's own job counted the round of the head already
     fixing = step(led(review1=FOUND), delivered(step(led(), State())), MINUTE)
     assert (order_of(fixing).kind, fixing.rounds, fixing.total, fixing.spent) == ("fix_review", 1, 1, 1)
@@ -200,10 +201,50 @@ def test_a_head_after_a_clean_or_unread_review_counts_no_round() -> None:
     assert step(led(head=OTHER), first, MINUTE).total == 0
 
 
-def test_another_pull_request_starts_from_zero() -> None:
+@pytest.mark.parametrize(
+    ("changes", "kind"),
+    [
+        ({"mergeable": "conflict"}, "conflict"),
+        ({"ci": "failure"}, "fix_checks"),
+        ({"ci": machine.ROWS_OPEN}, "fix_checks"),
+    ],
+)
+def test_a_head_that_converged_after_many_rounds_gets_its_own_job(changes: dict[str, Any], kind: str) -> None:
+    """Red before: the heads pushed within the review job raised the rounds too, so the converged head got `ask`."""
+    state = step(led(turn_ended=False), State())
+    for number in range(machine.ROUNDS + 2):
+        found = step(led(head=state.head, review1=FOUND, turn_ended=False), state)
+        state = step(led(head=_head(number + 1), turn_ended=False), found)
+        assert (state.rounds, state.total) == (0, number + 1)
+    converged = step(led(head=state.head, review1=clean(1), **changes), state)
+    assert (order_of(converged).kind, converged.rounds, converged.repeats) == (kind, 1, "many_rounds")
+
+
+def test_a_newer_clean_review_of_the_same_head_takes_the_defects_back() -> None:
+    """Red before: `defective` stayed, so a head after a clean review counted a round. A defect fixed in the text of the
+    pull request alone leaves the head as it is, and the run is given once more."""
+    found = step(led(review1=FOUND, turn_ended=False), delivered(step(led(), State())), MINUTE)
+    again = clean(1, NOW + 2 * MINUTE)
+    cleared = step(led(review1=again, turn_ended=False), found, 2 * MINUTE)
+    assert (found.defective, cleared.defective) == (True, False)
+    assert step(led(head=OTHER), cleared, 3 * MINUTE).total == 0
+    # what says nothing of the defects keeps them: no valid result, a Review 2 not read yet, defects of the other run
+    unclear: list[dict[str, Any]] = [
+        {},
+        {"review1": Review(machine.INVALID, None, NOW)},
+        {"review1": again, "review2_unread": True},
+        {"review1": again, "review2": FOUND},
+    ]
+    for kept in unclear:
+        assert step(led(turn_ended=False, **kept), found, 2 * MINUTE).defective
+
+
+def test_another_and_a_reopened_pull_request_start_from_zero() -> None:
     many = State(step="observe", repo=REPO, number=7, head=ALONE, rounds=12, total=12, since=NOW, defective=True)
     other = step(led(number=8), many, MINUTE)
     assert (other.total, other.repeats, order_of(other).kind) == (0, None, "review_1")
+    reopened = step(led(), step(led(open=False), many, MINUTE), 2 * MINUTE)
+    assert (reopened.rounds, reopened.total, order_of(reopened).kind) == (0, 0, "review_1")
 
 
 def test_a_job_no_session_got_gives_its_round_back() -> None:
@@ -223,6 +264,11 @@ def test_the_waits_grow_up_to_two_hours_and_end_with_a_finished_head() -> None:
         assert order_of(step(led(), paused, (minutes + 1) * MINUTE)).kind == "review_1"
     assert order_of(step(led(), held(9))).kind == "review_1"
     assert order_of(step(facts(), held(12))).kind == "review_1"  # not led: no wait
+    # an earlier wait of the same head names the end of the pause, which comes after it (red before: its own end)
+    carried = led(carriable=frozenset({1}))
+    for total, until in ((9, machine.CARRY_WAIT), (10, 15 * MINUTE)):
+        awaiting = step(carried, held(total))
+        assert (awaiting.wait_reason, awaiting.wait_until) == ("carry_pending", NOW + until)
     # a conflict, a finished head: neither waits, and what is finished converged
     assert order_of(step(led(mergeable="conflict"), held(12))).kind == "conflict"
     finished = led(review1=clean(1), review2=clean(2), ci="success")

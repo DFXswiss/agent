@@ -169,7 +169,7 @@ Except for `test_leads_machine.py` and most of `test_finish.py`, which test the 
 - **A lost, doubled or late webhook**: found by the ledger of deliveries within 60 seconds, dropped by its ID, or ignored by its age.
 - **A base that keeps moving**: a clean merge of the base keeps both reviews and asks for new light checks only; every push to the base makes the facts of all its pull requests stale (G9).
 - **A conflict between two pull requests of one task**: each is compared with the base alone, so the second one conflicts once more after the first is merged.
-- **Repeated findings**: the limit of 10 rounds bounds nothing (G5).
+- **Repeated findings**: from 10 rounds on the pull request is shown and each next Review 1 waits longer (G5, repaired by ADR-4718).
 - **A red check the pull request did not cause**: in `DFXswiss/agent` and `DFXswiss/backend` a second start only for a run that its time limit ended, else no exit (G1); elsewhere one new run first.
 - **A repository outside the core list**: never led; a task already in the mode gets the job `hand_back`.
 - **A person who intervenes**: a push starts a new head, a close or merge ends the state, a hold stops only Ready and merge, and their prompt goes before every job.
@@ -226,7 +226,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G4**: A silent session or a left job can hold a pull request without a limit.
   - The open turn of the session has no limit once the head has a Review 1.
   - The replacement of a session that does not take its job, and the repeat of a job left behind, wait for work on other pull requests of the task.
-- **G5**: The limit of rounds bounds nothing.
+- **G5** (repaired by [ADR-4718](adr/4718-every-round-of-a-pull-request-counts.md)): The limit of rounds bounds nothing.
   - A fix inside the review job counts no round, and the job `ask` sets the count to zero.
   - A pull request that never converges runs reviews without an end, and nothing shows it.
 - **G6**: An error in one pull request stops every pull request of its task.

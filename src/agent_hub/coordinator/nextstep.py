@@ -122,7 +122,8 @@ STEPS = (
     *OWN,
 )
 """Every word of `step`, as the contract lists them. Written out on purpose: a word the machine gets later is `unknown`
-here until it is added to this list, the contract and the client's texts, and never an answer outside the contract."""
+here until it is added to this list, `agent_hub.pulls.every.LATER_STEPS`, the contract and the client's texts, and
+never an answer outside the contract."""
 MAIN = "main"
 
 JOB_BOUNDS: Mapping[str, timedelta] = {

@@ -11,8 +11,8 @@ clear them.
 The order of the steps is today's process of the harness rules, moved unchanged from the model to the hub:
 
 1. A pull request that is no longer open: `closed`; reopened, the machine starts over.
-2. A new head starts the head's steps again (the rounds count on; after `asked` they start from zero). The total of the
-   pull request never starts from zero ("Rounds that do not end" below).
+2. A new head starts the head's steps again (the rounds count on; after `asked` they start from zero, the total of the
+   pull request does not: "Rounds that do not end" below). Only a reopened or another pull request has a new total.
 3. Nothing is decided while the session's turn runs or its job is not delivered yet: a session that pushes in steps is
    never reviewed in the middle of its work. While the hub leads only a turn on this pull request counts ("The hub
    leads" below). After `DELIVERY_BOUND` the job's result counts as its delivery, and a
@@ -168,9 +168,11 @@ hub leads, such a job is ordered again instead ("A job nobody works on"). Every 
 (ADR-1417 section 4).
 
 **Rounds that do not end** (ADR-4718). A review job tells the session to repair what the review found and to push, so
-the new head often comes without a job that counts a round. While the hub leads, a head that replaces one whose Review 1
-or Review 2 found defects counts a round as well, once per head and whoever pushed it (`_observed`). `State.total`
-counts the rounds of the whole pull request and survives the job `ask`. From `ROUNDS` of them on the state names it
+the new head often comes without a job that counts a round. While the hub leads, a head that replaces one whose newest
+Review 1 or Review 2 found defects counts a round as well, once per head and whoever pushed it (`_observed`) - in
+`State.total` alone, which counts the rounds of the whole pull request and survives the job `ask`. `State.rounds`, whose
+bound gives that job, counts as before: a head that converged after many such rounds gets the job for its conflict, its
+red check or its rows, never `ask` in their place. From `ROUNDS` rounds in all on the state names it
 (`State.repeats`), and the first Review 1 of each further head waits with the reason `rounds_pause` for a growing time
 after the head came (`_paused`). The third time a job nobody finished comes again is named the same way. Neither asks a
 person, and neither ever stops the pull request.
@@ -445,8 +447,8 @@ answer to order the review on, for at most `MERGE_WAIT` (module docstring, point
 waits for its result instead of starting the run a second time, for at most `REVIEW_WAIT` (module docstring, "A review
 that runs or ended")."""
 ROUNDS = 10
-"""How many rounds the machine orders before the job `ask`, and from how many in all a pull request counts as one that
-does not converge (`_repeating`): the bound of one cycle, so the first cycle runs as before."""
+"""How many rounds the machine orders before the job `ask` (`State.rounds`), and from how many in all (`State.total`) a
+pull request counts as one that does not converge (`_repeating`)."""
 AGAIN_SHOWN = 3
 """From which time on a job that comes again without a result is named (`JOB_AGAIN`): `REOFFERS` times are the normal
 way of a session that ended."""
@@ -1290,7 +1292,8 @@ class State:
     spent: int = 0
     """The rounds this head counted by its own jobs (`_round`)."""
     defective: bool = False
-    """A review of this head found defects while the hub leads: the head after it counts a round (`_observed`)."""
+    """A review of this head found defects while the hub leads, and no newer one is clean: the head after it counts a
+    round in `total` (`_observed`)."""
     repeats: str | None = None
     """What repeats without an end now, one of `REPEATS`; only while the hub leads (`_repeating`)."""
 
@@ -1507,16 +1510,19 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
 
 
 def _repeating(facts: Facts, state: State) -> State:
-    """While the hub leads, whether a review of the head found defects (`State.defective`, kept for the head after it)
-    and what repeats without an end (module docstring, "Rounds that do not end"); a finished head converged."""
-    found = any(review is not None and review.result == DEFECTS for review in (facts.review1, facts.review2))
+    """While the hub leads, whether a review of the head found defects (`State.defective`, kept for the head after it,
+    until a newer review of the same head is clean) and what repeats without an end (module docstring, "Rounds that do
+    not end"); a finished head converged."""
+    results = {review.result for review in (facts.review1, facts.review2) if review is not None}  # each run's newest
+    clean = results == {NO_DEFECT} and not facts.review2_unread
+    defective = DEFECTS in results or (state.defective and not clean)
     order = state.order
     repeats: str | None = None
     if state.total >= ROUNDS and state.step != DONE:
         repeats = MANY_ROUNDS
     elif order is not None and STEP_OF.get(order.kind) == state.step and order.rested >= AGAIN_SHOWN:
         repeats = JOB_AGAIN
-    return replace(state, defective=state.defective or found, repeats=repeats)
+    return replace(state, defective=defective, repeats=repeats)
 
 
 def _requested(stand: tuple[int, ...] | None, state: State) -> State:
@@ -1641,9 +1647,10 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
         # a head pushed out of the quick checks counts a round as well: they would otherwise repeat without a bound
         pushed = state.step == QUICK and not state.waiting
         same = (facts.repo, facts.number) == (state.repo, state.number)
-        # a head pushed for the defects of a review without a job of its own: the review job said to repair them
+        rounds = 0 if state.step == ASKED else state.rounds + pushed
+        # a head pushed for the defects of a review without a job of its own (the review job said to repair them) counts
+        # in the total alone: the rounds bound the machine's own jobs, and a converged head still gets those (ADR-4718)
         counted = pushed or (same and facts.leads and state.defective and state.spent == 0)
-        rounds = 0 if state.step == ASKED else state.rounds + counted
         total = (state.total if same or state.number is None else 0) + counted
         fresh = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
         state = replace(fresh, changes=state.changes if same else (), taken=state.taken, total=total)
@@ -2200,8 +2207,8 @@ def _merge_until(facts: Facts, state: State) -> list[datetime]:
 
 def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
     """Until when `_first_review` holds the first job of run `run`: for an unknown merge state (`_merge_until`), then
-    for a review that runs already or for the author - but not where the conflict job takes the place of the review,
-    or was given already."""
+    for a review that runs already, for the author or for the pause after many rounds - but not where the conflict job
+    takes the place of the review, or was given already."""
     if facts.mergeable == UNKNOWN and _conflict_stands(facts, state):
         return [_pushed_until(facts, state)]
     ends = _merge_until(facts, state)
@@ -2212,7 +2219,8 @@ def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[dat
         ends.append(since + REVIEW_WAIT)
     if run == 1 and _authored(facts, state, now):
         ends.append(since + AUTHOR_WAIT)
-    return ends
+    paused = _paused(facts, state, run, now)
+    return ends if paused is None else [*ends, paused]
 
 
 def _unread_long(state: State, now: datetime) -> bool:
@@ -2425,8 +2433,8 @@ def _first_review(
         return replace(_waiting(state, (REVIEW_RUNNING, None, ())), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)
-    paused = _paused(facts, state) if run == 1 else None
-    if paused is not None and now <= paused:
+    paused = _paused(facts, state, run, now)
+    if paused is not None:
         return _waiting(state, (ROUNDS_PAUSE, None, ()), paused)
     first = _review_facts(facts, state, run, reviews)
     if run == 1 and facts.light and not state.lit:
@@ -2445,13 +2453,15 @@ def _authored(facts: Facts, state: State, now: datetime) -> bool:
     return now - cast(datetime, state.since) <= AUTHOR_WAIT
 
 
-def _paused(facts: Facts, state: State) -> datetime | None:
+def _paused(facts: Facts, state: State, run: int, now: datetime) -> datetime | None:
     """While the hub leads, until when the first Review 1 of a head waits after `ROUNDS` rounds of its pull request
     (module docstring, "Rounds that do not end"): 15, 30, 60 and then every 120 minutes (`growing`) after the step
-    began. The review of a new head starts the next cycle, so this one wait slows all its jobs. None before that."""
-    if not facts.leads or state.total < ROUNDS:
+    began. The review of a new head starts the next cycle, so this one wait slows all its jobs. None before that many
+    rounds, for Review 2 (`run`) and once the time passed."""
+    if not facts.leads or run != 1 or state.total < ROUNDS:
         return None
-    return cast(datetime, state.since) + growing(state.total - ROUNDS)
+    until = cast(datetime, state.since) + growing(state.total - ROUNDS)
+    return until if now <= until else None
 
 
 def _merge_open(facts: Facts) -> bool:
