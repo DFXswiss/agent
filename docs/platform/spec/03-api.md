@@ -3972,6 +3972,7 @@ The job `subscriptions.overview` computes them every 60 s per person into `hub.s
 `tenths` are ten numbers: how many of these subscriptions stand from 0 to below 10 % and so on, 100 % in the last one.
 `urgency.paused` are the urgencies the pause rule stops for the caller's organizations now: those whose threshold a deciding kept figure is below and those of the tasks it still holds in the workgroups the caller reads.
 The deciding figures are the one of every program in each organization, held task or not, and that with the switch "Fable" on only while such a task is held by it; for a task of an admin's private organization it is the figure of the organization that judges it (ADR-1907).
+The figure of such a private organization itself decides only where a subscription of that program is released for it.
 `lowest_free_percent` is the lowest of them, `low_runs_again_at` when all of them are at the threshold of `low` again if nothing more is used (null while none is below it, or when one does not get there within seven days).
 A moment of `releases` and `low_runs_again_at` was ahead at `at` and can be past when the answer is read.
 `tokens` are the tokens of `day` in `zone` until `at` and the average per day of the seven days before it, `provider` null for all of them and then one entry per provider of which the caller has a listed subscription or use, 0 without use; `prepared` is false while the hub still sums hours of these days.
