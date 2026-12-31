@@ -329,3 +329,13 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
    Neither bound changes, and no statement is taken out of the count.
    The figures are the row `WORK core_heads.routes_beside_holders` of the response times now, like the other reads beside a held lock, and that list judges them.
    The test runs in every run and prints each figure with whether it is within 500 ms; it fails for that maximum in a measuring run alone (ADR-3753).
+   - **Measured** on 2026-12-31 in test VMs of 4 cores with 1,000 open pull requests, about three times the most the hub's own repository had, the slowest single request.
+     The creation and the reopening of a task wait longest, since they also wait for each other.
+     The first measurement: 384 ms behind a push, 423 ms behind a reconciliation and 173 ms behind a read; the value of the list, from a measuring run, is 496 ms.
+   - **The maximum of 500 ms is not safe at this volume, before this amendment as after it.**
+     Six runs of each version in turn in one VM, with the statistics of every statement switched on, gave up to 802 ms with this amendment and 707 ms before it, both behind a reconciliation.
+     The hold itself is most of it: the statements that write every open pull request into a moved base, which this amendment leaves as they were.
+   - **What this amendment adds** to a hold, by the statistics of the statements: about 0.2 ms for a push, 2 ms for a reconciliation of 300 checks and 0.5 ms for a read of 100.
+     The mean times of those runs were up to 14 % higher with this amendment, the holds 4 to 7 %.
+     Its statements do not explain that, and in the round whose statements were compared the unchanged statement that seeds the test was 9 % slower too, so the rest is not attributed to it; what caused it is not known.
+   - The row is therefore a known excess with an end date in the list, and shortening the hold is work of its own.
