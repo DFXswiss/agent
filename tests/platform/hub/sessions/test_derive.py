@@ -172,9 +172,7 @@ def test_a_stop_by_the_model_provider_is_the_reason_of_an_idle_task_only(stop: s
     assert derived(NOTHING, main("failed", "oom")) == TaskState("failed", "oom")
     assert derived(NOTHING, main("idle"), "idle_timeout") == TaskState("idle")
     assert derived(NOTHING, main("idle"), None) == TaskState("idle")
-    closed = task_state(
-        closed=True, parts=NOTHING, main=main("idle"), scheduling_reason=None, model_stop=(stop, BEGUN)
-    )
+    closed = task_state(closed=True, parts=NOTHING, main=main("idle"), scheduling_reason=None, model_stop=(stop, BEGUN))
     assert closed == TaskState("closed")
 
 
