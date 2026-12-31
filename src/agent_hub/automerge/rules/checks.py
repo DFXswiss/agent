@@ -71,6 +71,16 @@ def marked(run: Run) -> dict[str, Any]:
     return {APART: True} if display.apart(run) else {}
 
 
+def age(run: Run) -> int:
+    """The place of a run among those of one name by GitHub's ID, the newest highest. One whose ID is missing or out of
+    form has no place: it counts as the newest unless it passed, so no older green run ever hides it, and as the oldest
+    where it did (the hub's own, no copy)."""
+    ident = run.get("id")
+    if type(ident) is int:
+        return ident
+    return 0 if run.get("conclusion") == "success" else 2**63
+
+
 def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`statuses` with the App's newest own check run `name` (`OWN`, by GitHub's ID) read as a status of that context;
     where a status of it stands as well, the worse of the two, so neither hides a red or unfinished other one. The
@@ -78,7 +88,7 @@ def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str,
     own = [run for run in runs if run["name"] == name and run.get(OWN)]
     if not own:
         return statuses
-    newest = max(own, key=lambda run: run.get("id") or 0)
+    newest = max(own, key=age)
     states = [run_state(newest), *(status_state(status) for status in statuses if status["context"] == name)]
     rest = [status for status in statuses if status["context"] != name]
     return [*rest, {"context": name, "state": worst(states), "id": newest.get("id")}]

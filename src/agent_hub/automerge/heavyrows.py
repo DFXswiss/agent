@@ -207,7 +207,7 @@ async def _unlisted(at: Head, suites: Collection[int | None]) -> bool:
     if len(suites) > coordinator_checks.READS:
         return True
     for suite in suites:
-        if suite is None:
+        if not suite:  # none, or one out of form (`hubfacts.ODD_SUITE`): GitHub has no run of it to name
             return True
         query = {"head_sha": at.sha, "check_suite_id": suite}
         try:
