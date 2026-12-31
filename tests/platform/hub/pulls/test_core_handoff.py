@@ -1213,6 +1213,47 @@ def test_a_displaced_run_and_an_older_one_of_another_workflow_hide_no_failure(
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_older_run_takes_no_row_of_a_displaced_failure(writer: Connection, kind: str) -> None:
+    """Review 1 of #4865: neither the failed 40 nor the older pass 39 that GitHub names names its workflow, so 39 took
+    the row, and the CI turned green."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("", "build", "failure", 40))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    older = graphql.Check("check_run", "build", "", "completed", "success", 39, None, None)
+    for _ in range(2):
+        read_head(writer, repo, kind, named=(older,))
+        assert stored_ci(writer, kind)[0] == sync.head_ci(writer, repo, HEAD)[0] == "failure"  # type: ignore[index]
+        assert {item[6] for item in checks(writer)} == {40, 41}
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_the_end_from_the_mirror_goes_over_a_second_row_that_had_ended(writer: Connection, kind: str) -> None:
+    """Review 1 of #4865: an earlier version left run 41 a second row, which said success; the unfinished one went, and
+    the failure with it."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, name="lint")
+    stored_check(writer, repo, (derive.apart(41), "build", "success", 41))
+    mirrored_end(writer, "failure", TORN)
+    read_head(writer, repo, kind, ident=42)
+    assert {(item[3], item[5], item[6]) for item in checks(writer)} == {
+        ("build", "failure", 41),
+        ("build", "success", 42),
+    }
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_of_two_runs_a_rename_gives_one_name_the_newer_counts_alone(writer: Connection, kind: str) -> None:
+    """Review 1 of #4865: run 41 passed and is called like the failed 40 since GitHub was asked; the CI counted both."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, "success", VENDOR, at=1200, later=1)
+    failed = graphql.Check("check_run", "build", "CI", "completed", "failure", 40, None, at(1100))
+    running = graphql.Check("check_run", "lint", "CI", "in_progress", None, 41, at(1100), None)
+    read_head(writer, repo, kind, named=(failed, running))
+    assert stored_ci(writer, kind) == ("success", {"success": 1}) == sync.head_ci(writer, repo, HEAD)
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_of_two_displaced_runs_the_newer_counts(writer: Connection, kind: str) -> None:
     """The failed 38 had been superseded by 40 before run 41, which stands apart, took their place."""
     repo = branch_too(writer)

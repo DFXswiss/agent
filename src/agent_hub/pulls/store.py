@@ -272,11 +272,16 @@ def _write_checks(
         newest, at, seen = _newest(check, [row for row in ran if row[6] == ident], now, again)
         times[ident], names[ident] = (at, seen), newest.name
         found.append(replace(newest, workflow=derive.apart(ident)) if ident in apart else newest)
-    checks = found
-    keys = {check.github_id: (check.workflow, check.name) for check in checks if check.kind == "check_run"}
+    keys = {check.github_id: (check.workflow, check.name) for check in found if check.kind == "check_run"}
     gone = [(row[0], row[6]) for row in ran if keys.get(row[6], (row[2], row[3])) != (row[2], row[3])]
     # a delivery may have given a run the name of another one of the answer: the newest run has their row
+    # and counts alone
     newest_of = {key: run for run, key in sorted(keys.items())}
+    checks = [
+        check
+        for check in found
+        if check.kind != "check_run" or check.github_id == newest_of[check.workflow, check.name]
+    ]
     # the proven runs with a row that the answer leaves out and no newer proven run of the name supersedes, each with
     # the runs of the answer that had a place in GitHub's list where it may stand
     unnamed = [
@@ -301,11 +306,23 @@ def _write_checks(
         for check in places
         if check.github_id < row[6] and check.github_id in rowless
     }
+    # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone
+    skipped = [(row[6], row[3]) for row in ran if row[6] in apart and row[6] not in keys]
+    displaced = {
+        row[6]
+        for row, places in unnamed
+        if any(run > row[6] and name == row[3] for run, name in skipped)
+        or any(
+            check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
+            for check in places
+        )
+    }
     _take_out(connection, gone)
-    changed, taken = bool(ended or gone), set(later.values())
+    # nor does an older run of the answer take the row of a displaced one that failed
+    failed = {(row[2], row[3]) for row, _ in unnamed if row[6] in displaced and row[5] in derive.FAILURE}
+    changed, taken = bool(ended or gone), {*later.values(), *failed}
     for check in checks:
-        key = (check.workflow, check.name)
-        if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
+        if check.kind == "check_run" and (check.github_id in past or (check.workflow, check.name) in taken):
             continue
         updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
         connection.execute(
@@ -334,17 +351,6 @@ def _write_checks(
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone
-    skipped = [(row[6], row[3]) for row in ran if row[6] in apart and row[6] not in keys]
-    displaced = {
-        row[6]
-        for row, places in unnamed
-        if any(run > row[6] and name == row[3] for run, name in skipped)
-        or any(
-            check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
-            for check in places
-        )
-    }
     beside, left = {*apart, *later} - keys.keys(), displaced - later.keys()
     if not beside and not left:
         return changed, *_ci(checks, heavy)

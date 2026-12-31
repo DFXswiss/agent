@@ -358,6 +358,37 @@ def test_a_second_copy_of_an_end_before_the_start_ends_no_run_a_build_saw_opened
     assert _kept_runs(scene) == [(41, "", None)]
 
 
+def test_a_reopened_run_of_a_build_whose_end_the_mirror_alone_holds_lies_after_its_start(scene: Scene) -> None:
+    """Review 1 of #4865: the row held the start alone, an hour after the end in the mirror, and got the start's time."""
+    began, ended = FIXED_NOW - timedelta(minutes=30), FIXED_NOW - timedelta(hours=1)
+    [(org_id,)] = scene.desk.rows("SELECT org_id FROM hub.core_repo WHERE id = %s", str(scene.repo.id))
+    repo = handoff.Repo(scene.repo.id, org_id, None, frozenset())
+    start = handoff.Check("check_run", MERGE, "build", "in_progress", None, 41, began, None, began)
+    end = handoff.Check("check_run", MERGE, "build", "completed", "success", 41, began, ended, ended)
+    with scene.desk.hub.pool.connection() as connection:
+        assert handoff.write_check(connection, repo, start, FIXED_NOW - timedelta(minutes=1))
+    _mirrored(scene, 41, "success", "vendor")
+    written = []
+    for _ in range(2):
+        _build(scene, _run(41, None))
+        written += scene.desk.rows("SELECT updated_at, read_at FROM hub.core_check WHERE github_id = 41")
+    assert written[0] == written[1]
+    with scene.desk.hub.pool.connection() as connection:
+        assert not handoff.write_check(connection, repo, end, FIXED_NOW + timedelta(seconds=9))
+    assert _kept_runs(scene) == [(41, "", None)]
+
+
+def test_an_older_run_a_build_lists_takes_no_row_of_a_newer_failure(scene: Scene) -> None:
+    """Review 1 of #4865: the mirror's end proved the failed 41, and the list named the older pass 40 alone."""
+    _build(scene, _run(41, None, apart=True))
+    _mirrored(scene, 41, "failure", "vendor")
+    for _ in range(2):
+        _build(scene, _run(40, "success"))
+        assert _kept_runs(scene) == [(41, "", "failure")]
+    _build(scene, _run(42, "success"))
+    assert _kept_runs(scene) == [(42, "", "success")]
+
+
 def test_a_build_names_a_run_as_its_end_in_the_mirror_does(scene: Scene) -> None:
     """Review 2 of #4628: run 41 began as `lint` and failed as the hub's verdict `agent/ci`; its old name made it a
     display, so the build took the failure away."""
