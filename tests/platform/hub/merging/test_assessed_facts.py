@@ -93,6 +93,7 @@ def judged(checkpoints: Checkpoints, sha: str | None = TIP) -> None:
     """A build of the pull request's head begun and kept now, whose aggregate was judged at `sha`."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     facts = {checks.ROWS: "success", hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION, hubfacts.BASE_TIP: sha}
+    facts["rules_files"] = "none"
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s) ON CONFLICT (repo_id, number) DO UPDATE"
