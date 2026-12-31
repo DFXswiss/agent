@@ -93,9 +93,10 @@ def _part(value: object, name: str) -> Any:
 def _node(item: dict[str, Any]) -> dict[str, Any]:
     """A stored pull request object as GitHub's GraphQL node of the query `CiOpenPulls`."""
     head, base, labels = item.get("head"), item.get("base"), item.get("labels")
-    head_repo = _part(head, "repo")
+    head_repo, ident = _part(head, "repo"), item.get("id")
     return {
         "number": item.get("number"),
+        "fullDatabaseId": str(ident) if type(ident) is int else None,  # GraphQL's BigInt is a decimal text
         "title": item.get("title"),
         "isDraft": item.get("draft") is True,
         "createdAt": item.get("created_at"),

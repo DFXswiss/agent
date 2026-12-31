@@ -164,10 +164,14 @@ async def _pull_operation(
     owner: Owner = PR_OWNER,
     existing: bool = False,
     minute: int = 0,
+    pull_id: int | None = 1,
 ) -> None:
     """A `github.create_pull_request` row as the pipeline stores it; `existing`: the executor found the pull request
-    already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated."""
-    result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
+    already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated;
+    `pull_id`: GitHub's ID of the pull request in the result, None for a result without one."""
+    result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "draft": True}
+    if pull_id is not None:
+        result["id"] = pull_id
     if existing:
         result["existing"] = True
     async with area.db.connection() as conn:
@@ -333,6 +337,37 @@ def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_
         assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] == OTHER_OWNER.body()
 
     _run(world, body)
+
+
+def test_a_creation_that_names_another_pull_request_id_does_not_count(world: World) -> None:
+    """Follow-up of #4598 (to-do 179 point 3): a repository made anew under its name numbers its pull requests from 1
+    again, so the controller names GitHub's ID of the pull request (`pull_id`) and a creation whose result names
+    another ID is not the creator of this one; a missing ID on either side separates nothing (`SAME_PULL`)."""
+    asked: list[tuple[str, int, str | None]] = []
+
+    class Pulls:
+        async def find(self, repo: str, number: int, org_id: str | None = None) -> Any:
+            asked.append((repo, number, org_id))
+            return None
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        await _pull_operation(area, REPO, 7, pull_id=101)  # the old #7 of the repository before it was made anew
+        await _pull_operation(area, REPO, 8, n=2, pull_id=None)  # a result without an ID
+        await _pull_operation(area, REPO, 12, n=3, pull_id=105)
+        await _pull_operation(area, REPO, 12, n=4, owner=OTHER_OWNER, minute=1, pull_id=106)
+        assert (await area.handle("pull", {"repo": REPO, "number": 7, "pull_id": 202}))["owner"] is None
+        assert (await area.handle("pull", {"repo": REPO, "number": 7, "pull_id": 101}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] == OWNER  # an older controller
+        assert (await area.handle("pull", {"repo": REPO, "number": 8, "pull_id": 303}))["owner"] == OWNER
+        # of two creations of #12 the one with the same ID counts, though the other is newer
+        assert (await area.handle("pull", {"repo": REPO, "number": 12, "pull_id": 105}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 12, "pull_id": 106}))["owner"] == OTHER_OWNER.body()
+        for bad in (True, 0, -1, "105", 1.5, 2**63):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("pull", {"repo": REPO, "number": 7, "pull_id": bad})
+
+    _run(world, body, pulls=Pulls())
+    assert asked == [(REPO, 7, None)]  # the new #7 is asked at the hub, like any pull request no creation here names
 
 
 def test_a_pull_request_another_devices_session_created_comes_from_the_hub(world: World) -> None:

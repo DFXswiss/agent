@@ -362,6 +362,15 @@ def _statuses(github: FakeGitHub, context: str) -> list[tuple[str, str]]:
     ]
 
 
+def test_the_runner_is_asked_with_githubs_id_of_the_pull_request(tmp_path: Path) -> None:
+    """Follow-up of #4598: the controller names GitHub's ID of the pull request as `pull_id` (never `id`, the link's own
+    request ID), so the runner counts no creation of another pull request of the same number (`area.Area.pull`)."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    github.open = [Pull(7, SHA, "develop", pull_id=6169217407)]
+    asyncio.run(control.poll())
+    assert link.ops("pull") == [{"repo": REPO, "number": 7, "org_id": ORG, "pull_id": 6169217407}]
+
+
 def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp_path: Path) -> None:
     control, link, github, clock, logs = _controller(tmp_path)
     asyncio.run(control.poll())

@@ -314,11 +314,18 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   such a read, lost the push to the task's #2 opened after it; so that repair is taken out.
 - The session's own creation (`OWN_CREATION`, CI-02 D-12) requires equal immutable IDs where both rows name one: the
   ID of the pull request and the ID of its head's repository.
-  The read a session made before (`read_before`) compares only the ID of the head's repository and the head branch,
-  each where both rows name one.
+  The read a session made before (`read_before`) compares the ID of the head's repository and the head branch, each
+  where both rows name one, and not the ID of the pull request: no read it compares names that ID
+  (`github.get_pull_request`, `github.list_commits` and `github.list_reviews` answer without it), so the comparison
+  could never apply; the follow-up of #4598 left it out rather than widen three answers of the API (to-do 184).
   Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
   its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
   lost the adoption that should deny it.
+  The CI controller's question which session created a pull request (`ci.area.Area.pull`) compares the ID of the pull
+  request in the same way since the follow-up of #4598: the controller names GitHub's ID of each open pull request
+  (`pull_id`) and a creation whose result names another ID does not count; the hub's links of other devices
+  (`ci.links.HubPulls`) are asked without it.
   A creation found again after a lost answer is the session's own only by the author and time window of
-  `github.pulls._own`; another session of the same GitHub account that opened the pull request inside that window
-  can still be taken for it, which this addendum does not close.
+  `github.pulls._own`, and since the follow-up of #4598 only while no operation of another session of this device for
+  the same repository, head and base may have opened it (`_other_span`); a session of the same GitHub account on
+  another device is not seen there.

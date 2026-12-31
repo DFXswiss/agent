@@ -243,7 +243,7 @@ Notes:
 1. `BackgroundPulls` asks per pull: `number state merged mergeable headRefName headRefOid headRepository{nameWithOwner databaseId} headRef{target{oid}} baseRefName baseRefOid baseRef{target{oid}} title body changedFiles author{__typename}`.
 2. The callers of `read_pull` in the tick are `watch._github_round`, `watch._hub_text` (`moved_target.conflicted` until ADR-1316 P9b, `keeper.read` and `keeper.watch` until P9a).
    `watch.run_once` names the pull requests of the first to the batch, and `watch._hub_text` names one with the hub's state while the hub asks for its title and text (`text_due`) once its identity is picked (note 16), so either is read with REST only as the fallback of B-001.
-3. `CiOpenPulls` asks: `repository{databaseId pullRequests(states: OPEN, first: 100){pageInfo nodes{number title isDraft createdAt headRefName headRefOid baseRefName headRepository{databaseId} labels(first: 100)}}}`.
+3. `CiOpenPulls` asks: `repository{databaseId pullRequests(states: OPEN, first: 100){pageInfo nodes{number fullDatabaseId title isDraft createdAt headRefName headRefOid baseRefName headRepository{databaseId} labels(first: 100)}}}`.
 4. The approval gate (B-036 to B-048) sends nothing while it is switched off: its switch is the key `environments` of `src/agent_runner/github/approval-policy.json`.
    `approval_gate.run` also returns at once unless the device is a platform device with `APPROVAL_GATE=on` (`placed`).
 5. `Controller._definition` is called from `_waiting_version`, `_followed` (line 2159) and `_accept` (line 2214); how often each runs for a pull that is already followed was not traced.

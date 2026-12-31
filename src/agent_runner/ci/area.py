@@ -71,7 +71,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   names it again. No device file carries it.
 - **pull**: a pull request counts only when a session of the platform created it: a succeeded
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number that did not
-  adopt a pull request open already (`result.existing`, D-12), the newest one, else - a
+  adopt a pull request open already (`result.existing`, D-12) and names no other GitHub ID of the pull request than
+  the controller's `pull_id` where both name one (a repository made anew under the name), the newest one, else - a
   session of another device - the link that session's runner registered at the hub, read and opened with the
   workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
   is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
@@ -222,6 +223,8 @@ placed from a `.agent/ci.json` it read with the former bound still runs, and the
 (`lifetime.Lifetime.work_until`). New definitions and build rules ask for at most `definition.TIMEOUT_MAX`; the central
 executor refuses a stored rule above it before it orders a build."""
 NUMBER_MAX = 2**31 - 1
+PULL_ID_MAX = 2**63 - 1
+"""The largest GitHub ID of a pull request the op `pull` takes (`pull_id`, PostgreSQL's `bigint`)."""
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 FETCH_SCRIPT = (
     'umask 077 && IFS= read -r url && t="$(mktemp)"'
@@ -861,11 +864,17 @@ class Area:
         """The owner of the `github.create_pull_request` operation of this device that opened the pull request; a
         request that only found it already open (`existing`, `github/pulls.py`) is not its creator and never takes it
         over (D-12). Of several that opened one, the newest counts: a repository name reused after a deletion or a
-        rename numbers its pull requests anew."""
+        rename numbers its pull requests anew. `pull_id`, GitHub's immutable ID of the pull request where the
+        controller read one: an operation whose result names another ID opened another pull request of the same name
+        and number (a repository made anew under the name) and does not count; a missing ID on either side separates
+        nothing (`contexts.store.SAME_PULL`)."""
         repo, number, org = repo_name(body.get("repo")), body.get("number"), body.get("org_id")
+        pull_id = body.get("pull_id")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")
         if org is not None and (not isinstance(org, str) or UUID.fullmatch(org) is None):
+            raise LinkRefused("request_invalid")
+        if pull_id is not None and (type(pull_id) is not int or not 0 < pull_id <= PULL_ID_MAX):
             raise LinkRefused("request_invalid")
         async with self.db.connection() as conn:
             cursor = conn.cursor(row_factory=dict_row)
@@ -875,8 +884,10 @@ class Area:
                 " AND (result->'existing') IS DISTINCT FROM 'true'::jsonb"
                 " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
                 " AND jsonb_typeof(result->'number') = 'number' AND (result->>'number')::bigint = %s"
+                " AND (%s::bigint IS NULL OR jsonb_typeof(result->'id') IS DISTINCT FROM 'number'"
+                " OR result->'id' = to_jsonb(%s::bigint))"
                 " ORDER BY updated_at DESC, id LIMIT 1",
-                (repo, number),
+                (repo, number, pull_id, pull_id),
             )
             row = await cursor.fetchone()
         if row is not None:

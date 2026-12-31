@@ -342,9 +342,11 @@ class Pulls:
     def __init__(self, known: dict[int, Owner]) -> None:
         self.known = known
         self.asked: list[tuple[str, int]] = []
+        self.ids: list[int | None] = []
 
-    async def find(self, repo: str, number: int) -> Owner | None:
+    async def find(self, repo: str, number: int, pull_id: int | None = None) -> Owner | None:
         self.asked.append((repo, number))
+        self.ids.append(pull_id)
         return self.known.get(number)
 
 
@@ -352,6 +354,8 @@ def test_a_pull_request_belongs_to_the_task_of_the_session_that_created_it() -> 
     pulls = Pulls({7: PR_OWNER})
     assert asyncio.run(attribute(REPO.upper(), 7, config(), pulls)) == Attribution(PR_OWNER, 7)
     assert pulls.asked == [(REPO, 7)]
+    assert asyncio.run(attribute(REPO, 7, config(), pulls, 6169217407)) == Attribution(PR_OWNER, 7)
+    assert pulls.ids == [None, 6169217407]  # GitHub's ID of the pull request goes on to the runner where known
 
 
 def test_a_pull_request_a_person_opened_is_not_checked() -> None:

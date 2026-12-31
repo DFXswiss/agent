@@ -2471,6 +2471,7 @@ class _Handler(DoubleHandler):
             nodes.append(
                 {
                     "number": pull.number,
+                    "fullDatabaseId": str(pull.id),  # GraphQL's BigInt is a decimal text
                     "title": pull.title,
                     "isDraft": pull.draft,
                     "createdAt": iso(pull.created),

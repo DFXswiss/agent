@@ -32,8 +32,10 @@ def test_the_open_pull_requests_are_answered_newest_first_by_the_cursor(
     assert found["pullRequests"]["pageInfo"] == {"hasNextPage": False, "endCursor": None}
     node = found["pullRequests"]["nodes"][0]
     assert node["number"] == 4
+    assert node["fullDatabaseId"].isdigit()  # GraphQL's BigInt, a decimal text
     assert set(node) == {
         "number",
+        "fullDatabaseId",
         "title",
         "isDraft",
         "createdAt",

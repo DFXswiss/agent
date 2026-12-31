@@ -153,6 +153,24 @@ def test_the_query_and_the_rest_pages_list_the_same_pull_requests() -> None:
     assert read[4].draft
 
 
+def test_the_query_and_the_rest_pages_read_githubs_id_of_the_pull_request() -> None:
+    """Follow-up of #4598: REST's `id` and the query's `fullDatabaseId` (GraphQL's BigInt, a decimal text) name the
+    same ID of the pull request (`Pull.pull_id`), which the runner compares with its creation's (`area.Area.pull`); a
+    value that is no positive ID within `bigint` names none."""
+    double = _github()
+    double.pulls[REPO] = [pull_item(1, id=6169217407), pull_item(2, id=True), pull_item(3), pull_item(4, id=2**63)]
+    repository = config().repositories[0]
+    queried = asyncio.run(_app(double).open_pulls(repository))
+    double.graphql = False
+    read = asyncio.run(_app(double).open_pulls(repository))
+    assert queried == read
+    assert [pull.pull_id for pull in read] == [6169217407, None, None, None]
+    for value, expected in (("6169217407", 6169217407), ("0", None), ("12a", None), (12, None), (None, None)):
+        app = _answering(_page([{**NODE, "fullDatabaseId": value}]))
+        found = asyncio.run(app.open_pulls(repository))
+        assert [(pull.number, pull.pull_id) for pull in found] == [(9, expected)]  # the query answered
+
+
 def _answering(*answers: Any) -> AppGitHub:
     queue = list(answers)
 
