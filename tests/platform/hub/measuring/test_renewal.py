@@ -5,7 +5,7 @@ a bounded number of tries, the rows that need a person, and nothing doubled or h
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -18,9 +18,12 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import jobs, night, place, plan, publish, renewal, rules, settings, store, writer
-from agent_hub.pulls import handoff, lists, owner, reader
+from agent_hub.pulls import handoff, lists, owner, reader, sync
 from agent_hub.pulls import store as pulls
+from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.graphql import Pull
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream import publish as publish_frames
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.test_night import begun
 from tests.platform.hub.measuring.test_publish import ran, took
@@ -50,6 +53,27 @@ def core(desk: Desk, seed: Seed) -> str:
     seed.run("UPDATE hub.core_list_row SET at = %(at)s", {"at": FRESH})
     row(seed, str(found[0]), TESTS, ROW, at=RUN, duration=71.72, cores=4, result="pass")
     return str(found[0])
+
+
+@pytest.fixture
+def sent(desk: Desk) -> Iterator[publish_frames.MemoryPublisher]:
+    recorder = publish_frames.MemoryPublisher()
+    previous = publish_frames.set_publisher(recorder)
+    yield recorder
+    publish_frames.set_publisher(previous)
+
+
+def told(desk: Desk, sent: publish_frames.MemoryPublisher) -> int:
+    """How many frames told the organization's browsers since the last look that other rows need a person."""
+    found = [item for item in sent.items() if item.frame == "pulls" and item.data.get("measuring") is True]
+    assert all(str(item.audience.id) == desk.scene.org for item in found)
+    assert all(item.data == {"org_id": desk.scene.org, "measuring": True} for item in found)
+    sent.clear()
+    return len(found)
+
+
+def broken(connection: store.Connection, *_given: Any) -> None:
+    connection.execute("SELECT 1 / 0")
 
 
 def renewed(desk: Desk, now: datetime = NOON, environment: str = night.ENVIRONMENT) -> int:
@@ -428,16 +452,23 @@ def test_the_end_of_the_last_run_names_its_row_at_once(desk: Desk, seed: Seed, c
     assert shown(desk) == [(ROW, "no_room", None)]
 
 
-def test_a_stop_names_its_row_at_once(desk: Desk, seed: Seed, core: str) -> None:
+def test_a_stop_names_its_row_at_once(desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher) -> None:
     now = tries_failed(desk, seed, 0)
     assert renewed(desk, now - HOUR) == 1
+    sent.clear()
     stop(desk, str(runs(desk)[0][0]))
     assert shown(desk) == [(ROW, "stopped", None)]
+    assert told(desk, sent) == 1
 
 
 @pytest.mark.parametrize("written", [True, False])
 def test_the_end_of_the_writing_names_its_row_at_once(
-    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch, written: bool
+    desk: Desk,
+    seed: Seed,
+    core: str,
+    sent: publish_frames.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    written: bool,
 ) -> None:
     def ends(_context: Any, _run: publish.Run) -> writer.Written:
         if not written:
@@ -448,34 +479,59 @@ def test_the_end_of_the_writing_names_its_row_at_once(
     assert renewed(desk, now - 2 * HOUR) == 1
     finish(desk, now - HOUR, number=None)
     monkeypatch.setattr(publish, "_publish", ends)
+    sent.clear()
     assert publish.publish_waiting(desk.hub.app.state.hub) == 1
     assert shown(desk) == [(ROW, "to_merge", 7) if written else (ROW, "github_commit_unverified", None)]
+    assert told(desk, sent) == 1
 
 
-def merged_by_delivery(connection: Any, number: int, now: datetime) -> None:
-    [repo] = handoff.listed_repos(connection, CORE)
-    fields = {"title": f"Pull {number}", "state": "merged", "base": "develop", "head_sha": SHA_A, "merged_at": now}
-    assert handoff.write_pull(connection, repo, number, fields={**fields, "updated_at": now}, seq=1, now=now)
+def by_delivery(
+    connection: Any, number: int, now: datetime, effects: Effects, *, state: str = "merged", base: str = "develop"
+) -> None:
+    at = f"{now + timedelta(seconds=1):%Y-%m-%dT%H:%M:%SZ}"
+    merged = state == "merged"
+    pull = {
+        "number": number,
+        "title": f"Pull {number}",
+        "user": {"login": "someone"},
+        "draft": False,
+        "labels": [],
+        "state": "closed" if merged else state,
+        "merged": merged,
+        "base": {"ref": base, "sha": SHA_A},
+        "head": {"ref": f"feature-{number}", "sha": SHA_A},
+        "created_at": at,
+        "updated_at": at,
+        "merged_at": at if merged else None,
+        "closed_at": at if merged else None,
+    }
+    payload = {"action": "edited", "number": number, "repository": {"full_name": CORE}, "pull_request": pull}
+    reads = handoff.hand_off_safely(connection, "pull_request", payload, 1, now)
+    assert isinstance(reads, handoff.Reads)
+    effects.extend(reads.frames)
 
 
-def merged_by_reader(connection: Any, number: int, now: datetime) -> None:
+def by_reader(
+    connection: Any, number: int, now: datetime, effects: Effects, *, state: str = "merged", base: str = "develop"
+) -> None:
     [repo] = [found for found in pulls.listed(connection) if found.full_name == CORE]
+    ended = now if state == "merged" else None
     pull = Pull(
         number=number,
         title=f"Pull {number}",
         author="someone",
         draft=False,
         labels=(),
-        state="merged",
-        base="develop",
+        state=state,
+        base=base,
         head=f"feature-{number}",
         head_sha=SHA_A,
         base_sha=SHA_A,
-        merged_by="someone",
+        merged_by=None if ended is None else "someone",
         created_at=now,
         updated_at=now,
-        merged_at=now,
-        closed_at=now,
+        merged_at=ended,
+        closed_at=ended,
         review_decision=None,
         mergeable="UNKNOWN",
         rollup=None,
@@ -485,12 +541,24 @@ def merged_by_reader(connection: Any, number: int, now: datetime) -> None:
         checks=(),
         checks_cursor=None,
     )
-    pulls.write_pull(connection, repo, pull, pulls.Context(), cause="read", now=now)
+    pulls.write_pull(connection, repo, pull, pulls.Context(), cause="read", now=now, effects=effects)
 
 
-@pytest.mark.parametrize("merged", [merged_by_delivery, merged_by_reader])
+Written = Callable[..., None]
+WRITERS = pytest.mark.parametrize("written", [by_delivery, by_reader])
+
+
+def write(desk: Desk, written: Written, number: int, now: datetime, **values: str) -> None:
+    """The hub hears of a pull request, commits and then sends what it queued."""
+    effects = Effects()
+    with transaction(desk.hub.pool) as connection:
+        written(connection, number, now, effects, **values)
+    effects.flush()
+
+
+@WRITERS
 def test_a_merge_takes_its_rows_off_the_page_at_once(
-    desk: Desk, seed: Seed, core: str, merged: Callable[[Any, int, datetime], None]
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, written: Written
 ) -> None:
     now = tries_failed(desk, seed, 0)
     assert renewed(desk, now - 3 * HOUR) == 1
@@ -499,26 +567,72 @@ def test_a_merge_takes_its_rows_off_the_page_at_once(
     seed.pull(core, 8)
     assert renewed(desk, now) == 0
     assert shown(desk) == [(ROW, "to_merge", 7)]
-    with transaction(desk.hub.pool) as connection:
-        merged(connection, 8, now)  # one of somebody else
+    assert told(desk, sent) == 1
+    write(desk, written, 8, now)  # one of somebody else
     assert shown(desk) == [(ROW, "to_merge", 7)]
-    with transaction(desk.hub.pool) as connection:
-        merged(connection, 7, now)
+    assert told(desk, sent) == 0
+    write(desk, written, 7, now)
     assert shown(desk) == []
+    assert told(desk, sent) == 1
 
 
-@pytest.mark.parametrize("branch", ["develop", "staging"])
-def test_a_new_list_of_develop_takes_its_rows_off_the_page_at_once(
-    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch, branch: str
+@WRITERS
+@pytest.mark.parametrize("known", [True, False])
+def test_a_pull_request_into_another_base_takes_its_rows_off_the_page_at_once(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, written: Written, known: bool
 ) -> None:
+    """One the hub knew as one into develop, and one it hears of for the first time: neither brings the row there."""
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - HOUR) == 1
+    finish(desk, now - 0.5 * HOUR)
+    if known:
+        write(desk, written, 7, now, state="open")
+    assert renewed(desk, now) == 0
+    assert shown(desk) == [(ROW, "to_merge", 7)]
+    assert told(desk, sent) == 1
+    write(desk, written, 7, now + timedelta(seconds=2), state="open", base="staging")
+    assert shown(desk) == []
+    assert told(desk, sent) == 1
+
+
+@WRITERS
+def test_rows_that_cannot_be_stored_leave_the_pull_request_as_it_was_written(
+    desk: Desk,
+    seed: Seed,
+    core: str,
+    sent: publish_frames.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    written: Written,
+) -> None:
+    """Also after an error of the database, which ends a transaction without a savepoint."""
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - 3 * HOUR) == 1
+    finish(desk, now - 2 * HOUR)
+    seed.pull(core, 7)
+    assert renewed(desk, now) == 0
+    sent.clear()
+    with monkeypatch.context() as patched:
+        patched.setattr(renewal, "waiting", broken)
+        write(desk, written, 7, now)
+    assert desk.fleet.rows("SELECT state FROM hub.core_pull WHERE number = 7") == [("merged",)]
+    assert "the rows that wait are not stored" in caplog.text
+    assert shown(desk) == [(ROW, "to_merge", 7)]
+    assert told(desk, sent) == 0
+    assert renewed(desk, now) == 0  # the job corrects it
+    assert shown(desk) == []
+    assert told(desk, sent) == 1
+
+
+def read_list(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, now: datetime, branch: str = "develop", text: str | None = ""
+) -> None:
+    """The reader reads the list of the test runs with the row measured `now`; without a `text` it refuses it."""
+
     async def answer(*_given: Any) -> None:
         return None
 
-    now = tries_failed(desk, seed, 3)
-    assert renewed(desk, now) == 0
-    named = [(ROW, "no_room", None)]
-    assert shown(desk) == named
-    found = SimpleNamespace(text="", cut=False, entries={}, production="")
+    found = SimpleNamespace(text=text, cut=False, entries={}, production="")
     monkeypatch.setattr(reader, "repository_error", lambda _answer: None)
     monkeypatch.setattr(reader, "parse_lists", lambda *_given: [found])
     monkeypatch.setattr(lists, "texts", lambda *_given: "")
@@ -528,17 +642,114 @@ def test_a_new_list_of_develop_takes_its_rows_off_the_page_at_once(
     wanted = lists.Wanted(lists.Spec(branch=branch, list=TESTS, path="docs/test-results.csv"), "f" * 40)
     app: Any = SimpleNamespace(graphql=answer)
     assert asyncio.run(reader.Reader(app).read_lists(desk.hub.app.state.hub, repo, (wanted,)))
+
+
+@pytest.mark.parametrize("branch", ["develop", "staging"])
+def test_a_new_list_of_develop_takes_its_rows_off_the_page_at_once(
+    desk: Desk,
+    seed: Seed,
+    core: str,
+    sent: publish_frames.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    branch: str,
+) -> None:
+    now = tries_failed(desk, seed, 3)
+    assert renewed(desk, now) == 0
+    named = [(ROW, "no_room", None)]
+    assert shown(desk) == named
+    sent.clear()
+    read_list(desk, monkeypatch, now, branch)
     assert shown(desk) == ([] if branch == "develop" else named)
+    assert told(desk, sent) == (1 if branch == "develop" else 0)
 
 
-def test_another_lead_time_names_other_rows_at_once(desk: Desk, seed: Seed, core: str) -> None:
+def test_rows_that_cannot_be_stored_leave_the_list_as_it_was_read(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = tries_failed(desk, seed, 3)
+    assert renewed(desk, now) == 0
+    sent.clear()
+    monkeypatch.setattr(renewal, "waiting", broken)
+    read_list(desk, monkeypatch, now)
+    kept = "SELECT at FROM hub.core_list_row WHERE branch = 'develop' AND entry = %s"
+    assert desk.fleet.rows(kept, ROW) == [(now,)]
+    assert told(desk, sent) == 0
+
+
+@pytest.mark.parametrize(
+    ("job", "overview"),
+    [("sync_repos", []), ("sync_repos", [CORE]), ("sync_overview", [])],
+    ids=["unlisted", "only in the overview", "unlisted by the overview's pass"],
+)
+def test_a_repository_that_leaves_the_list_takes_its_rows_off_the_page_at_once(
+    desk: Desk,
+    seed: Seed,
+    core: str,
+    sent: publish_frames.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    job: str,
+    overview: list[str],
+) -> None:
+    """And brings them back when it is listed again. A renamed one is another repository of the list."""
+    now = tries_failed(desk, seed, 3)
+    assert renewed(desk, now) == 0
+    named = [(ROW, "no_room", None)]
+    assert shown(desk) == named
+    config = SimpleNamespace(core_repos_org=desk.scene.org, core_repo_aliases={})
+    context = SimpleNamespace(pool=desk.hub.pool, clock=lambda: now, config=config)
+    monkeypatch.setattr(sync, "_lags", lambda *_given: True)
+    monkeypatch.setattr("agent_hub.pulls.overview.setting", lambda *_given: overview)
+    others = (CoreRepo(None, "back", ("develop",)), CoreRepo("invented-org/other", None, ("develop",)))
+    whole = (CoreRepo(CORE, None, ("develop", "staging")), *others)
+
+    def passes(entries: tuple[CoreRepo, ...]) -> int:
+        monkeypatch.setattr("agent_hub.pulls.core_repos.load", lambda: entries)
+        sent.clear()
+        getattr(sync, job)(context)
+        return told(desk, sent)
+
+    assert passes(whole) == 0
+    assert shown(desk) == named
+    assert passes((CoreRepo("invented-org/renamed", None, ("develop", "staging")), *others)) == 1
+    assert shown(desk) == []
+    assert passes(whole) == 1
+    assert shown(desk) == named
+
+
+def test_another_lead_time_names_other_rows_at_once(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher
+) -> None:
     now = tries_failed(desk, seed, 3)
     assert renewed(desk, now) == 0
     task = listed(desk)["setting"]["task_id"]
+    sent.clear()
     setting(desk, task, free=None, renew_hours=4)
     assert shown(desk) == []
     setting(desk, task, free=None, renew_hours=24)
     assert shown(desk) == [(ROW, "no_room", None)]
+    assert told(desk, sent) == 2
+    setting(desk, task, free=None, renew_hours=23)
+    assert told(desk, sent) == 0  # the same rows
+
+
+def test_a_change_that_is_rolled_back_tells_nothing(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = tries_failed(desk, seed, 2)
+    assert renewed(desk, now - 2 * HOUR) == 1
+    unfinished(seed, now)
+    sent.clear()
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "waiting", broken)  # after the rows are stored, in the same transaction
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            place.place_waiting(desk.hub.app.state.hub)
+    assert shown(desk) == []
+    assert told(desk, sent) == 0
+    place.place_waiting(desk.hub.app.state.hub)
+    assert shown(desk) == [(ROW, "no_room", None)]
+    assert told(desk, sent) == 1
+    place.place_waiting(desk.hub.app.state.hub)
+    assert told(desk, sent) == 0
 
 
 def test_the_job_names_what_no_event_stored(
@@ -622,9 +833,11 @@ def test_rows_given_up_that_cannot_be_stored_hold_no_run(
 
 
 def test_a_setting_that_went_meanwhile_stores_nothing(desk: Desk, seed: Seed) -> None:
+    effects = Effects()
     with transaction(desk.hub.pool) as connection:
-        renewal.keep(connection, UUID(uuid7()), NOON)
+        renewal.keep(connection, UUID(uuid7()), NOON, effects=effects)
         assert connection.execute("SELECT count(given_up) FROM hub.measuring_setting").fetchone() == (0,)
+    assert effects.frames == []
 
 
 def test_a_row_without_a_result_or_a_red_one_starts_nothing(desk: Desk, seed: Seed, core: str) -> None:

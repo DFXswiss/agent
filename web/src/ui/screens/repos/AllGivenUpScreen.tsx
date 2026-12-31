@@ -3,12 +3,16 @@
 // `MeasuringScreen.tsx`.
 // The first that is too old first, as the hub stored them, or by repository; the further ones come while scrolling. The
 // search, the filters and the order are over the rows read so far, and the page counts nothing itself (KONZEPT E-101).
+// It reads the rows again when the hub says by a live frame that it stored them anew (`store/slices/repos.ts`), and after
+// a reconnect, which may have missed one; the rows shown stay until the answer is there.
 import '../../../core/i18n/lazy/measuring';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { type GivenUpPage, type GivenUpRow, LISTS, loadGivenUp, nameOf } from '../../../core/measuring/runs';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { useLiveReload } from '../../hooks/useLiveReload';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useHubPages } from '../../merges/pages';
 import { ListState } from '../../merges/parts';
@@ -23,7 +27,15 @@ function AllGivenUp({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const read = useHubPages<GivenUpPage>(org, (from) => loadGivenUp(app.tasks, org, from));
-  const { pages } = read;
+  const { pages, refresh } = read;
+  const told = useStore((state) => state.repos.measuring[org] ?? 0, app.store);
+  const heard = useRef(told);
+  useEffect(() => {
+    if (heard.current === told) return;
+    heard.current = told;
+    refresh();
+  }, [told, refresh]);
+  useLiveReload(app.store, refresh);
   // the hub may store the list anew between two pages, and a row then stands on both
   const items = [...new Map(pages.flatMap((page) => page.rows).map((item) => [givenUpKey(item), item])).values()];
   const filters = useMemo<FilterDef[]>(() => {

@@ -43,7 +43,8 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import night, plan, publish, rules, settings, store
-from agent_hub.pulls import owner
+from agent_hub.pulls import frames, owner
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.measuring")
 TRIES = 3
@@ -111,6 +112,8 @@ _SHOWN = (
     " FROM hub.measuring_setting WHERE org_id = %(org)s"
 )
 """One page of the stored rows; a place after the last one gives no row."""
+_OURS = "SELECT 1 FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s LIMIT 1"
+"""Whether a pull request is one of a measuring run."""
 
 
 @dataclass(frozen=True)
@@ -214,36 +217,61 @@ def _missed(kept: Sequence[Any], rows: Sequence[Any], earlier: Sequence[Any]) ->
     return sum(then.get(row) != before.get(row) for row in changed)
 
 
-def keep(connection: store.Connection, org_id: UUID, now: datetime, *, passing: bool = False) -> None:
-    """Store the rows that need a person as the page shows them; an unchanged answer writes nothing. The caller changed
-    what the answer rests on in the same transaction, and takes no lock of anything else afterwards but that of the
-    audit log: the row of the setting is held first, so that of two events at once the later one sees both. `passing`
-    is the call of the job: it logs the rows no event stored."""
+def _keep(connection: store.Connection, org_id: UUID, now: datetime, *, passing: bool) -> bool:
+    """`keep` in its savepoint: whether the stored rows changed."""
     held = connection.execute(
         "SELECT renew_hours, given_up FROM hub.measuring_setting WHERE org_id = %s FOR NO KEY UPDATE", (org_id,)
     ).fetchone()
     if held is None:
-        return
+        return False
     lead, kept = timedelta(hours=held[0]), held[1]
     rows = waiting(connection, org_id, lead, now)
     answer = {"total": len(rows), "rows": rows}
     if answer == kept:
-        return
+        return False
     connection.execute("UPDATE hub.measuring_setting SET given_up = %s WHERE org_id = %s", (Jsonb(answer), org_id))
     if passing and kept is not None:
         missed = _missed(kept["rows"], rows, waiting(connection, org_id, lead, now - PASSES))
         if missed:
             LOG.warning("measuring.renew organization=%s: no event stored %d of the rows that wait", org_id, missed)
+    return bool(kept or rows)  # the pages show no rows and rows never stored alike
 
 
-def moved(connection: store.Connection, org_id: UUID, repo_id: UUID, number: int, now: datetime) -> None:
-    """A pull request was merged, closed or opened again: `keep` when it is one of a measuring run."""
-    ours = connection.execute(
-        "SELECT 1 FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s LIMIT 1",
-        (org_id, repo_id, number),
-    ).fetchone()
-    if ours is not None:
-        keep(connection, org_id, now)
+def keep(
+    connection: store.Connection,
+    org_id: UUID,
+    now: datetime,
+    *,
+    effects: Effects,
+    only: tuple[str, tuple[Any, ...]] | None = None,
+    passing: bool = False,
+) -> None:
+    """Store the rows that need a person as the page shows them; an unchanged answer writes nothing. The caller changed
+    what the answer rests on in the same transaction, and takes no lock of anything else afterwards but that of the
+    audit log: the row of the setting is held first, so that of two events at once the later one sees both.
+
+    `effects` takes one content-free frame when the stored rows changed, by which the open pages read them again; the
+    caller sends it after its commit, and never after a rollback. All of it runs in a savepoint: an error is logged,
+    stores and tells nothing and leaves the caller's own work as it is, and the next pass of the job stores the rows.
+    `only` is a statement that has to find a row first, else there is nothing to do. `passing` is the call of the job:
+    it logs the rows no event stored."""
+    try:
+        with connection.transaction():
+            if only is not None and connection.execute(*only).fetchone() is None:
+                return
+            changed = _keep(connection, org_id, now, passing=passing)
+    except Exception:  # these rows are only shown: what they rest on is written all the same
+        LOG.exception("measuring.renew organization=%s: the rows that wait are not stored", org_id)
+        return
+    if changed:
+        effects.org_frame(org_id, frames.FRAME, {"org_id": str(org_id), "measuring": True})
+
+
+def moved(
+    connection: store.Connection, org_id: UUID, repo_id: UUID, number: int, now: datetime, *, effects: Effects
+) -> None:
+    """A pull request is new to the hub, changed its state or its base: `keep` when it is one of a measuring run."""
+    keep(connection, org_id, now, effects=effects, only=(_OURS, (org_id, repo_id, number)))
 
 
 def shown(connection: store.Connection, org_id: UUID, begin: int = 0) -> tuple[dict[str, Any], int | None]:
@@ -354,9 +382,8 @@ def renew_waiting(context: Any) -> int:
     with transaction(context.pool) as connection:
         orgs = connection.execute("SELECT org_id FROM hub.measuring_setting ORDER BY org_id").fetchall()
     for (org_id,) in orgs:
-        try:
-            with transaction(context.pool) as connection:
-                keep(connection, org_id, now, passing=True)
-        except Exception:  # the page keeps the rows as they are, and the next pass stores them again
-            LOG.exception("measuring.renew organization=%s: the rows that wait are not stored", org_id)
+        effects = Effects()
+        with transaction(context.pool) as connection:
+            keep(connection, org_id, now, effects=effects, passing=True)
+        effects.flush()
     return count

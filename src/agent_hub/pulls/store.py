@@ -59,6 +59,7 @@ from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, head_rows, lock_head, new_id, own_displays, rollup
 from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
+from agent_hub.sessions.effects import Effects
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -1014,14 +1015,25 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
     return {"changed_files": before["changed_files"], "changed_files_head": before["changed_files_head"]}
 
 
-def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
+def write_pull(
+    connection: Any,
+    repo: Repo,
+    pull: Pull,
+    context: Context,
+    *,
+    cause: str,
+    now: datetime,
+    effects: Effects | None = None,
+) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`) and then
     that of the repository's heads (`agent_hub.pulls.locks`), under which no push moves a base: the merge state of an
     answer the base moved under is not written (`Context.seen`). Routes of the Agent API take the claim lock, so nobody
     waits for either of the two while holding it. `now` is when the read began: a read that began before the one the
-    row holds writes nothing, since the reader beside this one asked GitHub later (`reader.Reader.beside`, ADR-4716)."""
+    row holds writes nothing, since the reader beside this one asked GitHub later (`reader.Reader.beside`, ADR-4716).
+    A pull request of a measuring run that is new or changed its state or base stores the rows that need a person anew
+    (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that tells it, sent after the commit."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
@@ -1136,10 +1148,12 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
-    if before is not None and before["state"] != pull.state:
+    if before is None or (before["state"], before["base"]) != (pull.state, pull.base):
         from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
 
-        renewal.moved(connection, repo.org_id, repo.id, pull.number, now)  # last: it holds the row of the setting
+        announced = Effects() if effects is None else effects
+        # last: it holds the row of the setting
+        renewal.moved(connection, repo.org_id, repo.id, pull.number, now, effects=announced)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     # an answer the base moved under is asked again like one GitHub still computes
     return Written(answered or checks or reviews, mergeable_unanswered(pull) or (moved and pull.state == "open"))

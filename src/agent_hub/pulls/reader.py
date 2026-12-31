@@ -116,6 +116,7 @@ from agent_hub.pulls.graphql import (
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
 from agent_hub.records import contained
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -774,11 +775,13 @@ class Reader:
                 with transaction(context.pool) as connection:
                     lists.refuse(connection, repo, item, error.code)
                 continue
+            effects = Effects()
             with transaction(context.pool) as connection:
                 now = context.clock()
                 lists.write(connection, repo, item, rows, now)
-                if item.spec.branch == BASE:
-                    renewal.keep(connection, repo.org_id, now)  # last: it holds the row of the setting
+                if item.spec.branch == BASE:  # last: it holds the row of the setting
+                    renewal.keep(connection, repo.org_id, now, effects=effects)
+            effects.flush()
         return True
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:
@@ -879,10 +882,10 @@ class Reader:
             count_contained=contained.on(context.config.features),
             seen=seen,
         )
+        cause, effects = "reconcile" if by_reconcile else "read", Effects()
         with transaction(context.pool) as connection:
-            written = store.write_pull(
-                connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
-            )
+            written = store.write_pull(connection, repo, whole, context_of, cause=cause, now=now, effects=effects)
+        effects.flush()
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now

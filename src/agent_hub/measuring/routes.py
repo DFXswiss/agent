@@ -47,6 +47,7 @@ from agent_hub.measuring import orders, plan, read, renewal, settings, sources, 
 from agent_hub.measuring.rules import MAX_ROWS, MOVED
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
@@ -233,13 +234,15 @@ async def stop_run(
             raise HubError("conflict") from error
         if devices is None:
             raise HubError("not_found")
-        renewal.keep(connection, org_id, now)
+        renewal.keep(connection, org_id, now, effects=effects)
         _audit(connection, user=user, action="measuring_run.stop", org=org_id, run=run, now=now)
         told.extend(devices)
         return {"id": str(run), "stopped": True}
 
     told: list[UUID] = []
+    effects = Effects()
     answer = await _run(context, work)
+    effects.flush()
     for device in told:
         hint(device, "reconcile")
     signals.emit(MOVED, run_id=run)
@@ -261,7 +264,7 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
         if not changed:
             recorder.unchanged()
             return setting.described
-        renewal.keep(connection, org_id, now)  # another lead time names other rows
+        renewal.keep(connection, org_id, now, effects=effects)  # another lead time names other rows
         append_audit(
             connection,
             AuditRow(
@@ -277,7 +280,10 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
         )
         return setting.described
 
-    return await _run(context, work)
+    effects = Effects()
+    answer = await _run(context, work)
+    effects.flush()
+    return answer
 
 
 @router.post("/v1/device/measuring-jobs/{id}/start", auth="device", right="device")

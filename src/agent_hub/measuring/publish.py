@@ -51,6 +51,7 @@ from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
 from agent_hub.measuring import night, rules, store, text, writer
 from agent_hub.pulls import lists
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.measuring")
 GIVE_UP = timedelta(hours=6)
@@ -496,6 +497,7 @@ def publish_waiting(context: Any) -> int:
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_RUNS, (rules.PUBLISHING,)).fetchall()]
     count = 0
+    effects = Effects()
     for run in found:
         try:
             written = _publish(context, run)
@@ -510,7 +512,8 @@ def publish_waiting(context: Any) -> int:
                 count += store.published(
                     connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
                 )
-                renewal.keep(connection, run.org_id, now)
+                renewal.keep(connection, run.org_id, now, effects=effects)
+            effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
             continue
@@ -520,7 +523,8 @@ def publish_waiting(context: Any) -> int:
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
-                renewal.keep(connection, run.org_id, now)
+                renewal.keep(connection, run.org_id, now, effects=effects)
+            effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
     _refresh_conflicts(context)
     return count

@@ -540,6 +540,7 @@ def write_pull(
     now: datetime,
     count_contained: bool = False,
     readied: list[tuple[datetime, datetime]] | None = None,
+    effects: Effects | None = None,
 ) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
     request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
@@ -547,7 +548,9 @@ def write_pull(
     `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
     merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
     (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
-    pull request out of draft (`Read.readied`)."""
+    pull request out of draft (`Read.readied`). A pull request of a measuring run that is new or changed its state or
+    base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that
+    tells it."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
@@ -572,10 +575,12 @@ def write_pull(
         )
     if count_contained and contained.moves_count(old, fields, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
-    if old is not None and old["state"] != fields["state"]:
+    if old is None or (old["state"], old["base"]) != (fields["state"], fields["base"]):
         from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
 
-        renewal.moved(connection, repo.org_id, repo.id, number, now)  # last: it holds the row of the setting
+        announced = Effects() if effects is None else effects
+        # last: it holds the row of the setting
+        renewal.moved(connection, repo.org_id, repo.id, number, now, effects=announced)
     return True
 
 
@@ -842,7 +847,7 @@ def _open_with_head(connection: Any, repo: Repo, head_sha: str) -> list[int]:
 class Hand:
     """One delivery handed to one listed repository: the transaction, the repository, the event, its payload, its
     `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`); `unread` takes the pull
-    requests that changed without a read of GitHub (`Reads.unread`)."""
+    requests that changed without a read of GitHub (`Reads.unread`), `effects` the live frames of the hand-off."""
 
     connection: Any
     repo: Repo
@@ -852,6 +857,7 @@ class Hand:
     now: datetime
     count_contained: bool = False
     unread: list[told.Key] = field(default_factory=list)
+    effects: Effects | None = None
 
 
 Handler = Callable[[Hand], list[Read]]
@@ -873,6 +879,7 @@ def _pull_request(hand: Hand) -> list[Read]:
             now=hand.now,
             count_contained=hand.count_contained,
             readied=readied,
+            effects=hand.effects,
         )
     closed = fields is not None and hand.payload.get("action") == "closed"
     key = Key.pull(hand.repo.id, number)
@@ -1079,7 +1086,8 @@ def hand_off(
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
     transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`.
     `effects` takes the `pr_watch` frame of every linked pull request's link whose cause of a failed read the delivery
-    cleared (`linked.cause_frames`), sent after the commit; `unread` the pull requests of `Reads.unread`."""
+    cleared (`linked.cause_frames`) and the frame of the rows of measuring runs that need a person (`write_pull`), sent
+    after the commit; `unread` the pull requests of `Reads.unread`."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
@@ -1087,7 +1095,7 @@ def hand_off(
     reads: list[Read] = []
     alone: list[told.Key] = [] if unread is None else unread
     for repo in listed_repos(connection, full_name):
-        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone)))
+        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone, effects)))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -1101,10 +1109,9 @@ def hand_off(
 
 
 class Reads(list[Read]):
-    """The reads a hand-off asks for, with the live frames it queued (`frames`: the `pr_watch` frame of a linked pull
-    request whose cause of a failed read the delivery cleared) and the pull requests that changed without a read of
-    GitHub (`unread`: a check of the head ended and the CI state stayed); `enqueue` sends and announces them after the
-    commit, with the reads."""
+    """The reads a hand-off asks for, with the live frames it queued (`frames`, the `effects` of `hand_off`) and the
+    pull requests that changed without a read of GitHub (`unread`: a check of the head ended and the CI state stayed);
+    `enqueue` sends and announces them after the commit, with the reads."""
 
     def __init__(
         self, reads: Sequence[Read] = (), frames: Effects | None = None, unread: Sequence[told.Key] = ()

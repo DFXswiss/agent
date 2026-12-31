@@ -415,6 +415,58 @@ describe('the page of the measuring runs', () => {
     expect(screen.queryByTestId('measuring.given.all.count')).toBeNull();
   });
 
+  const told = (t: TaskWorld) => act(() => frames.pulls(t.store, { org_id: t.org, measuring: true }));
+  const reconnected = (t: TaskWorld) =>
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+
+  it.each([
+    ['the live frame', told],
+    ['a reconnect', reconnected],
+  ] as const)('shows the rows that need a person anew on %s, on the card', async (_, news) => {
+    const given = (rows: readonly ReturnType<typeof givenUpRow>[]) => ({ given_up: { total: rows.length, rows } });
+    const { t, answer, reads } = await open(runPage([], given([givenUpRow('hub/1')])));
+    expect(await screen.findByTestId('measuring.given')).toHaveTextContent('hub/1');
+    const before = reads.length;
+    answer.now = runPage([], given([givenUpRow('hub/2')]));
+    news(t);
+    await waitFor(() => expect(screen.getByTestId('measuring.given')).toHaveTextContent('hub/2'));
+    expect(reads).toHaveLength(before + 1);
+  });
+
+  it.each([
+    ['the live frame', told],
+    ['a reconnect', reconnected],
+  ] as const)('reads every page shown again on %s, and the rows stay meanwhile', async (_, news) => {
+    const page = (entry: string, next: number | null) =>
+      runPage([], { given_up: { total: 2, rows: [givenUpRow(entry)] }, next_given_from: next });
+    const { t, answer, further, reads } = await open(page('hub/1', 10), {}, 'en', '/given/all', () => page('hub/2', null));
+    expect(await screen.findAllByTestId('measuring.given')).toHaveLength(1);
+    readOn('measuring.given.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(2));
+    const names = () => screen.getAllByTestId('measuring.given').map((row) => row.textContent?.slice(0, 5));
+    // a read that fails takes nothing away
+    answer.now = null;
+    news(t);
+    await waitFor(() => expect(reads).toEqual([null, '10', null]));
+    expect(names()).toEqual(['hub/1', 'hub/2']);
+    answer.now = page('hub/3', 10);
+    further.now = () => page('hub/4', null);
+    news(t);
+    expect(names()).toEqual(['hub/1', 'hub/2']);
+    await waitFor(() => expect(names()).toEqual(['hub/3', 'hub/4']));
+    expect(reads).toEqual([null, '10', null, null, '10']);
+    act(() => frames.pulls(t.store, { org_id: t.org })); // a change of a pull request
+    expect(reads).toHaveLength(5);
+  });
+
+  it('reads the list again after the live frame when its first read failed', async () => {
+    const { t, answer } = await open(null, {}, 'en', '/given/all');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    answer.now = runPage([], { given_up: { total: 1, rows: [givenUpRow('hub/1')] } });
+    told(t);
+    expect(await screen.findByTestId('measuring.given')).toHaveTextContent('hub/1');
+  });
+
   it('says that the rows that need a person could not be read, and that there is none', async () => {
     const { answer } = await open(null, {}, 'en', '/given/all');
     expect(await screen.findByRole('alert')).toHaveTextContent('The values that wait for a person could not be read.');

@@ -60,6 +60,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.device.features import RUN_PLACED
 from agent_hub.measuring import precedence, renewal, rules, settings, store
 from agent_hub.scheduler import diskroom, load, occupancy
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 
 FEATURE = "ci.measuring"
@@ -368,13 +369,15 @@ def _step(context: Any, job: store.Job, until: float) -> store.Placement | None:
 def place_waiting(context: Any) -> int:
     """One pass of the job `measuring.place` (module docstring); the number of VMs it placed."""
     _tell(_watch(context.pool, context.clock(), context.config.device_online_seconds))
+    effects = Effects()
     with transaction(context.pool) as connection:
         now = context.clock()
         settled = store.settle(connection, now)
         store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
         for org_id in store.ended(connection, now) if settled else ():
-            renewal.keep(connection, org_id, now)
+            renewal.keep(connection, org_id, now, effects=effects)
         jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()))
+    effects.flush()
     for run in settled:
         signals.emit(rules.MOVED, run_id=run)
     count = 0
