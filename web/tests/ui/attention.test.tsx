@@ -75,6 +75,8 @@ const SUMMARY = {
   working: 1,
   done_since: 4,
   open_working: 1,
+  open_pending: 0,
+  open_unknown: 0,
   open_waiting: 2,
   open_no_agent: 5,
   closed_since: 2,

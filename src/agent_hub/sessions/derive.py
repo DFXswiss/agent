@@ -254,7 +254,7 @@ class TaskState:
     since: datetime | None = None
 
 
-def task_state(
+def task_state(  # noqa: PLR0911 - one answer per step of the order of ADR-4759 section 4
     *,
     closed: bool,
     parts: Parts,

@@ -68,16 +68,7 @@ export const NUMBER_MAX = 2 ** 53 - 1;
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const STATUSES = ['todo', 'inProgress', 'completed'] as const;
 export const URGENCIES = ['low', 'normal', 'high', 'urgent'] as const;
-export const STATES = [
-  'scheduling',
-  'starting',
-  'working',
-  'pending',
-  'unknown',
-  'idle',
-  'failed',
-  'closed',
-] as const;
+export const STATES = ['scheduling', 'starting', 'working', 'pending', 'unknown', 'idle', 'failed', 'closed'] as const;
 export const OVERVIEWS = ['working', 'pending', 'unknown', 'waiting', 'no_agent'] as const;
 export const SITUATIONS = [
   'answer',

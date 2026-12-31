@@ -191,11 +191,7 @@ function SessionView({ row }: { readonly row: SessionRow }) {
           >
             {row.title ?? <NoName t={t} text={t('names.task.unknown')} id={item.task_id} />}
           </Link>
-          <span
-            className="rounded bg-gray-100 px-2 text-sm"
-            data-testid="monitoring.session.state"
-            data-state={shown}
-          >
+          <span className="rounded bg-gray-100 px-2 text-sm" data-testid="monitoring.session.state" data-state={shown}>
             {t(`task.state.${shown}`)}
           </span>
         </Header>

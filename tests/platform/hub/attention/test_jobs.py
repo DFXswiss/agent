@@ -77,18 +77,14 @@ def test_recheck_follows_the_device_assignment_of_a_waiting_task(
 
 
 @pytest.mark.parametrize(
-    ("column", "at", "reason"),
-    [
-        ("github_wait_until", "github_wait_at", "github_wait"),
-        ("retry_wait_until", "retry_wait_at", "model_retry"),
-    ],
+    ("wait", "reason"),
+    [("github_wait", "github_wait"), ("retry_wait", "model_retry")],
 )
 def test_a_timed_wait_whose_time_passed_ends_without_a_report(
     situation: Situation,
     published: MemoryPublisher,
     caplog: pytest.LogCaptureFixture,
-    column: str,
-    at: str,
+    wait: str,
     reason: str,
 ) -> None:
     """HOT-52, ADR-4759: a runner restarted during a reported wait never reports its end; once the time has passed the
@@ -99,7 +95,9 @@ def test_a_timed_wait_whose_time_passed_ends_without_a_report(
     context = situation.hub.app.state.hub
     begun = context.clock()
     until = begun + timedelta(minutes=20)
-    situation.desk.execute(f"UPDATE hub.session SET {column} = %s, {at} = %s WHERE id = %s", until, begun, session)
+    situation.desk.execute(
+        f"UPDATE hub.session SET {wait}_until = %s, {wait}_at = %s WHERE id = %s", until, begun, session
+    )
     effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
         row = lock_task(connection, task)

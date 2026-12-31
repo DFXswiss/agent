@@ -953,10 +953,10 @@ def _record(row: dict[str, Any], record: object) -> str | None:
     return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
 
 
-def situation(answer: dict[str, Any], access: str | None = None) -> str:
+def situation(answer: dict[str, Any], access: str | None = None) -> str:  # noqa: PLR0911 - one sentence per situation
     """The task's situation in one plain sentence (state, its reason and the next step, `access` as `diagnose.task_next`
-    takes it); a closed task is closed even
-    when a question was left open; any other one that waits for a person or is stuck says why (`_record`)."""
+    takes it); a closed task is closed even when a question was left open; any other one that waits for a person or is
+    stuck says why (`_record`)."""
     row = answer["task"]
     state = row.get("state")
     if state == "scheduling":

@@ -94,7 +94,9 @@ export function parsePeople(body: unknown): PeopleCounts | null {
 function personWorkStates(value: unknown, open: number): Record<WorkState, number> | null | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value)) return null;
-  const entries = WORK_STATES.map((state) => [state, value[state] ?? (WAIT_STATES.includes(state) ? 0 : null)] as const);
+  const entries = WORK_STATES.map(
+    (state) => [state, value[state] ?? (WAIT_STATES.includes(state) ? 0 : null)] as const,
+  );
   if (!entries.every(([, count]) => isCount(count, 0))) return null;
   const sum = entries.reduce((total, [, count]) => total + (count as number), 0);
   return sum > open ? null : (Object.fromEntries(entries) as Record<WorkState, number>);

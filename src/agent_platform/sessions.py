@@ -485,8 +485,8 @@ def _counts(
 OVERVIEW_KEYS = ("working", "pending", "unknown", "waiting", "no_agent")
 OVERVIEW_HELP = (
     "only open tasks: in progress (working), waiting for something other than a person (pending), on a device that does"
-    " not answer (unknown), waiting for a question (waiting), without an agent (no-agent), or one situation of the start"
-    " page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
+    " not answer (unknown), waiting for a question (waiting), without an agent (no-agent), or one situation of the"
+    " start page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
 )
 LIST_OVERVIEW_HELP = (
     OVERVIEW_HELP + ", or stalled: idle tasks whose agent announced further work of its own (read in the task's chat)"

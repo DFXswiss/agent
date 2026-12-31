@@ -1,7 +1,7 @@
 """U-HUB-attention (overview): the start page's numbers read only the attention records - every record of an open
 task falls into exactly one of `working`, `pending`, `unknown`, `waiting` and `no_agent`, a closed task into none
-(contracts/changes/HOME-COUNTS.md), including the edge cases of the derivation (a task captured and not started, an ended or failed
-session of an open task, a wait for quota, a question while the task is idle)."""
+(contracts/changes/HOME-COUNTS.md), including the edge cases of the derivation (a task captured and not started, an
+ended or failed session of an open task, a wait for quota, a question while the task is idle)."""
 
 from __future__ import annotations
 

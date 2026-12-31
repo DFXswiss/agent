@@ -330,7 +330,9 @@ def _session(row: Sequence[Any], now: datetime) -> tuple[bool, list[Wait]]:
     return False, found
 
 
-def _operation(row: Sequence[Any], now: datetime) -> tuple[bool, Wait | None]:
+def _operation(  # noqa: PLR0911 - one answer per row of the table of ADR-4759 section 3
+    row: Sequence[Any], now: datetime
+) -> tuple[bool, Wait | None]:
     """Whether the operation of a row of `parts_sql` works, and what it waits for or that it is unknown."""
     operation, session = UUID(row[0]), UUID(row[1])
     op_type, state, created, session_state = row[2], row[3], _at(row[4]), row[5]

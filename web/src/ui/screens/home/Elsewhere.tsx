@@ -43,7 +43,8 @@ export function elsewhereOf(org: string, across: AttentionAcross | null, of: Els
     .filter((entry) => entry.org_id !== org)
     .map((entry) => ({
       org: entry.org_id,
-      count: 'by' in of ? entry.summary.open_total : entry.summary[TILE_FIELD[of.show]],
+      // 0 for a counter an older hub does not name (ADR-4759), as in the tile
+      count: 'by' in of ? entry.summary.open_total : (entry.summary[TILE_FIELD[of.show]] ?? 0),
       to:
         'by' in of
           ? `/o/${encodeURIComponent(entry.org_id)}/people`
