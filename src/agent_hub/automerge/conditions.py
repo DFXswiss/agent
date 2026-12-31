@@ -304,8 +304,8 @@ class Facts:
     """The check of the rows of the heavy runs is red, has open runs or no result yet (`rules.checks.ROWS`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
     rows_unread: bool = False
-    """Of `rows_open`: that check has no result the hub could read (`rules.checks.rows_state` `pending`), so nobody knows
-    of an open or red run: shown only, as `READY_UNREAD` in place of `HEAVY_ROWS` (`draft_reason`)."""
+    """Of `rows_open`: the hub could read no result of that check (`rules.checks.rows_state` `pending`), so nobody
+    knows of an open or red run: shown only, as `READY_UNREAD` in place of `HEAVY_ROWS` (`draft_reason`)."""
     light_open: bool = False
     """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
     reason `checks` of a draft (`draft_reason`), and asked by no decision."""

@@ -430,7 +430,7 @@ class State:
     head and reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of `reads.READ_REASONS` in
     it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time.
     `OUTDATED` in it marks that the pass named a reason in place of an order taken back, or the other way round, so the
-    next decision rests on what the last one left (`_taken_back`)."""
+    next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`)."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -999,12 +999,30 @@ def _unmarked(noted: list[str]) -> list[str]:
     return [key for key in noted if key not in READ_REASONS and key != OUTDATED]
 
 
+def _with_mark(noted: list[str], key: str) -> list[str]:
+    """`noted` with the mark `OUTDATED` where `_marked` finds it again: first beside a shown `outdated`, else last,
+    right behind the shown wait `key`."""
+    if key == OUTDATED:
+        return [OUTDATED, *noted]
+    return [*(name for name in noted if name != key), key, OUTDATED]
+
+
+def _marked(state: State) -> bool:
+    """Whether the mark `OUTDATED` in `State.noted` was written with the reason the row shows (`_with_mark`). A hub
+    before the column, back after a rollback, writes a reason and leaves `noted`: a mark beside another reason than its
+    own says nothing."""
+    noted = state.noted or []
+    if state.reason == OUTDATED:
+        return noted[:1] == [OUTDATED]
+    return state.reason is not None and noted[-2:] == [_wait_key(state.reason, state.class_reason), OUTDATED]
+
+
 def _repeats(before: State | None, head_key: str | None, key: str) -> bool:
     """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and nothing of
     `RESUMED` came in between. An `outdated` the hub's own pass named ended no attempt."""
     if before is None or key not in _noted(before, head_key):
         return False
-    return before.reason not in RESUMED or (before.reason == OUTDATED and OUTDATED in (before.noted or ()))
+    return before.reason not in RESUMED or (before.reason == OUTDATED and _marked(before))
 
 
 def _at_head(state: State, facts: Facts) -> State:
@@ -1641,10 +1659,11 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
 def _taken_back(state: State | None) -> bool:
     """Whether the hub took the link's last order back (`_not_ordered`): waiting `outdated`, no attempt, no facts. The
     reason the hub's own pass named since says nothing of it (`name_wait`): the mark `OUTDATED` in `State.noted` turns
-    the answer round, so it is always that of the last decision."""
+    the answer round, so it is always that of the last decision; a mark a previous hub left beside a reason of its own
+    turns nothing (`_marked`)."""
     if state is None or (state.state, state.attempt, state.facts_key) != (WAITING, None, None):
         return False
-    return (state.reason == OUTDATED) is not (OUTDATED in (state.noted or ()))
+    return (state.reason == OUTDATED) is not _marked(state)
 
 
 def _rests(connection: Connection, link: Link, state: State | None, found: hubfacts.Kept, memo: Prefetched) -> bool:
@@ -2055,7 +2074,7 @@ def name_wait(
     if not named:
         noted = _with(noted, _wait_key(reason, why))
     if (reason == OUTDATED) is not (_taken_back(before) and state.head_key == facts.head_key):
-        noted = [*noted, OUTDATED]
+        noted = _with_mark(noted, _wait_key(reason, why))
     after = replace(after, state=WAITING, reason=reason, class_reason=why, detail=None, noted=noted or None)
     _write(connection, key, before, after, now)
     SETTLED.pop(key, None)  # the pass's decision just undone has the same stamp: the next report decides in full

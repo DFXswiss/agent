@@ -928,6 +928,29 @@ def test_no_name_changes_whether_an_order_was_taken_back(checkpoints: Checkpoint
         assert (store.OUTDATED in (found.noted or ())) is ((reason == "outdated") is not back)
 
 
+@pytest.mark.parametrize(("named", "written"), [("checks", "review2"), ("checks", "outdated"), ("outdated", "review2")])
+def test_a_mark_a_previous_hub_left_beside_its_own_reason_says_nothing(
+    checkpoints: Checkpoints, named: str, written: str
+) -> None:
+    """A hub before the column `noted`, back after a rollback, writes its reason and leaves the mark of the name. Red
+    before: the mark turned the answer of that hub's decision round until the next decision with facts."""
+    if named == "checks":
+        taken_back(checkpoints)
+        freeze(checkpoints, frozen=False)
+        finished(checkpoints, RED)
+    else:
+        ready(checkpoints)
+        core_repo(checkpoints)
+        freeze(checkpoints)
+        finished(checkpoints, facts())
+    policy.set_hand_over(True)
+    assert reason_by(checkpoints, "pass", {}) == named
+    assert store.OUTDATED in noted(checkpoints)
+    assert store._taken_back(row_of(checkpoints)) is (named == "checks")
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET reason = %s WHERE tag = %s", written, TAG)
+    assert store._taken_back(row_of(checkpoints)) is (written == "outdated")
+
+
 def test_a_named_obstacle_of_the_hand_over_is_decided_in_full_by_the_next_report(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
