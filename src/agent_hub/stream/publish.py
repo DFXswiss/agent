@@ -65,7 +65,10 @@ CLOSE_KEYS_BATCH = 100
 # An internal frame that is never sent to a browser: `{session_id, seq}` names the new latest live frame of a session's
 # platform browser (`hub.browser_live`, KOR-44); every hub process reads it and sends `browser_live` to its streams.
 BROWSER_LIVE_REF = "browser_live_ref"
-PUBLISHED_FRAMES = (BROWSER_FRAMES - {"hello", "resync", "browser_live"}) | {CLOSE_KEYS, BROWSER_LIVE_REF}
+# An internal frame that is never sent to a browser: every hub process begins the next pass of its wakeable job
+# `data["job"]` (`agent_hub.jobs.wake`). A process without a bus sends it (`agent_hub.stream.bus.wake_job`, ADR-4753).
+JOB_WAKE = "job_wake"
+PUBLISHED_FRAMES = (BROWSER_FRAMES - {"hello", "resync", "browser_live"}) | {CLOSE_KEYS, BROWSER_LIVE_REF, JOB_WAKE}
 # 03-api.md section 6.2: every hint of GET /v1/device/ws; `hello` is sent by the socket itself.
 DEVICE_HINTS = frozenset(
     {

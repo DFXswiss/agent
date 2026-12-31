@@ -13,6 +13,7 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   `NOTIFY_LIMIT` bytes (PostgreSQL allows 8000) travels as `{"i", "a", "f", "w", "r": true}` instead (without the
   data): the other processes send `resync {buffer_overflow}` to the browsers of that audience that would have
   received the frame (same filter: workgroup, monitoring flag) or `reconcile` to the device, and the receivers pull.
+  A command without a bus sends the one frame `job_wake` itself, inside its transaction (`wake_job`).
 
 Messages carry identifiers, metadata and items that are signed or encrypted end to end; never plaintext content.
 Sending is asynchronous: `send` and `send_events` queue the text, a sender thread issues `pg_notify` in order over the
@@ -50,10 +51,11 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended, parse
 from agent_hub.http import timing
-from agent_hub.stream.publish import CLOSE_KEYS, Audience, Published, check
+from agent_hub.stream.publish import ALL, CLOSE_KEYS, JOB_WAKE, Audience, Published, check
 
 LOG = logging.getLogger("agent_hub.stream")
 STREAM_CHANNEL = "hub_stream"
@@ -134,6 +136,14 @@ def decode(text: str) -> BusMessage:
     item = Published(audience=audience, frame=data["f"], data=body, wg_id=wg)
     check(item)
     return BusMessage(data["i"], item, oversized)
+
+
+def wake_job(connection: psycopg.Connection[Any], job: str) -> None:
+    """Wake the wakeable job `job` in every hub process when the running transaction is committed, never on a rollback:
+    for a command, a process of its own without a bus, that changes what the job works on (ADR-4753). The notification
+    is part of the transaction, so it is never sent without the change nor the change made without it."""
+    item = Published(Audience("all", ALL), JOB_WAKE, {"job": job})
+    connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, encode(uuid7(), item)))
 
 
 Connect = Callable[..., psycopg.Connection[Any]]

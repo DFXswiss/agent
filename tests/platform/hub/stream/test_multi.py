@@ -13,7 +13,7 @@ import pytest
 
 from agent_hub.http.context import HubContext
 from agent_hub.stream import service as service_module
-from agent_hub.stream.bus import GAP
+from agent_hub.stream.bus import GAP, wake_job
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.vnc import relay
 from tests.platform.hub.agents.support import stored_agent
@@ -85,6 +85,23 @@ def test_two_hubs_share_events_frames_and_hints(scene: Scene, hub: HubHarness, l
         live.service.publish(Published(org, "event", {}))
         assert here.quiet() == []
         assert there.quiet() == []
+
+
+def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
+    hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`wake_job` of another process (ADR-4753): the hub that listens wakes its own job in under a second, not before
+    the commit and never after a rollback."""
+    woken: list[str] = []
+    monkeypatch.setattr(service_module, "wake", woken.append)
+    with hub.pool.connection() as connection:
+        with connection.transaction():
+            wake_job(connection, "ops.lost")
+            raise psycopg.Rollback
+        with connection.transaction():
+            wake_job(connection, "ops.collect")
+            assert woken == []
+    assert wait_for(lambda: woken, timeout=1.0) == ["ops.collect"]
 
 
 def test_a_gap_ends_the_streams_and_screens_of_ended_keys(
