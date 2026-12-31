@@ -1996,9 +1996,7 @@ class ScopedClient:
             self._check_pending(recovery)
         elif method != "GET":
             self._check_write(method, rest, json)
-        answer = self._sent(
-            method, path, json=json, params=params, etag=etag if method == "GET" else None, check=check
-        )
+        answer = self._sent(method, path, json=json, params=params, etag=etag if method == "GET" else None, check=check)
         if self.operation.name == "measuring.results":
             self._results.took(method, rest, answer.status, answer.data)
         if recovery is not None:
