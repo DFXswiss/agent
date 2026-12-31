@@ -35,7 +35,8 @@ The task's model (ADR-641; twin of the web's model picker):
   the hub's result for a picker (`state`, `until`, `selectable`, KONZEPT E-58: the tool computes none of it, as the web
   client; for a model that only DFX access runs also `unpinned`, the hub's result for a task without a pinned
   combination), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is
-  the one source: the tool holds no list of models. Each model shows its provider family (`provider_family`, ADR-1027: named
+  the one source: the tool holds no list of models.
+  Each model shows its provider family (`provider_family`, ADR-1027: named
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
   `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
   API key and the organization's subscriptions of a model are named by its provider, in the same words for every one
