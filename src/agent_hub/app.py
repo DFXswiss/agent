@@ -63,6 +63,7 @@ from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
+from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import fleet_store
@@ -350,6 +351,11 @@ def create_app(
         stream = StreamService(context)
         app.state.stream = stream
         await read_log.start()
+        if run_jobs:
+            # the subscribers of the notification worker work from the first signal on: a device that connects right
+            # after the start is not answered by a signal nobody takes (ADR-4581, `agent_hub.sessions.signals`); the
+            # job `notifications.bind_context` binds the same context again later
+            notification_signals.bind(context)
         await stream.start()
         installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
