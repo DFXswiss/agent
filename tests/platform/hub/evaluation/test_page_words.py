@@ -45,11 +45,14 @@ NO_BLOCKERS = frozenset(
         "merge_method",
         "from_owner",
         "open",
+        "shown",
+        "branches",
     )
 )
 """Words of `decide` that are no blocker of its own: verdicts, switches, outcomes, the origin, the provenance keys
-`merge_method` and `from_owner` (the merge owner's exemption, ADR-695, addendum of 2026-12-29) and the state of a pull
-request; `facts` is a rule of `assess.SOURCES`."""
+`merge_method` and `from_owner` (the merge owner's exemption, ADR-695, addendum of 2026-12-29), the state of a pull
+request and the names `shown` and `branches` of the page's outcomes in the log (`decide._for_page`); `facts` is a rule
+of `assess.SOURCES`."""
 
 
 def _value(node: ast.AST) -> object:
@@ -124,6 +127,7 @@ def test_every_hold_outside_the_core_repositories_with_words_of_its_own_has_them
     own text here, and a hold of a rule of the assessment is said in the words of the lists above."""
     prefix, holds = "hold.reason.", _listed("OUTSIDE_HOLDS")
     assert set(holds) >= {"not_admin", "person", outside_merge.ASKED_BEFORE, outside_merge.NO_CHECKS}
+    assert outside_merge.OPT_OUT in holds
     assert outside_read.OUT_OF_SCOPE in holds
     assert not set(holds) & {*_listed("AUTO_MERGE_BLOCKERS"), *_listed("DECISION_BLOCKERS")}
     for language in LANGUAGES:
