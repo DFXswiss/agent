@@ -140,6 +140,11 @@ Decision:
 6. The `runtime` items of a charged device are read for and booked once a part, as those of every other device (`agent_hub.billing.charges`).
    Four of five items in production are of this kind, and each of them ran its own statements and ended a part beside an event.
    The items of a dedicated Mac stay as they were: they follow the rows of a booking.
+7. The instructions of children on another device (`child_prompt`) share a part as well and count as reports (added on 2026-12-31).
+   A device answers an instruction again with every reconcile while the hub still lists it, so a late outbox filled with these answers.
+   Each run of them ended two parts: in five minutes of production they ended 341 of the 495 parts of the seven latest devices.
+   A repeated answer sends no hint any more, because the hint made the other device reconcile and answer again.
+8. The memory timeline of an ended job (`job_memory`) shares a part like a `metrics` item: it adds one row of its own device (added on 2026-12-31).
 
 Rejected:
 
