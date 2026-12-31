@@ -70,6 +70,7 @@ from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.personacts.outcomes import WROTE_NOTHING
+from agent_hub.records import outside as outside_records  # imports nothing of the merging area
 from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
@@ -284,9 +285,7 @@ def pull(
     `OWNER_PULL` for one of origin `OWNER`); None when the organization has no such pull request. A request of origin
     `OUTSIDE` has none once the organization lists the repository, coordinated or for the overview (`OUTSIDE_PULL`), so
     `PULL` and `OUTSIDE_PULL` never both answer for one repository."""
-    from agent_hub.records import outside as records_outside  # noqa: PLC0415 - the records area imports this module
-
-    if outside and records_outside.listed(connection, org, repo) is not None:
+    if outside and outside_records.listed(connection, org, repo) is not None:
         return None
     statement = OUTSIDE_PULL if outside else OWNER_PULL if owner else PULL
     row = connection.execute(statement, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
@@ -857,8 +856,7 @@ OUTSIDE_OFF = (
     " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id)"
     # an unnamed link counts only while the organization does not list the repository: a core pull request has its own
     # rows
-    " OR (NOT EXISTS (SELECT 1 FROM hub.core_repo fr WHERE fr.org_id = p.org_id AND fr.full_name = p.repo"
-    " AND fr.unlisted_at IS NULL) AND ("
+    " OR (" + outside_records.UNLISTED_PULL + " AND ("
     # an unnamed link marked as the same pull request
     "EXISTS (SELECT 1 FROM "
     + _NAMED
@@ -872,8 +870,11 @@ OUTSIDE_OFF = (
     + _NAMED
     + " JOIN hub.pr_involvement fi ON fi.wg_id = fm.wg_id AND fi.epoch = fm.epoch AND fi.tag = fm.tag"
     " AND fi.role IN ('created', 'adopted', 'pushed', 'rebased')"
-    " UNION SELECT fc.task_id FROM hub.pull_record fc WHERE fc.pull_id = p.id"
-    ") ft(task_id) JOIN hub.pr_link fl ON fl.task_id = ft.task_id" + _UNNAMED_OFF + "))))"
+    " UNION "
+    + outside_records.RECORDED_BY
+    + ") ft(task_id) JOIN hub.pr_link fl ON fl.task_id = ft.task_id"
+    + _UNNAMED_OFF
+    + "))))"
 )
 """Whether a link of the pull request `p` outside the core repositories (its row of `hub.pull_record_pull`) is set `off`
 and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
