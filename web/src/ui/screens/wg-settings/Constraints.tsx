@@ -68,22 +68,22 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
   const turn = useRef(0);
   const followed = useRef<string | null>(null);
 
-  const read = useCallback(async () => {
+  const read = useCallback((): Promise<void> => {
     turn.current += 1;
     const own = turn.current;
-    let found: Kept;
-    try {
-      found = { kind: 'known', state: (await loadConstraints(app.tasks, wg)).state };
-    } catch (caught) {
-      found = { kind: 'failed', code: errorCode(caught) };
-    }
-    if (turn.current !== own) return; // a newer read or a publication answered since
-    setKept(found);
-    // the failure is over once the hub holds the newest merge rules, also where only its answer was lost
-    if (found.kind === 'known' && found.state === 'current') {
-      const over = (last: Outcome) => last?.kind === 'failed' && last.reason !== 'settings_stale';
-      setOutcome((last) => (over(last) ? { kind: 'published' } : last));
-    }
+    const show = (found: Kept) => {
+      if (turn.current !== own) return; // a newer read or a publication answered since
+      setKept(found);
+      // the failure is over once the hub holds the newest merge rules, also where only its answer was lost
+      if (found.kind === 'known' && found.state === 'current') {
+        const over = (last: Outcome) => last?.kind === 'failed' && last.reason !== 'settings_stale';
+        setOutcome((last) => (over(last) ? { kind: 'published' } : last));
+      }
+    };
+    return loadConstraints(app.tasks, wg).then(
+      ({ state }) => show({ kind: 'known', state }),
+      (caught: unknown) => show({ kind: 'failed', code: errorCode(caught) }),
+    );
   }, [app, wg]);
 
   useEffect(() => {
