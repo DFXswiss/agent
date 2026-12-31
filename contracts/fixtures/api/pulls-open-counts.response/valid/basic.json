@@ -6,6 +6,11 @@
   ],
   "total": 12,
   "uncounted": 1,
+  "people": [
+    { "person": "01a28f57-f477-7831-9e59-6bcaca6a0747", "open": 6 },
+    { "person": "none", "open": 4 },
+    { "person": "hidden", "open": 2 }
+  ],
   "figures": {
     "all": {
       "open": 12,

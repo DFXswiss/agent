@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-list.request.json",
   "title": "GET /v1/orgs/{org}/pulls/open-list request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-list (03-api.md section 4.20, ADR-1516 section 5): repo is one repository of the organization's open pull request overview setting (owner/name in any case); after is the number of the last pull request of the page before; wg and person (optional) list and count only the open pull requests of a workgroup or of a responsible person in it, as open-counts does (ADR-1516 sections 6 and 13); age (optional, only while the feature pulls_age_filter is on) lists and counts only the open pull requests older than 24 hours, 3 days or 7 days, as open-counts does (ADR-1516 section 11); form 2 (required with person: without it a client from before contracts/changes/PULLS-OVERVIEW-FIGURES.md, which means the person's pull requests of every workgroup, gets 409 client_outdated)",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-list (03-api.md section 4.20, ADR-1516 section 5): repo is one repository of the organization's open pull request overview setting (owner/name in any case); after is the number of the last pull request of the page before; wg and person (optional) list and count only the open pull requests of a workgroup or of a responsible person in it, as open-counts does (ADR-1516 sections 6 and 13); age (optional, only while the feature pulls_age_filter is on) lists and counts only the open pull requests older than 24 hours, 3 days or 7 days, as open-counts does (ADR-1516 section 11); form 2 or 3 (required with person: a client from before contracts/changes/PULLS-OVERVIEW-FIGURES.md gets 409 client_outdated); with form 3 person is read as open-counts reads it: over every workgroup the caller reads, none or hidden (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md)",
   "type": "object",
   "properties": {
     "repo": {
@@ -19,7 +19,7 @@
     },
     "person": {
       "type": "string",
-      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      "pattern": "^(none|hidden|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
     },
     "age": {
       "type": "string",
@@ -27,7 +27,7 @@
     },
     "form": {
       "type": "string",
-      "enum": ["2"]
+      "enum": ["2", "3"]
     }
   },
   "required": ["repo"],
