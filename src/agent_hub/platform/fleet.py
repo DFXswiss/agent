@@ -31,7 +31,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   that gets no work, `agent_hub.device.runner_version.state_json`), `runner_commit` (the release commit its runner
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
-  `agent_hub.scheduler.health.state_json`), `feature_difference` (rule E-78: the features by which a platform device
+  `agent_hub.scheduler.health.state_json`), `operations_waiting` (the accepted operations whose start it has not
+  reported for over two minutes, `agent_hub.operations.waiting.state_json`), `feature_difference` (rule E-78: the features by which a platform device
   differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
   not differ or is not compared), the capacity
   fields of
@@ -171,6 +172,7 @@ from agent_hub.monitoring.read import (
     share,
 )
 from agent_hub.monitoring.rollup import cores
+from agent_hub.operations import waiting as backlog
 from agent_hub.platform import fleet_series, fleet_state
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity, Load
@@ -624,6 +626,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
     ids = [row[0] for row in rows]
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)
+    late = backlog.by_device(connection, now, ids)
     samples = newest_samples(connection, "device", ids)
     # rule E-78: the platform's runner devices announce the same features; no statement of its own
     apart = parity.differences({row[0]: row[18] for row in rows if parity.compared(row[1], row[2], row[18])})
@@ -655,6 +658,8 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
+                # the accepted operations whose start it has not reported for over two minutes
+                "operations_waiting": backlog.state_json(late.get(row[0])),
                 # the features by which the device differs from the other platform devices; None: it does not
                 "feature_difference": apart.get(row[0]),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),

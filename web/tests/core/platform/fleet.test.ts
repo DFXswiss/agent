@@ -227,6 +227,25 @@ describe('parseFleet', () => {
     }
   });
 
+  it('reads the operations that wait for their start and drops none or a malformed value', () => {
+    const read = (operations_waiting: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ operations_waiting })] }).devices[0]!.operations_waiting;
+    const late = { count: 57, oldest_seconds: 610, limit_seconds: 120 };
+    const calm = { count: 0, oldest_seconds: null, limit_seconds: 120 };
+    expect(read(late)).toEqual(late);
+    expect(read(calm)).toEqual(calm);
+    for (const bad of [
+      undefined,
+      null,
+      { count: -1, oldest_seconds: 610, limit_seconds: 120 },
+      { count: 57, oldest_seconds: '610', limit_seconds: 120 },
+      { count: 57, oldest_seconds: 610, limit_seconds: 0 },
+      { count: 57, oldest_seconds: 610 },
+    ]) {
+      expect(read(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
   it('reads the features by which a device differs (rule E-78) and drops none, an empty or a malformed value', () => {
     const judged = (feature_difference: unknown) =>
       parseFleet({ ...body(), devices: [deviceJson({ feature_difference })] }).devices[0]!;

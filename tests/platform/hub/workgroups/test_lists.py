@@ -364,6 +364,8 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                     "threshold": health.FAILING_THRESHOLD,
                     "window_seconds": health.START_WINDOW_SECONDS,
                 },
+                # task 01a2cba7: no operation waits for its start
+                "operations_waiting": {"count": 0, "oldest_seconds": None, "limit_seconds": 120},
             }
         ]
     }
