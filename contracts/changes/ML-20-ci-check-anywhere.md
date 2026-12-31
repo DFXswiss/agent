@@ -73,8 +73,8 @@ in the audit chain while another transaction holds it (`agent_hub.audit.readwait
   bound (selected in SQL, so rows within their bound never hold back one past it).
   The offline bounds (120 s placed, 900 s running) count from the time the target went offline, never from the
   placement's age or before the claim; a claimed (`running`) check is never placed anew or ended `lost`.
-  Each row is decided in its own transaction under its row lock (`FOR UPDATE SKIP LOCKED`), the placement lock only
-  tried.
+  Each row is decided in its own transaction: a step that may place takes the placement lock first, waiting in its queue
+  for at most 50 ms a try, then every step its row lock (`FOR UPDATE SKIP LOCKED`); none takes the global audit lock.
 - A request the job could not place within `UNPLACED_AFTER` (30 s; the placement lock held for every try) ends `gone`
   with `unplaced` by a step that places nothing and takes no placement lock; switched off, every `requested` row ends
   so at once.

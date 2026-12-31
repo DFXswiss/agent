@@ -3,6 +3,7 @@
 // valid-from, newest first in pages with the hub's total, and per resource the entry in force now (null: none, that
 // consumption has no price). The operator changes the list on the hub (`agent-hub consumption price add`); the web only
 // shows it. A malformed answer is `unavailable`. Twin of `agent-platform market-prices`.
+import { type HubView, readViewed, requestView } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { pageTotal } from '../org/pages';
 import { isRecord } from '../registry';
@@ -74,17 +75,19 @@ export function marketPrices(body: unknown): MarketPrices | null {
   };
 }
 
-/** The page of the list below `before` (null: the newest), at most `limit` prices. */
+/** The page of the list below `before` (null: the newest), at most `limit` prices; with `view` in its order, where the
+ *  hub takes one (`core/lists/view.ts`). */
 export async function loadMarketPrices(
   context: RequestsContext,
   org: string,
   before: string | null,
   limit: number,
-): Promise<MarketPrices> {
-  const query = new URLSearchParams({ limit: String(limit) });
-  if (before !== null) query.set('before', before);
-  const target = `/v1/orgs/${encodeURIComponent(org)}/market-prices?${query.toString()}`;
-  const found = marketPrices(await context.client.request('GET', target));
-  if (found === null) throw new HubError('unavailable', 200);
-  return found;
+  view?: HubView,
+): Promise<MarketPrices & { readonly viewed?: boolean }> {
+  const path = `/v1/orgs/${encodeURIComponent(org)}/market-prices`;
+  return readViewed(context.client, path, view, before, async (asked) => {
+    const found = marketPrices(await requestView(context.client, path, asked, before, limit));
+    if (found === null) throw new HubError('unavailable', 200);
+    return found;
+  });
 }

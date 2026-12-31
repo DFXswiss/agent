@@ -14,6 +14,8 @@ Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a 
 Amended on 2026-12-31 ([#4771](https://github.com/DFXswiss/agent/pull/4771)): so does a new row without a maximum in a list that has them, and one whose name stands in a line of develop the hub cannot read (point 8).
 Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub sends each text of its pull request once more, so an older one that arrives late does not stay (point 15).
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
+Amended on 2026-12-31 ([#4811](https://github.com/DFXswiss/agent/pull/4811)): a device something waits for gets such a VM only when no measuring VM is there and none ended there within 60 seconds, so two of them never hold it in turns (point 12).
+Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -32,6 +34,9 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
 
 1. A run belongs to one core repository and one commit: the head of develop at the start, as the hub last read it together with its two lists.
    The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
+   A run with a list the hub refused, because it does not know its form or the list is too long, fails at once with the reason `lists_refused` (amendment of 2026-12-31, [#4804](https://github.com/DFXswiss/agent/pull/4804)).
+   The hub does not read that file again until a push changes it or a release of the hub reads other columns, so waiting changes nothing.
+   The night still waits until 04:45 for a push that repairs the file (point 2), and a night without a run keeps `lists_not_read` for it.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
    It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute, and from 04:45 the night gets its run all the same, which ends with its reason on the page.
@@ -103,6 +108,13 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
     That is 4 of the default 8 VMs, and the setting moves it: no number of its own is set.
     Before, one check or test run without room held every device that could run it, without an end, so on a day with something always waiting a run got no VM for hours.
     A VM of the share takes a device nothing waits for when one has room, and only else one that is waited for.
+    It takes one that is waited for only while no measuring VM of any organization is there and none ended there within the last 60 seconds (amendment of 2026-12-31, [#4811](https://github.com/DFXswiss/agent/pull/4811)).
+    Without that, two small VMs that end one after the other would refill each other's place for as long as the run has jobs, and a check that needs the whole device would never get it.
+    So the measuring VMs of such a device leave it together, and what waits then has 60 seconds to take it: the hub tries a waiting start again every 3 seconds, and a CI controller asks every few seconds.
+    In two cases the pause is shorter or missing.
+    The first loss of a VM, whoever reports it, leaves none while rows of its job are open: the job waits again, without a device.
+    When the hub gives up a VM that may still run, by a stop or a second loss, the 60 seconds count from then; its device counts as taken until the VM has ended.
+    A device nothing waits for is refilled at once, also with two at a time.
     The share lifts this one precedence alone: the free share for people, the bounds, the device that stays for the CI, the low load for endpoints and the room of the device hold for it as for every measuring VM.
     So the share gives a run its turn and never room that is not there: while no device has room beside the free share, nothing is placed, and the limits below end the run with their reason.
     A VM no device took within 12 hours stays not finished when no device started a VM of its organization within the same time: one that waits for its turn within the bounds is still measured, and a placement a device refused or never started is no such turn.
@@ -250,11 +262,17 @@ Of a repository they missed later it keeps the time of the first pass that did s
   | 4, the share of the default | 5.3 | 11.0 |
   | 8, all of the default | 4.4 | 9.3 |
 
+  The hours hold only while that many VMs find a device: one that is waited for takes one at a time, so 4 at a time need 4 devices that can each take one.
+  Up to about 65 seconds between two VMs on such a device come on top, the 60 seconds and the 5 until the next pass of the placement: with 4 at a time about 75 minutes over the 275 VMs, so about 12.2 hours with set-up.
   So with 4 the run ends within its limit of 20 hours also when it never gets more, and with 2 it would not.
-  The four repositories of the first table together take about 16.0 hours with 4, estimated for the other three from their sums in that table.
+  The four repositories of the first table together take about 16.0 hours with 4, estimated for the other three from their sums in that table, and about 17.9 hours with the 65 seconds after each of their 413 VMs.
   Devices without room are left out here as well: they make a run longer, and the share does not change that.
-- The share costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, on average 18 cores in this calculation, and never more than the bounds allowed before.
-  A check or a test run that waits can therefore wait for one of these VMs to end, at most 2 hours.
+- The share of one organization costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, on average 18 cores in this calculation, and never more than the bounds allowed before.
+  These are the defaults of one organization and no bound of all devices together: every organization that measures has a share of its own.
+- On a device that is waited for no measuring VM is placed while another one is there.
+  So the measuring VMs hold it at most until the last of those that were there has ended: a placed VM starts within 15 minutes and ends at most 2 hours after its start.
+  Then the device stays free of measuring VMs for 60 seconds, but for the two cases point 12 names.
+  Whether what waits gets the device then depends on everything else there, so this is no bound on how long a check or a test run waits.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
