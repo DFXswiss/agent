@@ -27,6 +27,10 @@ found.
 Last it books the tasks whose agent reported them done while something was still open, once nothing is
 (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
 
+Both parts look first without a lock (`store.moved`, `completion.report_holds`) and take the global audit lock only for
+a task they would change, each wait for it bounded and a refused one repeated soon (`agent_hub.jobs.turns`, ADR-4716
+section 7).
+
 `attention.standstill` counts the tasks that stand still with open work (`agent_hub.attention.standstill`, ADR-4783).
 """
 
@@ -39,6 +43,7 @@ from uuid import UUID
 from agent_hub.attention import pulls, standstill, store
 from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
 from agent_hub.jobs import Job
+from agent_hub.jobs.turns import Turns, bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 
@@ -47,6 +52,11 @@ BATCH = 20
 PULLED = 5
 """The idle tasks whose pull requests one statement reads (`_moved`): with `pulls.LINKS` links of each, a statement
 stays within the bound of ADR-1191."""
+
+RECORDS: Turns[UUID] = Turns("attention.recheck")
+"""The records whose refresh another transaction's lock left over."""
+REPORTS: Turns[UUID] = Turns("attention.recheck")
+"""The reported tasks whose booking another transaction's lock left over."""
 
 
 def _batch(context: Any) -> int:
@@ -110,28 +120,46 @@ def recheck(context: Any) -> int:
         with connection.transaction():
             params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
             found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
-        moved = _moved(connection, context.clock())
-        found += moved
-        for task_id in found:
-            effects = Effects()
+        lacking = _moved(connection, context.clock())
+        found += lacking
+        due: list[UUID] = []
+        for start in range(0, len(found), BATCH):
             with connection.transaction():
-                store.refresh(connection, task_id, context.clock(), effects, pull_known=moved)
-            effects.flush()
-    reports = 0
+                due += store.moved(connection, found[start : start + BATCH], context.clock(), pull_known=lacking)
+        with RECORDS.round() as pass_:
+            for task_id in pass_.turns(due):
+                effects = Effects()
+                with pass_.step(task_id) as wait_ms:
+                    with connection.transaction():
+                        bound(connection, wait_ms)
+                        store.refresh(connection, task_id, context.clock(), effects, pull_known=lacking)
+                    effects.flush()
+    return len(found) + _reports(context)
+
+
+def _reports(context: Any) -> int:
+    """Book the reported tasks nothing holds open any more (module docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
             waiting = completion.pending_reports(connection)
+        due: list[UUID] = []
         for task_id in waiting:
-            effects = Effects()
             with connection.transaction():
-                completion.recheck_reports(connection, task_id, context.clock(), effects)
-            effects.flush()
-            reports += 1
-    return len(found) + reports
+                if completion.report_holds(connection, task_id):
+                    due.append(task_id)
+        with REPORTS.round() as pass_:
+            for task_id in pass_.turns(due):
+                effects = Effects()
+                with pass_.step(task_id) as wait_ms:
+                    with connection.transaction():
+                        bound(connection, wait_ms)
+                        completion.recheck_reports(connection, task_id, context.clock(), effects)
+                    effects.flush()
+    return len(waiting)
 
 
 JOBS = (
     Job("attention.backfill", INTERVAL_SECONDS, backfill, initial_delay_seconds=5.0),
-    Job("attention.recheck", INTERVAL_SECONDS, recheck, initial_delay_seconds=30.0),
+    Job("attention.recheck", INTERVAL_SECONDS, recheck, initial_delay_seconds=30.0, wakeable=True),
     Job("attention.standstill", INTERVAL_SECONDS, standstill.count, initial_delay_seconds=45.0),
 )
