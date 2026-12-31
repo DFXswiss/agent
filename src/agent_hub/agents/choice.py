@@ -1008,9 +1008,7 @@ def _ranked(
     return [
         Judged(
             draft.program,
-            access.Candidate(
-                draft.name, draft.source, reason, free, at, used[draft.key].count, until
-            ),
+            access.Candidate(draft.name, draft.source, reason, free, at, used[draft.key].count, until),
             draft.devices,
         )
         for draft, reason, until, free, at in judged

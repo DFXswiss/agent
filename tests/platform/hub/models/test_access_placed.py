@@ -49,7 +49,7 @@ NOBODY = "00000000-0000-0000-0000-000000000000"
 WAIT = {"until": "2026-12-08T13:00:00.000Z", "dfx_choice": False}
 _ORDER = (
     "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at, placed_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, '{\"trigger\": \"start\", \"reason\": null}', %s, %s, %s)"
+    ' VALUES (%s, %s, %s, %s, %s, %s, \'{"trigger": "start", "reason": null}\', %s, %s, %s)'
     " ON CONFLICT (session_id) DO UPDATE SET seq = EXCLUDED.seq, kind = EXCLUDED.kind, source = EXCLUDED.source,"
     " key = EXCLUDED.key, wait = EXCLUDED.wait, applied = EXCLUDED.applied, decided_at = EXCLUDED.decided_at,"
     " placed_at = EXCLUDED.placed_at"
