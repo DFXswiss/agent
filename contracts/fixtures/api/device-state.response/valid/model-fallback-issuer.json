@@ -113,7 +113,14 @@
   },
   "hub_time": "2026-11-21T12:00:00.000Z",
   "model_fallback": {
-    "api": 1
+    "api": 5,
+    "child_login": {
+      "backoff_s": [
+        10,
+        180,
+        600
+      ]
+    }
   },
   "dfx_keys": {
     "requests": [

@@ -4,8 +4,9 @@
 The owner's decision of 2026-12-17 (ADR-1153 amended): a carry-over record written by the hub counts as Review 1 /
 Review 2 of a new head when the hub proves that the task's own diff did not change. This module writes that record
 while a review comment decides. While the review records decide (`records_decide`) it judges nothing and no judgement
-counts for an open head: the one carry then is the review record `agent_hub.pulls.review_carry` writes (ADR-2930),
-which the light checks, Ready and the merge read as well (`judge_due`, `store._facts_of`).
+counts for an open head: a review stays valid then by the review record `agent_hub.pulls.review_carry` writes
+(ADR-2930), which the light checks, Ready and the merge read as well, or by the visual baseline carry of ADR-1525
+(`judge_due`, `store.review_rows`).
 
 - **Candidates** (`candidates`): for each review run the newest A38 review comment of the pull request's author on
   another head (`hub.core_review`, the author's comments only, as the guard counts them; a row of a review record has
@@ -31,13 +32,16 @@ which the light checks, Ready and the merge read as well (`judge_due`, `store._f
   order of their names, hashed with SHA-256 together with each file's status and names. Two heads with the same
   patch-id show a reviewer the same diff; a change of the base inside a hunk's context changes it.
 - **Kept** (`keep`): the judgement of each run in the mode's driver state of the task (`machine.State.carry`), only
-  while the state is still at the judged head; the history of `hub.task_mode` keeps every earlier state (E-66). The hub
-  keeps no code (E-67): tree SHAs, patch-ids, head SHAs and comment IDs only; a comparison is read without the ETag
-  cache (`GitHubApp.rest` `keep` false), so its patches leave the process with the judgement.
+  while the state is still the judged pull request's at the judged head - another pull request of the task may have the
+  same head -, at most one per run and source, beside those of the other source; the history of `hub.task_mode` keeps
+  every earlier state (E-66). The hub keeps no code (E-67): tree SHAs, patch-ids, head SHAs and comment IDs only; a
+  comparison is read without the ETag cache (`GitHubApp.rest` `keep` false), so its patches leave the process with the
+  judgement.
 - **Due** (`due`, `judge_due`): in the reader's pass, on its loop and budget, at most every `PASS_SECONDS` and
   `PER_PASS` tasks at a time, while the switch is on and `records_decide` is off: the tasks with the mode on whose
-  state is at the pull request's current head and lacks a judgement of a run that has a candidate and no review comment
-  of the head. Each pass goes on after the last task the pass before looked at, so every task is looked at in turn.
+  state is at the pull request's current head and lacks a judgement of a comment for a run that has a candidate and no
+  review comment of the head; one that names a review record is no such judgement. Each pass goes on after the last
+  task the pass before looked at, so every task is looked at in turn.
 - **Counted** (`covered`): a merge obligation of ADR-1153 counts a carried run as the review of the merged head
   (`agent_hub.tasks.obligations`): a judgement the hub kept keeps counting for the head it names, whatever the switches
   say later, also one that names a review record from before this module left those to `review_carry`, in the driver
@@ -132,19 +136,22 @@ TASK_PULL = (
     + " ORDER BY p.number DESC, p.read_at DESC"
     " LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
-    " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
+    " AND tm.driver_state->>'head' = x.head_sha AND tm.driver_state->>'number' = x.number::text"
+    " AND tm.driver_state->>'repo' = x.full_name AND tm.task_id > %s"
 )
-"""The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
+"""The tasks with the mode on whose driver state is the open pull request's, at its current head (the pull request of
 `store.facts`, of a repository the task's own organization lists: never a core pull request of another organization,
 ADR-1778, never one the task handed back, `store.UNHANDED`, and never one another task drives, `store.SOLE`), with the
 task's organization, after the task `%s`; the caller adds its own conditions and the order by the task's ID
 (`agent_hub.coordinator.scope` too)."""
 _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
-    " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
+    " AND (SELECT count(*) FROM jsonb_array_elements(coalesce(tm.driver_state->'carry', '[]'::jsonb)) c"
+    " WHERE c->>'record_id' IS NULL) < 2"
     " ORDER BY tm.task_id LIMIT %s"
 )
-"""The tasks of `due` (the pull request of `store.facts`), in turn by their IDs after the last one looked at."""
+"""The tasks of `due` (the pull request of `store.facts`), in turn by their IDs after the last one looked at. Only the
+judgements of comments count: one that names a review record is history here (`machine.State.judged`)."""
 
 
 def _carried(repo: str, number: str) -> str:
@@ -270,7 +277,9 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
         own = {int(run[0]) for run in connection.execute(OWN[False], (repo_id, number, head)).fetchall()}
         found_runs = candidates(connection, repo_id, number, head, author)
         runs = tuple(
-            candidate for run, candidate in sorted(found_runs.items()) if run not in own and judged.judged(run) is None
+            candidate
+            for run, candidate in sorted(found_runs.items())
+            if run not in own and judged.judged(run, False) is None
         )
         if runs:
             # ADR-1882 amendment of 2026-12-23: read only for a run of Review 2 to judge
@@ -413,15 +422,18 @@ async def judge(app: GitHubApp, item: Due, now: datetime) -> list[Carry] | None:
         return [_unproven(found, now) for found in item.runs]
 
 
-def keep(connection: Connection, task_id: UUID, head: str, judged: Sequence[Carry], now: datetime) -> bool:
-    """Keep the judgements in the task's driver state while it is at `head` (module docstring, "Kept"); whether it
-    changed. A row another transaction holds is left to the next pass."""
+def keep(
+    connection: Connection, task_id: UUID, at: tuple[str, int, str], judged: Sequence[Carry], now: datetime
+) -> bool:
+    """Keep the judgements in the task's driver state while it is still the state of the judged pull request at the
+    judged head, `at` its repository, number and head (module docstring, "Kept"); whether it changed. A row another
+    transaction holds is left to the next pass."""
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return False
     state = State.of(row[0])
-    new = tuple(found for found in judged if state.judged(found.run) is None)
-    if state.head != head or not new:
+    new = tuple(found for found in judged if state.judged(found.run, found.record_id is not None) is None)
+    if (state.repo, state.number, state.head) != at or not new:
         return False
     after = replace(state, carry=state.carry + new)
     kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay
@@ -456,7 +468,7 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         if judged is None:
             continue
         with transaction(context.pool) as connection:
-            kept += keep(connection, item.task_id, item.head, judged, now)
+            kept += keep(connection, item.task_id, (item.repo, item.number, item.head), judged, now)
     return kept
 
 

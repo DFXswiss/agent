@@ -20,6 +20,14 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "only with part credits or days (else 400 request_invalid, pointer /sort): the entries by their number, the days by their date, newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); before then belongs to this order and this part (any other 400 request_invalid, pointer /before)"
     }
   },
   "additionalProperties": false

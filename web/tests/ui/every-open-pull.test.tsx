@@ -169,6 +169,24 @@ describe('the row of an open pull request', () => {
     expect(first).not.toHaveTextContent('Release into');
   });
 
+  it.each([
+    ['en', 'Not ready to merge – Unchanged commit: New commit, not judged yet'],
+    ['de', 'Nicht bereit zum Mergen – Unveränderter Commit: Neuer Commit, noch nicht beurteilt'],
+  ] as const)('names the condition of the merge that holds a waiting one, in %s', async (locale, line) => {
+    const t = await taskWorld();
+    switches(t);
+    const hold = { kind: 'same_commit', found: { code: 'new_commit', values: {} } };
+    serve(t, [
+      row(1, { state: 'waiting', blockers: [], next: 'hub', merge_hold: hold }),
+      row(2, { state: 'ready', blockers: [], next: 'merge', merge_hold: null }),
+    ]);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`, locale);
+    const [held, ready] = (await rowsOf(2)) as [HTMLElement, HTMLElement];
+    expect(within(held).getByTestId('pulls.every.state')).toHaveAttribute('data-state', 'waiting');
+    expect(within(held).getByTestId('pulls.every.hold')).toHaveTextContent(line);
+    expect(within(ready).queryByTestId('pulls.every.hold')).toBeNull();
+  });
+
   it('shows the next step, who has it and its times, and says plainly that nothing works on a pull request', async () => {
     const t = await taskWorld();
     switches(t);

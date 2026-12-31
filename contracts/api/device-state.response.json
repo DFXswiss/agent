@@ -1292,6 +1292,26 @@
               "type": "integer",
               "minimum": 1,
               "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait), the FIX-02 amendment of 2026-12-11 sends 4 (the hub also accepts cause model_retry in the item session_wait and retry_after of a 429 in the item access_observation), the amendment of 2026-12-14 of ADR-818 section 6 sends 5 (the hub also accepts record_version of a 401, 403 or 402 in the item access_observation)"
+            },
+            "child_login": {
+              "type": "object",
+              "description": "contracts/changes/CHILD-LOGIN-RETRY.md: the hub's schedule of the continuations of a subagent's turn that a refused login (authentication_failed) ended (KONZEPT E-76, ADR-820 section 4). The runner continues such a turn after backoff_s[n-1] seconds for the n-th time, as many times as there are values, counted until the instruction's turn ends, and then ends it. Absent (an older hub): the runner continues no such turn",
+              "properties": {
+                "backoff_s": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600
+                  },
+                  "minItems": 1,
+                  "maxItems": 9
+                }
+              },
+              "required": [
+                "backoff_s"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

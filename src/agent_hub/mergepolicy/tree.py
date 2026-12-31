@@ -43,12 +43,13 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
+from agent_hub.automerge import check_details
 from agent_hub.automerge.conditions import (
     CHECKS,
     METHODS,
@@ -59,8 +60,10 @@ from agent_hub.automerge.conditions import (
     classed,
     method_of,
     owned,
+    released,
 )
 from agent_hub.automerge.rules import checks as check_rules
+from agent_hub.automerge.rules.paths import RULES_ONLY
 from agent_hub.mergepolicy import constraints
 from agent_hub.mergepolicy.assess import AUTHORIZING, MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs
 from agent_hub.mergepolicy.contract import Assessment, Rule
@@ -112,6 +115,8 @@ PLACES: Mapping[str, str] = {
     "release_gate": "release_gate",
     "migrations": "migrations",
     "protected_path": "protected_paths",
+    "rules_mixed": "rules_alone",
+    "rules_release": "rules_released",
     "not_eligible": "change_class",
     NOT_ADMIN: "by_admin",
     # the workgroup
@@ -435,6 +440,10 @@ def _migration_word(facts: Facts) -> str:
     return "untouched" if untouched else facts.migrations
 
 
+def _rules_word(facts: Facts) -> str | None:
+    return None if facts.rules_files == RULES_ONLY else "untouched"
+
+
 WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "review1": lambda facts: facts.review1,
     "review2": lambda facts: facts.review2,
@@ -443,11 +452,17 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "checks_without_ci": lambda facts: facts.checks,
     "migrations": _migration_word,
     "merge_method": method_of,
+    "rules_release": _rules_word,
 }
 """The state word of the fact behind a rule, kept with its outcome."""
+HOLD = "hold"
+"""The key beside the stored rules of a decision that holds its head: the condition that does (`held`)."""
 BY_OWNER = "by_owner"
 """The word kept with `not_admin` and `protected_path` of a pull request of a person whose pull requests the hub merges
 at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
+BY_RELEASE = "by_release"
+"""The word kept with `not_admin` of nobody's pull request whose rules documents an admin of the repository released at
+this head (`agent_hub.automerge.rulesrelease`): the entry shows `rules_released`, not an admin."""
 
 
 def stored(found: Assessment, inputs: Inputs, head_sha: str, base: str) -> dict[str, Any]:
@@ -467,14 +482,17 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str, base: str) -> dict[
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
         # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
-        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's or a
+        # released change of rules documents
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        lifted = "not_applicable" if inputs.conditions.self_merge is True or owned(facts) else "fail"
-        rules.append(["not_eligible", "pass" if holds else lifted, word])
+        free = inputs.conditions.self_merge is True or owned(facts) or released(facts)
+        rules.append(["not_eligible", "pass" if holds else "not_applicable" if free else "fail", word])
         # whose pull request it is authorizes the merge as the class does (`assess.AUTHORIZING`)
         if owned(facts):
             rules.append([NOT_ADMIN, "pass", BY_OWNER])
+        elif released(facts) and facts.from_admin is not True:
+            rules.append([NOT_ADMIN, "pass", BY_RELEASE])
         else:
             rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
     kept = {"head": head_sha, "base": base, "stage": found.stage, "authorization": found.authorization}
@@ -676,6 +694,7 @@ FOUND: frozenset[str] = frozenset(
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
+        "rules_apart", "rules_mixed", "rules_untouched", "rules_released", "rules_not_released",
         "class_markdown", "class_tests", "class_bugfix", "class_feature_off", "class_ordered", "class_none",
         "class_unproven",
         "criteria_kept", "criteria_missing", "base_free", "base_protected", "not_asked", "verdicts_asked",
@@ -1053,8 +1072,24 @@ class Tree:
         if self.stage == FEATURE:
             owner = {BY_OWNER: "from_owner"}
             found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
+        if self.stage in (FEATURE, DIRECT):
+            found.extend(self.rules_documents())
+        if self.stage == FEATURE:
             found.append(self.change_class())
         return group("files", found)
+
+    def rules_documents(self) -> list[Node]:
+        """The two entries on the repository's rules documents (ADR-4767, `agent_hub.automerge.rulesrelease`)."""
+        released = self.rule(
+            "rules_release",
+            "rules_released",
+            "rules_not_released",
+            words={"untouched": "rules_untouched"},
+            link=FILES,
+        )
+        if released.found == "rules_untouched":
+            released = replace(released, state=NOT_NEEDED)
+        return [self.rule("rules_mixed", "rules_apart", "rules_mixed", link=FILES), released]
 
     def change_class(self) -> Node:
         words = {
@@ -1157,9 +1192,11 @@ class Tree:
 
     def author(self) -> Node:
         """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
-        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), or an admin's merge order covers
-        it; without either a person merges it."""
-        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words={BY_OWNER: "from_owner"})
+        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), an admin of the repository
+        released its rules documents at this head (`rules_released`, `agent_hub.automerge.rulesrelease`), or an admin's
+        merge order covers it; without any of them a person merges it."""
+        words = {BY_OWNER: "from_owner", BY_RELEASE: "rules_released"}
+        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words=words)
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "ordered_by_admin", read_at=self.source.now)
         return found
@@ -1289,6 +1326,7 @@ class Tree:
                 self.text(),
                 group("reviews", [self.changes()]),
                 self.checks(),
+                group("files", self.rules_documents()),
                 self.workgroup(),
             ]
         else:
@@ -1508,6 +1546,70 @@ def _keys(nodes: Sequence[Node]) -> list[str]:
 
 def build(source: Source) -> Tree:
     return Tree(source)
+
+
+def details_of(kept: Any) -> Details | None:
+    """The kept details of the checks (`agent_hub.automerge.check_details`); None for a build without them."""
+    if not isinstance(kept, dict):
+        return None
+    return Details(
+        not_started=tuple((str(name), waits is True) for name, waits in kept["not_started"]),
+        helpers=frozenset(kept["helpers"]),
+        time_limit=frozenset(kept["time_limit"]),
+        ignores=tuple((str(row), str(reason)) for row, reason in kept.get(check_details.HELD, ())),
+    )
+
+
+def _entries(nodes: Sequence[Node]) -> Iterator[Node]:
+    for node in nodes:
+        yield node
+        yield from _entries(node.children)
+
+
+def held(
+    rules: Mapping[str, Any],
+    blockers: Sequence[str],
+    *,
+    base: str,
+    now: datetime,
+    details: Details | None = None,
+    count: int | None = None,
+) -> dict[str, Any] | None:
+    """The condition that holds a head, kept with the decision under `HOLD` so that a page names it without judging
+    (`agent_hub.pulls.review_source.held_by`): the entry of the first of the decision's `blockers` in the tree of the
+    same `rules` (`stored`), its `kind` and what was `found`, in the words the tree itself shows. For the checks it is
+    what the hub holds the head for itself where there is such a reason (`Tree.ignores`), for the merge blockers their
+    `count` at the head. None without a blocker."""
+    if not blockers:
+        return None
+    code = blockers[0]
+    kind = PLACES.get(code, "assessor")
+    tree = build(
+        Source(
+            head_sha=str(rules["head"]),
+            base=base,
+            # the tree reads these two from the pull request's row (`Tree.ready`), so the decision says them here
+            state="closed" if {"closed", "not_open"}.intersection(blockers) else "open",
+            draft="draft" in blockers,
+            mergeable=None,
+            now=now,
+            pull_read_at=now,
+            rules=rules,
+            decided_head=str(rules["head"]),
+            decision_blockers=tuple(blockers),
+            policy_current=True,
+            details=details,
+            frozen="frozen" in blockers,
+        )
+    )
+    if code == "merge_blockers":
+        node = tree.rule(code, "no_blockers", "blockers", values={"count": count or 0})
+    else:
+        open_entries = (node for node in _entries(tree.points()) if node.kind == kind and node.state not in DONE)
+        node = next(open_entries, Node(kind, UNKNOWN, "unread"))
+        if kind == "all_checks":
+            node = replace(node, found=next((own.found for own in tree.ignores()), node.found))
+    return {"kind": node.kind, "found": {"code": node.found, "values": dict(node.values)}}
 
 
 def answer(source: Source, format_time: Callable[[datetime], str]) -> dict[str, Any]:

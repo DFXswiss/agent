@@ -627,6 +627,15 @@ def test_a_recorded_rerun_that_never_ran_still_reaches_the_fix_once_the_run_may_
     assert kinds(view(), verdict, done=Done(keys=frozenset({rerun}))) == ["fix_checks", "status"]
 
 
+def test_a_recorded_rerun_waits_while_a_red_run_goes_and_is_fixed_after_its_time() -> None:
+    going = assessment(light="failed", review2="missing", light_rerunnable=False, light_rerun_waits=True)
+    recorded = Done(keys=frozenset({intent_key(REPO, 7, HEAD, "ci_rerun")}))
+    assert kinds(view(), going, done=recorded) == ["status"]
+    over = replace(recorded, rerun_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(view(), going, done=replace(over, rerun_at=NOW)) == ["status"]
+    assert kinds(view(), going, done=over) == ["fix_checks", "status"]
+
+
 def test_an_unreadable_light_state_asks_a_person() -> None:
     assert kinds(view(), assessment(light="unreadable", review2="missing")) == ["ask", "status"]
 

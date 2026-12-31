@@ -485,7 +485,7 @@ Labels such as `ci` / `ci:full` are repository-specific scope, not the A38 gate.
    The merger does **not** click **Approve and run workflows**.
    While auto-merge of agent.dfx.swiss is on for the pull request ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)), the platform merges it instead, into an allowed base and only once the guard's status of the current head is `success` and every other condition of ADR-695 §3 holds;
    a person still merges the release pull requests into a production branch, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
-   A pull request that changes a rules document needs an admin's release of exactly its head for that merge and changes nothing else ([Rules documents](a38.md#rules-documents)); the guard judges neither, the hub and whoever merges do.
+   A pull request that changes a rules document needs an admin's release of exactly its head for that merge and changes no file that is no rules document ([Rules documents](a38.md#rules-documents)); the guard judges neither, the hub and whoever merges do.
 
 The guard does **not** approve on open, push, label, or Ready alone.
 A review comment event also triggers this approval while a run is still held.
@@ -949,7 +949,7 @@ This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
 human merge.
 Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it merges by default (owner decision of 2026-12-14) every linked pull request no person set `off` (the opt-out), only on a head that has [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need) and whose A38 verdict is `success`, and never a release pull request or a protected path.
-It merges a pull request that changes a rules document only on an admin's release of exactly its head, and never one that mixes it with other files ([Rules documents](a38.md#rules-documents)).
+It merges a pull request that changes a rules document only on an admin's release of exactly its head, and never one that mixes it with files that are no rules documents ([Rules documents](a38.md#rules-documents)).
 In a repository whose guard is removed (`a38.guard_removed`) the A38 verdict is the gate's check run `agent/approval`: one that is posted must be `success`, and a missing one holds nothing there, because the hub checks these reviews itself.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
