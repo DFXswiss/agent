@@ -52,6 +52,7 @@ class Sender:
         self._thread: threading.Thread | None = None
         self._counts = {"sent": 0, "failed": 0}
         self._logged: float | None = None
+        self._closed = False
 
     def add(self, config: HubConfig, repo: str) -> None:
         """Let the thread signal `repo` of the mirror `config` names; starts it at the first call."""
@@ -69,15 +70,25 @@ class Sender:
         with httpx.Client(
             timeout=TIMEOUT, limits=limits, follow_redirects=False, trust_env=False, transport=self._transport
         ) as client:
-            while True:
-                self._send(client, *self._next())
+            while (found := self._next()) is not None:
+                self._send(client, *found)
 
-    def _next(self) -> tuple[HubConfig, str]:
+    def _next(self) -> tuple[HubConfig, str] | None:
         with self._changed:
             while not self._waiting:
+                if self._closed:
+                    return None
                 self._changed.wait()
             repo = next(iter(self._waiting))
             return self._waiting.pop(repo), repo
+
+    def close(self) -> None:
+        """End the thread after what waits now; the process's own sender lives as long as the process."""
+        with self._changed:
+            self._closed = True
+            self._changed.notify()
+        if self._thread is not None:
+            self._thread.join()
 
     def _send(self, client: httpx.Client, config: HubConfig, repo: str) -> None:
         """One signal; whatever goes wrong is counted, never raised: the thread stays for the next one."""

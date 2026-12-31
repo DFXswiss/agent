@@ -50,7 +50,7 @@ def test_each_relayed_delivery_that_changes_refs_signals_its_repository(
 
 @pytest.mark.parametrize("down", [False, True])
 def test_the_relay_goes_on_whatever_the_mirror_answers(
-    mirrored: Watch, monkeypatch: pytest.MonkeyPatch, down: bool
+    mirrored: Watch, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, down: bool
 ) -> None:
     def answer(request: httpx.Request) -> httpx.Response:
         assert json.loads(request.content) == {"repo": "dfx-org/agent"}
@@ -59,6 +59,7 @@ def test_the_relay_goes_on_whatever_the_mirror_answers(
         return httpx.Response(202)
 
     mirror = Mirror(answer)
+    request.addfinalizer(mirror.sender.close)
     monkeypatch.setattr(signal, "SENDER", mirror.sender)
     secret = secret_of(create(admin(mirrored), watch=mirrored))
     for name in ("Agent", "Elsewhere"):

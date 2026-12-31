@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -53,15 +53,19 @@ class Mirror:
 
 
 @pytest.fixture
-def note(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Mirror]:
-    """The mirror behind the process's sender, whose thread starts at the first signal."""
+def note(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Mirror]]:
+    """The mirror behind the process's sender, whose thread starts at the first signal and ends with the test."""
+    made: list[Mirror] = []
 
     def make(answer: Callable[[httpx.Request], httpx.Response] | None = None) -> Mirror:
         mirror = Mirror(answer)
+        made.append(mirror)
         monkeypatch.setattr(signal, "SENDER", mirror.sender)
         return mirror
 
-    return make
+    yield make
+    for mirror in made:
+        mirror.sender.close()
 
 
 @pytest.mark.parametrize(

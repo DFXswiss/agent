@@ -277,6 +277,9 @@
       "STALE_MAX": "transport",
       "STALE_S": "transport"
     },
+    "agent_runner.github.gitwhole": {
+      "SECONDS": "transport"
+    },
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
     },

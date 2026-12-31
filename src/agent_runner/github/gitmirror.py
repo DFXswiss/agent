@@ -187,5 +187,5 @@ def reads(ctx: Any, github: Any) -> Reads:
         ctx.env.log,
         github.meter.count,
         gitmirror_facts.kept(ctx.operation.checked),
-        secure=not ctx.env.hub_url.startswith("http://"),
+        secure=not ctx.context.identity.device.hub_url.startswith("http://"),
     )
