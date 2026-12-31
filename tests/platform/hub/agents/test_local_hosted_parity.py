@@ -165,9 +165,9 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     ),
     "agents/store.py": (
         1,
-        "out of scope: the claim of a pairing (ADR-1750 section 2); `person_of` and `person_ids` (ADR-4749) read the "
-        "session of an agent over several lines, which this net does not count: a session rule (E-72), a local agent and "
-        "the hosted orchestrator are their user alike",
+        "out of scope: the claim of a pairing (ADR-1750 section 2); `person_of` and `person_ids` (ADR-4749) read the"
+        " session of an agent over several lines, which this net does not count: a session rule (E-72), a local agent"
+        " and the hosted orchestrator are their user alike",
     ),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
