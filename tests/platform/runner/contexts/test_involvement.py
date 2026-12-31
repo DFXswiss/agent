@@ -1744,19 +1744,18 @@ def test_a_release_the_hub_does_not_take_now_is_asked_again(rig: Rig) -> None:
         assert await release()
         ck.store.refuse["involve"] = (404, "not_found")
         assert await release() == "code=not_found"
-        # an older hub does not know the field
+        # an older hub does not know the field; one whose switch went off after the device read it refuses the field
         ck.store.refuse["involve"] = (400, "request_invalid")
-        ck.store.refuse_detail["involve"] = {"pointers": [""]}
-        assert await release() == "code=request_invalid"
+        for pointer in ("", "/release"):
+            ck.store.refuse_detail["involve"] = {"pointers": [pointer]}
+            assert await release() == "code=request_invalid"
         assert ck.store.involved == {}
+        assert not any("release_refused" in line for line in ck.lines)
         # refused for good
         ck.store.refuse["involve"] = (403, "forbidden")
         del ck.store.refuse_detail["involve"]
         assert await release() is None
         assert any("release_refused code=forbidden" in line for line in ck.lines)
-        # sealed before a rotation of the key: the hub has the row
-        ck.store.refuse["involve"] = (409, "id_conflict")
-        assert await release() is None
         del ck.store.refuse["involve"]
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'wg'")

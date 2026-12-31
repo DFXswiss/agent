@@ -79,7 +79,8 @@ fork; one of which nothing is known counts only while none fits by an ID or a na
 
 **A release pull request** (`release`, ADR-4675): the device's CI controller opens it itself, so no operation names it.
 The CI area (`agent_runner.ci.area`, op `release`) hands it over and it is registered at once, with its head and the
-field `release`, for the fixed task of its repository; the controller asks again until that is done.
+field `release`, for the fixed task of its repository; the hub keeps its state and no row of who took part. The
+controller asks again until that is done, also while the hub refuses the field (`400` at `/release`, its switch is off).
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
@@ -430,7 +431,7 @@ def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: s
 
 
 def release_id(session_id: str, repo: str, number: int) -> str:
-    """The ID of the row of a release pull request (`release`), always the same one for it, in the form of a UUIDv7."""
+    """The ID of the registration of a release pull request (`release`), always the same for it, formed as a UUIDv7."""
     digest = hashlib.sha256(f"release:{session_id}:{repo.lower()}#{number}".encode()).digest()[:16]
     value = int.from_bytes(digest, "big") & ~(0xF << 76) & ~(0x3 << 62)
     return str(UUID(int=value | (0x7 << 76) | (0x2 << 62)))
@@ -480,12 +481,12 @@ async def _send_release(env: ContextEnv, ident: str, body: dict[str, Any]) -> st
     except HubTransportError as failed:
         return failed.describe()
     except HubRefusal as refused:
-        # an older hub does not know the field yet, and a row sealed before a rotation of the key stands already
-        if refused.code in RETRY_CODES or prlinks.names(refused, ""):
+        # an older hub does not know the field yet, and one whose switch went off after `release` read the list keeps no
+        # pull request outside the core repositories now (`/release`)
+        if refused.code in RETRY_CODES or prlinks.names(refused, "") or prlinks.names(refused, "/release"):
             return f"code={refused.code}"
-        if refused.code != "id_conflict":
-            env.line(f"release_refused code={refused.code} id={ident}")
-            return None
+        env.line(f"release_refused code={refused.code} id={ident}")
+        return None
     env.line(f"release_registered id={ident}")
     return None
 

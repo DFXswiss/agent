@@ -261,13 +261,14 @@ def test_an_installation_without_a_reader_is_told_from_no_installation(scene: Sc
 
 
 def test_a_release_pull_request_without_a_link_is_kept(scene: Scene) -> None:
-    """The CI controller of a device opened it, in a repository without an owner webhook: no link names it."""
+    """The CI controller of a device opened it, in a repository without an owner webhook: its registration keeps it at
+    once, and nothing else names it."""
     world = scene.world
-    row = made(world, FREE, 21, "b", named=False)
-    task = world.one("SELECT task_id FROM hub.pr_involvement WHERE id = %s", row)[0]
-    record = world.recorded_pull(FREE, 21, task)
-    world.writer.execute("UPDATE hub.pull_record_pull SET noted_by = %s WHERE id = %s", (row, record))
-    assert take(world) == 1
+    for new in (True, False):
+        assert created.keep(world.writer, UUID(ORG), (FREE, 21), HEAD, now=world.clock(), home=ORG) is new
+    assert world.pull(21, "state, head_sha, read_at, responsible_task") == ("open", HEAD, None, None)
+    assert reason(world, 21) == "not_read_yet"
+    assert take(world) == 0
     scene.run(5)
     assert of(scene, FREE) == [("pull", 21)]
     assert world.pull(21, STATE) == READY

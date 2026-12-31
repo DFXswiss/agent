@@ -9,6 +9,9 @@ in the clear by one of two tables: its tag is named by the device (`hub.pr_link_
 registered with its head (`hub.pull_record_pull`). A name a member gives proves no creation. One whose repository no
 device named is an opaque tag to the hub and cannot be kept.
 
+A release pull request the CI controller of a device opened has none of these rows: its registration keeps it here at
+once (`keep`), because the merge, the review records and the start of checks read them as the work of a task.
+
 The job `pulls.covered_created` (`run_job`) begins by the event (`wake`): such a row was registered, a link's outcome
 was stored, or the hub can no longer read a repository. Every `PASS_SECONDS` it also runs as the safety net, and what
 such a pass takes in or ends without a wake is logged as a loss of the event path (`LOST_METRIC`), except what the first
@@ -103,7 +106,9 @@ REGISTERED: LiteralString = (
 )
 """One batch of the pull requests registered with their head, without an organization where no creation is known: the
 newest registration may be a push, so the creation is looked up by its tag."""
-_ROWS: LiteralString = "jsonb_to_recordset(%(rows)s) AS v(id uuid, org_id uuid, repo text, name text, number integer,"
+_ROWS: LiteralString = (
+    "jsonb_to_recordset(%(rows)s) AS v(id uuid, org_id uuid, repo text, name text, head text, number integer,"
+)
 KNOWN: LiteralString = (
     "SELECT v.org_id, v.repo, coalesce(m.full_name, v.repo), v.number, v.at FROM "
     + _ROWS
@@ -139,7 +144,8 @@ organization the reader reads for (`agent_hub.github_access.scope_of`): in any o
 KEEP_PULL: LiteralString = (
     "INSERT INTO hub.covered_pull AS p (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
     " created_at, updated_at, changed_at, due_at, platform) SELECT v.id, v.org_id, c.id, v.number, %(title)s,"
-    " %(unread)s, false, 'open', %(unread)s, %(unread)s, coalesce((SELECT q.head_sha FROM hub.pull_record_pull q"
+    " %(unread)s, false, 'open', %(unread)s, %(unread)s, coalesce(v.head,"
+    " (SELECT q.head_sha FROM hub.pull_record_pull q"
     " WHERE q.org_id = v.org_id AND q.repo IN (v.repo, v.name) AND q.number = v.number"
     " ORDER BY q.repo = v.name DESC LIMIT 1), repeat('0', 40)), v.at, %(epoch)s, v.at,"
     " %(now)s, true FROM "
@@ -214,11 +220,29 @@ def wake() -> None:
     wake_job(JOB)
 
 
+def wake_kept() -> None:
+    """After the commit of `keep`: the next pass settles the reason of its repository, and the reader reads the new row
+    at once."""
+    wake()
+    wake_job(READ_JOB)
+
+
+def keep(connection: Any, org_id: UUID, pull: tuple[str, int], head: str, *, now: datetime, home: str | None) -> bool:
+    """Keep the release pull request `pull` (`owner/name`, number) at `head`, which no registration of an operation names
+    (module docstring); False when the hub keeps it already, a listed core repository's reader included."""
+    return bool(_take(connection, [(org_id, pull[0].lower(), pull[1], now)], now, home, head=head))
+
+
 def _take(
-    connection: Any, found: Collection[tuple[UUID, str, int, datetime]], now: datetime, home: str | None
+    connection: Any,
+    found: Collection[tuple[UUID, str, int, datetime]],
+    now: datetime,
+    home: str | None,
+    *,
+    head: str | None = None,
 ) -> list[UUID]:
     """Take the pull requests `found` (organization, repository, number and time of the registration) in; their rows.
-    `home` as in `KEEP_REPO`."""
+    `home` as in `KEEP_REPO`; `head` is that of the one pull request of `keep`."""
     once = {(org, repo, number): at for org, repo, number, at in found}
     asked = [
         {"org_id": str(org), "repo": repo, "number": number, "at": at.isoformat()}
@@ -230,10 +254,11 @@ def _take(
     first: dict[tuple[UUID, str, int], tuple[str, datetime]] = {}
     for org, repo, name, number, at in sorted(missing, key=lambda row: row[4], reverse=True):
         first[org, name, number] = (repo, at)  # the old and the new name of a repository are one: its oldest one stays
-    pulls = [
+    named = [
         {"id": new_id(now), "org_id": str(org), "repo": repo, "name": name, "number": number, "at": at.isoformat()}
         for (org, name, number), (repo, at) in first.items()
     ]
+    pulls = [{**pull, "head": head} for pull in named]
     names = {(pull["org_id"], pull["name"]): {**pull, "id": new_id(now)} for pull in pulls}
     connection.execute(KEEP_REPO, {"rows": Jsonb(list(names.values())), "now": now, "home": home})
     values = {"rows": Jsonb(pulls), "title": UNREAD_TITLE, "unread": UNREAD, "epoch": EPOCH, "now": now}

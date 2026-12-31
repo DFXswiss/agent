@@ -1605,6 +1605,9 @@
    "MAX_BRANCH_CHARS": "size",
    "MAX_FILE_BYTES": "size"
   },
+  "src/agent_hub/pulls/covered/created.py": {
+   "REOPENED_MAX": "page"
+  },
   "src/agent_hub/pulls/covered/reader.py": {
    "DUE_MAX": "page",
    "NEW_MAX": "page",
@@ -2253,7 +2256,8 @@
   "src/agent_runner/ci/controller.py": {
    "AUDIT_UNSENT_MAX": "answer",
    "LEFTOVER_MAX": "answer",
-   "ORDERS_SEEN_MAX": "answer"
+   "ORDERS_SEEN_MAX": "answer",
+   "RELEASE_WAIT_MAX_S": "time"
   },
   "src/agent_runner/ci/definition.py": {
    "COMMAND_MAX": "size",

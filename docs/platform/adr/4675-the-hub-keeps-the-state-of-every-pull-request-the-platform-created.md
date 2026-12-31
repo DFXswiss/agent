@@ -38,11 +38,16 @@ A release pull request is opened by the CI controller of a device and not by an 
 The controller hands it to the runner (op `release`), which registers it for the repository's fixed task with the role `created`, its head and the field `release` (`src/agent_runner/contexts/involvement.py`).
 
 - The controller keeps what is not registered yet in its ledger and asks again with a growing wait, from 5 seconds up to an hour; a restart asks at once.
-- The registration writes a row of `hub.pull_record_pull` only where there is none, because review records follow the task of that row.
-  The registration of any operation takes such a row over.
+- The registration stores the pull request in `hub.covered_pull` and its repository in `hub.covered_repo` at once, and nothing else but its audit row (`pr.involved`).
+  It writes no row of `hub.pr_involvement`, `hub.pr_link_pull` or `hub.pull_record_pull`, no link and no task link.
+- The reason is that merge, auto-merge, the review records and the start of checks read those rows as the work of a task's operation.
+  A creation row would make a pull request count as one of an admin (`from_admin`, `src/agent_hub/automerge/admins.py`) and would name the workgroup that bears its checks (`PULL_OUTSIDE`, `src/agent_hub/cistart/store.py`).
+  Without such a row these readers need no exception, and neither does a reader that is written later.
+- A repetition finds the kept pull request and changes nothing.
+- While `pull_records_all_repositories` is off, the hub refuses the registration with `400` at `/release`.
+  The device may have read the switch before it went off, and it then asks again instead of taking the pull request for registered.
 - It registers only what it opened itself.
   After an opening whose answer was lost, the open one of the same two branches in the next list counts as its own.
-- The registration makes no link and no task link, because no task works on a release pull request.
 - One of a listed core repository is not registered, since the core reader keeps it.
 
 ### 2. Taking them in
@@ -54,6 +59,7 @@ The job `pulls.covered_created` (`src/agent_hub/pulls/covered/created.py`) is wo
 - the hub can no longer read a repository, so that a stored outcome counts from then on (section 4).
 
 It wakes the reader for what it took in, so a new pull request is read at once and not at the reader's next turn.
+A release pull request is taken in by its registration itself (section 1), which wakes this job and the reader.
 Every 5 seconds it also runs as the safety net ([E-105](../KONZEPT.md#e-105)).
 What such a pass takes in or ends without a wake is logged as a loss of the event path (`metric pulls_covered_created_lost`).
 It walks over both tables from the oldest row on after every start of the hub, 500 rows a statement, so the open pull requests from before are taken in without a step of a person.
@@ -62,6 +68,7 @@ One the platform already knows as ended is left out: it has a link, and none of 
 
 A new row of `hub.covered_pull` has `platform` set and says what the hub knows without GitHub: repository, number, responsible task, the time of the registration and, where it is registered, the head.
 Its title says that it is not read yet.
+A release pull request has no responsible task, unless its title names one.
 It is due at once, and every answer of GitHub is newer than it.
 
 ### 3. A repository without an owner webhook
@@ -141,6 +148,7 @@ In a repository without an owner webhook only the row of a pull request the plat
 ### 6. Display only
 
 No merge, auto-merge, Ready, review record or start of a check reads these rows, and the meaning of a core repository stays.
+The registration of a release pull request writes these rows alone, so those parts do not see it (section 1).
 
 ## Consequences
 

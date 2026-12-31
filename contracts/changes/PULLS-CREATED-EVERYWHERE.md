@@ -31,9 +31,11 @@ One request has a new optional field, `release` of `POST /v1/device/pr-involveme
 
 - `release: true` registers a release pull request the CI controller of the device opened, for the session of the repository's fixed task.
 - It needs the role `created` and `pull` with `head_sha`, else `400 request_invalid` at `/release`.
-- `operation_id` is an ID the device derives from the session, the repository and the number, so a repetition is `replayed`.
+  The same answer comes while the hub keeps no pull request outside the core repositories (`all_repositories` of `GET /v1/device/core-repos`), and the device asks again.
+- `operation_id` is an ID the device derives from the session, the repository and the number.
   The ID of an operation is `400 request_invalid` at `/operation_id`.
-- The row makes no link and no task link, and it changes no pull request another registration keeps already.
+- The hub keeps the state of the pull request and stores no involvement row, link, task link or name of the tag, so `GET …/pr-involvement/{epoch}/{tag}` does not show it.
+- A pull request the hub keeps already is `replayed`, whoever registered it, and nothing changes.
 
 ## Clients
 
