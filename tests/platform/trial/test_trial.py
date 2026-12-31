@@ -799,12 +799,19 @@ def test_the_short_report_has_every_criterion_and_the_first_cause_within_its_siz
     named = [str(one) for one in invariants.criteria(_result(), [work], repo)]
     broken = [f"never ends: t1p1 #{work.number} {'x' * 400}" for _ in range(50)]
     effects = disturbances.DISTURBANCES["person"].effects
-    found = {
-        **_result(expected=dict.fromkeys(effects, "person"), effects={effects[0]: 3}, broken=broken, criteria=named),
-        **{"verdict": "fail", "first_cause": broken[0], "virtual_hours": 24.0, "real_seconds": 720.0},
-        **{"pulls": {"planned": 15, "published": 15}, "cut_by_real_time": True},
-        "histories": {"t1p1": [f"{minute}.0m something happened" for minute in range(900)]},
-    }
+    found = _result(
+        verdict="fail",
+        first_cause=broken[0],
+        broken=broken,
+        criteria=named,
+        expected=dict.fromkeys(effects, "person"),
+        effects={effects[0]: 3},
+        pulls={"planned": 15, "published": 15},
+        virtual_hours=24.0,
+        real_seconds=720.0,
+        cut_by_real_time=True,
+        histories={"t1p1": [f"{minute}.0m something happened" for minute in range(900)]},
+    )
     text = script.report(found)
     assert len(text.encode()) <= script.REPORT_BYTES
     assert text.startswith("verdict: fail; 15 of 15 pull requests published")

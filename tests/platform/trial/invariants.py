@@ -252,7 +252,7 @@ def broken(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, besi
 def first_cause(result: Mapping[str, Any], works: Sequence[Work], lines: Sequence[str]) -> str | None:
     """The earliest breach that has a time, else the first of the broken `lines`; None without any. What follows from
     a fault breaks more limits later, so the earliest one is where the search begins."""
-    timed: list[tuple[float, str]] = [(at, text) for at, text in result["first_breaches"]]
+    timed: list[tuple[float, str]] = list(result["first_breaches"])
     for work in works:
         name = f"{work.name} #{work.number}"
         if work.longest_unnamed > UNNAMED_MINUTES * 60:

@@ -216,6 +216,18 @@ class Work:
     def open(self) -> bool:
         return self.published is not None and self.ended is None
 
+    def sampled(self, now: float, span: float, reason: str | None, *, idle: bool) -> None:
+        """For `span` seconds until `now` it waited for `reason`; `idle` when nobody did the work that names, and
+        nothing explains it."""
+        self.idle = self.idle + span if idle else 0
+        if self.idle > self.longest_idle:
+            self.longest_idle, self.began["idle"] = self.idle, now - self.idle
+        self.unnamed = self.unnamed + span if reason is None else 0
+        if self.unnamed > self.longest_unnamed:
+            self.longest_unnamed, self.began["unnamed"] = self.unnamed, now - self.unnamed
+        if reason is not None:
+            self.waits[reason] += int(span)
+
     def double(self, at: float, text: str) -> None:
         """A step was done twice."""
         self.began.setdefault("doubled", at)
@@ -713,6 +725,7 @@ class Crew:
             given = Given(str(order.id), order.kind, order.reason, order.head, at=self.driver.clock.elapsed())
             given.current = order.head == self.repo.head_of(self.repo.pulls[number])
             given.unread = self.unread(work, order.head)
+            self.other_notices["a job came for a head whose end the hub could not read"] += given.unread
             work.give(given)
             self.note(work, f"job {order.kind}{'' if order.reason is None else f' ({order.reason})'} delivered")
             session.open += 1
@@ -749,15 +762,8 @@ class Crew:
             if given is not None:
                 given.lost = "its session crashed or hung"
             return
-        if not work.open:
+        if not work.open or (given is not None and given.unread):
             self.finished(session)
-            return
-        if given is not None and given.unread:
-            self.other_notices["a job came for a head whose end the hub could not read"] += 1
-            self.finished(session)
-            return
-        if order.kind == machine.RERUN and self.away():
-            self.driver.after(60, "turn", lambda: self.act(session, work, order))
             return
         if order.kind in (machine.REVIEW_1, machine.REVIEW_2):
             self.review(session, work, 1 if order.kind == machine.REVIEW_1 else 2, order.head, given)
@@ -771,13 +777,22 @@ class Crew:
         elif order.kind == machine.ASK:
             self.decide(session, work, order, given)
         elif order.kind == machine.RERUN:
-            head = self.repo.head_of(self.repo.pulls[work.number])
-            for run in list(self.repo.runs.values()):
-                if run.sha == head and run.conclusion not in (None, "success"):
-                    self.github.rerun(self.repo, run)
-                    self.note(work, f"the session started {run.file} again")
+            self.rerun(session, work)
+            return  # it may wait for GitHub
         else:  # `hand_back`, `write_back`: the session of a trial does nothing for them, and the result names them
             self.other_notices[f"job {order.kind} without an action"] += 1
+        self.finished(session)
+
+    def rerun(self, session: Session, work: Work) -> None:
+        """The session starts the runs of the head that did not pass again, once GitHub answers."""
+        if self.away():
+            self.driver.after(60, "turn", lambda: self.rerun(session, work))
+            return
+        head = self.repo.head_of(self.repo.pulls[work.number])
+        for run in list(self.repo.runs.values()):
+            if run.sha == head and run.conclusion not in (None, "success") and session.state == "working":
+                self.github.rerun(self.repo, run)
+                self.note(work, f"the session started {run.file} again")
         self.finished(session)
 
     def decide(self, session: Session, work: Work, order: machine.Order, given: Given | None) -> None:
@@ -1003,19 +1018,7 @@ class Crew:
     def sample(self) -> None:
         """What each open pull request waits for now, by the hub's own state of it, and how many are worked on."""
         now = self.driver.clock.elapsed()
-        states: dict[int, machine.State] = {}
-        unread: dict[str, machine.State] = {}  # the state of a task none of whose pull requests the hub has read
-        kept = "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = 'coordinator'"
-        for task, value in self.process.rows(kept):
-            self._failures(task, value or {})
-            for state in states_of(value or {}):
-                self._told_apart(task, state)
-                if state.number is None and state.start_reason in UNREAD:
-                    unread[task] = state
-                elif state.number is not None and (state.repo or REPO).lower() == REPO.lower():
-                    # beside the machine's own state of a pull request a hand-back that is ending says nothing
-                    if state.step != machine.HANDED_BACK or state.number not in states:
-                        states[state.number] = state
+        states, unread = self._kept()
         active: Counter[str] = Counter()
         reviews: Counter[str] = Counter()
         for number, work in self.works.items():
@@ -1027,25 +1030,31 @@ class Crew:
             found = states.get(number) or unread.get(work.task)
             reason = self.reason(found, work)
             idle = reason is not None and reason.endswith(IDLE) and self.trouble(self.tasks[work.task]) is None
-            if idle and not self.unread(work, None if found is None else found.head):
-                work.idle += self.times.sample
-                if work.idle > work.longest_idle:
-                    work.longest_idle, work.began["idle"] = work.idle, now - work.idle
-            else:
-                work.idle = 0
-            if reason is None:
-                work.unnamed += self.times.sample
-                if work.unnamed > work.longest_unnamed:
-                    work.longest_unnamed, work.began["unnamed"] = work.unnamed, now - work.unnamed
-            else:
-                work.unnamed = 0
-                work.waits[reason] += int(self.times.sample)
+            idle = idle and not self.unread(work, None if found is None else found.head)
+            work.sampled(now, self.times.sample, reason, idle=idle)
         for task, count in active.items():
             self.tasks[task].most_active = max(self.tasks[task].most_active, count)
         for task, count in reviews.items():
             self.tasks[task].most_reviews = max(self.tasks[task].most_reviews, count)
         self.samples.append(sum(active.values()))
         self.reviews.append(sum(reviews.values()))
+
+    def _kept(self) -> tuple[dict[int, machine.State], dict[str, machine.State]]:
+        """The hub's state of each pull request, and that of each task none of whose pull requests it has read."""
+        states: dict[int, machine.State] = {}
+        unread: dict[str, machine.State] = {}
+        kept = "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = 'coordinator'"
+        for task, value in self.process.rows(kept):
+            self._failures(task, value or {})
+            for state in states_of(value or {}):
+                self._told_apart(task, state)
+                # beside the machine's own state of a pull request a hand-back that is ending says nothing
+                ending = state.step == machine.HANDED_BACK and state.number in states
+                if state.number is None and state.start_reason in UNREAD:
+                    unread[task] = state
+                elif state.number is not None and (state.repo or REPO).lower() == REPO.lower() and not ending:
+                    states[state.number] = state
+        return states, unread
 
     def trouble(self, task: Task) -> str | None:
         """What explains now that nobody does the work the hub names: the main session crashed and the hub still has
