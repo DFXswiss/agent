@@ -28,13 +28,14 @@ from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
+from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.merging.policy import Pinned
 from agent_hub.operations import readying
 from agent_hub.prflow import live, plan
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, NEW_HEAD, OTHER_FACTS, facts, setting
-from tests.platform.hub.automerge.test_executor_handover import request_of
+from tests.platform.hub.automerge.test_executor_handover import Outage, outlast, request_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, owner
 from tests.platform.hub.automerge.test_selfmerge import (
@@ -49,6 +50,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.merging.support import Engine
 from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
@@ -615,7 +617,26 @@ def test_a_request_github_gave_no_answer_uses_up_none_of_the_head(checkpoints: C
         ended(checkpoints, "failed", reason)
 
 
-@pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])
+def test_a_write_and_reads_that_failed_use_up_none_of_the_head(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4697, without a link: the executor carries each request through a write that timed out, two failed
+    reads and one that shows no merge (`outlast`). Red before: each ended `attempts_exhausted`, and the third one
+    stopped the head for good."""
+    judge, writer = Engine(), Outage(answer="unclear")
+    policy.configure(assessor=judge)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 3):
+        on_line(checkpoints)  # the reader goes on meanwhile: its answers and facts stay fresh
+        finished(checkpoints, facts(**PROTECTED))
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        assert outlast(checkpoints, judge, writer) == ("failed", "read_failed", executor.MAX_ATTEMPTS)
+    assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS + 2
+
+
+@pytest.mark.parametrize("reason", ["policy_changed","assessment_unavailable", "assessment_failed", "switch_off"])
 def test_a_refusal_that_passes_lets_a_new_request_follow_at_most_three_times(
     checkpoints: Checkpoints, reason: str
 ) -> None:

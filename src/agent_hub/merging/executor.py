@@ -63,8 +63,8 @@
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
   without a write. After an unclear answer or a failed read it waits longer with every attempt (`_LONGER`: 1, 2 and 4
-  minutes). After `MAX_ATTEMPTS` the request ends `failed` (`unclear` where the last write got no clear answer, else
-  `attempts_exhausted`), and only after that read too.
+  minutes). After `MAX_ATTEMPTS` the request ends `failed` (`unclear` where the last write got no clear answer,
+  `read_failed` where the reads after it failed, else `attempts_exhausted`), and only after that read too.
   A refusal reads nothing at GitHub (KONZEPT E-93 points 3 and 8, Review 2 of #4187 at 515e2272): no read where no
   write was sent, and none after the write. A refusal that cannot hide a merge - the first attempt, and an answer that
   is GitHub's definite refusal of the write just sent or a refusal before any write - is recorded at once. One that may
@@ -189,7 +189,8 @@ without an attempt (module docstring, "In the merge queue")."""
 RECHECK_SECONDS = 60
 """How long an enqueued request waits between two looks at GitHub's merge queue, unless a cancel was asked."""
 READ_FAILED = "read_failed"
-"""The reason of a retried request whose read of GitHub keeps failing (`_unread`)."""
+"""The reason of a retried request whose read of GitHub keeps failing (`_unread`), and of its end once its attempts ran
+out on such reads, also where the last one was answered and found no merge (`_exhausted`)."""
 UNCLEAR = "unclear"
 """The reason of a request whose write got no clear answer (a server error, a timeout, a rate limit, a moved base;
 `_back`), and of its end once its attempts ran out on such an answer (`_exhausted`)."""
@@ -1152,9 +1153,11 @@ def _cleared(
 
 def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
     """End a request whose attempts ran out `failed`; the caller read before that GitHub did not merge it at the pinned
-    head. The reason is `UNCLEAR` where GitHub gave the last write no clear answer (the claim keeps the reason the
-    request waited with), else `attempts_exhausted`: a merge queue that dropped it, or workers that stopped."""
-    reason = UNCLEAR if row[REASON] == UNCLEAR else "attempts_exhausted"
+    head. The end keeps the reason the request waited with (the claim leaves it) where that says only that GitHub did
+    not answer (`requests.PASSING_ENDS`): `UNCLEAR` after its last write, `READ_FAILED` where the reads before this one
+    failed, so the automatic merge counts neither against the head. Else it is `attempts_exhausted`: a merge queue that
+    dropped it, or workers that stopped."""
+    reason = str(row[REASON]) if row[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
     with pool.connection() as connection, connection.transaction():
         ended = _end(connection, row, "failed", reason, clock())
     return reason if ended else "lost"
