@@ -32,8 +32,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
   `agent_hub.scheduler.health.state_json`), `operations_waiting` (the accepted operations whose start it has not
-  reported for over two minutes, `agent_hub.operations.waiting.state_json`), `feature_difference` (rule E-78: the features by which a platform device
-  differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
+  reported for over two minutes, `agent_hub.operations.waiting.state_json`), `feature_difference` (rule E-78:
+  the features by which a platform device differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
   not differ or is not compared), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load

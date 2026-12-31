@@ -24,8 +24,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    heads last (rule 2a), and the push ends a transaction where an event meets an item that cannot stand before them.
    What a device reports of its operations and sessions - events, steps, transitions, audit rows - alternates all the
    time and shares a part (`JOINING_KINDS`, `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the
-   kind stored a few items a push, and a busy device fell minutes behind. Each part is a small push of its own, in request order: it holds the
-   device's stream row, claims its work VMs, stores its events, runs its items and writes its receipts and the stream
+   kind stored a few items a push, and a busy device fell minutes behind. Each part is a small push of its own, in
+   request order: it holds the device's stream row, claims its work VMs, stores its events, runs its items and writes its receipts and the stream
    position, and commits all of that together. So an event is stored exactly when its receipt is (a second push of the
    device finds both, whatever it carries), and nothing behind the item a push ends at is stored. The route runs at
    most `PARTS` parts a push, then answers what they stored: `acked_through` = the last stored item, no later result,
@@ -45,8 +45,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
    one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
    again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
-2b. **A part of nothing but events** that cannot do that (one outside `JOINING_KINDS` or a refused one) stores them in one call
-   (`store_events`), behind the audit lock when an audit row is to come. If the events are refused, the checks alone
+2b. **A part of nothing but events** that cannot do that (one outside `JOINING_KINDS` or a refused one) stores them
+   in one call (`store_events`), behind the audit lock when an audit row is to come. If the events are refused, the checks alone
    find the refused ones, before any head is locked: the first event whose refusal is `epoch_stale` (E6) gets
    `status:"reseal"` and processing stops there (`acked_through` = the previous item, no later item is processed and
    none is answered); any other content refusal (as in rule 3) rejects that event. Resealing is only offered for E6:
@@ -802,6 +802,26 @@ def _arriving(new: Sequence[Planned], parsed: dict[int, object]) -> dict[str, tu
     return found
 
 
+def _take_events(
+    push: PushContext, new: Sequence[Planned], parsed: dict[int, object], phase: EventPhase, *, mixes: bool
+) -> tuple[EventPhase, tuple[list[int], Ready] | None]:
+    """The events among the part's `new` items: checked alone, to be stored behind the items (rule 2a: the second
+    value), or stored here when the part holds nothing else (rule 2b: the phase). `EventsFirst` for a refused event
+    beside other items."""
+    events = [entry for entry in new if entry.item.item_kind == "event"]
+    if not events:
+        return phase, None
+    bodies = [parsed[entry.origin_seq] for entry in events]
+    if mixes and all(isinstance(body, EventBody) and _joins(body.event) for body in bodies):
+        push.heads_last = True
+        checked = _check_first(push, events, parsed)
+        push.arriving = _arriving(events, parsed)
+        return phase, checked
+    if len(events) < len(new):
+        raise EventsFirst
+    return store_events(push, events, parsed), None
+
+
 class RowsRefused(Exception):
     """The database refused, as data, a row the items of the push left to be written together (`_book`), for example
     a counter that would overflow. `origin_seqs` are the new items of the part. The caller rolls the part back and
@@ -1002,19 +1022,8 @@ def process(
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]
-    events = [entry for entry in new if entry.item.item_kind == "event"]
     phase = EventPhase(rejected=dict.fromkeys(refused, REFUSED_CODE))  # never an event: an event leaves no rows
-    checked: tuple[list[int], Ready] | None = None
-    if events:
-        bodies = [parsed[entry.origin_seq] for entry in events]
-        if mixes and all(isinstance(body, EventBody) and _joins(body.event) for body in bodies):
-            push.heads_last = True  # rule 2a
-            checked = _check_first(push, events, parsed)
-            push.arriving = _arriving(events, parsed)
-        elif len(events) == len(new):
-            phase = store_events(push, events, parsed)  # rule 2b
-        else:
-            raise EventsFirst  # a refused event beside other items
+    phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
     if checked is not None and any(entry.item.item_kind in REPORTS for entry in new):

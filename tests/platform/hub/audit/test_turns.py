@@ -15,7 +15,10 @@ from agent_hub.db.pool import DEVICE_POOL_MAX
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.outbox.conftest import desk, fleet, fresh_chains, fresh_state, outbox, published, world
 from tests.platform.hub.outbox.support import Outbox
+
+__all__ = ["desk", "fleet", "fresh_chains", "fresh_state", "outbox", "published", "world"]
 
 
 def test_no_more_than_the_turns_run_at_once_in_the_order_of_the_calls() -> None:

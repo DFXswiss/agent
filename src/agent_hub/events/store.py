@@ -80,9 +80,9 @@ that audits later in the same transaction says so (`audits`).
 
 Two callers take the halves apart, checks first (`check_events`: the org rows only) and the heads later, with the
 events in one statement (`send_events`, which waits for the audit lock before the heads when an event gets an audit row
-of its own): a device outbox push, whose items run in between (`agent_hub.outbox.process`, rule 2a; ADR-1191), and the registration of an operation, which stores its
-`operation.params` event as its last statement (`agent_hub.operations.register`) and looks for a replay again once it
-holds the audit lock (`recheck_events`).
+of its own): a device outbox push, whose items run in between (`agent_hub.outbox.process`, rule 2a; ADR-1191), and the
+registration of an operation, which stores its `operation.params` event as its last statement
+(`agent_hub.operations.register`) and looks for a replay again once it holds the audit lock (`recheck_events`).
 """
 
 from __future__ import annotations
