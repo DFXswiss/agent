@@ -195,6 +195,8 @@ The App stays the organization's, and the provider goes on serving one organizat
   No other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
   The one exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
+  Amended on 2026-12-31 (#4596): to finish what an earlier client began without a read of GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)), a client may also name the commit and the pull request the hub kept of it.
+  It moves the branch only to this commit, changes the text only of this pull request and only after GitHub answered that the branch is at the commit, and sends nothing else for them.
 
 ### 4. Protected ref updates
 
