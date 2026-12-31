@@ -118,6 +118,9 @@ What the platform does after a refusal (unchanged by this decision):
 ## Consequences for existing consumers
 
 - `agent_hub/sessions/taskstate.py` `refresh_task`: the booking of a task its agent reported done (`agent_done`) still runs when the task becomes `idle`; with an operation still running that is now the end of the operation, not the end of the turn.
+  No operation holds that booking for a person or for another task: nothing a session requests stays `accepted` or `executing` while it waits for one.
+  The work of `task.capture`, of the to-do operations and of a refused `task.complete` is done by the hub at the registration, and the device reports the end of such an operation at once (`agent_runner.operations.executors`), as it did for the retired `human.question`, `human.approval` and `person.request`.
+  An open question is therefore a `succeeded` operation and an open step a task of its own, and neither counts in the derivation; an operation whose device never reports its start expires after 30 minutes.
 - `agent_hub/tasks/completion.py` `agent_done`: unchanged; it books only an `idle` task, and a stopped task is not done because its record is `blocked`.
 - `agent_hub/contexts/watch.py` `_refresh_tasks`: unchanged; it derives the records of `idle` tasks again, and a task that works for an operation is derived when the operation ends.
 - `agent_hub/attention/derive.py` rule 5: a task that works only for a subagent on its way is `working/subagents`, one that works for an operation of a resting session `working/operation`.

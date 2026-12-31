@@ -203,9 +203,14 @@ def test_a_prompt_written_during_the_turn_is_answered_first(ops: Ops) -> None:
 
 def test_an_open_step_of_before_holds_no_booking(ops: Ops) -> None:
     """ADR-2911 as amended by #3282: a step the session recorded for a person before the hub refused that is still
-    open, and the report books the asking task all the same; the step itself stays in the person's list."""
+    open, and the report books the asking task all the same; the step itself stays in the person's list. The
+    `person.request` of the step ended when it was recorded: its device reported the end at once
+    (`agent_runner.operations.executors.request_person`), so the step is open as a task and no operation of the asking
+    task runs for it (ADR-4581: only an operation that still runs holds the booking)."""
     task, session = ops.session()
     step = open_step(ops, session, ops.scene.admin.id)
+    [(request,)] = ops.desk.rows("SELECT request_operation_id::text FROM hub.task WHERE id = %s", step)
+    ops.finish(request)
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)
