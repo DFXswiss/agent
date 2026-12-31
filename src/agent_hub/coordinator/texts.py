@@ -209,7 +209,9 @@ HOLD_REPAIR = {
 }
 """The step of the job `ask` of a finished head (`machine.JOB_HOLDS`, `machine.NOT_MERGED`; ADR-3371)."""
 MERGE_CODE = " The hub's last merge request of this head ended with the reason `{code}`."
-"""What such a job adds when a merge request of the head ended or waits with a reason (`Order.code`)."""
+MERGE_GOING = " The hub's last merge request of this head has not ended: it still waits or runs{reason}."
+"""What such a job adds when a merge request of the head ended with a reason (`Order.code`), or goes on
+(`Order.merging`)."""
 
 
 def _short(sha: str) -> str:
@@ -1030,6 +1032,8 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     repair = HOLD_REPAIR.get(cast(str, order.reason))
     if repair is not None:
         code = "" if order.code is None else MERGE_CODE.format(code=order.code)
+        if order.merging:
+            code = MERGE_GOING.format(reason="" if order.code is None else f", with the reason `{order.code}`")
         return [
             f"1. The reviews and the checks of this head are done; one thing keeps it from its merge: {reason}.{code}"
             " Ask nothing and decide yourself how it goes on.",

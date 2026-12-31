@@ -15,11 +15,11 @@ the hub from it, by the functions auto-merge decides with (`agent_hub.automerge.
 - an earlier pull request of the line `Merge order` that is still open (`machine.EARLIER_OPEN`), and the quiet time of
   a link (`machine.QUIET_TIME`): both end by themselves, and the hub's own time starts then. Only a ring of open pull
   requests that name each other never does (`in_ring`): its newest one the hub leads gets the job to correct its text
-  (`machine.MERGE_RING`), and the others go on waiting;
+  (`machine.MERGE_RING`), also when a person holds its merge, and the others go on waiting;
 - a link of exactly this head whose merge the hub stopped after refusals (`machine.MERGE_STOPPED`), while no other link
-  is left to merge it: a session's job, with the reason of the merge executor. A person's cancel of the last request
-  is that person's decision (`SET_OFF`). A merge request that waits, runs or just ended is no hold, but the machine
-  counts it (`merging_of`, `machine.Facts.merging`);
+  is left to merge it: a session's job, with the reason of the merge executor. A person's cancel of the last request,
+  also a first one, is that person's decision (`SET_OFF`). A merge request that waits, runs or just ended is no hold,
+  but the machine counts it (`merging_of`, `machine.Facts.merging`);
 - a head that changes no file against its base (`machine.NO_CHANGE_YET`): only the session's next push ends it;
 - None: nothing holds it, or only something the hub waits for itself, so its next step is due.
 
@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import MISSING, fields, replace
-from typing import Any
+from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 import psycopg
@@ -45,6 +45,8 @@ from . import machine, store
 
 SET_OFF, NO_ACCOUNT = "set_off", "no_merge_account"
 FROZEN, UNJUDGED, NO_EXECUTOR = "frozen", "constraints_unjudged", "executor_unavailable"
+_BY_ITSELF = (machine.EARLIER_OPEN, machine.NO_CHANGE_YET, machine.QUIET_TIME)
+"""The holds neither a person nor a job ends."""
 _BY_GITHUB = ("guard", "not_mergeable")
 """What GitHub also reports while only an approval is missing: the hold behind them is looked for as well."""
 CHANGES_BY, CHANGES_UNREAD = "changes_by", "changes_unread"
@@ -88,21 +90,32 @@ _CHECKS = (
 )
 """The checks of the head and of its merge commit (`hubfacts.kept_many`), read only when a link names checks
 (`_named`)."""
+_STATES: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task st JOIN hub.pr_involvement si ON si.id = st.id"
+    " JOIN hub.auto_merge_state s ON s.wg_id = si.wg_id AND s.epoch = si.epoch AND s.tag = si.tag"
+    " WHERE st.repo_id = p.repo_id AND st.number = p.number AND "
+)
+"""A link of the pull request has a state of auto-merge that the rest of the condition names."""
 _MERGING = (
-    "SELECT m.state, m.reason, m.at, EXISTS (SELECT 1 FROM hub.core_pull_task st"
-    " JOIN hub.pr_involvement si ON si.id = st.id JOIN hub.auto_merge_state s ON s.wg_id = si.wg_id"
-    " AND s.epoch = si.epoch AND s.tag = si.tag WHERE st.repo_id = p.repo_id AND st.number = p.number"
-    " AND s.state = 'stopped' AND s.head_sha = p.head_sha) AND NOT EXISTS (SELECT 1 FROM "
+    "SELECT m.state, m.reason, m.at, m.origin = 'owner' OR "
+    + _STATES
+    + "s.state = 'waiting' AND s.facts_key IS NOT NULL AND textcat('auto-', s.ordered::text) = m.idempotency_key), "
+    + _STATES
+    + "s.state = 'stopped' AND s.head_sha = p.head_sha), EXISTS (SELECT 1 FROM "
     + OPEN_LINK.format(repo="p.repo_id", number="p.number")
     + ") FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    " LEFT JOIN LATERAL (SELECT q.state, q.reason, q.head_sha, COALESCE(q.ended_at, q.created_at) AS at"
-    " FROM hub.merge_request q WHERE q.org_id = p.org_id AND q.repo = lower(r.full_name) AND q.number = p.number"
+    " LEFT JOIN LATERAL (SELECT q.state, q.reason, q.head_sha, q.origin, q.idempotency_key,"
+    " COALESCE(q.ended_at, q.created_at) AS at FROM hub.merge_request q WHERE q.org_id = p.org_id"
+    " AND q.repo = lower(r.full_name) AND q.number = p.number"
     " ORDER BY q.created_at DESC, q.id DESC LIMIT 1) m ON m.head_sha = p.head_sha"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
 """The newest merge request of the pull request where it is of its present head, the first row of `merge_request_newest`
-- its state, its reason and when it ended -, and whether the hub stopped the merge of a link at this head and no other
-link is left that auto-merge would take (`OPEN_LINK`)."""
+- its state, its reason and when it ended -, whether its cancel would be a person's, whether the hub stopped the merge
+of a link at this head and whether a link is left that auto-merge would take (`OPEN_LINK`). A cancel by a person counts
+against the head as a refusal, whose facts the link keeps (`automerge.store._against_head`), or is of the request no
+link has (`requests.OWNER`), which only a person cancels; after the hub's own stop the link keeps no facts and is
+ordered again."""
 RING_MAX = 200
 """The most pull requests one read of `_NAMED_BY` follows."""
 _NAMED_BY = (
@@ -119,6 +132,15 @@ _NAMED_BY = (
 )
 """The open pull requests the text of one names as earlier ones, those these name, and so on, each once: its number, the
 numbers its own text names and whether the hub leads it, by the unique keys `(repo_id, number)`."""
+
+
+class Held(NamedTuple):
+    """The answer of `hold_of`: whether the hub could read it, what holds the pull request, and whether that hold keeps
+    a draft from the hub's own Ready but not from the one its session requests (`_asks`)."""
+
+    read: bool
+    hold: str | None = None
+    session_ready: bool = False
 
 
 def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Facts:
@@ -159,16 +181,16 @@ def hold_of(
     base: str,
     *,
     kept: Mapping[str, Any],
-) -> tuple[bool, str | None]:
-    """`(True, what holds the pull request)` (module docstring), or `(False, None)` while the hub has no usable facts of
-    its head; `kept` the facts of the head the coordinator read."""
+) -> Held:
+    """What holds the pull request (module docstring), unread while the hub has no usable facts of its head; `kept` the
+    facts of the head the coordinator read."""
     from agent_hub.prflow.facts import FactsAssessor  # noqa: PLC0415 - the flow reads the coordinator's light checks
 
     whole = kept.keys() >= _NEEDED and all(kept.get(name) is not None for name in _READ)
     usable = FactsAssessor().read(connection, repo_id, number, base) if whole else None
     row = None if usable is None else connection.execute(_SET, (repo_id, number, task_id)).fetchone()
     if usable is None or row is None:
-        return False, None
+        return Held(read=False)
     off, account, ordered, wg, org, frozen, stored, approvals = row
     asked = merge_conditions.strictest(stored)
     given = replace(
@@ -183,26 +205,42 @@ def hold_of(
     hold = conditions.holding(facts, given, usable.now)
     if hold in _BY_GITHUB:
         hold = conditions.holding(replace(facts, guard="success", mergeable=True), given, usable.now)
+    text_first = hold in conditions.SESSION_ENDS and hold != machine.CHANGES_REQUESTED
+    if not text_first and facts.earlier_open is not False and in_ring(connection, repo_id, number):
+        return Held(read=True, hold=machine.MERGE_RING)  # whatever else holds it: the others wait for its text
     if hold in conditions.SESSION_ENDS:
-        return True, hold
+        return Held(read=True, hold=hold)
     if off or not (account and policy.hands_over()):
-        return True, SET_OFF if off else NO_ACCOUNT
-    if hold == "draft_hold" and facts.draft_hold != "held":
-        return True, None  # the reader has not read who set the draft yet
-    if hold in machine.PERSON_HOLDS or hold in (machine.EARLIER_OPEN, machine.NO_CHANGE_YET, machine.QUIET_TIME):
-        return True, hold
-    return True, None if facts.draft is not False else _handed(connection, wg, org, frozen=frozen)
+        hold = SET_OFF if off else NO_ACCOUNT
+    elif hold == "draft_hold" and facts.draft_hold != "held":
+        hold = None  # the reader has not read who set the draft yet
+    elif hold not in machine.PERSON_HOLDS and hold not in _BY_ITSELF:
+        hold = None if facts.draft is not False else _handed(connection, wg, org, frozen=frozen)
+    return Held(read=True, hold=hold, session_ready=hold in machine.PERSON_HOLDS and _asks(facts, usable.kept))
+
+
+def _asks(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
+    """A Ready of the draft its session requests is not refused for what the pull request waits for or for who set it
+    back to draft (`operations.readying.refusal_of`; the reviews, the rows and the summary are there, else nothing gets
+    here). That rule asks for none of the merge's conditions. Who acts for the session is known only at its request: a
+    draft one account alone holds may be the session's own, so the rule decides on it then."""
+    fact = kept.get(hubfacts.READY_HOLD)
+    beside = fact.get("else") if isinstance(fact, Mapping) else fact
+    return facts.draft is not False and conditions.waits(facts) is None and beside == "none"
 
 
 def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) -> dict[str, Any]:
     """What the merge requests of a finished head no hold keeps from its merge add to the facts of the machine (module
-    docstring): one that waits or runs, or when the newest one ended, with its reason, or the hold of a stopped link."""
+    docstring): one that waits or runs, or when the newest one ended, with its reason, or the hold of a stopped link or
+    of a person's cancel, after which the hub orders no merge on the same facts."""
     found = connection.execute(_MERGING, (repo_id, number)).fetchone()
-    state, code, at, stopped = found or (None, None, None, False)
+    state, code, at, persons, stopped, left = found or (None, None, None, False, False, False)
     if state in ("queued", "running"):
         return {"merging": True, "merge_code": code}
-    if stopped:
-        return {"hold": SET_OFF if state == "cancelled" else machine.MERGE_STOPPED, "merge_code": code}
+    if state == "cancelled" and (persons or not left):
+        return {"hold": SET_OFF, "merge_code": code}
+    if stopped and not left:
+        return {"hold": machine.MERGE_STOPPED, "merge_code": code}
     return {"merge_ended": at, "merge_code": code}
 
 

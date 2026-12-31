@@ -353,7 +353,16 @@ def test_a_merge_request_holds_the_hour_no_longer_than_the_checks() -> None:
     late = step(running, waiting, machine.CHECKS_WAIT + MINUTE)
     assert (order_of(late).reason, order_of(late).code) == ("not_merged", "unclear")
     assert State.of(late.json(NOW)) == late
-    assert "ended with the reason `unclear`" in texts.text(order_of(late), REPO, 7)
+    # the job never says that a request which goes on ended, nor the other way round once it did
+    said = texts.text(order_of(late), REPO, 7)
+    assert "it still waits or runs, with the reason `unclear`." in said
+    assert "ended with the reason" not in said
+    nameless = step(replace(running, merge_code=None), waiting, machine.CHECKS_WAIT + MINUTE)
+    assert "it still waits or runs." in texts.text(order_of(nameless), REPO, 7)
+    over = replace(running, merging=False, merge_ended=NOW, merge_code="head_checks")
+    for later in (step(over, late, 6 * HOUR + 2 * MINUTE), step(over, delivered(late), 8 * HOUR)):
+        assert (order_of(later).code, order_of(later).merging) == ("head_checks", False)
+        assert "ended with the reason `head_checks`" in texts.text(order_of(later), REPO, 7)
     # attempts that end again and again move the hour, but not past that bound either
     failed = ended(draft=False, merge_ended=NOW + 5 * HOUR + 30 * MINUTE, merge_code="unclear")
     moved = step(failed, waiting, machine.CHECKS_WAIT)
@@ -387,6 +396,70 @@ def test_only_the_time_the_facts_were_fresh_counts_to_the_hubs_hour() -> None:
     # a hold that began the wait has no hour to move
     person = step(stale, step(ended("not_admin"), DONE), MINUTE)
     assert step(ended("not_admin"), person, 2 * MINUTE).hub_since is None
+
+
+@pytest.mark.parametrize("end", ["checked_at", "merge_ended"])
+def test_the_time_of_stale_facts_moves_every_start_of_the_hour(end: str) -> None:
+    """Review 1 of #4711. Red before: only the finish moved, so the first fresh pass ordered `not_merged` although the
+    hub had had five minutes since the check run or the merge request ended."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+
+    def after(minutes: int) -> Facts:
+        named: dict[str, Any] = {end: NOW + minutes * MINUTE}
+        return ended(draft=False, **named)
+
+    first = step(after(120), step(ended(draft=False), DONE), 121 * MINUTE)
+    fresh = step(after(120), step(stale, first, 125 * MINUTE), 240 * MINUTE)  # 5 minutes used, 115 stale
+    assert (fresh.order, fresh.wait_reason, fresh.wait_until) == (None, "merge_pending", NOW + 295 * MINUTE)
+    assert State.of(fresh.json(NOW)) == fresh
+    assert step(after(120), fresh, 295 * MINUTE).order is None
+    assert order_of(step(after(120), fresh, 296 * MINUTE)).reason == "not_merged"
+    # stale again: both times count for an end before them, and only the later one for an end between them
+    again = step(after(120), step(stale, fresh, 250 * MINUTE), 300 * MINUTE)
+    assert again.wait_until == NOW + 345 * MINUTE
+    between = step(after(245), step(stale, fresh, 250 * MINUTE), 300 * MINUTE)
+    assert between.wait_until == NOW + 355 * MINUTE
+    # an end while the facts were stale starts the hour with the first fresh pass
+    during = step(after(200), step(stale, step(ended(draft=False), DONE), MINUTE), 240 * MINUTE)
+    assert during.wait_until == NOW + 300 * MINUTE
+    # what holds the head then ends that time as well
+    assert step(ended("not_admin"), fresh, 250 * MINUTE).stale_span is None
+
+
+@pytest.mark.parametrize("hold", sorted(machine.PERSON_HOLDS))
+def test_a_draft_whose_ready_is_left_to_the_session_gets_the_closing_job_once(hold: str) -> None:
+    """Review 1 of #4711. Red before: the hub's own Ready never came for such a draft, and nobody asked the session."""
+    records: dict[str, Any] = {"records": True, "records_decide": True}
+    held = ended(hold, session_ready=True, **records)
+    closing = step(held, State())
+    order = order_of(closing)
+    assert (closing.step, order.kind, order.recorded, closing.closed_head) == ("closing", "closing", True, True)
+    assert "request github.update_pull_request with draft false" in texts.text(order, REPO, 7)
+    done = step(held, delivered(closing), MINUTE)
+    assert (done.step, done.waiting, done.wait_reason) == ("done", False, "person_merge")
+    assert not step(held, done, 10 * HOUR).waiting
+    # the hold comes later, also after another job of the finished head
+    waiting = step(ended(**records), State())
+    assert (waiting.order, waiting.ready_open) == (None, True)
+    assert State.of(waiting.json(NOW)) == waiting
+    assert order_of(step(held, waiting, MINUTE)).kind == "closing"
+    text = delivered(step(ended("pr_text", **records), State()))
+    assert order_of(step(held, text, MINUTE)).kind == "closing"
+    # no job where the session's Ready would be refused, the pull request waits for a person or is ready already
+    for other in (replace(held, session_ready=False), replace(held, held=True), replace(held, draft=False)):
+        assert step(other, State()).order is None
+    # one the hub leads no more is the session's, as before; a head whose job was given before gets no second one
+    assert order_of(step(replace(ended(**records), leads=False), waiting, MINUTE)).kind == "closing"
+    assert step(held, DONE).order is None
+
+
+def test_a_ring_beside_requested_changes_takes_nothing_from_them() -> None:
+    """The ring is named first, whatever the request for changes came to; its job waits for the one that is out."""
+    ring = ended(machine.MERGE_RING, requests=(11,))
+    assert order_of(step(ring, replace(DONE, changes=(11,)))).reason == "merge_order_ring"
+    asked = step(ended(machine.CHANGES_REQUESTED), DONE)
+    for state in (asked, delivered(asked)):
+        assert order_of(step(ring, state, MINUTE)).id == order_of(asked).id
 
 
 def test_a_closing_the_hub_keeps_as_a_record_is_no_job() -> None:
@@ -538,7 +611,8 @@ def _read_beside(ops: Ops, owner: psycopg.Connection[Any], beside: Beside) -> Ca
 
     def read() -> None:
         with transaction(ops.hub.pool) as connection:
-            assert finish.hold_of(connection, UUID(task), UUID(repo), NUMBER, "develop", kept=kept) == (True, None)
+            held = finish.hold_of(connection, UUID(task), UUID(repo), NUMBER, "develop", kept=kept)
+            assert held == finish.Held(read=True)
 
     return read
 

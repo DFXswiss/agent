@@ -1316,14 +1316,13 @@ def _held(
     from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
 
     repo, number = pull[10], int(pull[2])
-    hold_read, hold = finish.hold_of(connection, task_id, repo, number, str(pull[23]), kept=kept)
+    held = finish.hold_of(connection, task_id, repo, number, str(pull[23]), kept=kept)
     more: dict[str, Any] = {}
-    if hold == machine.EARLIER_OPEN and finish.in_ring(connection, repo, number):
-        hold = machine.MERGE_RING
-    elif hold_read and hold is None and not found.draft:
+    if held.read and held.hold is None and not found.draft:
         more = finish.merging_of(connection, repo, number)
-    requests = finish.requests_of(kept) if hold_read else None
-    return replace(found, **{"hold_read": hold_read, "hold": hold, "requests": requests, **more})
+    requests = finish.requests_of(kept) if held.read else None
+    named: dict[str, Any] = {"hold_read": held.read, "hold": held.hold, "session_ready": held.session_ready}
+    return replace(found, requests=requests, **{**named, **more})
 
 
 def _hub_reruns(

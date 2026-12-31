@@ -516,7 +516,7 @@ def _finished(kept: Kept, reason: str | None, around: Around) -> Next:
     """The finished head (`machine._finished`): it waits for a merge only a person makes, for an earlier pull request,
     or for the hub's own Ready or merge, which has `machine.HUB_WAIT` from the finish and from the end of the newest
     check run, at the latest `machine.CHECKS_WAIT` while one runs; the end the machine named itself comes first
-    (`Kept.until`: a merge request moves it)."""
+    (`Kept.until`: a merge request and the time of stale facts move it)."""
     if reason == machine.PERSON_MERGE:  # never of a superseded one (`_done`, `derive`)
         return Next(OWNER, reason, PERSON, None, kept.since)
     since = kept.hub_since

@@ -301,14 +301,19 @@ def test_a_merge_order_of_a_person_makes_the_merge_the_hubs_own(ops: Ops) -> Non
     assert _state(ops, task).wait_reason == "merge_pending"
 
 
+ATTEMPT = str(uuid7())
+"""An attempt of the link `TAG`, whose merge request has the key `auto-<attempt>`."""
+
+
 def request(ops: Ops, state: str, reason: str | None, at: datetime) -> None:
-    """A merge request of the hub for the finished head in `state`, created - and ended, where it is - at `at`."""
+    """The merge request of the hub for the finished head (`ATTEMPT`) in `state`, created - and ended, where it is - at
+    `at`."""
     ops.desk.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
         " idempotency_key, state, reason, created_at, updated_at, ended_at) VALUES (%s, %s, %s, %s, %s, 'develop', %s,"
         " 'hub', 'auto_merge', %s, %s, %s, %s, %s, %s)",
-        *(str(uuid7()), ops.desk.org, ops.desk.wg, REPO.lower(), NUMBER, HEAD, str(uuid7()), state, reason, at, at),
-        None if state == "queued" else at,
+        *(str(uuid7()), ops.desk.org, ops.desk.wg, REPO.lower(), NUMBER, HEAD, f"auto-{ATTEMPT}", state, reason),
+        *(at, at, None if state == "queued" else at),
     )
 
 
@@ -349,6 +354,42 @@ def test_a_stop_after_a_persons_cancel_is_that_persons(ops: Ops) -> None:
     task, _session_id, _repo = linked(ops)
     request(ops, "cancelled", "cancelled", _now(ops))
     stopped(ops)
+    _stays(ops, task, "person_merge")
+
+
+def refused(ops: Ops, facts_key: str | None) -> None:
+    """The link `TAG` waits after the end of its newest attempt (`ATTEMPT`): with the key of the facts it was refused on
+    (`automerge.store._against_head`), without one after a stop of the hub's own."""
+    ops.desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, facts_key, refusals, updated_at, head_sha,"
+        " ordered) VALUES (%s, 1, %s, 'waiting', %s, %s, 1, now(), %s, %s)",
+        *(ops.desk.wg, TAG, "refused" if facts_key else "outdated", facts_key, HEAD, ATTEMPT),
+    )
+
+
+def test_one_cancel_of_a_person_is_that_persons(ops: Ops) -> None:
+    """Review 1 of #4711. Red before: the link of one cancel waits and is not stopped, so after an hour the job
+    `not_merged` asked for a new head, whose merge the hub would order again."""
+    task, _session_id, _repo = linked(ops)
+    request(ops, "cancelled", "cancelled", _now(ops))
+    refused(ops, "F" * 42 + "A")
+    _stays(ops, task, "person_merge")
+
+
+def test_a_cancel_of_the_hubs_own_is_no_hold(ops: Ops) -> None:
+    now = store.in_ms(_now(ops))
+    task, _session_id, _repo = linked(ops)
+    request(ops, "cancelled", "cancelled", now)
+    refused(ops, None)
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.wait_reason, state.wait_until) == ("merge_pending", now + 60 * MINUTE)
+
+
+def test_a_cancelled_merge_of_a_pull_request_without_a_link_is_the_persons(ops: Ops) -> None:
+    """The hub asks nothing more for such a head (`automerge.unlinked.head_asked`)."""
+    task, _session_id, _repo = finished(ops)
+    request(ops, "cancelled", "cancelled", _now(ops))
     _stays(ops, task, "person_merge")
 
 
@@ -405,6 +446,67 @@ def test_a_finished_head_gets_its_closing_record_without_a_job(ops: Ops) -> None
         assert found == [(HEAD, ["finished"], task)]
 
 
+NOBODY = {"ready_hold": {"state": "none", "holder": None, "else": "none"}}
+"""No account holds the draft, as a build of the hub keeps it (`hubfacts.READY_HOLD`)."""
+
+
+@pytest.mark.parametrize("case", ["not_admin", "protected_path", "fork", "off", "no_account", "own draft"])
+def test_a_draft_the_hub_does_not_make_ready_gets_the_closing_job(ops: Ops, case: str) -> None:
+    """Review 1 of #4711. Red before: the hub's own Ready asks for what the merge needs (`conditions.ready_wanted`), the
+    session's does not (`readying.refusal_of`), and without the job nobody asked for it: the draft stayed one."""
+    now = _now(ops)
+    changes: dict[str, Any] = {"protected": case == "protected_path", "fork": case == "fork", **NOBODY}
+    if case == "own draft":
+        changes |= {"draft_hold": "held", "ready_hold": {"state": "held", "holder": 5, "else": "none"}}
+    task, session, repo = finished(ops, admin=case != "not_admin", draft=True, **changes)
+    if case == "off":
+        link(ops, task, session, repo)
+        ops.desk.execute(
+            "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+            " VALUES (%s, 1, %s, 'off', '{}', %s, now())",
+            *(ops.desk.wg, TAG, ops.scene.writer.id),
+        )
+    elif case == "no_account":
+        ops.desk.execute("UPDATE hub.auto_merge_release SET enabled = false")
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = '{}' WHERE task_id = %s", task)
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.recorded) == ("closing", True)
+    found = ops.desk.rows("SELECT head_sha, codes, task_id::text FROM hub.pull_record WHERE kind = 'closing'")
+    assert found == [(HEAD, ["finished"], task)]
+    # once per head: the merge that is left is the person's
+    assert _post(ops, str(order.id), session).status_code == 200
+    _turn(ops, session)
+    for later in (5 * MINUTE, 180 * MINUTE):
+        assert _sweep(ops, now + later) == 0
+        state = _state(ops, task)
+        assert (state.step, state.waiting, state.wait_reason) == ("done", False, "person_merge")
+
+
+@pytest.mark.parametrize("case", ["two holds", "earlier"])
+def test_a_ready_the_platform_would_refuse_is_not_asked_for(ops: Ops, case: str) -> None:
+    now = _now(ops)
+    if case == "two holds":
+        changes: dict[str, Any] = {
+            "draft_hold": "held",
+            "ready_hold": {"state": "held", "holder": 5, "else": "held"},
+        }
+    else:
+        changes = {**NOBODY, "after_pulls": [NUMBER - 1]}
+    task, _session_id, repo = finished(ops, admin=False, draft=True, **changes)
+    beside(ops, repo, NUMBER - 1)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = '{}' WHERE task_id = %s", task)
+    assert _sweep(ops, now) == 0
+    assert _state(ops, task).order is None
+    if case == "earlier":  # the job comes once the earlier one is merged
+        ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE number = %s", NUMBER - 1)
+        assert _sweep(ops, now + MINUTE) == 1
+        order = _state(ops, task).order
+        assert order is not None
+        assert order.kind == "closing"
+
+
 def beside(ops: Ops, repo: str, number: int, after: list[int] | None = None) -> None:
     """Another open pull request of the repository whose text names the numbers `after` as earlier ones."""
     ops.desk.execute(
@@ -446,6 +548,25 @@ def test_a_ring_of_merge_orders_is_a_job_for_its_newest_led_one(ops: Ops, others
     build(ops, repo)
     _sweep(ops, now + 5 * MINUTE)
     assert _state(ops, task).wait_reason == "merge_pending"
+
+
+@pytest.mark.parametrize("case", ["no_admin", "off", "no_account", "protected", "changes"])
+def test_a_ring_is_corrected_whatever_else_holds_its_newest_one(ops: Ops, case: str) -> None:
+    """Review 1 of #4711. Red before: the wait of the newest one was a person's, and the others waited for its text."""
+    if case == "off":
+        task, _session_id, repo = linked(ops, "off")
+    else:
+        task, _session_id, repo = finished(ops, admin=case != "no_admin")
+    if case == "no_account":
+        ops.desk.execute("UPDATE hub.auto_merge_release SET enabled = false")
+    more: dict[str, Any] = {"protected": True} if case == "protected" else {}
+    more |= {"changes_requested": True, "changes_by": [11]} if case == "changes" else {}
+    build(ops, repo, after_pulls=[NUMBER - 1], **more)
+    beside(ops, repo, NUMBER - 1, [NUMBER])
+    assert _sweep(ops, _now(ops)) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("ask", "merge_order_ring")
 
 
 def test_a_ring_whose_newest_one_is_led_leaves_the_others_waiting(ops: Ops) -> None:
