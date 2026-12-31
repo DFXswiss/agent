@@ -533,7 +533,7 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
-    # the starts of heavy checks as a platform action (20261223180000_ci_start)
+    # the starts of checks as a platform action (20261223180000_ci_start)
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
     TableRule("workflow_run_request", "org_id = %(org)s"),

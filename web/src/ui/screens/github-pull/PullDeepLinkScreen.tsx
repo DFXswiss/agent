@@ -583,12 +583,11 @@ function usePlaceTexts(places: readonly ReleasePlace[]): ReadonlyMap<string, str
  *  person's own act are read, and says that there is none only when no such read failed. */
 function AllReleases({ pull }: { readonly pull: PullRef }) {
   const { t } = useI18n();
-  const line = useCountLine();
   const grants = useGrantPlaces(pull);
   const own = useOwnPlaces(pull, useOrgIds());
   const loaded = grants.places !== null && own.places !== null;
-  // an organization of which either read failed counts once
-  const failed = new Set([...grants.failed, ...own.failed]).size;
+  // the warning names no number: the page counts nothing itself (KONZEPT E-101)
+  const failed = grants.failed.length > 0 || own.failed.length > 0;
   const places = useReleasePlaces(pull, loaded ? grants.places : null, own.places ?? NO_PLACES);
   const texts = usePlaceTexts(places);
   const text = useCallback((place: ReleasePlace) => texts.get(releasePlaceKey(place))!, [texts]);
@@ -612,18 +611,18 @@ function AllReleases({ pull }: { readonly pull: PullRef }) {
       searchLabel={t('pulls.deeplink.release.search')}
       searchPlaceholder={t('pulls.deeplink.release.search')}
       sorts={sorts}
-      ready={loaded && (places.length > 0 || failed === 0)}
+      ready={loaded && (places.length > 0 || !failed)}
       testId="release.all"
       intro={
         loaded &&
-        failed > 0 && (
+        failed && (
           <p role="alert" className="text-sm text-red-800" data-testid="release.all.failed">
-            {line('pulls.deeplink.unchecked', failed)}
+            {t('pulls.deeplink.release.unread')}
           </p>
         )
       }
       empty={
-        (!loaded || failed === 0) && (
+        (!loaded || !failed) && (
           <p
             className="text-sm text-gray-700"
             data-testid="release.all.empty"

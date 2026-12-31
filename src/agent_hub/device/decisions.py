@@ -29,7 +29,10 @@ statement, together with the device's kind and class, and builds `decisions` fro
 serves) the hub sends `idle.session_s` and `idle.vm_s` as at most `PRESSURE_IDLE_SECONDS` (`_idle`): on 2026-12-30 more
 than half of the running session VMs were held by sessions that rested, some for over an hour, while others waited for a
 VM. A resting session is suspended and its unused VM stopped within minutes then, and the next prompt brings it back;
-once nobody waits the stored values apply again. The stored values never change, and a shorter stored one stays.
+once nobody waits the stored values apply again. The stored values never change, and a shorter stored one stays. Only a
+runner that announced `idle.live` gets the shorter times (`compose`): an older one restarts itself for every changed
+value of `decisions`, and on 2026-12-31 every device did so up to three times an hour, whenever sessions began or ceased
+to wait, and ended the sessions that were starting there.
 
 `LEAVES` holds the form of every stored leaf (the bounds the runner held for its settings), which `check` applies to
 every value before it is written (`write`) and `compose` before it is sent, so a value outside them never reaches a
@@ -69,6 +72,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db import kept
 from agent_hub.db.pool import transaction
 from agent_hub.device import runner_version
+from agent_hub.device.features import IDLE_LIVE
 from agent_hub.errors import HubError
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -216,8 +220,9 @@ def _search_url(value: str) -> bool:
 class DecisionRequest:
     """What a provider of a field of `decisions` may use: the device state's request, the stored values of the device
     (the most specific with a value, by leaf), its kind, its class (None: no class), the leaves whose value is an
-    override of this one device (`own`: a person set it, never a platform or kind default), and whether sessions wait
-    for room in a workgroup it serves (`waits`)."""
+    override of this one device (`own`: a person set it, never a platform or kind default), and whether its idle times
+    give way because sessions wait for room in a workgroup it serves (`waits`; never for a runner without
+    `idle.live`)."""
 
     state: StateRequest
     stored: Mapping[str, object]
@@ -409,8 +414,9 @@ def compose(state: StateRequest) -> dict[str, Any]:
         return {}
     rows = [(str(item[0]), item[1], int(item[2])) for item in cast(list[list[Any]], row[2])]
     own = frozenset(resolve([item for item in rows if item[2] == DEVICE_RANK]))
+    waits = bool(row[3]) and state.announced(IDLE_LIVE)  # an older runner restarts itself for every changed value
     request = DecisionRequest(
-        state=state, stored=resolve(rows), kind=str(row[0]), vm_class=row[1], own=own, waits=bool(row[3])
+        state=state, stored=resolve(rows), kind=str(row[0]), vm_class=row[1], own=own, waits=waits
     )
     found: dict[str, Any] = {}
     for name, provide in providers(DECISION_FIELDS).items():

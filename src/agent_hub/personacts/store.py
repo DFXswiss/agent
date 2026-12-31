@@ -182,6 +182,11 @@ _NEWEST = (
 )
 _ONE = f"SELECT {_COLUMNS}, state FROM hub.person_act WHERE id = %s AND org_id = %s AND person_id = %s"
 _TARGET = "SELECT wg_id FROM hub.deploy_target WHERE id = %s AND org_id = %s AND retired_at IS NULL"
+_FORK = (
+    "SELECT 1 FROM hub.core_repo r JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = %s"
+    " WHERE r.org_id = %s AND r.full_name = %s AND f.facts ->> 'fork' = 'true'"
+)
+"""Whether the kept facts call the pull request a fork's, which is no release (`release.review_page`, "No fork")."""
 _OPEN = (
     "SELECT 1 FROM hub.device_request WHERE user_id = %s AND created_at > %s AND kind = ANY(%s)"
     " AND state IN ('pending', 'delivered') ORDER BY created_at, id FOR UPDATE"
@@ -735,9 +740,11 @@ def of_page(
     """`GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): the person's right, each act on the pull request
     with what holds it, and the newest acts, all as the jobs stored them (`offers`, KONZEPT E-101); every act is refused
     `facts_missing` until the first answer of the pull request is stored. A merge of a governed release is offered with
-    its approval instead, in the workgroup `release_wg`. For a repository the hub does not keep, `outside` says what
-    came of the read this person asked for. With `conditions` each of the newest acts holds only so many of those it
-    passed over (`view`); what an offered act passes over stays whole, since the person confirms exactly that list."""
+    its approval instead, in the workgroup `release_wg`, which only the release itself names (`release.text.opens`): any
+    other branch into `main`, also a fork's `staging`, has no approval. For a repository the hub does not keep,
+    `outside` says what came of the read this person asked for. With `conditions` each of the newest acts holds only so
+    many of those it passed over (`view`); what an offered act passes over stays whole, since the person confirms
+    exactly that list."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     right = rights.shown(connection, scope.person, scope.org, repo)
     named = outside.of(connection, scope.person, scope.org, repo, number)
@@ -749,7 +756,9 @@ def of_page(
     place: UUID | None = None
     if page["base"] is not None:
         rows = connection.execute(_NEWEST, (scope.org, repo, number, SHOWN)).fetchall()
-        place = release_wg(connection, scope) if release_text.governs(repo, page["base"]) else None
+        if release_text.opens(repo, page["base"], page["head"]):
+            fork = connection.execute(_FORK, (number, scope.org, repo)).fetchone()
+            place = release_wg(connection, scope) if fork is None else None
     return {
         "repo": repo,
         "number": number,

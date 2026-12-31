@@ -6,14 +6,20 @@ While the feature is off (`agent_hub.features.MULTI_AGENT`, the test hub's `swit
 of another program with `409 combination_unavailable` (`feature_off`) and the combination fields otherwise at their
 pointers, and a new task is stored and answered without a combination: it runs as every task ran
 before. While it is on (the test hub's own state) the same requests take the combination.
+
+Either way the row of every task names its agent program (`agent_program`, contracts/changes/TASK-AGENT-PROGRAM.md):
+the one of its combination, else the one the hub's placement derives for a task without one.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from agent_hub.scheduler import sessionvms
+from agent_hub.sessions import rows
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.tasks.support import Desk
 
 NO_CONTRACT = {"extensions": {"contract": False}}
@@ -25,6 +31,20 @@ def _create(desk: Desk, **extra: Any) -> Any:
     writer, task = desk.scene.writer, new_id()
     body = {"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **extra}
     return writer.browser.post("/v1/tasks", json=body, **NO_CONTRACT)
+
+
+def _programs(desk: Desk, task: str) -> list[Any]:
+    """`agent_program` of the task wherever its row is answered (contracts/changes/TASK-AGENT-PROGRAM.md): the task
+    itself, the list of its workgroup and the row every frame of the task carries (`rows.task_json`)."""
+    reader = desk.scene.reader.browser
+    one = reader.get(f"/v1/tasks/{task}")
+    listed = reader.get(f"/v1/workgroups/{desk.wg}/tasks", params={"limit": "200"})
+    assert (one.status_code, listed.status_code) == (200, 200), (one.text, listed.text)
+    [row] = [row for row in listed.json()["tasks"] if row["task_id"] == task]
+    with storing(desk.hub.pool) as connection:
+        frame = rows.task_json(connection, task)
+    assert frame is not None
+    return [one.json()["task"]["agent_program"], row["agent_program"], frame["agent_program"]]
 
 
 @switched_off
@@ -53,6 +73,11 @@ def test_off_nothing_of_the_combinations_exists(desk: Desk) -> None:
     assert "combination" not in created.json()["task"]
     assert desk.rows("SELECT count(*) FROM hub.task_combination") == [(0,)]
     assert desk.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]
+    # the task without a combination still names its program: the one the placement of its sessions derives
+    task = created.json()["task"]["task_id"]
+    with storing(desk.hub.pool) as connection:
+        placed = sessionvms.program_of(connection, task)
+    assert _programs(desk, task) == [placed] * 3
 
 
 def test_on_the_same_requests_take_the_combination(desk: Desk) -> None:
@@ -64,3 +89,5 @@ def test_on_the_same_requests_take_the_combination(desk: Desk) -> None:
     created = _create(desk)
     assert created.status_code == 200, created.text
     assert created.json()["task"]["combination"] == {**CODEX, "model_id": None}
+    # every answer with the task's row names the program of its combination
+    assert _programs(desk, created.json()["task"]["task_id"]) == [CODEX["agent_program"]] * 3

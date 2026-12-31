@@ -3736,6 +3736,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.github_mirror_checks": {"properties": {}, "required": []},
+    "read.device.github_mirror_ci_reports": {"properties": {}, "required": []},
     "read.device.github_mirror_comments": {"properties": {}, "required": []},
     "read.device.github_mirror_pull": {"properties": {}, "required": []},
     "read.device.github_mirror_pulls": {"properties": {}, "required": []},

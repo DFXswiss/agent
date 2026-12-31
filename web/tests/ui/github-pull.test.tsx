@@ -530,6 +530,40 @@ describe('the reviews of a release', () => {
     expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org);
   });
 
+  it('bring the own workgroup to a page opened before the hub knew the release, by the live frame alone', async () => {
+    // red on the old state: the page kept the first 404 of the person's acts for good
+    const t = await taskWorld();
+    await connectAccount(t);
+    profile(t);
+    const others = await workgroups(t, 10);
+    base(t, [t.wg, ...others]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    oneRead(t, []);
+    const [reviews, acts] = [`GET /v1/orgs/${t.org}/release-reviews`, `GET ${actsRoute(t)}`];
+    for (const route of [reviews, acts]) t.client.on(route, fails('not_found', 404));
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, fails('not_found', 404));
+    const none = { grants: [], cut: false, can_manage: false };
+    for (const wg of [t.wg, ...others]) t.client.on(`GET /v1/workgroups/${wg}/merge-grants`, () => none);
+    mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
+    await waitFor(() => expect(t.client.of(acts)).toHaveLength(1));
+    await waitFor(() => expect(t.client.of(reviews)).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('release.approve')).toBeNull();
+    // the hub learns of the release: the answer for the grants names ten other workgroups
+    const row = { ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' };
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
+    t.client.on(reviews, () => answer(t.wg, { number: EXAMPLE.number, start_in: others }));
+    t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
+    const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right(), node_id: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      const answered = releaseOverview({ pull: EXAMPLE.number, own });
+      return limited(answered, Number(query.get('limit')), query.get('conditions'));
+    });
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    expect(await screen.findByTestId('release.approve')).toHaveAttribute('data-wg', t.wg);
+  });
+
   it('ask for at most ten of every list: every request of the whole page, not only the one that shows it', async () => {
     const t = await taskWorld();
     await connectAccount(t);
@@ -694,7 +728,10 @@ describe('the reviews of a release', () => {
     // the page does not know the organizations of the person yet
     expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'loading');
     profile(t);
-    expect(await screen.findByTestId('release.all.failed')).toHaveTextContent('One organization');
+    // without a number: the page counts nothing itself
+    expect(await screen.findByTestId('release.all.failed')).toHaveTextContent(
+      'Not every organization could be searched right now.',
+    );
     expect(screen.queryByTestId('release.all.empty')).toBeNull();
     const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
     t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
@@ -733,7 +770,7 @@ describe('the reviews of a release', () => {
     expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'loading');
     await act(async () => settle(true));
     expect(await screen.findByTestId('release.all.failed')).toHaveTextContent(
-      'One organization could not be searched right now.',
+      'Not every organization could be searched right now.',
     );
     expect(screen.queryByTestId('release.all.empty')).toBeNull();
     // the next read answers and names the workgroup
@@ -741,6 +778,20 @@ describe('the reviews of a release', () => {
     act(() => void document.dispatchEvent(new Event('visibilitychange')));
     expect(await screen.findByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
     expect(screen.queryByTestId('release.all.failed')).toBeNull();
+  });
+
+  it('name no workgroup on the list of another branch into main', async () => {
+    // the hub names the workgroup of a release only for `staging` -> `main` (`release_wg`), and no grants for any other
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, fails('not_found', 404));
+    const row = { ...EXAMPLE, repo: 'dfxswiss/agent', base: 'main', head: 'hotfix', release_wg: null };
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage(row));
+    mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
+    await waitFor(() => expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'ready'));
+    expect(screen.queryByTestId('release.all.place')).toBeNull();
   });
 
   it('bring the grants and the own workgroup to the open list by the live frame alone', async () => {
@@ -818,6 +869,17 @@ describe('the reviews of a release', () => {
       expect(t.client.of(acts)).toHaveLength(3);
       await tick();
       expect(t.client.of(acts)).toHaveLength(3);
+      // a read that hangs stops the timer only until a newer one is shown
+      t.client.on(acts, () => new Promise(() => undefined));
+      frame();
+      await waitFor(() => expect(t.client.of(acts)).toHaveLength(4));
+      t.client.on(acts, fails('unavailable', 503));
+      frame();
+      expect(await screen.findByTestId('release.all.failed')).toBeVisible();
+      t.client.on(acts, () => named);
+      await tick();
+      await waitFor(() => expect(screen.queryByTestId('release.all.failed')).toBeNull());
+      expect(t.client.of(acts)).toHaveLength(6);
     } finally {
       vi.useRealTimers();
     }

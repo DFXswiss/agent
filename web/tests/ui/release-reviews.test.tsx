@@ -407,6 +407,16 @@ describe('the reviews of a release', () => {
     t.client.on(route(OTHER_ORG), () => answer(t.wg));
     frame(t, OTHER_ORG);
     await waitFor(() => expect(screen.getAllByTestId('release.reviews.org')).toHaveLength(2));
+    // a read that hangs stops the timer only until a newer one is shown
+    given.now = () => new Promise(() => undefined);
+    frame(t);
+    const [other, own] = reads();
+    given.now = () => answer(t.wg);
+    frame(t);
+    await waitFor(() => expect(reads()).toEqual([other! + 1, own! + 1]));
+    await act(async () => undefined);
+    await tick();
+    expect(reads()).toEqual([other! + 2, own! + 2]);
   });
 
   it('tells several organizations apart by their name, in their order', async () => {

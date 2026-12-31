@@ -499,6 +499,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.github_mirror_comments",
         "read.device.github_mirror_reviews",
         "read.device.github_mirror_checks",  # ADR-2032 S9d and S9e, `agent_hub.ghmirror.sessionchecks`
+        "read.device.github_mirror_ci_reports",  # ADR-4550, `agent_hub.ghmirror.cireports`
         "read.device.github_mirror_runs",
         "read.device.github_mirror_pulls",
         "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`

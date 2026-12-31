@@ -1290,6 +1290,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.github_mirror_ci_reports",
+      "group": "read"
+    },
+    {
       "action": "read.device.github_mirror_runs",
       "group": "read"
     },

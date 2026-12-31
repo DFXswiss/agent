@@ -763,7 +763,7 @@ TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen
 (pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from
 INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
-"""A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
+"""A member asked for a start of checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
 WORKFLOW_RUN_AUDIT = "pr.workflow_run"
 """A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
