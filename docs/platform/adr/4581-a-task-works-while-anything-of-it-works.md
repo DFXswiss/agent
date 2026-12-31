@@ -8,7 +8,7 @@ Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): a wait is not work, so 
 - Deviates from DESIGN.md: no
 - Summary: The hub stores a task as `working` as long as a session of it works, a subagent of it starts or resumes, or an operation of a live session of it runs, and as `idle` only when nothing of it works and nothing pending wakes it.
   A turn the model provider refused leaves the task `idle` with the class of the refusal as `state_reason` and the time of the stop as `state_at`, and the attention record names it as `blocked/model_refused` once the platform continues nothing by itself.
-  There is no feature switch and no migration, and the Agent API gets one optional field, the `retry_at` of `GET /v1/tasks/{task}` (section 2).
+  There is no feature switch and no migration, and the Agent API gets two optional fields of `GET /v1/tasks/{task}`, `retry_at` and `main_stop` (section 2).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -47,8 +47,11 @@ What the platform does after a refusal (unchanged by this decision):
 - An operation counts neither while the device of its session is offline or retired, since a resting session there is never interrupted and the device cannot wake it, nor while a live main session of the task is interrupted.
 - The hub derives the state at a write of a session or an operation of the task.
   A device that goes away, returns or is retired writes neither, so the subscriber of the signals `device.presence` and `device.retired` derives the tasks with a running operation of a session on that device at once (`agent_hub.sessions.signals.follow_device`); no reader waits for an interval.
-  A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` as well (`agent_hub.stream.presence.heartbeat`), since it changes what the derivation reads.
+  A heartbeat emits no `device.presence`, also not the one that clears an offline time left on the row of a device whose connection lives (`agent_hub.stream.presence.heartbeat`): the online state of the device did not change by it, and a heartbeat alone moves no task.
   Only a connect through a hub process of an older release leaves such a time: the sweep that marks a device offline also ends the row of its connection, and a heartbeat of an ended connection returns before it clears anything.
+  The tasks of a device whose row kept such a time are followed by the comparison of the job of the operations below, which logs each one it corrects.
+  A follow-up of this decision had let that heartbeat emit the signal; its second review found that the added path stored a resting task as `working` for nothing but the return of its device, also for an `accepted` operation that only waits for its VM, which rule [E-106](../KONZEPT.md#e-106) forbids for an added path, so the path was taken out again.
+  What a returned device means for a task is decided by the code pull request of E-106 ([amendment below](#amendment-of-2026-12-31-a-wait-is-not-work-e-106)).
   Signals of one device that arrive while its work still waits in the queue are one work, and a batch that fails is logged (`sessions.follow_device_failed`) while the batches after it still run.
   Beside that path the job of the operations compares, every 30 seconds, the stored states of the tasks with a running operation with the derivation and derives at most ten of them again per pass (`agent_hub.operations.jobs.settle_lagging`); more than ten lagging tasks therefore take several passes, and so does a pass that finds the audit lock held.
   It logs a task as a defect of the event path (`agent_task_state_lagging_total`) only when it really corrected it: once, after its transaction ended and the audit lock is free, and never a task that an event settled between the search and the lock.
@@ -89,13 +92,17 @@ What the platform does after a refusal (unchanged by this decision):
   `stop.retry_at` is the `wait_until` of a record `model_retry`, and else that field.
   A record of another category without such a time continues nothing by itself and gives false.
 - `task wait` goes on while such a continuation is due and returns at once for a stop nothing continues.
-  It skips the wait for the turn's final message only when the main session's own turn was refused, which it reads from the session row.
-  The served transitions of the session, of which the hub serves the newest 100, decide in exactly three cases, in which the row names something else.
-  The first is a main session suspended with a reason of its own after the refused turn (model quota, credit, the cost bound), for as long as that pause lasts.
-  The second is a main session that is `resuming` with a wake reason (`terminal_wake`, `telegram_wake`, `platform_wake`): its row names that reason until its next `idle`.
-  The third is a row a hub before the kept reason wrote, which the next transition of the session repairs.
-  A stop older than the served transitions is not seen in these three cases.
-  `task wait` then waits the 300 seconds of the grace for the turn's final message (`ANSWER_GRACE_S`) instead of returning at once, and its answer says `timed_out` true.
+  It skips the wait for the turn's final message only when the main session's own turn was refused, and the hub says that itself.
+  `GET /v1/tasks/{task}` serves `main_stop`: the class of the refusal when the last turn of the task's main session was refused by the model provider, null otherwise (`agent_hub.sessions.derive.main_stop_sql`).
+  The hub reads it with the rule of the session row and of `model_stop_sql`, over the whole history of the main session: the newest of its `working` transitions and its `idle` ones with a stop decides, while the session is `idle`, `suspended` or `resuming`.
+  The field does not depend on the reason the row names, so it holds through a pause with a reason of its own (model quota, credit, the cost bound) and through a resume with a wake reason, and it does not depend on the 100 transitions the answer serves of a session.
+  It adds no statement and no migration: it is one more value of the statement that reads `retry_at`, found from the task's main session (the index `session_task`, from the newest) to the newest deciding entry of that one session's transitions (the primary key, from the newest).
+  `main_stop` says how a turn ended, which is rest after an ended turn in the meanings of [E-106](../KONZEPT.md#e-106); it names neither work nor a wait, and nothing of the task's state or of its attention record is derived from it.
+  The CLI's `main_refused` takes an answer that carries the field by the field alone.
+  The session row and the served transitions decide in one case only: the answer of a hub before this field.
+  Against such a hub a stop older than the served transitions is not seen while the row does not name it.
+  For a main session that rests `idle` with such a row, one written before the hub kept the stop on it, `task wait` then waits the 300 seconds of the grace for the turn's final message (`ANSWER_GRACE_S`) and answers `timed_out` true.
+  A suspended main session never holds that wait, with or without the field, since no final message comes from it.
 
 ### 3. No automatic continuation is added
 
@@ -131,7 +138,7 @@ What the platform does after a refusal (unchanged by this decision):
 - The subscriber of the device signals runs on the notification worker, outside every request: one statement reads the tasks from the running operations (`operation_task_running`) to their sessions by the primary key, never from all sessions the device ever had, and they are settled ten per transaction under the audit lock.
 - The job's search for lagging tasks is one statement per pass outside every request: it starts from the running operations (`operation_task_running`) and evaluates the derivation once per task that has one.
 - Both statements and the time a batch of ten holds the audit lock are measured at volume, with their plans checked (`tests/platform/hub/operations/test_task_state_timing.py`; the works `taskstate.lagging`, `taskstate.device_tasks` and `taskstate.settle_batch` of the list of the response times).
-- `GET /v1/tasks/{task}` gets one statement, the aggregate of `retry_at` over the sessions of the task by the index `session_task`; a write of session transitions reads, per session that returns to `idle` without a reason, the newest deciding transition by the primary key from the newest.
+- `GET /v1/tasks/{task}` gets one statement, the aggregate of `retry_at` over the sessions of the task by the index `session_task`, which also reads `main_stop` for the one main session of the task; a write of session transitions reads, per session that returns to `idle` without a reason, the newest deciding transition by the primary key from the newest.
 - An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends; the hub expires `accepted` operations only.
 
 ## Rollout

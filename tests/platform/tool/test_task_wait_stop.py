@@ -1,8 +1,11 @@
 """`task wait` and `task show` name a turn the model provider refused (ADR-4581): its reason, the time of the stop and
 whether the platform continues it by itself; a continuation that is due holds the wait, a stop nothing continues
-settles it at once."""
+settles it at once. Whether the main session's own last turn was refused is the hub's `main_stop` of the task answer;
+the session row and the served transitions decide only in the answer of a hub before that field."""
 
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 
@@ -284,8 +287,8 @@ def test_main_refused_over_the_transitions_of_a_row_an_older_hub_wrote(tool: Too
 def test_main_refused_over_the_transitions_of_a_main_session_paused_with_a_reason_of_its_own(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """A pause for model quota, credit or the cost bound after the refused turn names its own reason on the row: only
-    then, and for a row an older hub wrote, the served transitions decide."""
+    """A pause for model quota, credit or the cost bound after the refused turn names its own reason on the row: in an
+    answer of a hub before `main_stop` the served transitions then decide."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
     answer = hub.tasks[task]
@@ -297,6 +300,139 @@ def test_main_refused_over_the_transitions_of_a_main_session_paused_with_a_reaso
         assert tasks.main_refused(answer) is True
         item["transitions"] = _moves(refusal, ("working", None), ("suspended", pause))
         assert tasks.main_refused(answer) is False
+
+
+CYCLES = [("suspended", None), ("resuming", None), ("idle", None)] * 35
+"""35 pauses and resumes without a turn after the refused one: more entries than the 100 the hub serves of a session."""
+PAUSED = [
+    ("suspended", "model_quota_exhausted"),
+    ("suspended", "credit_exhausted"),
+    ("suspended", "budget_exceeded"),
+]
+"""A main session paused with a reason of its own after the refused turn: its row names the reason of the pause."""
+HIDDEN = [*PAUSED, ("resuming", "platform_wake"), ("idle", None)]
+"""The states of a main session whose row does not name the refusal of its last turn while that refusal still holds: a
+pause or a wake with a reason of its own, and a resting row that a hub process before the kept reason wrote."""
+
+
+def _hidden(hub: HubFake, task: str, state: str, reason: str | None) -> dict[str, Any]:
+    """The answer of a task whose main session's turn was refused, that was then suspended and resumed 35 times
+    without a turn and is now in `state` with `reason`: the row names that reason, and the served transitions, the
+    newest 100, no longer hold the refusal. The answer, without a `main_stop`."""
+    stopped(hub, task)
+    answer: dict[str, Any] = hub.tasks[task]
+    item = answer["sessions"][0]
+    item["session"] |= {"state": state, "state_reason": reason}
+    served = [*CYCLES, (state, reason)][-100:]
+    item["transitions"] = [
+        {"seq": seq, "state": step, "reason": why, "at": STOPPED_AT, "received_at": STOPPED_AT}
+        for seq, (step, why) in enumerate(served, start=8)
+    ]
+    assert len(item["transitions"]) == 100
+    assert not any(move["reason"] in tasks.MODEL_STOPS for move in item["transitions"])
+    return answer
+
+
+@pytest.mark.parametrize(("state", "reason"), [*PAUSED, ("idle", None)])
+def test_a_stop_the_row_and_the_served_transitions_no_longer_name_settles_at_once_by_the_hubs_main_stop(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, state: str, reason: str | None
+) -> None:
+    """The main session's turn was refused, then the session was suspended and resumed 35 times without a turn and
+    is now paused for a reason of its own (model quota, credit, the cost bound), or rests with a row that names no
+    reason: the row does not name the refusal, and the 100 transitions the hub serves no longer hold it. The hub says
+    in `main_stop` that the last turn of the main session was refused, and the wait returns at once with the stop."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    write("session.hook", ACCEPTED)
+    answer = _hidden(hub, task, state, reason)
+    assert tasks.main_refused(answer) is False  # the row and the served transitions alone do not say it
+    answer["main_stop"] = "model_rate_limit"
+    assert tasks.main_refused(answer) is True
+    record(hub, task, "blocked", "model_refused")
+    queue(hub, task, [[]])
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("idle", False, 0)
+    assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": False}
+
+
+def test_the_same_stop_of_a_resting_main_session_holds_the_wait_in_the_answer_of_a_hub_before_main_stop(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Against a hub before the field the row and the served transitions are all there is. A resting main session
+    whose row names no reason (written before the hub kept the stop on it) and whose refusal is older than the served
+    transitions is taken for one whose turn ended normally: the wait is held for the final message and answers
+    `timed_out` true. A suspended main session never holds the wait, with or without the field: no final message
+    comes from it (`NO_FINAL_STATES`)."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    write("session.hook", ACCEPTED)
+    answer = _hidden(hub, task, "idle", None)
+    assert "main_stop" not in answer
+    assert tasks.main_refused(answer) is False
+    record(hub, task, "blocked", "model_refused")
+    queue(hub, task, [[]] * 8)
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["answer"], waited["timed_out"]) == ("idle", "Earlier answer", True)
+    assert clock.sleeps > 0
+
+
+def test_main_refused_takes_the_hubs_main_stop_alone_when_the_answer_carries_it(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """An answer with `main_stop` is decided by it: a class of the refusal is yes, also without a row or a served
+    transition that names it and without the main session among the served sessions; null is no, also when the row or
+    the transitions name a stop (the hub read the whole history, and a later turn worked); a value that is no class of
+    a refusal is no."""
+    task, _write = working_task(tool, hub, account)
+    answer: dict[str, Any] = hub.tasks[task]
+    for state, pause in HIDDEN:
+        assert _hidden(hub, task, state, pause) is answer
+        answer.pop("main_stop", None)
+        assert tasks.main_refused(answer) is False
+        for reason in tasks.MODEL_STOPS:
+            answer["main_stop"] = reason
+            assert tasks.main_refused(answer) is True
+            assert tasks.main_refused({**answer, "sessions": []}) is True
+            assert tasks.main_refused({**answer, "sessions": None}) is True
+    # null wins over a row and over transitions that name a stop
+    stopped(hub, task)
+    item = hub.tasks[task]["sessions"][0]
+    item["transitions"] = _moves(("working", None), ("idle", "model_rate_limit"))
+    del answer["main_stop"]
+    assert tasks.main_refused(answer) is True  # the older hub: the row decides
+    answer["main_stop"] = None
+    assert tasks.main_refused(answer) is False
+    item["session"] |= {"state": "idle", "state_reason": None}
+    assert tasks.main_refused(answer) is False
+    del answer["main_stop"]
+    assert tasks.main_refused(answer) is True  # the older hub: the served transitions decide
+    nothings: list[object] = ["model_quota_exhausted", "", 7, True, [], {}]
+    for nothing in nothings:
+        answer["main_stop"] = nothing
+        assert tasks.main_refused(answer) is False
+
+
+def test_a_null_main_stop_holds_the_wait_for_the_final_message_of_the_main_turn(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task names the stop of a subagent, and the hub says that the main session's last turn was not refused: the
+    final message of that turn is waited for as for every turn."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    write("session.hook", ACCEPTED)
+    stopped(hub, task)  # the task names the subagent's stop
+    answer = hub.tasks[task]
+    answer["sessions"][0]["session"] |= {"state": "idle", "state_reason": None}
+    answer["main_stop"] = None
+    record(hub, task, "blocked", "model_refused")
+    queue(hub, task, [[]] * 8)
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["answer"], waited["timed_out"]) == ("idle", "Earlier answer", True)
+    assert clock.sleeps > 0
+    assert waited["stop"]["continues"] is False
 
 
 def test_a_newer_turn_of_the_main_session_ends_its_refusal_while_a_subagent_holds_a_stop(
