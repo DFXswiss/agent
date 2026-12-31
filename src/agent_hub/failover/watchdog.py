@@ -525,13 +525,15 @@ def judged(
     if device_id not in lags:
         lags[device_id] = report_lag(connection, device_id, now)
     lag = lags[device_id]
-    held = timedelta(seconds=HELD_SECONDS) if moved_on(state, said.named) else said.late or timedelta(0)
+    late = said.late or timedelta(0)
+    held = timedelta(seconds=HELD_SECONDS) if moved_on(state, said.named) else late
     if state in WAITING:
         # read only where a heartbeat named the session at work: without one the end of its last turn decides nothing
         found = None if said.worked is None else connection.execute(ENDED_SQL, (session_id,)).fetchone()
         ended = None if found is None else cast(datetime, found[0])
         return Judged(since, behind=max(held, lag), worked=said.worked, named=said.named, ended=ended)
-    counted = judged_since(state, since, worked_since(connection, session_id, state, since, now), lag)
+    # the limit stands still from an operation on too: it may be younger than the newest complete heartbeat
+    counted = judged_since(state, since, worked_since(connection, session_id, state, since, now), max(lag, late))
     return Judged(max(counted, since + held), held=held, named=said.named)
 
 
