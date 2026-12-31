@@ -317,8 +317,7 @@ def writes(client: Any, rest: str, body: Any) -> str:
 
 def taking(status: int = 200) -> GitHub:
     """A GitHub that moves the branch to the recorded commit, or answers this status."""
-    answer = (status, {"object": {"sha": ENTERED}}, {})
-    return GitHub(answers={("PATCH", f"/repos/DFXswiss/agent/{REF}"): answer})
+    return GitHub(answers={("PATCH", f"/repos/DFXswiss/agent/{REF}"): (status, {"object": {"sha": ENTERED}}, {})})
 
 
 def test_a_recovery_authorizes_each_of_its_two_writes_once(key: rsa.RSAPrivateKey) -> None:
@@ -410,12 +409,16 @@ def test_a_recovery_is_bound_to_the_repository_of_the_token(key: rsa.RSAPrivateK
         assert writes(client, REF, MOVED) == ""
     sent = len(github.requests())
     client.repo = "DFXswiss/app"
-    with pytest.raises(DfxAppError) as raised:
+    rest, body = (REF, MOVED) if step == "move" else ("pulls/7", TEXT)
+
+    def go() -> None:
         if step == "recover":
             client.recover(ENTERED, 7)
         else:
-            rest, body = (REF, MOVED) if step == "move" else ("pulls/7", TEXT)
             client.request("PATCH", f"/repos/DFXswiss/app/{rest}", json=body)
+
+    with pytest.raises(DfxAppError) as raised:
+        go()
     assert (raised.value.code, len(github.requests())) == ("recovery_refused", sent)
     assert set(asked) <= {"dfxswiss/agent"}
 

@@ -15,9 +15,9 @@ and the pull request in the hub's own record of the pending run (`pending`), nev
 then names them here (`Seen.recovers`). It may move the branch to this commit, and change the text of this pull request
 once GitHub answered that the branch is there. Neither ID serves for anything else.
 
-That authorization (`Recovery`) serves for these two writes, once each and in this order. Every write of the client takes
-it away before anything is checked (`Seen.taken`), and it comes back only for the text and only after GitHub confirmed
-the move. So a refusal, a failure, any other write or the finished text ends it, and the provider asks the hub's record
+That authorization (`Recovery`) serves for these two writes, once each and in this order. Every write of the client
+takes it away before anything is checked (`Seen.taken`), and it comes back only for the text and only after GitHub
+confirmed the move. So a refusal, a failure, any other write or the finished text ends it, and the provider asks the hub's record
 again before each of the two writes.
 """
 

@@ -127,19 +127,17 @@ class GitHub:
         self.asked.append(step)
         if step in self.refused:
             return SimpleNamespace(status=self.refused.pop(step), data={"message": "refused"})
-        answer = self._answer(method, rest, step, json, dict(params or {}), recovery)
+        assert method == "GET" or recovery is not None or self.seen.allowed(method, rest, json), (step, json)
+        answer = self._answer(method, rest, step, json, dict(params or {}))
         self.seen.took(method, rest, answer.status, answer.data)
         if recovery is not None:
             self.seen.recovers(recovery.after(answer.status, answer.data))
         return answer
 
-    def _answer(
-        self, method: str, rest: str, step: str, json: Any, params: dict[str, Any], recovery: results.Recovery | None
-    ) -> Any:
+    def _answer(self, method: str, rest: str, step: str, json: Any, params: dict[str, Any]) -> Any:
         if method == "GET":
             return self._read(rest, params)
         assert any(verb == method and pattern.fullmatch(rest) for verb, pattern in results.WRITES), step
-        assert recovery is not None or self.seen.allowed(method, rest, json), (step, json)
         self.writes.append(step)
         return self._write(method, rest, json)
 

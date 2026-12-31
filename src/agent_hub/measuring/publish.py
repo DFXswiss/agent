@@ -333,6 +333,7 @@ def _write(
     repository: writer.Repository,
     standing: writer.Standing,
     keep: Callable[[str, str], None],
+    *,
     refreshes: int | None = None,
 ) -> writer.Written:
     """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` and `refreshes` as in
@@ -385,7 +386,7 @@ def _refresh(context: Any, run: Run) -> bool:
                 raise writer.NotWritten(SUPERSEDED)  # before the branch moves, so the commit of the other pass stays
 
     # a commit in conflict is never the one to write, so the writer does not read it to compare (`Proposal.commit`)
-    written = _write(context, replace(run, commit=None), repository, standing, keep, standing.number)
+    written = _write(context, replace(run, commit=None), repository, standing, keep, refreshes=standing.number)
     _told(context, run, written.commit)
     return True
 
