@@ -528,6 +528,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   When the wait of a `429` within the grace ends with the used-up mark of an access the session ran on before, it answers a request to that access: it is `late`, marks and confirms nothing, and keeps only this session away from the new subscription, for 300 s.
   **The end of a provider's wait.**
   A reading ends such a mark only when it was taken at least 300 s after the refusal (`limits.SETTLED`: the figures lag behind the refusals) and shows no full window.
+  For the refused session itself a reading dated after the hub's own time ends nothing yet: the clock of its device runs ahead, so the reading may be older than the refusal (`limits.Turned.holds`).
   The full week of one model does not count when it resets at the end of the wait, because then the refusal was about that model alone.
   So a forged wait still ends at the next settled reading that shows quota.
 - **Amendment 2026-12-17: a refusal of a first placement counts within the grace.**

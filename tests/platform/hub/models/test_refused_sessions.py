@@ -71,7 +71,7 @@ def _moved(keys: Keys, count: int) -> tuple[list[str], str, str, str]:
     sessions, the former subscription (blocked), the one they run on and a further free one with little left."""
     _settings(keys, "subscription")
     writer = keys.bill.scene.writer.id
-    former, now_on, spare = _further(keys, writer, 1), _further(keys, writer, 50), _further(keys, writer, 90)
+    former, now_on, spare = _further(keys, writer, 1), _further(keys, writer, 55), _further(keys, writer, 90)
     sessions = [_placed(keys)[0] for _ in range(count)]
     assert _on(keys, *sessions) == [former] * count
     _limit(keys, former, "blocked", sessions[0], at=_now(keys))
@@ -203,7 +203,7 @@ def test_a_late_429_of_the_former_subscription_marks_nothing(keys: Keys) -> None
     everybody, also when two tasks report it, and is none for these sessions only for `DEFER`."""
     _settings(keys, "subscription")
     writer = keys.bill.scene.writer.id
-    first, second, spare = _further(keys, writer, 1), _further(keys, writer, 50), _further(keys, writer, 90)
+    first, second, spare = _further(keys, writer, 1), _further(keys, writer, 55), _further(keys, writer, 90)
     sessions = [_placed(keys)[0] for _ in range(2)]
     assert _on(keys, *sessions) == [first, first]
     _wait(keys, 5)
@@ -257,7 +257,7 @@ def test_a_429_of_a_used_up_subscription_is_no_act_of_its_session(keys: Keys) ->
     anything new. Red before: each was such a session's act, so its `429` on the next subscription was ignored
     and everybody else went on being placed there."""
     writer = keys.bill.scene.writer.id
-    first, second, third = (_further(keys, writer, used) for used in (1, 50, 90))
+    first, second, third = (_further(keys, writer, used) for used in (1, 55, 90))
     one, two = _placed(keys)[0], _placed(keys)[0]
     assert _on(keys, one, two) == [first, first]
     _wait(keys, 61)
@@ -275,6 +275,16 @@ def test_a_429_of_a_used_up_subscription_is_no_act_of_its_session(keys: Keys) ->
 
 
 # --- the reading that ends a provider's wait ---
+
+
+def test_a_reading_dated_after_the_hubs_time_ends_no_refusal() -> None:
+    """A device whose clock runs ahead dates its reading later than it was taken, so it may be older than the refusal.
+    Red before: such a reading ended the refusal at once and the session stayed where it was refused."""
+    turned = limits.Turned(T0, T0 + timedelta(hours=1))
+    free = [window("five_hour", 10, format_time(LATER))]
+    read_at = T0 + limits.SETTLED
+    assert turned.holds(free, read_at, read_at - timedelta(seconds=1))
+    assert not turned.holds(free, read_at, read_at)
 
 
 def test_the_full_windows_of_a_reading() -> None:

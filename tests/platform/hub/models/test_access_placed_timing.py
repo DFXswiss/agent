@@ -114,9 +114,9 @@ waits."""
 _TRANSITIONS = f"""
 INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
 SELECT md5(%(prefix)s || i)::uuid, n, (ARRAY['working', 'suspended'])[n], {_AGO}, {_AGO}
-FROM generate_series(1, %(live)s) i CROSS JOIN generate_series(1, 2) n
+FROM generate_series(1, %(sessions)s) i CROSS JOIN generate_series(1, 2) n
 """
-"""The end of the last work of the live sessions, which the count reads for a suspended one."""
+"""The end of the last work of every session, ended ones included; the count reads it for a suspended one alone."""
 
 
 def _readings(now: datetime, count: int) -> list[datetime | None]:
@@ -168,7 +168,7 @@ def _load(
     with keys.hub.pool.connection() as connection, connection.transaction():
         clone(connection, "session", template, volume.sessions, _SESSION, **values)
         connection.execute(_ORDERS, {**values, "keys": placed, "sessions": volume.sessions})
-        connection.execute(_TRANSITIONS, values)
+        connection.execute(_TRANSITIONS, {**values, "sessions": volume.sessions})
     owner.execute("ANALYZE hub.session, hub.session_access, hub.session_transition")
     quiet(migrated_db, "hub.session", "hub.session_access", "hub.session_transition")
     return _session(keys), records, now

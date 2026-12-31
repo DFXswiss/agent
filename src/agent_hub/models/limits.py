@@ -522,10 +522,12 @@ class Turned:
     at: datetime
     until: datetime
 
-    def holds(self, windows: Iterable[Mapping[str, Any]] | None, read_at: datetime | None) -> bool:
-        """The access is still none for the session, given its newest reading: a long wait ends early at a reading taken
-        `SETTLED` after the refusal that shows the access free (`frees`), as the mark for everybody does (`read`)."""
-        if windows is None or read_at is None or read_at < self.at + SETTLED:
+    def holds(self, windows: Iterable[Mapping[str, Any]] | None, read_at: datetime | None, now: datetime) -> bool:
+        """The access is still none for the session at `now`, given its newest reading: a long wait ends early at a
+        reading taken `SETTLED` after the refusal that shows the access free (`frees`), as the mark for everybody does
+        (`read`). A reading of a device whose clock runs ahead of the hub's does not say when it was taken: it ends
+        nothing before the hub's time has reached it."""
+        if windows is None or read_at is None or not self.at + SETTLED <= read_at <= now:
             return True
         return not frees(full_until(windows, read_at), self.until)
 

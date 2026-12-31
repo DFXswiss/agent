@@ -1346,7 +1346,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
         # what excludes it for this session only counts before a deferral, which a session on it would keep
         reason = marks.get(draft.key, draft.reason) if draft.reason in KEPT else draft.reason
         turned = limited.get(draft.key)
-        if reason in KEPT and turned is not None and turned.holds(draft.windows, draft.read_at):
+        if reason in KEPT and turned is not None and turned.holds(draft.windows, draft.read_at, scope.now):
             # never kept: the session itself was refused on it, so its continuation must not run there again
             reason = RATE_LIMITED
         if draft.key in ended and (reason not in KEPT or scope.waits or draft.key != scope.keep):

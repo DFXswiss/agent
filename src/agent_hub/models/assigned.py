@@ -39,9 +39,9 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.agents.combinations import PROGRAM_FAMILIES
 from agent_hub.models import limits
 from agent_hub.subscription_kinds import SUBSCRIPTIONS
+from agent_hub.subscriptions.reported import by_owner
 
 Connection = psycopg.Connection[Any]
 STARTING = (
@@ -96,7 +96,7 @@ _KINDS = _listed([entry.kind for entry in SUBSCRIPTIONS])
 _OWN_KEY = (
     "(CASE c.kind "
     + " ".join(
-        f"WHEN '{entry.kind}' THEN '{limits.own_key('', entry.family if entry.family in PROGRAM_FAMILIES else None)}'"
+        f"WHEN '{entry.kind}' THEN '{limits.own_key('', None if by_owner(entry.kind, True) else entry.family)}'"
         for entry in SUBSCRIPTIONS
     )
     + " END || c.owner_id::text)"

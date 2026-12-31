@@ -325,12 +325,12 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     made = limits.observe(item.connection, seen, item.now)
     if key is None:
         return
-    if set(made) - {limits.DEFERRED}:
-        _again(item, access.OBSERVATION, [*limits.sessions_on(item.connection, [key]), session])
-    elif body.status == limits.RATE_LIMIT:
+    limited = bool(set(made) - {limits.DEFERRED})
+    if limited or body.status == limits.RATE_LIMIT:
         # a deferral holds for new placements only, so the other sessions on the access stay; the refused one leaves it
-        # (`limits.rate_limited`, `access.RATE_LIMITED`), decided right after the push like every session above
-        _again(item, access.OBSERVATION, [session])
+        # (`limits.rate_limited`, `access.RATE_LIMITED`) while it is live and its order still names it
+        found = limits.sessions_on(item.connection, [key])
+        _again(item, access.OBSERVATION, [one for one in found if limited or one == session])
 
 
 LOGS_READ = "logs_read"

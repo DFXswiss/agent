@@ -92,8 +92,8 @@ def test_a_hundred_starts_spread_evenly_over_equal_subscriptions_and_by_quota_ov
     assert Counter(order[1] for order in _orders(keys).values()) == dict.fromkeys(equal, 10)
 
     # everybody went home; five of the ten have half as much left as the others and get half as many
+    ended = set(_orders(keys))
     keys.execute("UPDATE hub.session SET state = 'stopped'")
-    keys.execute("DELETE FROM hub.session_access")
     low = equal[5:]
     for record in low:
         windows = [window("five_hour", 60, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
@@ -101,7 +101,7 @@ def test_a_hundred_starts_spread_evenly_over_equal_subscriptions_and_by_quota_ov
     for _ in range(SESSIONS):
         _placed(keys)
         _wait(keys, 0.1)
-    found = Counter(order[1] for order in _orders(keys).values())
+    found = Counter(order[1] for session, order in _orders(keys).items() if session not in ended)
     assert sum(found.values()) == SESSIONS
     assert [found[record] in (13, 14) for record in equal[:5]] == [True] * 5, found
     assert [found[record] in (6, 7) for record in low] == [True] * 5, found
