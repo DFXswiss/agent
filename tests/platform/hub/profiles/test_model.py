@@ -104,6 +104,9 @@ ORCHESTRATOR_WRITES = {
 ORCHESTRATOR_NOTES = {"pull.note", "pull.note_list"}
 """The notes about a pull request (ADR-2925), spelled out once more so a change of the set fails here."""
 
+ORCHESTRATOR_ONLY = {"github.release_rules"}
+"""The release of a rules pull request passed on for the user (ADR-4767): no other built-in role has it."""
+
 
 def test_the_orchestrator_allows_only_its_lookups_and_the_writes_of_its_mission() -> None:
     """ADR-320 section 3 as amended by ADR-912, ADR-2807 and ADR-2925: it captures tasks and manages other sessions
@@ -111,7 +114,10 @@ def test_the_orchestrator_allows_only_its_lookups_and_the_writes_of_its_mission(
     about a pull request; every other operation type is refused, one of every forbidden group checked by name, all of
     them by the set."""
     orchestrator = BUILTIN[model.ORCHESTRATOR]
-    allowed = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES | ORCHESTRATOR_NOTES
+    allowed = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES | ORCHESTRATOR_NOTES | ORCHESTRATOR_ONLY
+    assert ORCHESTRATOR_ONLY == model.ORCHESTRATOR_ONLY
+    for name, role in BUILTIN.items():
+        assert bool(ORCHESTRATOR_ONLY & role.operations) == (name == model.ORCHESTRATOR), name
     assert ORCHESTRATOR_LOOKUPS == model.ORCHESTRATOR_LOOKUPS
     assert ORCHESTRATOR_WRITES == model.ORCHESTRATOR_WRITES
     assert ORCHESTRATOR_NOTES == model.ORCHESTRATOR_NOTES
@@ -131,7 +137,7 @@ def test_the_orchestrator_allows_only_its_lookups_and_the_writes_of_its_mission(
     # its writes are coordinating ones: the session that coordinates a task and writes no code has every one of them
     assert ORCHESTRATOR_WRITES <= model.COORDINATION_WRITES
     forbidden_classes = {model.MERGE, model.REVIEW, model.SCAN, model.DELEGATE}
-    assert not any(CLASSES[name] in forbidden_classes for name in allowed)
+    assert not any(CLASSES[name] in forbidden_classes for name in allowed - ORCHESTRATOR_ONLY)
     # of the class that reaches a person or another task it has the note alone, no question and no request
     assert {name for name in allowed if CLASSES[name] == model.ASK} == {"pull.note"}
     # a child can never have more (ADR-094 section 1): every role is wider than the orchestrator

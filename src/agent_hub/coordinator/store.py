@@ -511,9 +511,11 @@ def review2_unread(rows: list[tuple[Any, ...]], model: str | None) -> bool:
 
 @dataclass
 class Count:
-    """How many pull requests' facts the steps of a pass read (`agent_hub.coordinator.passes`)."""
+    """How many pull requests' facts the steps of a pass read, and how many tasks they decided: those whose row a step
+    took, without one that failed (`jobs._step` takes it back) (`agent_hub.coordinator.passes`)."""
 
     pulls: int = 0
+    tasks: int = 0
 
 
 class Once:
@@ -2142,7 +2144,8 @@ def _left(
     newest pull request (`newest`) beside its own holds nothing. Each other one is decided by `close` (`_closed`) from
     its state in the hub, asked in one statement (`_states_of`), also one whose kept state is given up (`failing`). One
     long closed is not asked about (`_long_closed`): only its marker stays (`_marker`), or its whole state when the hub
-    carried its reviews over, which count for its merged head (`carry.covered`)."""
+    carried its reviews over, which count for its merged head (`carry.covered`). One reopened meanwhile that keeps an
+    undelivered job (`_closed`) holds a hand-back too."""
     states = failures.read(kept)
     holds = failures.each(
         {key: partial(running, state) for key, state in states.items() if key != newest and _delivered(state)}
@@ -2159,7 +2162,9 @@ def _left(
         found.append(Decision(key, {"number": int(key.rpartition("#")[2])}, state, after))
     known = states_of(asked)
     ends = {key: partial(close, key, states.get(key), kept[key], known.get(key)) for key in asked}
-    found += failures.each(ends).values()
+    ended = failures.each(ends)
+    busy |= {key for key, item in ended.items() if item is not None and item.after.waiting}
+    found += ended.values()
     return [item for item in found if item is not None], busy
 
 
@@ -2273,7 +2278,8 @@ def step(
     With `online_seconds` and `effects` a job no session can take starts a main session (`wake`). Whether the hub leads
     the pull requests of the task's workgroup is read once, with the mode's row (`STEP_ROW`), and holds for every pull
     request of the decision; so is everything else the decisions of its pull requests share (`Once`). The open pull
-    requests `left_alone` (`key_of`) keep their state as it is, and `counted` counts those whose facts were read."""
+    requests `left_alone` (`key_of`) keep their state as it is, and `counted` counts the task and those whose facts were
+    read."""
     row = connection.execute(STEP_ROW, (task_id, MODE)).fetchone()
     if row is None:
         return None
@@ -2283,6 +2289,7 @@ def step(
     failures = failing.Failures.of(connection, task_id, stored.pop(FAILED, None), now)
     stored_others, kept, handed = _others_of(stored)
     task, leads, once = TaskRow(*row[1:7]), bool(row[7]), Once(counted)
+    once.count.tasks += 1
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     newest = None if pull is None else key_of(str(pull[1]), int(pull[2]))
     main = once(newest_main, connection, task_id)
@@ -2324,7 +2331,14 @@ def step(
         running=running,
         states_of=partial(_states_of, connection, task_id),
         close=partial(
-            _closed, connection=connection, task_id=task_id, switches=switches, now=now, leads=leads, once=once
+            _closed,
+            connection=connection,
+            task_id=task_id,
+            switches=switches,
+            now=now,
+            newest=newest,
+            leads=leads,
+            once=once,
         ),
     )
     holds = busy | {item.key for item in held} | _holding(failures, base, name, raw, running)
@@ -2751,6 +2765,7 @@ def _closed(
     task_id: UUID,
     switches: Switches | None,
     now: datetime,
+    newest: str | None,
     once: Once,
     leads: bool = False,
 ) -> Decision | None:
@@ -2759,20 +2774,22 @@ def _closed(
     machine's `closed`, its rows naming its number, once no job of it may still run (`step` keeps it as it was
     meanwhile) - and its state stays kept for `CLOSED_KEPT`, so its carried runs count for its merged head
     (`carry.covered`); a kept `closed` one is not read again. One the hub no longer keeps as the task's (its link or its
-    repository gone) is no pull request of the task any more, and one still open is the task's newest (a kept state of
-    it beside the newest one's own): both drop without a decision (None). `was` is None for a kept state `value` that
+    repository gone) is no pull request of the task any more, and an open one that is the task's `newest` has its state
+    of its own: both drop without a decision (None). Any other open one was reopened after the step read the open ones,
+    before `state` was read or after it: it keeps its earlier state, and the next pass decides it as every open one, so
+    it gets no closing job here, which `_closing_records` would not see. `was` is None for a kept state `value` that
     cannot be read and is given up (`failing`): it becomes `closed` from what `machine.rebuilt` takes over."""
     repo, _, number = key.rpartition("#")
-    if state is None or state == "open":
+    if state is None or (state == "open" and key == newest):
         return None
-    if was is not None and was.step == machine.CLOSED:
+    if state != "open" and was is not None and was.step == machine.CLOSED:
         return Decision(key, {"number": int(number)}, was, was)
     pull = connection.execute(_ONE, (task_id, repo, int(number))).fetchone()
     if pull is None:
         return None
     found = _facts_of(connection, task_id, pull, switches, now, own=False, leads=leads, once=once)[0]
     before = machine.rebuilt(value, found, now) if was is None else was
-    after = machine.decide(found, before, now, lambda: UUID(uuid7()))
+    after = before if found.open else machine.decide(found, before, now, lambda: UUID(uuid7()))
     return Decision(key, {"number": int(number)}, was or machine.State(), after, anew=was is None)
 
 

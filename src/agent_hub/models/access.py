@@ -139,9 +139,9 @@ for, the session gets no access with `combination_unavailable` and the detail `c
 
 **One walk for both agent programs.** A task pinned to the family of the second agent program (`openai`) goes through
 the same walk as one of the first: the own subscription first, the organization's only where the crossing rules allow it
-(the owner's setting `fallback_own_to_dfx`, the task's consent), the own and the organization's compared by the
-selection figure, all records of the organization - and for an admin's private organization of every organization it is
-served for - in one ranking, and a running session kept on its subscription while that stays eligible. The second
+(the owner's setting `fallback_own_to_dfx`, the task's consent), the own and the organization's compared by the one
+rule (KONZEPT E-73), all records of the organization - and for an admin's private organization of every organization
+it is served for - in one ranking, and a running session kept on its subscription while that stays eligible. The second
 program supplies only its records and limit keys (`_program`): the owner's record of `openai_subscription` or
 `openai_api_key` under `CK` with the limits of the family's own keys (`own_step`, `limits.own_key` with the family), and
 the `openai_subscription` records the organizations hold and those persons released for them, by name or through the
@@ -188,44 +188,40 @@ its admins are told once per outage that none of them is usable until the earlie
 (`_outage`, `agent_hub.notifications.rules.no_access_rule`); the periodic job asks the same for every organization with
 a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
 
-**Among the subscriptions the highest selection figure wins** (ADR-818 sections 3 and 4; `candidates`,
-`choose`). Candidates are the further subscriptions the one rule releases for the organization
-(`agent_hub.subscriptions.shared.released_in`); a token file of a device is none (ADR-538, amended 2026-12-27): a
-session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
-its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
-verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
-reported the record's token expired or refused, its renewal refused, or a login that never completed, `LOGIN_CAUSES`,
-`hub.subscription_need`; or the session ran on a token file), `blocked` and `deferred` (a central limit), `used_up`
-(`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
-`not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
-`limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
-refused the order, `limits.refuse`), and `rate_limited` (the access refused a request of this session with a `429`
-within `limits.DEFER`, `limits.rate_limited`; P1 of 2026-12-22: a deferral keeps every session on a crowded
-subscription and the answers of the others end every streak, so the refused session's continuation ran into the same
-refusal until a person wrote - it now takes the next candidate by the figure, or waits until the mark ends, staggered
-by `spread`; the periodic review moves it within `occasions.REVIEW_SECONDS`, `agent_hub.models.occasions.review`,
-so the push of the `429` does no more than before, ADR-1191). The runner's refusal also bars the owner's own record
-(`own_step`) and DFX access (`platform_step`) on that device while
-it holds; a refusal because the device's catalog does not serve the session's model bars it for that session alone
-(`limits.refuses`, `limits.MODEL_NOT_SERVED`). A deferral holds for new
+**Among the subscriptions the rule of KONZEPT E-73 decides** (ADR-818 sections 3 and 4; `candidates`, `choose`). It is
+defined there alone; here `product` gives the free quota, `agent_hub.models.assigned` the sessions that count, `share`
+the value compared and `order_key` the order, for every place that chooses a subscription. Candidates are the further
+subscriptions the one rule releases for the organization (`agent_hub.subscriptions.shared.released_in`); a token file
+of a device is none (ADR-538, amended 2026-12-27): a session whose order still names one (`FILE`) gets a new order by
+the same walk (`_former`). Each excluded one keeps its reason: `not_eligible` (the device may not open the owner's
+records, or the record does not verify by the hub's verdict, `agent_hub.subscriptions.verdict`, so
+"My subscriptions" shows no figure of it), `token` (the measuring device reported the record's token expired or
+refused, its renewal refused, or a login that never completed, `LOGIN_CAUSES`, `hub.subscription_need`; or the
+session ran on a token file), `blocked` and `deferred` (a central limit), `used_up` (`quotas.subscription_state` with
+the family of the session's model, or a central limit, names a release), `not_released` (a subscription the
+session ran on that the rule no longer releases), and - for this session only, `limits.marks` - `refuses_model` (the
+access refused its model) and `runner_refused` (the runner of its device refused the order, `limits.refuse`), and
+`rate_limited` (the access refused a request of this session with a `429` and the provider's wait holds,
+`limits.rate_limited`; P1 of 2026-12-22: a deferral keeps every session on a crowded subscription and the answers
+of the others end every streak, so the refused session's continuation ran into the same refusal until a person wrote -
+it now takes the next candidate, or waits until the mark ends, staggered by `spread`; since 2026-12-31 it is
+decided right after the push of the `429` by its row in `hub.access_pending`).
+The runner's refusal also bars the owner's own record (`own_step`) and DFX access
+(`platform_step`) on that device while it holds; a refusal because the device's catalog does not serve the session's
+model bars it for that session alone (`limits.refuses`, `limits.MODEL_NOT_SERVED`). A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
 (`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after
 that end) is `deferred` for a session while another live session runs on it by an order made since that end, until
-`limits.PROBATION_SPACING` after the newest such order: one session at a time tries it (`_on_probation`). Among
-the rest the highest **selection figure** wins (the owner's rule of 2026-12-16, ADR-818 amendment): the share left of
-the 5-hour window times the share left of the week, unrounded (`product`; for a Fable model the tighter of the week
-and a week of Fable) - 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %. No placement, source, owner, parent or current
-access outweighs a higher figure: the sessions placed on a candidate since its reading order only candidates of an
-equal figure, then the key (`order_key`). A window a readable reading does not report counts as whole (ADR-818
-amendment of 2026-12-21); a candidate has no figure only without a reading or when the reading reports neither the
-5-hour window nor the week, and it then ranks after every one with a figure, the one with the fewest live sessions
-placed on it first; ties go by key. The owner's own free subscription competes with the
-organization's by the same figure where the crossing rules allow the organization's for the owner (`_higher_pool`); at
-an equal figure the own one stays, by the walk's order. Only a session that runs on a subscription keeps it while it
+`limits.PROBATION_SPACING` after the newest such order: one session at a time tries it (`_on_probation`). The rest are
+ordered by `order_key`; for a Fable model the week is the tighter of the week and a week of Fable (`product`). The
+owner's own free subscription competes with the organization's where the crossing rules allow the
+organization's for the owner (`_higher_pool`); at an equal value the own one stays, by the walk's order. Only a session
+that runs on a subscription keeps it while it
 stays eligible (`Scope.keep`, ADR-818 section 6: no running work is interrupted); every start, child session, retry,
 end of a wait and move is a new choice. One transaction-scoped advisory
-lock (`ACCESS_LOCK`) is held from reading the candidates to the commit that records the placement, so a second start
+lock (`ACCESS_LOCK`) is held from reading the candidates to the commit that records the placement, and an order on a
+subscription nothing was compared for is recorded under it as well (`decide`), so a second start
 waits for the first and counts it; no network call and no file work happens under it. It is always taken after the
 lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the transactions that append audit rows hold, so the
 order of the two never differs between two transactions; the placement of a waiting session takes it after the placement
@@ -259,7 +255,7 @@ from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import candidate_rows, dfx, limits, moves, quotas
+from agent_hub.models import assigned, candidate_rows, dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
@@ -316,8 +312,8 @@ NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_rele
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
 RATE_LIMITED = "rate_limited"
 """The same word as `limits.RATE_LIMITED`. Excluded for this session only: it got a `429` on the subscription
-within `limits.DEFER` (`limits.rate_limited`). The session leaves it for the next eligible candidate by the selection
-figure, or waits until the mark ends."""
+and the provider's wait holds (`limits.rate_limited`). The session leaves it for the next eligible candidate (`choose`),
+or waits until the mark ends."""
 REASONS = (
     USED_UP,
     BLOCKED,
@@ -479,10 +475,14 @@ class Step:
     waits on the one with the release. The same between the owner's own subscriptions (`best_own`). None for every other
     access."""
     rank: float | None = None
-    """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
-    the walk compares the owner's own subscription with the organization's by it (`walk`)."""
+    """What the choice compares of a free subscription (`share`), None without a measured figure: the walk
+    compares the owner's own subscription with the organization's by it (`walk`)."""
     measured_at: datetime | None = None
     """The time of the reading behind `rank` (the decision log, `Reader.logged`)."""
+    free: float | None = None
+    """The selection figure behind `rank` (`product`, in percent, unrounded; `own_step`)."""
+    placements: int = 0
+    """The other sessions `rank` counts (`Reader._weighed`)."""
 
 
 @dataclass
@@ -590,22 +590,34 @@ def walk(
 
 
 def outranks(rank: float | None, than: float | None) -> bool:
-    """A selection figure beats another (`product`): a measured one beats one without a figure, a higher one a lower
-    one; an equal one does not - the tie goes by the order of the choice (`order_key`, the walk's order)."""
+    """A share beats another (`share`): a measured one beats one without a figure, a higher one a lower one; an equal
+    one does not - the tie goes by the order of the choice (`order_key`, the walk's order)."""
     return rank is not None and (than is None or rank > than)
+
+
+def share(free: float | None, placements: int) -> float | None:
+    """The value KONZEPT E-73 compares, of a subscription with the free quota `free` (`product`) and the sessions
+    `placements` that count for it (`agent_hub.models.assigned`); None without a figure. The one implementation of what
+    the choice ranks by."""
+    return None if free is None else free / (1 + placements)
+
+
+def _competes(preference: str, settings: Settings, serves: Serves, *, family: str | None) -> bool:
+    """The organization's subscriptions compete with the owner's own free one: the preference walks them, their catalog
+    serves the session and the crossing rules allow them for an owner of the class `own` (`barred`)."""
+    if OPERATOR not in plan(preference, family) or not serves(OPERATOR):
+        return False
+    return OPERATOR not in barred(settings, own=True, pool_used_up=False)
 
 
 def _higher_pool(
     preference: str, settings: Settings, serves: Serves, look: Look, own: Step, *, family: str | None
 ) -> Step | None:
-    """The organization's subscription the session takes instead of its owner's own free one (ADR-818 amendment
-    2026-12-16, the owner's rule of the highest product): the free subscription the pool chose, when the preference
-    walks the pool, its catalog serves the session, the crossing rules allow it for an owner of the class `own`
-    (`barred`: the setting `fallback_own_to_dfx` or the task's consent) and its figure beats the own one
-    (`outranks`); None otherwise - the own subscription stays."""
-    if OPERATOR not in plan(preference, family) or not serves(OPERATOR):
-        return None
-    if OPERATOR in barred(settings, own=True, pool_used_up=False):
+    """The organization's subscription the session takes instead of its owner's own free one (ADR-818 amendments of
+    2026-12-16 and 2026-12-31): the free subscription the pool chose, when the pool competes (`_competes`: among
+    others the setting `fallback_own_to_dfx` or the task's consent) and its share beats the own one (`outranks`); None
+    otherwise - the own subscription stays."""
+    if not _competes(preference, settings, serves, family=family):
         return None
     found = look(OPERATOR)
     return found if found.state == FREE and outranks(found.rank, own.rank) else None
@@ -789,7 +801,7 @@ class Asked:
     """`limits.active` of the keys."""
     eligible: Callable[[], set[UUID]]
     """`released_owners` of the owners of the records for `device`."""
-    refused: Callable[[], dict[str, datetime]]
+    refused: Callable[[], dict[str, limits.Turned]]
     """`limits.rate_limited` of the keys for `session`."""
     unproven: Callable[[], dict[str, datetime]]
     """`limits.probation` of the keys."""
@@ -836,9 +848,9 @@ class Draft:
 @dataclass(frozen=True)
 class Candidate:
     """One subscription a session of the organization could run on (module docstring): `reason` None for an eligible
-    one, `free` its selection figure (`product`, unrounded) measured at `measured_at` (None: no figure),
-    `placements` the other sessions placed on it since that reading (without a figure: the live ones) - only a tie
-    breaker, never a penalty -, `until` the release of a used-up one."""
+    one, `free` its free quota (`product`, unrounded) measured at `measured_at` (None: no figure),
+    `placements` the other sessions that count for it (`agent_hub.models.assigned`), `until` the release of a used-up
+    one."""
 
     key: str
     source: str
@@ -850,9 +862,8 @@ class Candidate:
 
     @property
     def rank(self) -> float | None:
-        """The selection figure (`product`); None without one. No placement lowers it (ADR-818 amendment
-        2026-12-16)."""
-        return self.free
+        """What the choice compares (`share`); None without a figure."""
+        return share(self.free, self.placements)
 
     def as_json(self) -> dict[str, Any]:
         """The candidate as the decision log keeps it."""
@@ -870,13 +881,52 @@ class Candidate:
 
 
 def order_key(rank: float | None, placements: int, key: str) -> tuple[int, float, float, str]:
-    """The place of a candidate in the order of the choice by its rank, its counted placements and its key: every
-    one with a figure first, by the figure descending (the exact, unrounded `product`), then those without one; only
-    at an equal figure (or among those without one) the fewest placements first, then the key. A placement never
-    outweighs a higher figure (ADR-818 amendment 2026-12-16). The one implementation of that order: the choice
+    """The place of a candidate in the order of the choice (KONZEPT E-73) by its rank (`Candidate.rank`), its counted
+    sessions and its key; what the rule leaves open - an equal value, or none - goes to the fewest sessions, then to the
+    smaller key. The one implementation of that order: the choice
     (`_order`) and the explanation of a logged decision (`agent_hub.models.explain`) call it, so the explanation never
     orders the candidates differently from the choice."""
     return (1, 0.0, float(placements), key) if rank is None else (0, -rank, float(placements), key)
+
+
+DECIDED = "decided"
+"""The field of the chosen candidate in the decision log that says what put it first (`decided_by`)."""
+BY_FREE = "free"
+BY_SESSIONS = "sessions"
+
+
+def decided_by(found: Sequence[Candidate], key: str | None, source: str | None, waits: bool) -> str | None:
+    """What put the subscription `key` of an order first in the order of the choice, said once, when the decision is
+    made, and kept with it (`log_of`; KONZEPT E-101: the request for a session reads it and derives nothing):
+    `BY_SESSIONS` when another eligible candidate had no less free quota and more counted sessions, else `BY_FREE`.
+    None when the session does not run on a chosen subscription of the organization - the order names none or waits
+    (`waits`), the chosen one is excluded or has no figure - and for a session that keeps its subscription while
+    another eligible one ranks before it now."""
+    if key is None or source not in (SHARED, FILE) or waits:
+        return None
+    chosen = next((item for item in found if item.key == key), None)
+    if chosen is None or chosen.reason is not None or chosen.free is None:
+        return None
+    others = [item for item in found if item is not chosen and item.reason is None]
+    place = order_key(chosen.rank, chosen.placements, chosen.key)
+    if any(order_key(item.rank, item.placements, item.key) < place for item in others):
+        return None
+    free, sessions = chosen.free, chosen.placements
+    busier = any(item.free is not None and item.free >= free and item.placements > sessions for item in others)
+    return BY_SESSIONS if busier else BY_FREE
+
+
+def log_of(found: Sequence[Candidate], key: str | None, source: str | None, waits: bool) -> list[dict[str, Any]]:
+    """The candidates of a decision as its log keeps them (`Candidate.as_json`), the chosen one with what put it first
+    (`DECIDED`, only where `decided_by` names it)."""
+    factor = decided_by(found, key, source, waits)
+    listed = [candidate.as_json() for candidate in found]
+    if factor is not None:
+        for item in listed:
+            if item["key"] == key:
+                item[DECIDED] = factor
+                break
+    return listed
 
 
 def _order(candidate: Candidate) -> tuple[int, float, float, str]:
@@ -885,27 +935,25 @@ def _order(candidate: Candidate) -> tuple[int, float, float, str]:
 
 
 def choose(candidates: Iterable[Candidate]) -> Candidate | None:
-    """The eligible candidate with the highest selection figure (`order_key`), None without one."""
+    """The eligible candidate the order of the choice puts first (`order_key`), None without one."""
     return min((candidate for candidate in candidates if candidate.reason is None), key=_order, default=None)
 
 
 def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: bool = False) -> float | None:
-    """The selection figure of a subscription (the owner's rule of 2026-12-16, ADR-818 amendment): the share left of
-    its 5-hour window times the share left of its week, in percent and unrounded - 80 % x 40 % = 32 %, which loses to
-    60 % x 60 % = 36 %. A window whose reset has passed is whole again (`summary.free_percent`). For a Fable model
+    """The free quota of a subscription as KONZEPT E-73 counts it (the selection figure), in percent and unrounded. A
+    window whose reset has passed is whole again (`summary.free_percent`). For a Fable model
     (`fable`) the week is the tighter of the week and a week of Fable, and a week of Fable alone measures the
     subscription as well - its 5-hour window and week whole, capped by the week of Fable -, as the Fable variant of
     "My subscriptions" counts it (`summary.for_fable`, `summary.window_product`); for any other session a week of
     Fable is no window of the figure. None without a reading and for one that reports none of these windows: such a
-    subscription is not measured and ranks after every measured one (`order_key`); among those without a figure, and as
-    the fallback when nothing is measured, it stays eligible.
+    subscription is not measured and stays eligible (`order_key`).
 
-    A readable reading that reports one of the two windows and not the other is measured, the missing window whole
-    (ADR-818 amendment of 2026-12-21): the provider's usage document reports a window only while one is open - after a
-    reset, until the subscription is used again, it names no 5-hour window (or no week) - so a missing window of a
-    readable reading is one nobody used, exactly as "My subscriptions" counts it (`summary.window_product`). The
-    incident of 2026-12-21: three subscriptions that "My subscriptions" showed 100 % free after their weekly reset had
-    no figure here, ranked after every measured one, got no session and so never opened the window again."""
+    Why a readable reading may miss one of the two windows (ADR-818 amendment of 2026-12-21): the provider's usage
+    document reports a window only while one is open - after a reset, until the subscription is used again, it names no
+    5-hour window (or no week) - so a missing window of a readable reading is one nobody used, exactly as "My
+    subscriptions" counts it (`summary.window_product`). The incident of 2026-12-21: three subscriptions that "My
+    subscriptions" showed 100 % free after their weekly reset had no figure here, got no session and so never opened the
+    window again."""
     if windows is None:
         return None
     at = summary.ms_of(now)
@@ -1278,122 +1326,12 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
     return [Draft(row[1], row[0], _no_row, NOT_RELEASED if row[0] == SHARED else TOKEN)]
 
 
-PLACED = (
-    "SELECT k.n, count(l.key), max(l.decided_at) FILTER (WHERE l.runs AND l.decided_at >= k.since)"
-    " FROM unnest(%b::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
-    " LEFT JOIN (SELECT a.key, a.wait IS NULL AS runs, a.decided_at"
-    " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
-    " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND a.key = ANY(%b) AND a.session_id <> %s) l"
-    " ON l.key = k.key GROUP BY k.n"
-)
-"""The other live sessions placed on some subscriptions, read from the partial index `session_live` and counted by the
-database, one row per subscription with its position (from 1): how many there are, and the newest time
-since which the current order of one that runs on it (its order does not wait) holds (`decided_at`: a session that
-waited on it runs on it from then), among those since the subscription's probation began (None without a probation or
-without such a session; `_on_probation`). An ended session's order stays in `hub.session_access` for good (E-66), so the
-ended ones are never read here: they count only after a reading (`PLACED_SINCE`). The keys go in the binary format as in
-`limits._ACTIVE`; the times stay text, because mostly every one is None, and a binary array of nothing but None names no
-element type."""
-PLACED_SINCE = (
-    "SELECT k.n, x.placed FROM unnest(%b::text[], %b::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
-    " CROSS JOIN LATERAL (SELECT count(*) AS placed FROM hub.session_access a"
-    " WHERE a.key = k.key AND a.key IS NOT NULL AND a.applied AND COALESCE(a.placed_at, a.decided_at) > k.since"
-    " AND a.session_id <> %s AND (SELECT true FROM hub.session s WHERE s.id = a.session_id)) x"
-)
-"""How many other sessions, live or ended, were placed on a subscription after a time (its reading), for each pair of
-key and time with its position (from 1). Each count reads only the orders placed after that time, by the
-partial index `session_access_placed` (hub migration 20261224094832_session_access_placed): the orders of the sessions
-placed before it - the whole history of the subscription - are never read (ADR-1191 section 4). An order counts only
-with its session row, looked up by the primary key for each order counted (a correlated subquery, never pulled up into a
-join): as a semi-join the planner hashed every session ever kept once per pair (18,895 sessions, twelve pairs: 17.7 ms,
-growing with the history)."""
-NO_JIT = "SET LOCAL jit = off"
-"""No JIT compilation for the rest of the decision's transaction (`counted`): the planner estimates a count after a
-reading as a fixed share of every order of the subscription, so with a long history its estimate passes
-`jit_above_cost` and compiling took 30-60 ms of a statement that runs in 0.1-6 ms (300,000 sessions), as
-`agent_hub.monitoring.capacity._no_jit` found for its reads and `agent_hub.pulls.read.NO_JIT` for the summary and the
-list of the pull requests (#2567)."""
-
-
-@dataclass(frozen=True)
-class Live:
-    """The other live sessions on one subscription (`PLACED`): how many, and the newest time since which one that runs
-    on it holds its order, since the subscription's probation began (None: no probation or no such session)."""
-
-    count: int
-    tried: datetime | None
-
-
-NOBODY = Live(0, None)
-"""No other live session on a subscription."""
-
-
-def placements(
-    connection: Connection, session: Any, keys: Sequence[str], probation: Mapping[str, datetime | None]
-) -> dict[str, Live]:
-    """The other live sessions on the subscriptions `keys` by key (`PLACED`), each with its probation's start from
-    `probation` (`limits.probation`)."""
-    return _placements_sent(connection, session, keys, probation)()
-
-
-def _placements_sent(
-    connection: Connection, session: Any, keys: Sequence[str], probation: Mapping[str, datetime | None]
-) -> Callable[[], dict[str, Live]]:
-    """`placements` in two steps (as `limits.rate_limited_sent`): sent now, read by the call of the result."""
-    unique = list(dict.fromkeys(keys))
-    if not unique:
-        return dict
-    answer = connection.execute(PLACED, (unique, [probation.get(key) for key in unique], unique, session))
-
-    def read() -> dict[str, Live]:
-        found = dict.fromkeys(unique, NOBODY)
-        for position, count, tried in answer.fetchall():
-            found[unique[int(position) - 1]] = Live(int(count), tried)
-        return found
-
-    return read
-
-
-def counted(
-    connection: Connection,
-    session: Any,
-    live: Mapping[str, Live],
-    wanted: Iterable[tuple[str, datetime | None]],
-) -> dict[tuple[str, datetime | None], int]:
-    """The placements that count for each pair of a subscription and the time of its reading in `wanted`: the other
-    sessions placed on it after the reading, live or ended (`PLACED_SINCE`); without a reading the other live ones
-    (`placements`, which holds every key of `wanted`). One statement for every pair with a reading (after `NO_JIT`),
-    none without one."""
-    pairs = list(dict.fromkeys(wanted))
-    found: dict[tuple[str, datetime | None], int] = {(key, None): live[key].count for key, at in pairs if at is None}
-    return found | _counted_sent(connection, session, [(key, at) for key, at in pairs if at is not None])()
-
-
-def _counted_sent(
-    connection: Connection, session: Any, since: list[tuple[str, datetime]]
-) -> Callable[[], dict[tuple[str, datetime | None], int]]:
-    """The part of `counted` with a reading in two steps (as `limits.rate_limited_sent`): the statement of the pairs
-    `since` is sent now, read by the call of the result."""
-    if not since:
-        return dict
-    connection.execute(NO_JIT)
-    answer = connection.execute(PLACED_SINCE, ([key for key, _at in since], [at for _key, at in since], session))
-
-    def read() -> dict[tuple[str, datetime | None], int]:
-        found: dict[tuple[str, datetime | None], int] = dict.fromkeys(since, 0)
-        for position, placed in answer.fetchall():
-            found[since[int(position) - 1]] = int(placed)
-        return found
-
-    return read
-
-
-def _on_probation(live: Live) -> datetime | None:
+def _on_probation(used: assigned.Used) -> datetime | None:
     """Until when a record on probation (`limits.probation`) is deferred for a further session: one session at a time
     is placed on it, so `limits.PROBATION_SPACING` after the newest placement of another live session that runs on it
-    since its probation began (`Live.tried`: the time its order that does not wait was made); None while it is on no
-    probation or nobody was placed on it since."""
-    return None if live.tried is None else live.tried + limits.PROBATION_SPACING
+    since its probation began (`assigned.Used.tried`: the time its order that does not wait was made); None while it is
+    on no probation or nobody was placed on it since."""
+    return None if used.tried is None else used.tried + limits.PROBATION_SPACING
 
 
 def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
@@ -1432,22 +1370,18 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     refusals = limits.refusals_in(held, model=scope.model)
     # the subscriptions that refused this session itself with a `429` lately: it leaves them (`RATE_LIMITED`)
     limited, unproven = _marked(connection, scope, keys, kept)
-    # the placements are asked before the candidates are judged, so within a pipeline the database counts meanwhile
-    # (ADR-1191): the live ones, and those since the reading of every candidate that has one
-    placed = _placements_sent(connection, scope.session, keys, unproven)
-    since = _counted_sent(
-        connection,
-        scope.session,
-        list(dict.fromkeys((draft.key, draft.read_at) for draft in drafts if draft.read_at is not None)),
-    )
+    # the sessions are asked before the candidates are judged, so within a pipeline the database counts meanwhile
+    # (ADR-1191)
+    counted = assigned.sent(connection, scope.session, keys, unproven, scope.now)
     fable = scope.family == quotas.FABLE
     figures = [product(draft.windows, scope.now, fable=fable) for draft in drafts]
-    live = placed()
+    used = counted()
     judged = []
     for draft, figure in zip(drafts, figures, strict=True):
         # what excludes it for this session only counts before a deferral, which a session on it would keep
         reason = marks.get(draft.key, draft.reason) if draft.reason in KEPT else draft.reason
-        if reason in KEPT and draft.key in limited:
+        turned = limited.get(draft.key)
+        if reason in KEPT and turned is not None and turned.holds(draft.windows, draft.read_at, scope.now):
             # never kept: the session itself was refused on it, so its continuation must not run there again
             reason = RATE_LIMITED
         if draft.key in ended and (reason not in KEPT or scope.waits or draft.key != scope.keep):
@@ -1458,26 +1392,21 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
         until = (
             refusals.get(draft.key)
             if reason == REFUSES_MODEL
-            else limited[draft.key]
-            if reason == RATE_LIMITED
+            else turned.until
+            if reason == RATE_LIMITED and turned is not None
             else draft.until
             if reason == draft.reason
             else None
         )
-        tried = _on_probation(live[draft.key])
+        tried = _on_probation(used[draft.key])
         if reason is None and tried is not None and tried > scope.now:
             reason, until = DEFERRED, tried
         if reason is None:
-            # an eligible one is ranked by the selection figure (`product`)
             free, measured_at = figure, None if figure is None else draft.read_at
         else:
             # an excluded one is ranked by nothing: the log shows the figure "My subscriptions" shows of it
             free, measured_at = _figure(draft.row(), fable, scope.now)
         judged.append((draft, reason, free, measured_at, until))
-    count = since()
-    # those without a figure count their live sessions; a time no draft names is asked for by itself (`counted`)
-    wanted = [(item[0].key, item[3]) for item in judged]
-    count |= counted(connection, scope.session, live, [pair for pair in wanted if pair not in count])
     found = [
         Candidate(
             draft.key,
@@ -1485,7 +1414,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
             reason,
             free,
             measured_at,
-            count[(draft.key, measured_at)],
+            used[draft.key].count,
             until if until is not None and until > scope.now else None,
         )
         for draft, reason, free, measured_at, until in judged
@@ -1495,7 +1424,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
 
 def _marked(
     connection: Connection, scope: Scope, keys: list[str], kept: dict[Any, Any]
-) -> tuple[dict[str, datetime], dict[str, datetime]]:
+) -> tuple[dict[str, limits.Turned], dict[str, datetime]]:
     """The subscriptions among `keys` that refused the session itself lately (`limits.rate_limited`), and those on
     probation (`limits.probation`, read once per pass for the same keys): as asked with the prepared list (`Asked`),
     and asked here for the other candidates - a subscription that is no longer released -, or for all
@@ -1546,7 +1475,7 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         _lock_placements(connection, scope.shared)
     found = candidates(connection, scope)
     # only a session that runs on the subscription keeps it (no forced interruption); a session that waits on one does
-    # not run on it, so the end of its wait is a new choice of the highest figure
+    # not run on it, so the end of its wait is a new choice
     kept = (
         None if scope.waits else next((item for item in found if item.key == scope.keep and item.reason in KEPT), None)
     )
@@ -1776,8 +1705,7 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     released_owners_sent(connection, unknown, keys)()
     limits.rate_limited_sent(connection, unknown, keys, now)()
     limits.probation_sent(connection, keys, now)()
-    _placements_sent(connection, unknown, keys, {})()
-    _counted_sent(connection, unknown, [(str(unknown), now)])()
+    assigned.sent(connection, unknown, keys, {}, now)()
     connection.execute(MODEL_OF, (unknown,)).fetchone()
 
 
@@ -2066,11 +1994,19 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         # used up only because it refused the session's model: the wait names that reason, as a subscription of the
         # organization that refuses the model does (`Reader.former`, `REASON_WHY`) - for both agent programs alike
         return Step(USED_UP, until=retry, probe=probe, why=REFUSES_MODEL if release is None else None)
-    # its selection figure, as the organization's subscriptions are ranked by it (`walk`, `_higher_pool`)
+    # the sessions on it are counted only where it is compared (`Reader._weighed`)
     fable = model is not None and quotas.model_family(model) == quotas.FABLE
     figures, read_at = _read_at(reading)
-    rank = product(figures, facts.now, fable=fable)
-    return Step(FREE, rank=rank, measured_at=None if rank is None else read_at)
+    free = product(figures, facts.now, fable=fable)
+    return Step(FREE, rank=free, measured_at=None if free is None else read_at, free=free)
+
+
+def own_used(connection: Connection, facts: Facts) -> int:
+    """How many other sessions count for the owner's marked subscription of the session's program
+    (`agent_hub.models.assigned`)."""
+    program = _program(facts)
+    key = limits.own_key(facts.owner, None if program is None else program.family)
+    return assigned.sessions(connection, facts.session, [key], {}, facts.now)[key].count
 
 
 OWN_NEEDS_LOGIN = (
@@ -2155,7 +2091,7 @@ STATES = (FREE, USED_UP, UNUSABLE, REFUSED, MISSING)
 def best_own(marked: Step, further: Step, *, keep: str | None = None, on_marked: bool = False) -> Step:
     """The one of the owner's own subscriptions the session runs on: `marked` is the marked record (`own_step`),
     `further` the best of the others (`further_own`). Of two free ones the one the session runs on already (`keep`, or
-    `on_marked`), else the higher selection figure (`outranks`; the marked one at a tie); of two used-up ones the one
+    `on_marked`), else the one with the higher share (`outranks`; the marked one at a tie); of two used-up ones the one
     that is free again first, one with a known release before one without; else the one in the better state. While none
     is free, the session looks again when the other one may serve before that (`Step.again`)."""
     if marked.state == further.state == FREE:
@@ -2338,6 +2274,8 @@ class Reader:
     """The candidates among those further records, once their step was asked."""
     reads: dict[Any, Any] = field(default_factory=dict, repr=False)
     """What a decision outside a pass read of the owner's records, so it reads them once (`_kept`)."""
+    placing: bool = False
+    """The locks of the placements were taken to count the sessions of the marked record (`_weighed`)."""
 
     def owned(self) -> frozenset[str]:
         """The keys of the further records the owner uses for the own sessions (`shared.own_used`), of the program of
@@ -2360,6 +2298,10 @@ class Reader:
         if source == SHARED and key in self.owned():
             return kind
         return OPERATOR if source in (SHARED, FILE) else kind
+
+    def compared(self) -> bool:
+        """Several subscriptions were compared, which takes the locks of `pool`."""
+        return self.placing or (self.locked and (OPERATOR in self.seen or bool(self.mine)))
 
     def listed(self) -> list[Candidate]:
         """The candidates of both steps that were asked, each record once."""
@@ -2414,14 +2356,32 @@ class Reader:
             self.marked = Step(MISSING) if duplicate else own_step(self.connection, self.facts, step, self.model())
             scope = replace(self._scope(), own=self.facts.owner, admin=(), shared=self._kept())
             further, self.mine = further_own(self.connection, scope, locked=self.locked)
+            self.marked = self._weighed(self.marked, compared=further.state == FREE)
             kept = None if self.waits else self.keep
             return best_own(self.marked, further, keep=kept, on_marked=self.on_marked and not self.waits)
         if step in OWN_STEPS:
-            return own_step(self.connection, self.facts, step, self.model())
+            found = own_step(self.connection, self.facts, step, self.model())
+            return self._weighed(found) if step == "subscription" else found
         if step == "platform":
             return platform_step(self.connection, self.facts)
         found, self.candidates = pool(self.connection, self._scope(), locked=self.locked)
         return found
+
+    def _weighed(self, marked: Step, *, compared: bool = False) -> Step:
+        """The owner's marked subscription with the value the choice compares (`share`, `own_used`), as the others
+        have theirs. Its sessions are counted only when that decides something: it is free, the session does not
+        run on it already, and another own one (`compared`) or the organization's (`_competes`) competes with it."""
+        facts = self.facts
+        if marked.state != FREE or marked.free is None or (self.on_marked and not self.waits):
+            return marked
+        if not compared and not _competes(facts.preference, facts.settings, self.serves, family=facts.family):
+            return marked
+        if self.locked:
+            # before the count: what another decision places meanwhile is counted (`pool` takes the same locks later)
+            _lock_placements(self.connection, None if facts.verified is None else facts.verified.shared)
+            self.placing = True
+        placements = own_used(self.connection, facts)
+        return replace(marked, rank=share(marked.free, placements), placements=placements)
 
     def _scope(self) -> Scope:
         """Whose candidates the step of the organization's subscriptions asks."""
@@ -2451,7 +2411,7 @@ class Reader:
     def logged(self, order: Order) -> list[Candidate]:
         """The candidates the decision log keeps (`record`): those of the organization's subscriptions, and first the
         owner's own subscription as the candidate `own` - excluded with its reason (`blocked` or `token`) while the
-        walk read it refused (`REFUSED`), or eligible with its selection figure when it competed with the
+        walk read it refused (`REFUSED`), or eligible with its figures when it competed with the
         organization's subscriptions and lost: it was free, its catalog serves the session, the pool was read, and
         the order names a subscription of the organization (`_higher_pool`). Never while the order is on the own
         subscription itself - the candidates are the other subscriptions -, nor when the crossing rules kept the pool
@@ -2465,7 +2425,7 @@ class Reader:
         asked = OPERATOR in self.seen or bool(self.mine)
         compared = asked and order.source in (SHARED, FILE) and self.serves("subscription")
         if own is not None and own.state == FREE and compared:
-            listed = Candidate(OWN_CANDIDATE, OWN_CANDIDATE, None, own.rank, own.measured_at)
+            listed = Candidate(OWN_CANDIDATE, OWN_CANDIDATE, None, own.free, own.measured_at, own.placements)
             return [listed, *self.listed()]
         return self.listed()
 
@@ -2533,10 +2493,10 @@ RECORD = (
     " crossed = a.crossed AND a.key IS NOT DISTINCT FROM EXCLUDED.key RETURNING a.seq"
 )
 """The upsert of a session's current order. `placed_at` (since when the session is on the subscription the order
-names) is kept while a runner carried the former order out and the subscription stays the same, so a new order for
-it is no new placement in the count of the starts in flight (`PLACED_SINCE`, ADR-818 section 4). The time of an order no
-runner carried out is no placement time: the new one brings its own (`record`, `since`). The mark `crossed` of a running
-session (`CROSSED_AT`) stays as long as its order names the same subscription."""
+names) is kept while a runner carried the former order out and the subscription stays the same: a new order for it is no
+new placement. The time of an order no runner carried out is no placement time: the new one brings its own (`record`,
+`since`). The mark `crossed` of a running session (`CROSSED_AT`) stays as long as its order names the same
+subscription."""
 LOGGED = (
     "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
     " reason, candidates, applied, decided_at) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s,"
@@ -2545,9 +2505,11 @@ LOGGED = (
 
 
 def _text(candidate: Candidate) -> str:
-    """A candidate in the log line: `<key>=<rank>`, `<key>=unread` (no figure) or `<key>=<reason>`."""
-    rank = candidate.rank
-    return f"{candidate.key}={candidate.reason or ('unread' if rank is None else format(rank, '.1f'))}"
+    """A candidate in the log line: `<key>=<free>`, or the two figures the choice compares when other sessions count
+    for it (`<key>=<free>/<sessions with this one>`), `<key>=unread` (no figure) or `<key>=<reason>`."""
+    free, others = candidate.free, candidate.placements
+    shown = "unread" if free is None else f"{free:.1f}" + (f"/{1 + others}" if others else "")
+    return f"{candidate.key}={candidate.reason or shown}"
 
 
 def applies(facts: Facts, order: Order) -> bool:
@@ -2631,7 +2593,7 @@ def record(
         "wait": None if wait is None else Jsonb(wait),
         "cause": Jsonb(cause_of(trigger, order, former, pool)),
         "reason": order.reason,
-        "candidates": Jsonb([candidate.as_json() for candidate in found]),
+        "candidates": Jsonb(log_of(found, order.key, order.source, wait is not None)),
         "applied": applies(facts, order),
         "at": facts.now,
         "placed": since or facts.now,
@@ -2747,6 +2709,9 @@ def decide(
     found: list[Notification] = []
     if judged.changed:
         former = reader.former(current)
+        if order.kind == "subscription" and not reader.compared():
+            # nothing was compared for this order, so no lock is held yet: the next choice waits for it and counts it
+            _lock_placements(connection, None if facts.verified is None else facts.verified.shared)
         record(
             connection,
             facts,
@@ -3625,8 +3590,8 @@ def adopt(connection: Connection, device: UUID, now: datetime, effects: Effects 
     """A device announced that its runner obeys the access orders (ADR-818 section 7): the hub decides again for its
     live sessions that have no order or one made for a runner that chose itself, so that order becomes a placement
     that counts; the sessions asked. Each session keeps the access it actually runs on - the one its runner chose,
-    not the order the hub made meanwhile and no runner carried out (`_running`) -, and it counts as a start in flight
-    since it started, not since this order (`record`). The runner reads the orders with the device state of the
+    not the order the hub made meanwhile and no runner carried out (`_running`) -, and it is placed there since it
+    started, not since this order (`record`). The runner reads the orders with the device state of the
     connection it announced the feature on; `effects` carries what else follows from an order (the `session` frame
     of a wait the hub writes now) and is sent by the caller after its commit."""
     sessions = [UUID(str(row[0])) for row in connection.execute(UNADOPTED, (device,)).fetchall()]

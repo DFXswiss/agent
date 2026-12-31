@@ -12,7 +12,7 @@ The proof is the caller's; everything else is here, in the order of the route's 
    (`body`), and a hook that may speak for it (`_speaks`: `owner_unread`, `owner`, `installation`);
 3. `keep`, in the caller's transaction: the binding of an `app` hook's installation (`store.bound`, a refusal counted
    there), then the delivery stored and counted once (`store.store_received`; None for a delivery ID stored before, the
-   replay guard).
+   replay guard) and announced to the relay with the commit (`store.announce`).
 
 A refusal is a reason of `REFUSALS`, which names the answer the route gives for it; the ledger reads from that answer
 which refusals are final (`agent_hub.deliveryledger.store.SETTLED`).
@@ -148,4 +148,7 @@ def keep(connection: Any, checked: Checked, now: datetime) -> int | str | None:
     if checked.installation is not None and not store.bound(connection, checked.app_id, checked.installation):
         store.count(connection, "refused", "installation", now)
         return "installation"
-    return store.store_received(connection, checked.raw, now, locked=bound)
+    stored = store.store_received(connection, checked.raw, now, locked=bound)
+    if stored is not None:  # the relay hands it on at this commit, not at its next timed pass (`webhooks.jobs`)
+        store.announce(connection)
+    return stored
