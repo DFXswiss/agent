@@ -937,6 +937,12 @@
       ],
       "additionalProperties": false
     },
+    "fork_notice": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "HOT-33 addendum of 2026-12-31: only with fork: what the platform does not run for a pull request from a fork and what helps; absent from runners before it"
+    },
     "result_github_create_branch": {
       "type": "object",
       "properties": {
@@ -948,7 +954,10 @@
         },
         "fork": {
           "$ref": "#/$defs/repo",
-          "description": "the fork of the acting identity the branch was created in (HOT-33: the identity may not write the repository); absent when it was created in the repository itself"
+          "description": "the fork of the acting identity the branch was created in (HOT-33: no account the task may use writes the repository); absent when it was created in the repository itself"
+        },
+        "fork_notice": {
+          "$ref": "#/$defs/fork_notice"
         }
       },
       "required": [
@@ -1169,6 +1178,9 @@
         "fork": {
           "$ref": "#/$defs/repo",
           "description": "the fork of the acting identity the head branch is in (HOT-33: head <fork owner>:<head>); absent when the head is a branch of the repository itself"
+        },
+        "fork_notice": {
+          "$ref": "#/$defs/fork_notice"
         }
       },
       "required": [

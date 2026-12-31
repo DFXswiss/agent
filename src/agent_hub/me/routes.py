@@ -9,8 +9,10 @@
   the user's browser can tell from this list that a device it cannot see in any verified log still holds the `CK` and
   rotate it (AUD-01 A-07). `access_decisions`: how many model access decisions concerning the user's live sessions
   the hub makes right after the answers of the changes are still open, when the oldest one's change was made and how
-  many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4); for a user
-  with a platform role also `platform`, the same of the decisions that concern no single person. With `passkeys=<n>`
+  many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4), with
+  `children`, the subagents among them that wait for their first decision and the oldest one's time; for a user
+  with a platform role also `platform`, the same of the decisions that concern no single person, and
+  `all_children`, the waiting subagents of every person. With `passkeys=<n>`
   (1 to 200) at most the newest n passkeys and `passkeys_total`.
 - `GET /v1/me/passkeys`: the active passkeys page by page (`agent_hub.me.passkeys`).
 - `GET /v1/me/bundles/recovery`: the recovery slot (unlock without PRF, 04-crypto.md section 5.4).

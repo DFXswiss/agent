@@ -819,7 +819,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "github.create_branch": ("repo branch from github_identity", "branch sha fork", "repo branch", 86400),
+    "github.create_branch": ("repo branch from github_identity", "branch sha fork fork_notice", "repo branch", 86400),
     "github.commit": (
         "repo branch message paths github_identity author committer co_authors signing merge decisions allow_empty",
         "commit_sha parent_sha tree_sha files_changed merge_parent fork",
@@ -834,7 +834,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.create_pull_request": (
         "repo head base title body draft github_identity",
-        "number url id draft existing fork",
+        "number url id draft existing fork fork_notice",
         "repo head base",
         604800,
     ),
