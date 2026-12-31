@@ -231,6 +231,7 @@ async def stop_run(
             raise HubError("conflict") from error
         if devices is None:
             raise HubError("not_found")
+        renewal.keep(connection, org_id, now)
         _audit(connection, user=user, action="measuring_run.stop", org=org_id, run=run, now=now)
         told.extend(devices)
         return {"id": str(run), "stopped": True}
@@ -257,6 +258,7 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
         if not changed:
             recorder.unchanged()
             return setting.described
+        renewal.keep(connection, org_id, now)  # another lead time names other rows
         append_audit(
             connection,
             AuditRow(

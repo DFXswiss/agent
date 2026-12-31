@@ -269,7 +269,7 @@ def test_a_run_that_waits_for_its_lists_holds_no_other(desk: Desk, seed: Seed) -
     assert desk.fleet.rows("SELECT cores, seconds FROM hub.measuring_job") == [(1, 0.0)]
 
 
-BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24, "renew_hours": 12}
+BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24, "renew_hours": 24}
 """The bounds and the lead time of a setting nobody gave other ones."""
 
 

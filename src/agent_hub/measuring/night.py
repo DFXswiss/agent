@@ -9,7 +9,10 @@ repository and night, in every organization that has set the task of its runs.
   night gets its run all the same, which the page shows: one that cannot be planned within `plan.LISTS_WITHIN`, or not
   even started (`plan.unread`), ends with the reason. Only a repository whose develop the hub never read has none.
   A list the hub refused holds the night back until then too, since a push may repair the file; its run ends at once.
-- A run by hand under way holds the night back until it ended. One that was stopped by hand does not start again.
+- A run under way holds the night back until it ended. One that was stopped by hand does not start again. From `LAST` on
+  the night takes over from a run that only renews a few rows (`agent_hub.measuring.renewal`): it ends that run and
+  measures its rows with all the others, once its own can start (`plan.ready`). A run by hand goes on, and so does a
+  renewal whose pull request the hub is writing.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 - A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
   lists a measured repository. The job does so at any hour, so a hub that was down for the whole window names it later.
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -28,6 +32,7 @@ from zoneinfo import ZoneInfo
 
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import nights, observed, plan, settings, store
+from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.measuring")
 ENVIRONMENT = "prd"
@@ -54,15 +59,21 @@ def over(now: datetime) -> date:
 
 
 def _start(
-    connection: store.Connection, org_id: UUID, repo_id: UUID, day: date, now: datetime
+    connection: store.Connection, org_id: UUID, repo_id: UUID, day: date, now: datetime, *, freed: list[UUID]
 ) -> tuple[bool, str | None]:
     """Start and plan the night's run of a repository: whether it began, and why it cannot start yet; no reason either
-    when the night had its run."""
+    when the night had its run. `freed` takes the devices that hold a VM of a run it took over from."""
     repo = next((repo for repo in plan.repositories(connection, org_id) if repo.id == repo_id), None)
     had = connection.execute("SELECT 1 FROM hub.measuring_run WHERE repo_id = %s AND night = %s", (repo_id, day))
     if repo is None or had.fetchone() is not None:
         return False, None
     late = now.astimezone(ZONE).time() >= LAST
+    if late and repo.running is not None and plan.ready(connection, org_id, repo):
+        devices = store.overtaken(connection, repo_id, repo.running, now)
+        if devices is not None:
+            LOG.info("measuring: the night of repository %s takes over from run %s", repo_id, repo.running)
+            freed.extend(devices)
+            repo = replace(repo, running=None)
     if repo.running is not None:
         reason: str | None = nights.RUN_UNDER_WAY
     elif settings.read(connection, org_id) is None:
@@ -92,10 +103,13 @@ def _starts(
     waits: list[tuple[UUID, str]] = []
     for org_id, repo_id in measured:
         reason: str | None
+        freed: list[UUID] = []
         try:
             with transaction(context.pool) as connection:
-                begun, reason = _start(connection, org_id, repo_id, day, now)
+                begun, reason = _start(connection, org_id, repo_id, day, now, freed=freed)
             count += begun
+            for device in freed:
+                hint(device, "reconcile")
         except Exception:  # the other repositories have their night all the same
             LOG.exception("measuring: the night's run of repository %s did not start", repo_id)
             reason = nights.START_FAILED

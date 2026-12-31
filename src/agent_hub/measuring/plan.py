@@ -178,6 +178,13 @@ def start(
     return Outcome(repo, started)
 
 
+def ready(connection: store.Connection, org_id: UUID, repo: Listed) -> bool:
+    """Whether a run of the repository could start and be planned now, but for one under way."""
+    if settings.read(connection, org_id) is None or repo.head is None:
+        return False
+    return _beside(connection, org_id, repo) is not None and held(connection, repo.id, repo.lists) is None
+
+
 def unread(connection: store.Connection, org_id: UUID, repo_id: UUID, night: date, now: datetime) -> bool:
     """Keep a night whose run could not start (`NOT_READ`) as a failed run at the last head of develop the hub knows, so
     that it is seen; False when the hub knows none or the night has its run."""

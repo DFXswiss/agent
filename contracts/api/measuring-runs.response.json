@@ -212,7 +212,7 @@
       ]
     },
     "given_up": {
-      "description": "the rows of develop that are too old soon or already and that the hub starts no further run for, because every try to renew them failed: how many there are, and one page of ten, the first that is too old first; absent from a hub before this field",
+      "description": "the rows of develop that are too old soon or already and that need a person: those whose new result waits in an open pull request for its merge, and those the hub starts no further run for, because every try to renew them failed; how many there are, and one page of ten, the first that is too old first; absent from a hub before this field",
       "type": "object",
       "properties": {
         "total": {
@@ -241,17 +241,30 @@
                 "minLength": 1
               },
               "due_at": {
-                "description": "when the row is too old and turns develop red",
+                "description": "when the row is too old and turns develop red; a pull request with its new result has to be merged by then",
                 "$ref": "../common.json#/$defs/time"
               },
               "tries": {
-                "description": "the runs that were to renew it",
+                "description": "the runs that were to renew it, 0 for a row whose new result waits for its merge",
                 "$ref": "#/$defs/count"
               },
               "reason": {
-                "description": "why the last run did not renew it: no_room, too_late, not_finished, not_entered, not_merged, pull_closed, not_taken, stopped, or the reason of the run or of its VM",
+                "description": "to_merge: the new result waits in an open pull request for its merge; else why the last run did not renew it: no_room, too_late, not_finished, not_entered, not_merged, pull_closed, not_taken, stopped, or the reason of the run or of its VM",
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "number": {
+                "description": "the open pull request with the new result, null when there is none",
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -261,7 +274,8 @@
               "entry",
               "due_at",
               "tries",
-              "reason"
+              "reason",
+              "number"
             ],
             "additionalProperties": false
           },
@@ -275,7 +289,7 @@
       "additionalProperties": false
     },
     "next_given_from": {
-      "description": "the given_from of the next page of the rows given up, null on the last one; absent from a hub before this field",
+      "description": "the given_from of the next page of the rows that need a person, null on the last one; absent from a hub before this field",
       "anyOf": [
         {
           "type": "integer",

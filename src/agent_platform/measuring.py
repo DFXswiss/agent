@@ -7,17 +7,19 @@
   `next_before` is the `--before` of the next page. `nights` are the nights in which a measured repository got no run,
   the newest first or in the order of `--nights-sort`, each with its `reason`; `next_nights_before` is the
   `--nights-before` of their next page, which needs the same `--nights-sort` as the page before. `given_up` are the rows
-  of develop that are too old soon or already and that the hub starts no further run for: their `total` and ten a page,
-  the first that is too old first, each with its `tries` and the `reason` of the last one; `next_given_from` is the
-  `--given-from` of their next page. A run with neither `night` nor `started_by` renews rows before they are too old.
-  `note` says that no run starts while the organization has measured repositories and no setting.
+  of develop that are too old soon or already (`due_at`) and that need a person: their `total` and ten a page, the first
+  that is too old first. With the `reason` `to_merge` the new result waits in the open pull request `number`, to be
+  merged by `due_at`; for the others the hub starts no further run after the `tries`, and `reason` is that of the last
+  one. `next_given_from` is the `--given-from` of their next page. A run with neither `night` nor `started_by` renews
+  rows before they are too old. `note` says that no run starts while the organization has measured repositories and no
+  setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.
   `[--device-vms N] [--device-cores N] [--total-vms N] [--total-cores N]`: the most VMs and cores that run at the same
   time, on one device and in all. `[--renew-hours N]`: how many hours before a row of develop is too old the hub renews
   it by itself. What is not named keeps its value, the free share as well; a first setting begins with 30 percent, the
-  hub's own bounds and 12 hours.
+  hub's own bounds and 24 hours.
 """
 
 from __future__ import annotations
@@ -158,7 +160,7 @@ def register(tree: Tree) -> None:
         "--nights-before", help="the next_nights_before of the page before, with the same --nights-sort as that page"
     )
     sub.add_argument("--nights-sort", choices=("newest", "oldest"), help="which nights come first (default newest)")
-    sub.add_argument("--given-from", type=int, help="the next_given_from of the page before, for the rows given up")
+    sub.add_argument("--given-from", type=int, help="the next_given_from of the page before, for the rows of given_up")
     sub = tree.command(
         group,
         "stop",

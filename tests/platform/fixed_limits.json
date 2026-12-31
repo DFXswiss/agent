@@ -4672,6 +4672,7 @@
    "/properties/runs/maxItems": "answer"
   },
   "contracts/api/measuring-runs.response.json": {
+   "/properties/given_up/properties/rows/items/properties/number/anyOf/0/maximum": "integer",
    "/properties/given_up/properties/rows/maxItems": "answer",
    "/properties/nights/maxItems": "page",
    "/properties/repositories/maxItems": "answer",

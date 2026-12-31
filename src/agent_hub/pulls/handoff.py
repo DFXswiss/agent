@@ -581,7 +581,11 @@ def write_pull(
             connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now
         )
     if count_contained and contained.moves_count(old, fields, linked=linked is not None):
-        contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
+        contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
+    if old is not None and old["state"] != fields["state"]:
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+
+        renewal.moved(connection, repo.org_id, repo.id, number, now)  # last: it holds the row of the setting
     return True
 
 

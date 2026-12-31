@@ -741,7 +741,11 @@ class Reader:
 
     async def read_lists(self, context: Any, repo: store.Repo, wanted: tuple[lists.Wanted, ...]) -> bool:
         """Read the content of the files `wanted` with one query and write their rows; False when GitHub did not answer
-        the repository (its next reconciliation keeps that read error)."""
+        the repository (its next reconciliation keeps that read error). A new list of develop stores the rows that need a
+        person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
+        from agent_hub.dfx_app.results import BASE  # noqa: PLC0415 - the measuring runs import the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the same
+
         assert self.app is not None
         owner, name = _owner_name(repo)
         objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
@@ -769,7 +773,10 @@ class Reader:
                     lists.refuse(connection, repo, item, error.code)
                 continue
             with transaction(context.pool) as connection:
-                lists.write(connection, repo, item, rows, context.clock())
+                now = context.clock()
+                lists.write(connection, repo, item, rows, now)
+                if item.spec.branch == BASE:
+                    renewal.keep(connection, repo.org_id, now)  # last: it holds the row of the setting
         return True
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:

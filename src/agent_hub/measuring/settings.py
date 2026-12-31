@@ -9,7 +9,7 @@
 - `renew_hours`: how many hours before a row of develop is too old the hub starts a run for it
   (`agent_hub.measuring.renewal`).
 
-The column `given_up` of the table is no setting: that job keeps the rows there it starts no further run for.
+The column `given_up` of the table is no setting: the hub keeps the rows there that need a person (`renewal.keep`).
 
 A change names only what it sets (`write`): the rest keeps its value, also beside another change at the same time.
 """
@@ -35,11 +35,12 @@ LEAST_TOTAL_CORES = vm_size.ALL_SIZES[-1]
 """The least cores in all an organization can set: those of the largest VM a run may need (`plan.vms`). Its VMs never
 have more together than the setting says, so with fewer the rows of such a VM would never be renewed. The table refuses
 less as well (migration `20261230130300_measuring_bounds_hold`)."""
-RENEW_HOURS = 12
-"""The lead time of a first setting, and of the table. From then on the pages call a row about to be too old as well
-(`agent_hub.pulls.owner.SOON`, held equal by a test). A run of a few rows and its pull request take about two hours by
-the bounds of a set-up, a long test run and the entry of the results; the ten others are the night of the person who
-merges it."""
+RENEW_HOURS = 24
+"""The lead time of a first setting, and of the table. A run of a few rows and its pull request take about two hours by
+the bounds of a set-up, a long test run and the entry of the results, and then a person has to merge it (ADR-2852 point
+16): with 24 hours the greater part of a working day lies in between, whatever the hour at which the row is too old.
+With half of it the pull request for a row of the morning is ready late in the evening. The pages call a row about to be
+too old only later (`agent_hub.pulls.owner.SOON`), when its renewal should be merged."""
 
 
 @dataclass(frozen=True)

@@ -9,14 +9,18 @@
 - The run is one like that of the night: the same start, plan, placement, bounds and pull request, only with fewer rows.
   It has neither a night nor a person, which is how the hub knows it (`measuring_run_cause`).
 - Nothing starts for a row that is renewed already: while a run of the repository is under way, while the night's run is
-  still to start within its window, for a row the coming night renews with the lead time left (`_left_to_night`), for
-  one whose fresh result stands in an open pull request of a measuring run or in one merged a moment ago
-  (`publish.carried`), and for one that names an open pull request as its repair (`hub.entry_repair`).
+  still to start within its window, for a row the coming night renews in time (`_left_to_night`), for one whose fresh
+  result stands in an open pull request of a measuring run or in one merged a moment ago (`publish.carried`), and for
+  one that names an open pull request as its repair (`hub.entry_repair`).
 - A row gets `TRIES` runs per expiry at most, `RETRY` apart. The hub counts them from the runs it keeps: those of this
-  job that measured the row and began after the result the list still has. So a new result begins a new count, and no
-  counter can be lost or drift. After the last one, or when a person stopped one, the hub starts no further run for that
-  row, and `given_up` names it with the reason of the last run. Each pass stores these rows as the page shows them
-  (`hub.measuring_setting.given_up`), so that a request only reads them (E-101).
+  job that measured the row and began within the lead time of its present expiry, but for one the night took over
+  (`rules.NIGHT_BEGAN`). So a new result begins a new count, and no counter can be lost or drift. After the last one, or
+  when a person stopped one, the hub starts no further run for that row.
+- Two kinds of rows then need a person (`waiting`): those given up, with the reason of the last run, and those whose new
+  result waits in an open pull request for its merge, whichever run measured them. The hub merges none (point 16).
+- `keep` stores these rows as the page shows them (`hub.measuring_setting.given_up`), so that a request only reads them
+  (E-101): in the transaction that ends a run, takes over a list of develop, moves such a pull request or changes the
+  lead time. The job keeps only what the passing of time changes, and logs what an event should have stored (E-105).
 - One pass looks at a repository in one transaction, which holds the lock of its starts (`store.lock`) before it reads
   anything. So two hubs at the same time start one run, and one that ends in between leaves either a planned run with
   its audit row or nothing.
@@ -27,6 +31,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -47,19 +52,26 @@ RETRY = timedelta(hours=1)
 """The time between the end of a run that did not renew a row and the next one: what failed may be over by then."""
 TOGETHER = timedelta(hours=6)
 """How much later than the lead time a row may be too old and still join the run of an earlier one."""
-NEAR = timedelta(hours=2)
-"""How much of the lead time a row may lack at the start of the night and still be left to it: a run that started just
-before would hold the night back."""
+TO_MERGE = timedelta(hours=12)
+"""How long a person may take to merge the pull request of a night: over the night after a day."""
+NIGHT_NEEDS = rules.ENTERED_WITHIN + TO_MERGE
+"""How long after the begin of a night its results may take to be on develop: the last limit of a run, which holds
+however slow the devices are, and then the merge."""
 TAKEN_OVER = timedelta(hours=1)
 """How long a merged pull request counts as the renewal of its rows, and one the hub did not read yet as open: by then
 the central synchronizer has read the new lists and the pull request."""
 SHOWN = 10
-"""The rows given up on one page, the first that is too old first."""
+"""The rows on one page, the first that is too old first. Every one is stored: each is a row of a list of develop, of
+which the hub takes `lists.MAX_ROWS` at most."""
+PASSES = timedelta(minutes=10)
+"""Two intervals of the job: what the passing of time changed since the pass before was otherwise this long ago."""
 NOT_FINISHED, NOT_ENTERED = "not_finished", "not_entered"
 """The reasons of a row its run gave no result, or whose result it could not enter, when no VM names another one."""
 NOT_MERGED, PULL_CLOSED, NOT_TAKEN = "not_merged", "pull_closed", "not_taken"
 """The reasons of a row whose result no list has: nobody merged the pull request before the result was too old as well,
 somebody closed it, or the list did not take the line."""
+MERGE = "to_merge"
+"""The reason of a row whose new result waits in an open pull request."""
 
 _ENDS = (
     "greatest(l.at + %(age)s, CASE WHEN NOT l.ignored_unreadable AND l.ignored_until <= %(now)s + %(ahead)s"
@@ -73,43 +85,40 @@ _SOUND = (
 """A row that is in order but for its age."""
 _DUE = (
     f"SELECT l.list, l.entry, {_ENDS} AS due_at FROM hub.core_list_row l WHERE l.repo_id = %(repo)s AND {_SOUND}"
-    f" AND {_ENDS} <= %(until)s AND NOT EXISTS (SELECT FROM hub.entry_repair q JOIN hub.core_pull p"
-    " ON p.repo_id = q.repo_id AND p.number = q.number AND p.state = 'open'"
-    " WHERE q.repo_id = l.repo_id AND q.list = l.list AND q.entry = l.entry) ORDER BY due_at, l.list, l.entry"
+    f" AND {_ENDS} <= %(until)s AND (%(repaired)s::boolean OR NOT EXISTS (SELECT FROM hub.entry_repair q"
+    " JOIN hub.core_pull p ON p.repo_id = q.repo_id AND p.number = q.number AND p.state = 'open'"
+    " WHERE q.repo_id = l.repo_id AND q.list = l.list AND q.entry = l.entry)) ORDER BY due_at, l.list, l.entry"
 )
 _TRIED = (
-    f"WITH tried AS (SELECT m.repo_id, r.list, r.entry, {_ENDS} AS due_at, count(*) AS tries,"
+    f"WITH tried AS (SELECT r.list, r.entry, {_ENDS} AS due_at, count(*) AS tries,"
     " (array_agg(m.id ORDER BY m.created_at DESC, m.id DESC))[1] AS last"
     " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id"
     " JOIN hub.core_list_row l ON l.repo_id = m.repo_id AND l.list = r.list AND l.entry = r.entry"
-    f" AND {_SOUND} AND l.at < m.created_at"
-    " WHERE m.org_id = %(org)s AND (%(repo)s::uuid IS NULL OR m.repo_id = %(repo)s)"
-    " AND m.night IS NULL AND m.started_by IS NULL GROUP BY m.repo_id, r.list, r.entry, due_at)"
-    " SELECT c.full_name, c.alias, t.list, t.entry, t.due_at, t.tries, m.state, m.reason, m.ended_at, r.at,"
-    " r.was IS NOT NULL, j.reason, e.reason, p.state, p.merged_at"
-    " FROM tried t JOIN hub.core_repo c ON c.id = t.repo_id AND c.unlisted_at IS NULL"
-    " JOIN hub.measuring_run m ON m.id = t.last"
+    f" AND {_SOUND} AND m.created_at >= {_ENDS} - %(lead)s"
+    " WHERE m.org_id = %(org)s AND m.repo_id = %(repo)s AND m.night IS NULL AND m.started_by IS NULL"
+    " AND m.reason IS DISTINCT FROM %(taken)s GROUP BY r.list, r.entry, due_at)"
+    " SELECT t.list, t.entry, t.due_at, t.tries, m.state, m.reason, m.ended_at, r.at IS NOT NULL, r.was IS NOT NULL,"
+    " j.reason, e.reason, p.state, m.number FROM tried t JOIN hub.measuring_run m ON m.id = t.last"
     " JOIN hub.measuring_row r ON r.run_id = m.id AND r.list = t.list AND r.entry = t.entry"
     " JOIN hub.measuring_job j ON j.id = r.job_id LEFT JOIN hub.measuring_job e ON e.id = r.enter_job_id"
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
-    " ORDER BY t.due_at, c.full_name, c.alias, t.list, t.entry"
 )
-"""The rows this job had runs for since the result the list still has, with how many and what became of the last one."""
+"""The rows this job had runs for within the lead time of their present expiry, with how many and what became of the
+last one. A run that took a row along before (`TOGETHER`) is none of them, nor one from before a newer result."""
 _SHOWN = (
     "SELECT (given_up->>'total')::int, jsonb_path_query_array(given_up, '$.rows[$begin to $end]',"
     " jsonb_build_object('begin', %(begin)s::int, 'end', %(end)s::int))"
     " FROM hub.measuring_setting WHERE org_id = %(org)s"
 )
-"""One page of the stored rows given up; a place after the last one gives no row."""
+"""One page of the stored rows; a place after the last one gives no row."""
 
 
 @dataclass(frozen=True)
 class Tried:
-    """A row with the runs that were to renew it (`_TRIED`): `state` to `ended_at` are those of the last one, `at` and
-    `entered` what it did for the row, `job` and `enter` why its VMs ended, `pull` what became of its pull request."""
+    """A row with the runs that were to renew it (`_TRIED`): `state` to `ended_at` are those of the last one, `measured`
+    and `entered` what it did for the row, `job` and `enter` why its VMs ended, `pull` what became of its pull request
+    `number`."""
 
-    repo: str | None
-    alias: str | None
     list: str
     entry: str
     due_at: datetime
@@ -117,54 +126,34 @@ class Tried:
     state: str
     why: str | None
     ended_at: datetime | None
-    at: datetime | None
+    measured: bool
     entered: bool
     job: str | None
     enter: str | None
     pull: str | None
-    merged_at: datetime | None
+    number: int | None
+
+    @property
+    def row(self) -> publish.Entry:
+        return self.list, self.entry
 
     @property
     def spent(self) -> bool:
         """Whether no further run starts for the row; a run a person stopped does not start again, as at night."""
         return self.tries >= TRIES or self.state == rules.STOPPED
 
-    def open(self, now: datetime) -> bool:
-        """Whether the last run may still renew the row: it goes on, or its result waits for the merge or was merged a
-        moment ago."""
-        if self.ended_at is None:
-            return True
-        if self.state != rules.DONE or self.at is None or not self.entered:
-            return False
-        if self.pull == "open":
-            return self.at + owner.MAX_AGE > now
-        since = self.ended_at if self.pull is None else self.merged_at
-        return since is not None and since > now - TAKEN_OVER
-
     @property
     def reason(self) -> str:
         """Why the last run did not renew the row."""
         if self.state == rules.STOPPED:
             return self.state
-        if self.at is None:
+        if not self.measured:
             return self.job or self.why or NOT_FINISHED
         if self.state != rules.DONE:
             return self.why or self.state
         if not self.entered:
             return self.enter or NOT_ENTERED
         return {"open": NOT_MERGED, "closed": PULL_CLOSED}.get(self.pull or "", NOT_TAKEN)
-
-    @property
-    def described(self) -> dict[str, Any]:
-        return {
-            "repo": self.repo,
-            "alias": self.alias,
-            "list": self.list,
-            "entry": self.entry,
-            "due_at": format_time(self.due_at),
-            "tries": self.tries,
-            "reason": self.reason,
-        }
 
 
 class NotPlanned(Exception):
@@ -175,35 +164,89 @@ def _asked(now: datetime) -> dict[str, Any]:
     return {"now": now, "age": owner.MAX_AGE, "ahead": owner.IGNORE_AHEAD}
 
 
-def tried(connection: store.Connection, org_id: UUID, now: datetime, repo_id: UUID | None = None) -> list[Tried]:
-    """The rows of the organization, or of one repository, that had runs of this job and still have their old result."""
-    rows = connection.execute(_TRIED, {**_asked(now), "org": org_id, "repo": repo_id}).fetchall()
-    return [Tried(*row) for row in rows]
+def _due(
+    connection: store.Connection, repo_id: UUID, until: datetime, now: datetime, *, repaired: bool
+) -> dict[publish.Entry, datetime]:
+    """The rows in order that are too old by `until`, and when; with `repaired` also those an open pull request is named
+    to repair."""
+    asked = {**_asked(now), "repo": repo_id, "until": until, "repaired": repaired}
+    return {(name, entry): due_at for name, entry, due_at in connection.execute(_DUE, asked).fetchall()}
 
 
-def given_up(connection: store.Connection, org_id: UUID, lead: timedelta, now: datetime) -> list[Tried]:
-    """The rows within the lead time the hub starts no further run for, the first that is too old first."""
-    found = tried(connection, org_id, now)
-    return [row for row in found if row.spent and not row.open(now) and row.due_at <= now + lead]
+def tried(
+    connection: store.Connection, org_id: UUID, repo_id: UUID, lead: timedelta, now: datetime
+) -> dict[publish.Entry, Tried]:
+    """The rows of a repository that had runs of this job for their present expiry."""
+    asked = {**_asked(now), "org": org_id, "repo": repo_id, "lead": lead, "taken": rules.NIGHT_BEGAN}
+    found = [Tried(*row) for row in connection.execute(_TRIED, asked).fetchall()]
+    return {one.row: one for one in found}
 
 
-def _keep(connection: store.Connection, org_id: UUID, now: datetime) -> None:
-    """Store the rows given up as the page shows them; an unchanged answer writes nothing."""
-    setting = settings.read(connection, org_id)
-    if setting is None:
-        return
-    lost = given_up(connection, org_id, setting.lead, now)
-    answer = Jsonb({"total": len(lost), "rows": [row.described for row in lost]})
-    connection.execute(
-        "UPDATE hub.measuring_setting SET given_up = %(answer)s"
-        " WHERE org_id = %(org)s AND given_up IS DISTINCT FROM %(answer)s",
-        {"org": org_id, "answer": answer},
+def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: datetime) -> list[dict[str, Any]]:
+    """The rows within the lead time that need a person, as the page shows them, the first that is too old first: those
+    whose new result waits for its merge, with the pull request, and those the hub starts no further run for."""
+    found: list[dict[str, Any]] = []
+    fresh = now - owner.MAX_AGE
+    for repo in plan.repositories(connection, org_id):
+        due = _due(connection, repo.id, now + lead, now, repaired=True)
+        if not due:
+            continue
+        held = publish.carried(connection, org_id, repo.id, due, since=fresh, merged=now - TAKEN_OVER)
+        rows = {row: (due[row], 0, MERGE, number) for row, number in held.items() if number is not None}
+        for row, one in tried(connection, org_id, repo.id, lead, now).items():
+            if one.spent and one.ended_at is not None and row not in held:
+                rows[row] = (one.due_at, one.tries, one.reason, one.number if one.pull == "open" else None)
+        for (name, entry), (due_at, tries, reason, number) in rows.items():
+            said = {"list": name, "entry": entry, "due_at": format_time(due_at), "tries": tries, "reason": reason}
+            found.append({**repo.named, **said, "number": number})
+    return sorted(found, key=lambda row: (row["due_at"], row["repo"] or row["alias"], row["list"], row["entry"]))
+
+
+def _missed(kept: Sequence[Any], rows: Sequence[Any], earlier: Sequence[Any]) -> int:
+    """How many rows changed since they were stored for another reason than the time: what is known now already gave
+    another answer at the time of the pass before (`earlier`) than the one stored."""
+    before, after, then = (
+        {(row["repo"], row["alias"], row["list"], row["entry"]): row for row in some} for some in (kept, rows, earlier)
     )
+    changed = [row for row in before.keys() | after.keys() if before.get(row) != after.get(row)]
+    return sum(then.get(row) != before.get(row) for row in changed)
+
+
+def keep(connection: store.Connection, org_id: UUID, now: datetime, *, passing: bool = False) -> None:
+    """Store the rows that need a person as the page shows them; an unchanged answer writes nothing. The caller changed
+    what the answer rests on in the same transaction, and takes no lock of anything else afterwards but that of the
+    audit log: the row of the setting is held first, so that of two events at once the later one sees both. `passing`
+    is the call of the job: it logs the rows no event stored."""
+    held = connection.execute(
+        "SELECT renew_hours, given_up FROM hub.measuring_setting WHERE org_id = %s FOR NO KEY UPDATE", (org_id,)
+    ).fetchone()
+    if held is None:
+        return
+    lead, kept = timedelta(hours=held[0]), held[1]
+    rows = waiting(connection, org_id, lead, now)
+    answer = {"total": len(rows), "rows": rows}
+    if answer == kept:
+        return
+    connection.execute("UPDATE hub.measuring_setting SET given_up = %s WHERE org_id = %s", (Jsonb(answer), org_id))
+    if passing and kept is not None:
+        missed = _missed(kept["rows"], rows, waiting(connection, org_id, lead, now - PASSES))
+        if missed:
+            LOG.warning("measuring.renew organization=%s: no event stored %d of the rows that wait", org_id, missed)
+
+
+def moved(connection: store.Connection, org_id: UUID, repo_id: UUID, number: int, now: datetime) -> None:
+    """A pull request was merged, closed or opened again: `keep` when it is one of a measuring run."""
+    ours = connection.execute(
+        "SELECT 1 FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s LIMIT 1",
+        (org_id, repo_id, number),
+    ).fetchone()
+    if ours is not None:
+        keep(connection, org_id, now)
 
 
 def shown(connection: store.Connection, org_id: UUID, begin: int = 0) -> tuple[dict[str, Any], int | None]:
-    """One page of the rows given up as the last pass stored them, from the place `begin`, and the place of the next
-    page, None on the last one; none before the first pass and without a setting."""
+    """One page of the rows that need a person as they are stored, from the place `begin`, and the place of the next
+    page, None on the last one; none before they were stored first and without a setting."""
     row = connection.execute(_SHOWN, {"org": org_id, "begin": begin, "end": begin + SHOWN - 1}).fetchone()
     if row is None or row[0] is None:
         return {"total": 0, "rows": []}, None
@@ -218,10 +261,9 @@ def _next_night(now: datetime) -> datetime:
     return datetime.combine(day, time(night.FROM), night.ZONE).astimezone(UTC)
 
 
-def _left_to_night(due_at: datetime, lead: timedelta, now: datetime) -> bool:
-    """Whether the coming night renews the row in time: it still has the lead time when the night begins, but for
-    `NEAR`."""
-    return due_at >= _next_night(now) + lead - NEAR
+def _left_to_night(due_at: datetime, now: datetime) -> bool:
+    """Whether the coming night renews the row in time, however long its run takes (`NIGHT_NEEDS`)."""
+    return due_at >= _next_night(now) + NIGHT_NEEDS
 
 
 def _night_to_start(connection: store.Connection, repo_id: UUID, now: datetime) -> bool:
@@ -237,20 +279,16 @@ def _rows(
     connection: store.Connection, org_id: UUID, repo_id: UUID, lead: timedelta, now: datetime
 ) -> set[publish.Entry]:
     """The rows a run is to renew now, none while no row is within the lead time (module docstring)."""
-    asked = {**_asked(now), "repo": repo_id, "until": now + lead + TOGETHER}
-    due = {
-        (name, entry): due_at
-        for name, entry, due_at in connection.execute(_DUE, asked).fetchall()
-        if not _left_to_night(due_at, lead, now)
-    }
+    found = _due(connection, repo_id, now + lead + TOGETHER, now, repaired=False)
+    due = {row: due_at for row, due_at in found.items() if not _left_to_night(due_at, now)}
     if all(due_at > now + lead for due_at in due.values()):
         return set()
-    renewed = publish.carried(
-        connection, org_id, repo_id, due, since=now + lead - owner.MAX_AGE, merged=now - TAKEN_OVER
+    renewed = set(
+        publish.carried(connection, org_id, repo_id, due, since=now + lead - owner.MAX_AGE, merged=now - TAKEN_OVER)
     )
-    for row in tried(connection, org_id, now, repo_id):
-        if row.spent or row.ended_at is None or row.ended_at > now - RETRY:
-            renewed.add((row.list, row.entry))
+    for row, one in tried(connection, org_id, repo_id, lead, now).items():
+        if one.spent or one.ended_at is None or one.ended_at > now - RETRY:
+            renewed.add(row)
     rows = due.keys() - renewed
     return rows if any(due[row] <= now + lead for row in rows) else set()
 
@@ -292,15 +330,10 @@ def _renew(connection: store.Connection, org_id: UUID, repo_id: UUID, now: datet
     return True
 
 
-def renew_waiting(context: Any) -> int:
-    """The job `measuring.renew`: the number of runs it started, each repository in a transaction of its own; then it
-    stores the rows given up of every organization with a setting."""
-    if context.config.features.environment != night.ENVIRONMENT:
-        return 0
-    now = context.clock()
+def _start_due(context: Any, now: datetime) -> int:
+    """Start the runs that are due, each repository in a transaction of its own; their number."""
     with transaction(context.pool) as connection:
         measured = plan.measured(connection)
-        orgs = connection.execute("SELECT org_id FROM hub.measuring_setting ORDER BY org_id").fetchall()
     count = 0
     for org_id, repo_id in measured:
         try:
@@ -308,10 +341,20 @@ def renew_waiting(context: Any) -> int:
                 count += _renew(connection, org_id, repo_id, now)
         except Exception:  # the other repositories renew their rows all the same
             LOG.exception("measuring.renew repository=%s: no run started", repo_id)
+    return count
+
+
+def renew_waiting(context: Any) -> int:
+    """The job `measuring.renew`: the number of runs it started; then it keeps the rows that need a person of every
+    organization with a setting, in every environment, as the events do."""
+    now = context.clock()
+    count = _start_due(context, now) if context.config.features.environment == night.ENVIRONMENT else 0
+    with transaction(context.pool) as connection:
+        orgs = connection.execute("SELECT org_id FROM hub.measuring_setting ORDER BY org_id").fetchall()
     for (org_id,) in orgs:
         try:
             with transaction(context.pool) as connection:
-                _keep(connection, org_id, now)
-        except Exception:  # the page keeps the rows of the pass before, and the next pass stores them again
-            LOG.exception("measuring.renew organization=%s: the rows given up are not stored", org_id)
+                keep(connection, org_id, now, passing=True)
+        except Exception:  # the page keeps the rows as they are, and the next pass stores them again
+            LOG.exception("measuring.renew organization=%s: the rows that wait are not stored", org_id)
     return count

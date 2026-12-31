@@ -111,7 +111,8 @@ _CHANGES = (
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
 _CARRIED = (
-    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, m.created_at, {_HELD}"
+    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, m.created_at,"
+    f" CASE WHEN p.state IS DISTINCT FROM 'merged' THEN m.number END, {_HELD}"
     " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id AND r.was IS NOT NULL AND r.at > %s"
     f" JOIN unnest(%s::text[], %s::text[]) AS d(list, entry) ON d.list = r.list AND d.entry = r.entry{_DEVELOP}"
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
@@ -360,16 +361,17 @@ def carried(
     *,
     since: datetime,
     merged: datetime,
-) -> set[Entry]:
-    """Those of these rows whose result from after `since` stands in an open pull request of a measuring run, or in one
-    that was merged after `merged`, whose rows the hub may not have read yet. A pull request the hub does not know yet
-    counts as open while its run ended after `merged`. A line that stays out (`sound`) carries nothing."""
+) -> dict[Entry, int | None]:
+    """Those of these rows whose result from after `since` stands in an open pull request of a measuring run, with its
+    number, or only in one that was merged after `merged`, whose rows the hub may not have read yet, with None. A pull
+    request the hub does not know yet counts as open while its run ended after `merged`. A line that stays out (`sound`)
+    carries nothing."""
     names, rows = [name for name, _entry in entries], [entry for _name, entry in entries]
     asked = (since, names, rows, repo_id, BASE, org_id, repo_id, merged, merged)
-    found: set[Entry] = set()
-    for name, entry, was, becomes, verdict, milliseconds, begun, *held in connection.execute(_CARRIED, asked):
+    found: dict[Entry, int | None] = {}
+    for name, entry, was, becomes, verdict, milliseconds, begun, number, *held in connection.execute(_CARRIED, asked):
         if sound(store.Change(name, entry, was, becomes), verdict, milliseconds, _develop(entry, held), begun):
-            found.add((name, entry))
+            found[name, entry] = number or found.get((name, entry))
     return found
 
 
@@ -486,7 +488,10 @@ def _ends(context: Any, run: Run, code: str, now: datetime) -> bool:
 
 
 def publish_waiting(context: Any) -> int:
-    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended."""
+    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended. The transaction that
+    ends one stores the rows that need a person anew (`renewal.keep`)."""
+    from agent_hub.measuring import renewal  # noqa: PLC0415 - the renewal asks this module what a pull request carries
+
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_RUNS, (rules.PUBLISHING,)).fetchall()]
     count = 0
@@ -504,6 +509,7 @@ def publish_waiting(context: Any) -> int:
                 count += store.published(
                     connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
                 )
+                renewal.keep(connection, run.org_id, now)
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
             continue
         LOG.warning("measuring.publish run=%s not_written=%s", run.id, code)
@@ -512,5 +518,6 @@ def publish_waiting(context: Any) -> int:
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
+                renewal.keep(connection, run.org_id, now)
     _refresh_conflicts(context)
     return count

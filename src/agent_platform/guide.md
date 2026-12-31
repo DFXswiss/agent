@@ -1598,8 +1598,9 @@ While a check of a pull request or a `test.run` waits for a device, no measuring
 Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
-Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 12 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
-A row gets three such runs at most; then `measure list` names it in `given_up` with the reason of the last one, and no further run starts for it by itself.
+Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 24 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
+A person merges that pull request: until then `measure list` names each such row in `given_up` with the reason `to_merge`, the pull request (`number`) and the time by which it has to be merged (`due_at`).
+A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh

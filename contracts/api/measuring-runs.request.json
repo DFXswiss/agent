@@ -20,7 +20,7 @@
       ]
     },
     "given_from": {
-      "description": "query parameter text: the place in the rows given up their page begins at; without it their beginning",
+      "description": "query parameter text: the place in the rows that need a person (given_up) their page begins at; without it their beginning",
       "type": "string",
       "pattern": "^[1-9][0-9]{0,5}$"
     }

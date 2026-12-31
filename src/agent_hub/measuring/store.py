@@ -4,7 +4,7 @@
 
 Every function writes in the transaction of its caller. **Locks:** what a device reports locks the row of its own job
 and nothing of the run, so the reports of one run never wait for each other; the job of the hub alone moves a run on
-(`settle`). Only `stop` locks more than one job and waits for one: a report and each step of the watcher hold a single
+(`settle`). Only `stop` and `overtaken` lock more than one job and wait for one: a report and each step of the watcher hold a single
 job, and `place`, `give_up` and `settle` skip a row another transaction holds, so no two wait for each other in a
 circle. `start` holds the lock of the repository, so two starts at the same time give one run.
 
@@ -196,16 +196,47 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
         return None
     if run[2] == rules.PUBLISHING:
         raise Publishing
-    ended = connection.execute(
-        f"UPDATE hub.measuring_job SET state = %s, reason = 'stopped', ended_at = %s, {_LEFT}"
-        " WHERE run_id = %s AND ended_at IS NULL RETURNING device_id",
-        (rules.UNFINISHED, now, run_id),
-    ).fetchall()
+    devices = _end_jobs(connection, run_id, rules.STOPPED, now)
     connection.execute(
         "UPDATE hub.measuring_run SET state = %s, stopped_by = %s, ended_at = %s WHERE id = %s",
         (rules.STOPPED, person, now, run_id),
     )
+    return devices
+
+
+def overtaken(connection: Connection, repo_id: UUID, run_id: UUID, now: datetime) -> list[UUID] | None:
+    """End a run that renews a few rows (`agent_hub.measuring.renewal`) for the run of the night, which its caller starts
+    in the same transaction; the devices that hold a VM of it, as `stop` names them. None, and nothing done, for any
+    other run, for one that has ended and for one whose pull request the hub writes."""
+    lock(connection, repo_id)
+    found = connection.execute(
+        "SELECT 1 FROM hub.measuring_run WHERE id = %s AND ended_at IS NULL AND state <> %s AND night IS NULL"
+        " AND started_by IS NULL FOR UPDATE",
+        (run_id, rules.PUBLISHING),
+    ).fetchone()
+    if found is None:
+        return None
+    devices = _end_jobs(connection, run_id, rules.NIGHT_BEGAN, now)
+    _set(connection, run_id, rules.FAILED, rules.NIGHT_BEGAN, now)
+    return devices
+
+
+def _end_jobs(connection: Connection, run_id: UUID, reason: str, now: datetime) -> list[UUID]:
+    """End the open jobs of a run without a result; the devices that hold a VM of it."""
+    ended = connection.execute(
+        f"UPDATE hub.measuring_job SET state = %s, reason = %s, ended_at = %s, {_LEFT}"
+        " WHERE run_id = %s AND ended_at IS NULL RETURNING device_id",
+        (rules.UNFINISHED, reason, now, run_id),
+    ).fetchall()
     return sorted({row[0] for row in ended if row[0] is not None})
+
+
+def ended(connection: Connection, at: datetime) -> list[UUID]:
+    """The organizations with a run that ended at exactly this time, as after a `settle` of it."""
+    rows = connection.execute(
+        "SELECT DISTINCT org_id FROM hub.measuring_run WHERE ended_at = %s ORDER BY org_id", (at,)
+    ).fetchall()
+    return [row[0] for row in rows]
 
 
 def waiting(connection: Connection, limit: int, held_since: datetime | None = None) -> list[Job]:

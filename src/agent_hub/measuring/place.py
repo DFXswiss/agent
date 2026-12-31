@@ -58,7 +58,7 @@ from agent_hub.ciplace.store import FEATURE as CI_CHECKS
 from agent_hub.ciplace.store import SAMPLED_SQL, offline_since
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import RUN_PLACED
-from agent_hub.measuring import precedence, rules, settings, store
+from agent_hub.measuring import precedence, renewal, rules, settings, store
 from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.stream.publish import hint
 
@@ -367,8 +367,10 @@ def place_waiting(context: Any) -> int:
     _tell(_watch(context.pool, context.clock(), context.config.device_online_seconds))
     with transaction(context.pool) as connection:
         now = context.clock()
-        store.settle(connection, now)
+        moved = store.settle(connection, now)
         store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
+        for org_id in store.ended(connection, now) if moved else ():
+            renewal.keep(connection, org_id, now)
         jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()))
     count = 0
     full: set[tuple[Any, ...]] = set()
