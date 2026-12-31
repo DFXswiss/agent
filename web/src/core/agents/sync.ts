@@ -4,7 +4,7 @@ import type { LogFields } from '../log/entries';
 import type { OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { revokedAgents } from '../log/wraps';
-import { verifyCert } from '../crypto/agent';
+import { type AgentAccess, certAccess } from '../crypto/agent';
 import { fetchAgentRows, type Row } from './list';
 import { type OrgContext, type Planner, submitBatch } from '../org/batch';
 import { isRecord } from '../registry';
@@ -32,6 +32,12 @@ export interface HubAgents {
   readonly active: readonly HubAgent[];
 }
 
+/** The kind of access a certificate names, as an entry states it beside it (ADR-4880): nothing for one that names none.
+ *  An entry without it would be refused, so it always goes with the certificate. */
+function named(access: unknown): { readonly access?: AgentAccess } {
+  return access === null || access === undefined ? {} : { access: access as AgentAccess };
+}
+
 /**
  * The `agent_add` of a row whose pairing this browser confirmed with the row's certificate (`confirmed`: agent ID →
  * certificate) and whose keys and certificate the user's signing key `userSig` confirms, else null.
@@ -44,13 +50,14 @@ async function certifiedAdd(
 ): Promise<AgentAdd | null> {
   if (!isRecord(row.pub) || typeof row.cert !== 'string' || confirmed[row.agent_id] !== row.cert) return null;
   const fields = { agent: row.agent_id, pub: row.pub, user, gen: row.gen };
+  let access: AgentAccess | null;
   try {
-    await verifyCert(userSig, row.cert, fields);
+    access = await certAccess(userSig, row.cert, fields);
   } catch {
     return null;
   }
   const pub = { kem: row.pub.kem, sig: row.pub.sig };
-  return { type: 'agent_add', subject: row.agent_id, user, pub, gen: row.gen!, cert: row.cert };
+  return { type: 'agent_add', subject: row.agent_id, user, pub, gen: row.gen!, cert: row.cert, ...named(access) };
 }
 
 /**
@@ -89,7 +96,7 @@ export function agentAddOf(logs: readonly VerifiedLog[], user: string, id: strin
       const added = addedAgent(body);
       if (added?.id !== id || added.user !== user || added.gen !== gen) continue;
       const pub = added.pub as { kem: string; sig: string };
-      return { type: 'agent_add', subject: id, user, pub, gen, cert: added.cert as string };
+      return { type: 'agent_add', subject: id, user, pub, gen, cert: added.cert as string, ...named(added.access) };
     }
   }
   return null;
@@ -126,7 +133,9 @@ export function agentsPlanner(hub: HubAgents, logs: readonly VerifiedLog[]): Pla
       if (revoked.has(wanted.id) || present.has(wanted.id)) continue;
       if (!addable(state, me, wanted.id, wanted.gen, planned)) continue;
       const add = agentAddOf([...others, log], me, wanted.id, wanted.gen) ?? wanted.add ?? null;
-      if (add === null) continue;
+      // an agent that comes back needs the kind of access its user stated last in this log (ADR-4880)
+      const stated = state.principals.get(wanted.id)?.access ?? null;
+      if (add === null || (stated !== null && stated !== (add.access ?? null))) continue;
       entries.push({ ...add, alongside: true });
       planned.push(wanted.gen);
     }

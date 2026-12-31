@@ -91,9 +91,9 @@ def insert_identity(pool: Pool, user_id: str, identity: Identity, now: datetime)
         )
 
 
-ORG_ASSIGN_FEATURES = ["log.org_assign", "log.agents_alongside", "capacity.move"]
+ORG_ASSIGN_FEATURES = ["log.org_assign", "log.agents_alongside", "log.agent_access", "capacity.move"]
 """A runner that reads assignments to the whole organization (ADR-075 section 5) and agents added `alongside`
-(ADR-432)."""
+(ADR-432) with their kind of access (ADR-4880)."""
 
 
 def insert_device(

@@ -372,6 +372,24 @@ def test_alongside_log_valid_chain_projections_and_readers() -> None:
     assert all(p.alongside and p.removed_seq is None for p in returned)
 
 
+def test_access_log_valid_chain_and_projections() -> None:
+    """ADR-4880: the log that names the kind of access of its agents reproduces its heads and projections; an agent
+    without a kind proves none."""
+    data = load("log")
+    ctx = context(data)
+    section = data["access_valid"]
+    log = ctx.log({**section, "founder": data["founder"]})
+    assert [{"seq": s.seq, "hash": s.head} for s in log.states] == section["heads"]
+    assert [s.projection() for s in log.states] == section["projections"]
+    kinds = [
+        {p.id: p.access for p in state.principals.values() if p.parent is not None} for state in (log.states[0], log.state)
+    ]
+    assert list(kinds[0].values()) == [None]
+    assert sorted(cast(str, kind) for kind in kinds[1].values()) == ["full", "full", "session", "session"]
+    refused = [case for case in data["invalid"] if case["name"].startswith("access_")]
+    assert len(refused) == 15
+
+
 def test_agent_wrap_cases_cred_readers_and_catch_up() -> None:
     data = load("log-wraps")
     ctx = context(data)

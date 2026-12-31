@@ -8,7 +8,7 @@
 //    generation the user's certificate must carry (the hub counts it per user).
 // 3. `preparePairing`: draws the handover secret `r` (32 bytes) and computes the fixed part of `POST /v1/me/agents` –
 //    the delegation certificate signed by the user's identity (in the current form `v: 2`, ADR-432: valid in a log only
-//    where the agent is added `alongside`), the user's public keys and the certificate sealed to
+//    where the agent is added `alongside`; `v: 3` where it names the kind of access, ADR-4880), the user's public keys and the certificate sealed to
 //    the agent under `k` (`user_ct`), the label sealed to the user's own identity key, the claim hash. The agent never
 //    receives the user's identity. The fixed part is computed once per screen: a retry after
 //    `pairing_gesture_required` (a new passkey gesture) sends the same values, so a confirmation that reached the hub
@@ -36,6 +36,11 @@
 // (`r` and the platform root key sealed to the agent's key) instead of a loopback form, and the page shows the return
 // code derived from `r`. `pairingOutcome` reads the result of the claim from the user's agent list.
 import {
+  type AgentAccess,
+  CERT_VERSION,
+  CERT_VERSION_ACCESS,
+  certText,
+  certTextAccess,
   claim,
   claimHash,
   MAX_GEN,
@@ -44,7 +49,7 @@ import {
   sealHandover,
   sealLabel,
   sealUser,
-  signCert,
+  signText,
 } from '../crypto/agent';
 import { fail } from '../crypto/errors';
 import { requireInt } from '../crypto/fields';
@@ -84,6 +89,8 @@ export interface NewAgent {
   readonly pub: PublicKeys;
   readonly gen: number;
   readonly cert: string;
+  /** The kind of access the certificate names (ADR-4880), null for the form that names none. */
+  readonly access: AgentAccess | null;
 }
 
 export interface PreparedPairing {
@@ -107,7 +114,10 @@ export interface PreparedPairing {
   };
 }
 
-/** The handover secret and the fixed confirmation for `userId` (module comment); `rootKey` is the build's. */
+/** The handover secret and the fixed confirmation for `userId` (module comment); `rootKey` is the build's. With `access`
+ *  the certificate names the kind of access (`v: 3`, ADR-4880); `NewAgent.access` is read from exactly the bytes the
+ *  user signs (`certTextAccess`), so a page that shows it never shows what the hub or the link says. No screen asks for
+ *  it yet: an agent tool of an earlier release refuses that form at its claim. */
 export async function preparePairing(
   pairing: Pairing,
   link: PairingLink,
@@ -115,12 +125,15 @@ export async function preparePairing(
   identity: Identity,
   rootKey: string,
   gen: number,
+  access: AgentAccess | null = null,
 ): Promise<PreparedPairing> {
   const secret = Secret.random(32);
   const id = pairing.pairingId;
   const label = { host: link.host, name: link.name };
   const pub = { kem: b64uEncode(pairing.kemPub), sig: b64uEncode(pairing.sigPub) };
-  const cert = await signCert(identity.sig.privateKey, { agent: id, pub, user: userId, gen });
+  const version = access === null ? CERT_VERSION : CERT_VERSION_ACCESS;
+  const text = certText({ agent: id, pub, user: userId, gen }, version, access);
+  const cert = await signText(identity.sig.privateKey, text);
   const own = identity.public();
   const body = {
     pairing_id: id,
@@ -130,7 +143,7 @@ export async function preparePairing(
     cert,
     user_ct: await sealUser(pairing.kemPub, secret, id, userId, { kem: own.kem, sig: own.sig, cert }),
   };
-  const agent = { id, pub, gen, cert };
+  const agent = { id, pub, gen, cert, access: certTextAccess(text) };
   if (!pairing.remote) return { pairingId: id, userId, secret, returnCode: null, agent, body };
   return {
     pairingId: id,
@@ -197,6 +210,7 @@ export async function confirmationBatches(context: ConfirmContext, prepared: Pre
     gen: agent.gen,
     cert: agent.cert,
     alongside: true,
+    ...(agent.access === null ? {} : { access: agent.access }),
   };
   const ts = formatTime(context.now());
   const batches: ConfirmBatch[] = [];

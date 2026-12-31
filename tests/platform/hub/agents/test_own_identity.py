@@ -300,6 +300,23 @@ def test_the_generation_and_the_certificate_are_checked(world: World) -> None:
     assert response.json() == {"error": "signature_invalid"}
 
 
+def test_a_certificate_names_exactly_the_kind_of_access_the_hub_gives(world: World) -> None:
+    """ADR-4880: for a local agent the person signs `full`; a certificate that names the limits of a session is refused
+    for it, and the other way round (`test_orchestrator`)."""
+    hub = world.hub
+    user = world.user()
+    agent = paired(hub)
+    session = gesture_client(hub, user_uuid(user), agent.agent_id)
+    wrong = handover(agent, user.id, user.identity, access="session")
+    response = session.post("/v1/me/agents", json=wrong.body)
+    assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
+    confirm = handover(agent, user.id, user.identity, access="full")
+    assert session.post("/v1/me/agents", json=confirm.body).status_code == 200
+    agent.user_id = user_uuid(user)
+    claimed = agent.client(hub).post("/v1/agent/claim", json=confirm.claim_body).json()
+    assert (claimed["identity"], claimed["gen"]) == ("own", 1)
+
+
 def test_the_old_form_is_outdated_for_a_browser_and_the_forms_never_mix(world: World) -> None:
     hub = world.hub
     user = world.user()
