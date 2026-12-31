@@ -1919,8 +1919,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-106
   - Ref: [E-106](../KONZEPT.md#e-106)
   - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
-  - Status: gebaut
-  - Where: [ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md): `agent_hub.sessions.work`, `agent_hub.sessions.derive`, `agent_hub.attention.derive`; `CONTRIBUTING.md` ("Hard rule: a wait is never presented as work", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: a wait is never presented as work (E-106)")
+  - Status: teils
+  - Where: built but for a test of a runner of an older version, which is shown as unknown until every runner has the new one ([KONZEPT part D](../KONZEPT.md#d-offen)); [ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md): `agent_hub.sessions.work`, `agent_hub.sessions.derive`, `agent_hub.attention.derive`; `CONTRIBUTING.md` ("Hard rule: a wait is never presented as work", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: a wait is never presented as work (E-106)")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

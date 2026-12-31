@@ -46,7 +46,8 @@ A test fails when a state or an operation type is added without a meaning.
 | `stopping`, `stopped`, `failed` | end | `session.state` | |
 | any state on a retired device | end | `device.retired_at` | |
 
-A wait time that has passed counts as no wait, as before.
+A wait for the GitHub quota and one for a continued turn end when their time has passed, as before: a runner restarted during such a wait never reports its end.
+The hold of a session's model requests stays a wait after `wait_until`, as before: that is the time of the next look, and only a report or an order of the hub ends the hold.
 
 ### 3. The operations
 
@@ -68,8 +69,11 @@ One of a session on an offline device is unknown, except a test that runs on ano
 | `mail.find` | wait | `operation.type` | `mail` |
 | `host.*` | wait: nothing proves that the laptop answers | `operation.type` | `host` |
 | `workvm.request`, `browser.open`, `mac.request` | wait: the machine is only on its way | `operation.type` | `work_vm` |
-| `test.run` | work while an attempt of it runs on an online device; unknown while that device is offline; otherwise a wait | `hub.run_placement` with `state` `running`, and its `target` | `test_vm`, since the request: a refused attempt does not start the wait again |
-| `test.run` whose attempt started and ended | wait for the result | `hub.run_placement.started_at`, `state` | `operation`, since the request |
+| `test.run` with an attempt the hub placed that runs | work; unknown while the device of the attempt is offline | `hub.run_placement` with `state` `running`, and its `target` | `device_silent`, since `offline_since` |
+| `test.run` whose runner says that its command runs | work | `operation.test_vm` `running` | |
+| `test.run` whose placed attempt started and ended | wait for the result | `hub.run_placement.started_at`, `state` | `operation`, since the request |
+| `test.run` whose runner says that it waits | wait | `operation.test_vm` `waiting` | `test_vm`, since the request |
+| `test.run` without an attempt and without a word of its runner | unknown | `operation.test_vm` is null | `test_unreported`, since the request |
 | `subagent.request` | none of its own: the subagent's session says whether it waits or works | the session with `origin_operation_id` | |
 | `subagent.instruct` | wait behind the running turn of the subagent | `operation.type` | `subagent` |
 
@@ -83,8 +87,14 @@ The runner carries these types out itself:
 Notes:
 
 - A question to a person (`human.question`, `human.approval`) succeeds as soon as it is recorded; the wait for the answer is the `needs_decision` record with its `since`.
-- A `test.run` that a runner carries out on its own device without an attempt at the hub stays a wait for the test VM.
-  The hub has no proof that its VM runs, and an unproven run is not presented as work.
+- The hub sees no attempt of a `test.run` that a runner carries out on the device of its session, so that runner reports it (`agent_runner.operations.test_vm`).
+  It says `waiting` with the step to `executing` and `running` at the moment the command starts in the VM.
+  A run it takes up again after a restart says `running` once more, and one that is started again says `waiting` first.
+  An operation that joined such a run gets the word of the run.
+- An `accepted` `test.run` waits for the test VM; a refused attempt does not start that wait again.
+- A runner of a version before this decision reports neither word.
+  Its test is unknown with a cause of its own: it may run, and the hub can prove neither the run nor the wait.
+  [KONZEPT part D](../KONZEPT.md#d-offen) lists this as an open deviation until every runner has the new version.
 - An operation the runner carries out itself while its session is in a turn is part of that turn and is not listed beside it, so a turn with many short operations writes the task no more often than before.
 
 ### 4. The task
@@ -96,7 +106,7 @@ The hub reads the parts of a task in one statement, and `agent_hub.sessions.deri
    The parts that wait stay listed.
 3. The main session has no device or is interrupted: `scheduling`; it starts or resumes: `starting`.
    Both are waits, for a place and for a start.
-4. A part is unknown: `unknown`, reason `device_silent`.
+4. A part is unknown: `unknown`, with the cause of the oldest such part (`device_silent` or `test_unreported`) as `state_reason` and its beginning as `state_at`.
 5. A part waits: `pending`, with the cause of the oldest wait as `state_reason` and its beginning as `state_at`.
 6. The main session failed: `failed`.
 7. Otherwise `idle`: rest.
@@ -115,7 +125,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 ### 5. The attention record
 
 - The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `model_retry`, `quota_wait`, `urgency_hold`, `device`.
-- The category `unknown` has the reason `device_silent`.
+- The category `unknown` has the reasons `device_silent` and `test_unreported`.
 - `working` keeps `working`, `operation` and `subagents`, each only for something that runs.
 - `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait, not the time of a write.
 - `subagents_active` counts the subagents whose turn runs, no longer every one that is not `stopped` or `failed`.
@@ -132,11 +142,14 @@ The names `pending` and `unknown` are chosen because installed command line clie
 The state is derived at every write that can change it, and its frame is sent at that commit:
 
 - a transition or a wait of a session, and a registration, a step or an expiry of an operation, as before;
+- the word of a runner about the VM of its test (`operation.test_vm`), in the transaction that stores it;
 - the start, the end and the cancellation of a test attempt (`run.placement`), after the commit of the device's report;
 - the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there.
 
 The job of the operations compares the stored states every 30 seconds beside this path in batches, logs each difference as a defect of the path and repairs it.
-Only the known end of a wait that passes without a report has no event, so the same job ends that wait, without the log entry.
+Only the known end of a wait for GitHub or for a continued turn passes without an event, so the same job ends that wait without the log entry.
+It leaves the entry out only when that passed end is the whole difference: the same rows, derived just before it, give exactly what is stored.
+A lost change beside a passed end is logged.
 A switch-off of the placement of test runs cancels attempts in a job that sends no signal; the comparison brings their tasks along.
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
@@ -145,11 +158,17 @@ The first passes after the release bring the stored tasks to the new states, and
 - The change of the Agent API is additive: new values of `state`, `category`, `reason`, `overview`, `situation`, `work_state` and `agent_state`, and the fields `waits`, `open_pending` and `open_unknown`.
 - The device API answers every runner alike: `state` says `scheduling` without a reason for `pending` and `unknown`, a wait every runner knows, and the new field `task_state` carries the state itself.
   A runner of an earlier version drops a row whose state it does not know, so its agents would no longer see the task.
-- The start tree counts a waiting task in the group `noagent`, because an installed command line client expects exactly its four groups.
+- The list of the device API filters by the state a runner is shown: `state=scheduling` also lists `pending` and `unknown`, and the two new values list only their own.
+  A runner whose guest knows the new states takes the rows of another state out again, so such a page may be shorter than its limit.
+- The start tree keeps its four groups for installed clients: `group` and `groups` count a task that waits or is unknown as `noagent`.
+  Beside them `state_group` and `state_groups` name six groups, with `pending` and `unknown` of their own, and the web client and the command line of this release show those.
+- The glance keeps its state word `waiting` for installed web clients, which refuse another one.
+  Beside it `state_word` says `pending` and `unknown`, and `wait` names the cause and the beginning from the stored row of the task.
+- `limits.api` 24 of the device state says that the hub takes `test_vm` in an `operation_transition`; the runner sends it to no older hub.
 - An installed command line client keeps waiting on a task state it does not know, which is right for both.
-- The hub's minimum runner version does not rise.
+- The runner version rises with a raise of the kind `rule`; the hub's minimum runner version does not rise.
 - The migration `20261231131318_task_waits` only widens checks and adds a column with a default, so the previous hub version runs on the new schema.
-- The migration `20261231161500_session_meaning` adds a column without a value, so the previous hub version runs on it too.
+- The migrations `20261231161500_session_meaning` and `20261231180000_operation_test_vm` each add a column without a value, so the previous hub version runs on them too.
 - The migration `20261231131418_task_active` replaces the partial index `task_working` by `task_active`, which holds every task that works, waits or is unknown.
 
 ## Consumers
@@ -172,9 +191,12 @@ The first passes after the release bring the stored tasks to the new states, and
 | `contexts/watch.py` | derives the records of `idle` tasks; a waiting task is derived when its wait ends |
 | `scheduler/waiting.py` | reads `scheduling` only: unchanged |
 | `sessions/model_retry.py`, `autofix/store.py`, `subscriptions/orders.py`, `pulls/tasks.py` | read the sessions, or only whether the task is closed: unchanged |
-| `sessions/starts.py`, `tasks/kept.py`, `watchers/signals.py`, `watchers/changes.py` | read the sessions, or only whether the task is closed: unchanged |
+| `sessions/starts.py` | `state_group` and `state_groups` of the start tree (section 7) |
+| `outbox/handlers_operation.py` | stores the runner's word about a test and derives its task |
+| `tasks/kept.py`, `watchers/signals.py`, `watchers/changes.py` | read the sessions, or only whether the task is closed: unchanged |
 | `automerge`, `coordinator` | read only whether the task is closed: unchanged |
-| `glance/read.py`, `mainagents/read.py`, `tasks/people.py`, `tasks/read.py`, `tasks/query_fields.py` | count and filter by the new categories, situations and task states |
+| `glance/read.py` | `state_word` and `wait` from the stored task row (section 7) |
+| `mainagents/read.py`, `tasks/people.py`, `tasks/read.py`, `tasks/query_fields.py` | count and filter by the new categories, situations and task states |
 | `device/tasks.py` | serves older runners a state they know (section 7) |
 | CLI `task wait` | goes on for `pending` and `unknown` |
 | CLI `provider_stop` | `continues` follows the wait, no longer the category `working` |
@@ -212,4 +234,6 @@ The derivation of the task writes it in the statement that stores the waits of t
   Only a meaning that changes without a transition (a device that goes silent or returns, a wait that begins or ends) reads the frame of its session: the three statements of `rows.session_frames`, by the session's ID.
   They run in the background for a device, and in the device's own push for a reported wait.
 - No read endpoint gets a statement; `waits` is a column of the task row and `meaning` one of the session row.
+- A runner sends one more item per test it carries out itself: when the command starts.
+  The hub stores it with one update by the primary key of the operation and derives the task as every step of an operation does.
 - The subscribers of the device and test signals run on the notification worker, outside every request.

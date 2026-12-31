@@ -510,7 +510,8 @@ A session of the task reads the same events with its platform tool `get_task` an
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
-It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Its `state_word` is `working`, `waiting` (at rest or for a person), `pending` (goes on by itself), `unknown`, `done` or `failed`, and `wait` names the cause and the beginning of a `pending` or `unknown` task; an older hub sends neither.
+It also holds the older word `state`, which says `waiting` for these two as well, with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
 Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
 A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
@@ -1270,6 +1271,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
 - `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks`, `github_wait` or `model_retry`) and `task.state_at` its beginning.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
+  With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
 - `idle` without a `state_reason` means that nothing of the task works and nothing pending wakes it: only a new prompt, a person or an event from outside moves it on.
 - `idle` with a stop by the model provider as `state_reason` means that the provider refused the turn and no continuation is due: the task waits for a person.
@@ -3694,7 +3696,8 @@ task (a person, an agent, or the orchestrator session itself), the task's main s
 session that started it, each with its short ID, model, start time and `started`, the rows directly below it (its
 subagents and the main sessions of tasks it created); also the number of sessions per model.
 A creator at the top names the hub's figures of its card: `started` is the number of its distinct tasks (no longer the
-number of rows below it) and `groups` its tasks per group, both null when the hub cut the read or sends no figures.
+number of rows below it) and `groups` its tasks per group (`waiting`, `running`, `pending`, `unknown`, `noagent`, `finished`), both null when the hub cut the read or sends no figures.
+An older hub counts the tasks in `pending` and `unknown` under `noagent`.
 No content of a session is part of it.
 Pinned tasks come first, the newest pin first (pinning again keeps the time): a pinned task stands first among its
 creator's tasks, and the node at the top that holds it comes first - its creator, or, for a creator inside another

@@ -10,10 +10,10 @@
   `started`, the rows directly below it: its subagents and the main sessions of tasks it created). A node
   at the top names the hub's figures of its card (`creators` of the read): `started` its distinct tasks and `groups`
   its tasks per group (`waiting` for a person, `running`, `pending` goes on by itself, `unknown`, `noagent`,
-  `finished`; a hub before ADR-4759 names the last two and the first two only and counts the others as `noagent`; null
-  while a task has no group) - both null in a
-  cut read and from an older hub, never counted here. On a node at the top `started` meant the number of rows below it
-  before the ADR-715 addendum of 2026-12-23; it is now the hub's number of distinct tasks or null;
+  `finished`; a hub before ADR-4759 counts `pending` and `unknown` as `noagent` and does not name them; null while a
+  task has no group) - both null in a cut read and from an older hub, never counted here. On a node at the top
+  `started` meant the number of rows below it before the ADR-715 addendum of 2026-12-23; it is now the hub's number
+  of distinct tasks or null;
   a task's main session also names `task_id`, `number`, `title` (the verified title, read once per workgroup with
   `sessions.metas`) and `pinned`. A session the hub names as creator (the asking session of a task captured with
   `person.request`, `role` `asking`, or an orchestrator, `role` `orchestrator`) is the session node itself: the tasks

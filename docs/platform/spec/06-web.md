@@ -1751,7 +1751,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `unknown`
     - English: Not known whether it works
     - Deutsch: Nicht bekannt, ob er arbeitet
-    - When (the hub's record): `unknown/device_silent`
+    - When (the hub's record): `unknown/device_silent`, `unknown/test_unreported`
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
@@ -3798,17 +3798,18 @@ Any other failure keeps the last tree with the note of the failure.
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).
-Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "No agent", "Finished".
+Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to six groups, in this order: "Waiting", "Running", "Goes on by itself", "Not known", "No agent", "Finished".
 A group without a task is not shown, and within a group the read's order stays (pinned first, the newest pin first and a repeated pin keeping its time, then the newest activity), so a pinned task stands first in its group (in the card's one list while the card is ungrouped).
 The card at the top that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.
-The hub names each task's group in the read (`group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
+The hub names each task's group in the read (`state_group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
+A task in `pending` is "Goes on by itself" and one in `unknown` "Not known" (ADR-4759); a hub before that decision sends only `group` with four groups, and the page shows those.
 The ring and word of a task's row come from the same read (the `attention` of its `task_row`), never from a record another page left in the browser's store, and the read's records are not put into that store.
 While a task of a creator has no group (no record, or a state the hub does not group, also from an older hub that sends none), that creator's tasks stand ungrouped as one list: no task is shown in a group it may not belong to.
 Every main session stays a row: a task with several main sessions has each of them in its group.
 The subagents below a task, and the tasks an orchestrator inside the tree created, stay in their tree as before.
 A group is a row of the same windowed list with the shared toggle of a list row (`DisclosureTrigger` of `ui/calm/Disclosure.tsx`): its label at the card's content edge, its count in the quiet mono style and the chevron after it, one button of at least 44 px with `aria-expanded`, a thin divider between two groups.
 It has no `aria-controls`: the windowed list has no container per group, and a closed group renders no row it could name.
-Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); "No agent", "Finished" and what a session started are closed.
+Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); every other group and what a session started are closed.
 What the person opens or closes holds by the row's key over every new read of the tree.
 The figures of a card are the hub's (`creators` of the read): the distinct tasks of the creator, never its main sessions, and its tasks per group; the browser counts none of them.
 While a card is open its head reads "started 15 tasks" and each group row carries its count; while it is closed its head reads "started 15 tasks · 5 waiting · 2 running", a part with zero left out; a line breaks only after a separator, never before one.

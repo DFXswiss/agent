@@ -1491,9 +1491,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `creator` (`{kind: user|agent, id, session}`) of a task a session captured with `person.request` or `task.capture` is the person it acted for (the task's owner, `user`) with the asking session, else the author of the task's first `task.meta` written by a user or an agent with, for an agent, the orchestrator session it is bound to; `session` only when the caller reads its workgroup, else null;
     null without either, looked up for the listed tasks only; the sessions of the listed tasks oldest first, at most 5000, taken task by task in the list's order, so a cut (`sessions_cut`) leaves out the last tasks' sessions.
     Each `task_row` carries the task's `attention` record as in the rows of `GET /v1/workgroups/{wg}/tasks` (the same serializer, one read for the answer, null without a record; only listed tasks, so only of workgroups the caller reads).
-    Each task carries its `group` on the page (`waiting` for merge and waiting, `running` for working, `noagent` also for pending and unknown (ADR-4759: a client of an older release knows exactly these four groups), `finished` for done; null without a record or state).
-    `creators` (`[{creator, tasks, groups}]`, in the order of each creator's first task) are the figures of each creator's card: its distinct listed tasks, never main sessions, and its tasks per group (`groups` null while a task of the creator has no group); null in a cut read (a page that does not hold the whole list, or `sessions_cut`).
-    An older hub leaves `attention`, `group`, `creators`, `next_before` and `total` out.
+    Each task carries its `state_group` on the page (`waiting` for merge and waiting, `running` for working, `pending`, `unknown`, `noagent`, `finished` for done; null without a record or state).
+    `group` is the same for a client of an older release, which knows exactly four groups: there `noagent` also stands for `pending` and `unknown` (ADR-4759, contracts/changes/TASK-WAITS.md).
+    `creators` (`[{creator, tasks, groups, state_groups}]`, `state_groups` with the six groups of `state_group`, in the order of each creator's first task) are the figures of each creator's card: its distinct listed tasks, never main sessions, and its tasks per group (`groups` null while a task of the creator has no group); null in a cut read (a page that does not hold the whole list, or `sessions_cut`).
+    An older hub leaves `attention`, `group`, `state_group`, `state_groups`, `creators`, `next_before` and `total` out.
     Structure only, no content; read log `read.org.session_starts`
 - Endpoint: `GET /v1/tasks/{task}/sessions?parent&before&limit` **(new, #2892)**
   - Right: task:read
@@ -3333,6 +3334,7 @@ The answer and its rules are those of `contracts/changes/TASK-GLANCE.md`; the hu
 - Endpoint: `GET /v1/tasks/{task}/glance`
   - Right: task:read (`404 not_found` for an unknown task and one the caller may not read)
   - Body / response: → `{glance}`: the task row, its attention record and usage totals, the state word (`working`, `waiting`, `done`, `failed`) with `state_since`, `last_step`, `waiting`, `model_id`, `subagents`, and `pulls` (at most 100, newest first) with `pulls_total`.
+    `state_word` also tells `pending` and `unknown` apart, which `state` calls `waiting` for an installed web client, and `wait` (`{cause, since}` or null) names their cause and beginning from the stored task row (ADR-4759).
     Each pull request of a core repository (ADR-1137) the task is responsible for names its state, its reviews on the current head, CI, merge state, `reverted_by` and, once merged, its `stages` along its repository's release flow.
 
 The job `glance.stages` (`agent_hub.glance.check`) checks the stages of the merged pull requests at GitHub in the background with the hub's read-only GitHub App and stores them (`hub.core_pull_stage`); it finds reverts by GitHub's revert title (`hub.core_pull_revert`).
@@ -6679,6 +6681,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `GET /v1/device/workgroups/{wg}/tasks`
   - Right: device:wg
   - Request → Response: `?state=&before=&limit=` → task metadata as `GET /v1/workgroups/{wg}/tasks`
+    `state` of a row says `scheduling` for a task in `pending` or `unknown`, and the filter `state=scheduling` lists those as well; `task_state` carries the state itself (ADR-4759)
 - Endpoint: `GET /v1/device/tasks/{task}`
   - Right: device:wg
   - Request → Response: → task, sessions (tree, states), operations (`id,type,state,error_code,result_event_id`) metadata; the runner also reads the state of each task it still holds rows of without a listed session (ADR-776: `closed`, or `404` for a task of a workgroup the device no longer serves, starts the task's wipe)
@@ -7816,7 +7819,9 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     An answer the gateway gave itself (its usage record carries `gateway_refusal`, such as the turn gate's `403` or the budget's `429`) is no observation and is never sent.
     A runner that announced `model.access_order` sends the item, only to a hub with `subscriptions.api >= 6`; a new order is announced with the hint `reconcile`
 - `item_kind`: `operation_transition`
-  - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,at}`
+  - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,test_vm?,at}`
+    `test_vm` (`waiting` or `running`; only with `executing`, of a `test.run`, to a hub with `limits.api` 24; ADR-4759): whether the command of a test the runner carries out itself runs in its VM.
+    The runner names `waiting` with the step to `executing` and when a later attempt waits for another VM, and sends the item again with `running` when the command starts; such a repeated `executing` writes no transition.
     `written` (only with `succeeded`, of a `github.push`, `github.rebase` or `github.create_branch`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha,before_sha?,boundaries?,base_sha?}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; never null.
     `before_sha` is the head the branch was at before, null for a write that created the branch; it is kept for the record and proves nothing.
     `boundaries` (only of a push, at most 4 SHAs) are the head's boundary commits: reachable from the head over all parents, not in the repository's default branch, not made by the task, and reached through the task's own commits alone; their absence means the device could not name them, so the head has no proof.
@@ -7825,7 +7830,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A push of a merge owner's task has the next read ask GitHub about it; a row without it proves nothing.
     `repo` is the repository the write moved: a push or a creation of a branch routed to a fork, and every rebase (which rewrites a fork), name the fork, so a branch of a fork is never a write to the repository it belongs to; `branch` (1 to 255 characters, as `core_head_write` keeps it) is cut to 255 characters by the runner.
     The runner reads the hub's list of core repositories for it when its own is older than five minutes, waits at most 2 s for it and asks no more for a minute after a failure, and leaves the field out whenever the hub does not answer that read; it never takes an older list (`agent_runner.contexts.involvement.written`)
-  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head, its boundaries and their `base_sha`, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
+  - Effect: operation row + transition + dedupe slot release on failure; `test_vm` is stored with the row and its task derived again; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head, its boundaries and their `base_sha`, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
 - `item_kind`: `usage`
   - Body: `{session_id,delta:{requests,input_tokens,…,cost_micro_usd},cost_basis,context_used_tokens,context_window_tokens,last_provider,model?,access_origin?,at?,triggered_by?,subscription_id?,subscription_unknown?,parts?}`
     `subscription_id` (only to a hub with `subscriptions.api >= 2`): the subscription record that served the requests, or null (05-runner.md §6.2).

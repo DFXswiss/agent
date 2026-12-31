@@ -4887,7 +4887,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
   Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
   Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
-- **Umsetzung:** gebaut – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+- **Umsetzung:** gebaut bis auf einen Test, dessen Runner eine ältere Version hat ([Offene Abweichungen](#d-offen)) – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
   The hub stores it with the task and with each of its sessions, and every surface reads it there.
   The rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
 
@@ -5260,6 +5260,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
+- Regel / Stelle: [E-106](#e-106) A test of an older runner
+  - Gebauter Stand heute: A runner of a version before [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) does not report whether a test it carries out on its own device waits for its VM or runs.
+    The hub therefore shows such a task as unknown with the cause `test_unreported`, neither as waiting nor as working, although the test may run
+  - Schließt: every runner on the version of ADR-4759 or a later one
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
