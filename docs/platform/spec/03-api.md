@@ -1341,6 +1341,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     §4.6 "Facts of tasks and sessions") + `usage`: the task totals of the chat's usage strip (`task_usage` `{input_tokens, output_tokens, cache_tokens, value_micro_usd, value_bases, context_share|null, updated_at|null}` over every session of the task, computed by the hub - the same function fills the summary of §4.11;
     `updated_at` is the task's newest counter, null before the first one) + `reader`, the caller's `task_reader` of the task, only while the feature `work_management` is on (see `GET /v1/workgroups/{wg}/tasks`).
     The response also carries `retry_at`: the earliest future time at which the runner continues a live session of the task by itself after a model error, null without one; by the hub's clock, over every session of the task and whichever attention record wins (ADR-4581 section 2, contracts/changes/TASK-WORKS.md).
+    It carries `main_stop` as well: the class of the refusal (`model_stop_reason`) when the last turn of the task's main session was refused by the model provider, null otherwise.
+    The hub reads `main_stop` over the whole history of that session, whatever reason the session row names and however many transitions the answer serves; it says how a turn ended and names neither work nor a wait.
 - Endpoint: `POST /v1/tasks/{task}/prompts`
   - Right: task:write
   - Request → Response: `{event, running_only?}` (kind `prompt`) → `{scope_seq,session_id}` (resumes or restarts the main session, §4.6.3;
@@ -6180,6 +6182,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
     The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `counts` (`open_blockers`, `todos_left`) and its times.
     Its `hold` `{reason, merged_by, at}` names why the hub does not merge the head and who can (`person`, or `hub` once nothing is open any more) at the time of the hub's build that says so.
+    A write the hub was refused at the head comes first: `ready_refused` while the pull request is a draft, `light_refused` while its checks are not green, each with the time the write was asked for; a person does that step.
     It is null while nothing holds the head, the pull request is not open, its base moved since the build, or the hub merges nothing outside the core repositories; each new hold is audited `pr.merge_held {number, reason, merged_by}`.
     It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 8, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
     A later page and a core repository's answer carry neither `pull` nor `head_records`.
@@ -7871,7 +7874,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{operation_id,session_id,step:"routed"|"accepted",at}` or `{operation_id,session_id,step:"refused",code,at}` (`code` an operation error code, exactly with `refused`)
   - Effect: `routed` from the device the parent session runs on, for its `subagent.instruct` or `subagent.stop` to its child on another device while the operation is `accepted` or `executing` (another device `403 forbidden`; an unknown operation or session `404 not_found`;
     another type, a child on the parent's device or a refused or ended operation `request_invalid`): the hub lists the instruction to the child's device (`child_prompts`) or stops the child; `accepted` from the child's device once it handed the instruction over: listed to the parent's device (`remote_children[].accepted`);
-    `refused` from the child's device when it can never hand the instruction over (`not_found`: the child ended; `upstream_error`: its guest refused it; `timeout`: its `operation.params` did not reach the device in time; the first answer counts): listed to the parent's device (`remote_children[].refused`), which fails the operation with `code`;
+    `refused` from the child's device when it can never hand the instruction over (`not_found`: the child ended; `upstream_error`: its guest refused it; `timeout`: its `operation.params` did not reach the device in time; the first answer counts, a repeated one changes nothing and sends no hint): listed to the parent's device (`remote_children[].refused`), which fails the operation with `code`;
     for `accepted` and `refused` another device `403 forbidden`, an unknown operation or session `404 not_found`; `hub.child_prompt`
 - `item_kind`: `vm_state`
   - Body: `{vm_id,wg_id,state,golden_version,cpus,memory_mib,disk_gib,at,upgrade?,replaced_by?}`
@@ -8098,7 +8101,7 @@ failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch st
 previous item) and the runner re-seals it with the current epoch.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
-Events share a part with `operation_transition`, `session_transition` and `audit` items (at most 16 of these together), `metrics`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key: the hub takes the audit lock before the first item and the scope heads last.
+Events share a part with `operation_transition`, `session_transition`, `child_prompt` and `audit` items (at most 16 of these together), `metrics`, `job_memory`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key: the hub takes the audit lock before the first item and the scope heads last.
 A part ends where an event would share a transaction with any other item, and between other items and an event that is neither one of the kinds without an audit row of their own nor `session.status`, `session.error`, `test.run`, `browser.action`, `browser.state` or `mac.state`.
 Every other batch is one part, unless the database refuses a value of it.
 When the database refuses, as data, a row the items of a part add to common counters, for example one that would overflow, the hub runs the part again with half of its new items until the item at fault is alone and `rejected`; the items behind it follow in the next parts.
@@ -9744,6 +9747,7 @@ has no access); the error message names the same step.
 The runner checks the access again every 30 s and at once
 when a new credential of the task owner arrives, so the operation goes on by itself once the step is done at GitHub;
 after 15 minutes it is rejected with `repo_not_accessible`, the timeout text and the step.
+A repository GitHub redirects, because it was renamed or transferred, is rejected at once with `repo_not_accessible`: the message asks for the current name, and there is no `next`.
 Any other GitHub failure of
 a pre-check stays `upstream_error`.
 

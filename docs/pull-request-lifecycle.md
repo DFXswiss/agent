@@ -365,6 +365,7 @@ Left out are only the runs of the workflows the trusted `.github/pr-guard.json` 
 A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
 Left out as well is a run GitHub concluded `skipped` of a workflow the base branch no longer has: an older branch still starts it ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-31).
 It stays a check when the pull request changes that file itself, when the trusted file names the workflow as required, conditional or light, when a check run or another workflow run in its check suite is not skipped, when the base's workflows, the changed files or the complete lists of the runs do not read, and when the base has the workflow again before the hub finished its reading.
+It also stays one when GitHub's list of the run's jobs does not prove each check run of the suite to be such a job, since a workflow can write a check run into the suite of another.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
 The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when its merge executor refused the merge (GitHub's rules, a stale head, the workgroup's criteria or a person's cancel), and why a finished head cannot be merged.
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
