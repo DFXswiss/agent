@@ -16,12 +16,13 @@ import pytest
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, mergereleases, mergerules, selfmerge, unlinked
+from agent_hub.automerge import hubdecide, hubfacts, mergereleases, mergerules, selfmerge, unlinked
 from agent_hub.automerge.conditions import first_missing
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
 from agent_hub.merging.policy import Pinned
-from agent_hub.operations import releases
+from agent_hub.operations import readying, releases
+from agent_hub.prflow import live
 from agent_hub.stream import publish
 from tests.platform.hub.automerge.support import NUMBER, by_admin, creation, merge_rule, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, facts, hosted_agent, setting
@@ -42,6 +43,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
     unreviewed,
 )
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import scene
 from tests.platform.hub.pulls.routes.support import Seed
 
@@ -390,13 +392,26 @@ def test_the_limits_are_judged_at_the_decision_too(checkpoints: Checkpoints, lev
 
 
 @pytest.mark.parametrize(
-    "held", ["off", "conflict", "checks", "changes_requested", "review1", "review1_missing", "review2", "protected"]
+    "held",
+    [
+        "off",
+        "frozen",
+        "draft_hold",
+        "conflict",
+        "checks",
+        "changes_requested",
+        "review1",
+        "review1_missing",
+        "review2",
+        "protected",
+    ],
 )
 @pytest.mark.parametrize("level", ["pull", "task"])
 def test_a_release_lifts_nothing_but_a_review_2_that_is_not_there_yet(
-    checkpoints: Checkpoints, level: str, held: str
+    checkpoints: Checkpoints, recorded: list[str], level: str, held: str
 ) -> None:
     changes: dict[str, dict[str, Any]] = {
+        "draft_hold": {"draft": True, "draft_hold": "held"},  # a person set it back to draft
         "conflict": {"mergeable": False},
         "checks": {"checks": "failure"},
         "changes_requested": {"changes_requested": True},
@@ -411,8 +426,15 @@ def test_a_release_lifts_nothing_but_a_review_2_that_is_not_there_yet(
     assert save(checkpoints, path_of(checkpoints, level))[0] == 200
     if held == "off":
         assert setting(checkpoints, "off")[0] == 200
+    elif held == "frozen":
+        desk = checkpoints.outbox.desk
+        desk.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+            desk.org,
+            checkpoints.scene.admin.id,
+        )
     assert again(checkpoints) == 0
-    assert requests(checkpoints) == 0
+    assert (recorded, requests(checkpoints)) == ([], 0)  # neither taken out of draft nor merged
 
 
 def test_a_members_released_pull_request_still_waits_for_an_admins_word_on_it(checkpoints: Checkpoints) -> None:
@@ -441,6 +463,67 @@ def test_a_released_draft_is_taken_out_of_draft_after_review_1(
     assert save(checkpoints, path_of(checkpoints, level))[0] == 200
     again(checkpoints)
     assert (len(recorded), requests(checkpoints)) == (1, 0)
+
+
+def asked_ready(checkpoints: Checkpoints) -> readying.Decision:
+    """Check H3e's decision on the Ready a session of the pull request's task asks for (`readying.decide`), from the
+    kept facts of the head as the assessor reads them."""
+    desk = checkpoints.outbox.desk
+    # the assessor takes facts that are fresh by the database's own time and read after the reader's newest change
+    desk.execute(
+        "UPDATE hub.core_pull_facts f SET built_at = now(), source_read_at = GREATEST(now(), (SELECT p.changed_at"
+        " FROM hub.core_pull p WHERE p.repo_id = f.repo_id AND p.number = f.number))"
+    )
+    target = readying.ReadyFacts.model_validate(
+        {
+            "wanted": True,
+            "repo": OTHER,
+            "number": NUMBER,
+            "head_sha": sha_of(HEAD),
+            "pull": {"epoch": 1, "tag": TAG},
+        }
+    )
+    with desk.hub.pool.connection() as connection:
+        found = readying.decide(
+            connection,
+            readying.TYPE,
+            target,
+            org=UUID(str(desk.org)),
+            wg_id=UUID(str(desk.wg)),
+            task_id=UUID(task_of(checkpoints)),
+        )
+    assert found is not None
+    return found
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_the_ready_a_session_asks_for_follows_the_release(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, level: str
+) -> None:
+    """Check H3e accepts a session's Ready after a clean Review 1 only while the release stands, and a person's draft
+    hold refuses it all the same (ADR-1905)."""
+    org = UUID(str(checkpoints.outbox.desk.org))
+    writer = live.GitHubWriter(lambda *_: (200, {}), {})
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({org: writer})])
+    free = {"state": "none", "holder": None, "else": "none"}
+    read_ = {hubfacts.READY_HOLD: free, hubfacts.REVIEW2_MODEL_READ: True}
+    waiting_for_review_2(checkpoints, draft=True, **read_)
+    path = path_of(checkpoints, level)
+    refused = asked_ready(checkpoints)
+    assert (refused.code, refused.reason, refused.pull) == (readying.CODE, "review2_missing", None)
+    assert save(checkpoints, path)[0] == 200
+    accepted = asked_ready(checkpoints)
+    assert (accepted.code, accepted.reason, accepted.head_sha) == (None, None, sha_of(HEAD))
+    assert accepted.pull is not None
+    held = {**read_, hubfacts.READY_HOLD: {**free, "state": "held", "else": "held"}}
+    finished(checkpoints, facts(**UNCLASSED, review2="missing", draft=True, **held))
+    unreviewed(checkpoints, "missing")
+    assert asked_ready(checkpoints).reason == "draft_hold"
+    finished(checkpoints, facts(**UNCLASSED, review2="missing", draft=True, **read_))
+    unreviewed(checkpoints, "missing")
+    assert asked_ready(checkpoints).code is None
+    assert save(checkpoints, path, "inherit")[0] == 200
+    assert asked_ready(checkpoints).reason == "review2_missing"
 
 
 @pytest.mark.parametrize("level", ["pull", "task"])
