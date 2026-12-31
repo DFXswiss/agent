@@ -1474,6 +1474,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " job automerge.merge_after, coordinator.next_steps or a changed release works out another answer"
             " (20261231101500_merge_after_stored); derived from tables that keep their own history",
         ),
+        "core_pull_wait": (
+            "3c",
+            "what the next step of an open pull request waits for now, replaced when the job openpulls.sweep sees"
+            " another wait (openpulls.wakes, 20261231071500_core_pull_order_limit); every order the guard made for it"
+            " is in core_pull_order with its step",
+        ),
         "covered_pull_shown": (
             "3c",
             "what a list shows of an open pull request of a covered repository, replaced as core_pull_shown"
@@ -1807,6 +1813,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
             " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
+        ),
+        "rules_release": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per release of a pull request that changes"
+            " rules documents, which counts for its head alone (ADR-4767, personacts/rules.py)",
         ),
         "core_default_head": (
             "kept",

@@ -121,6 +121,7 @@ PASSING: dict[str, Any] = {
     "changes_requested": False,
     "criteria": True,
     "protected": False,
+    "rules_files": "none",
     "approvals": 0,
     "named_checks": "none",
     "head_at": "2026-11-21T10:00:00.000Z",

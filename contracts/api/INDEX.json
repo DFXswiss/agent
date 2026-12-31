@@ -11935,6 +11935,28 @@
       "owner": "ADR-3819"
     },
     {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release",
+      "name": "org-pull-rules-release-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "body",
+      "request": "api/org-pull-rules-release-post.request.json",
+      "response": "api/org-pull-rules-release-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4767"
+    },
+    {
       "method": "PUT",
       "path": "/v1/me/github-account",
       "name": "me-github-account-put",

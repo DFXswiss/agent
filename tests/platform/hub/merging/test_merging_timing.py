@@ -331,8 +331,8 @@ VALUES (%(expired)s, %(org)s, %(wg)s, 'dfxswiss/agent', 502, 'b-expired', repeat
   %(now)s, %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true, "heavy_rows_v2": "success"}}'::jsonb, true,
-  %(now)s, %(now)s,
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base,
+  '{{"open": true, "heavy_rows_v2": "success", "rules_files": "none"}}'::jsonb, true, %(now)s, %(now)s,
   md5(p.number::text) || repeat('0', 8)
   FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.org_id = %(org)s
   AND r.full_name = 'dfxswiss/agent';

@@ -456,7 +456,8 @@ SPEC_ATTENTION = {
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
         " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
-        " wake_undelivered wake_pending wake_unknown",  # ADR-4685 (contracts/changes/STEP-WAKE.md)
+        " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
+        " pulls_unheard",  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": (
@@ -774,9 +775,13 @@ CI_START_AUDIT = "pr.ci_start"
 WORKFLOW_RUN_AUDIT = "pr.workflow_run"
 """A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
 INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
-"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
-contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
+ADR2852_AUDIT = (
+    "measuring_run.start measuring_run.stop measuring_run.standstill measuring_run.standstill_over"
+    " measuring_setting.set"
+)
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task, or the hub
+noticed that a run stands still or no longer does (ADR-2852, contracts/changes/ADR-2852.md); the read comes from
+INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
@@ -787,6 +792,9 @@ task to merge after Review 1, or took it back; the two reads come from INDEX.jso
 MERGE_OWNERS_AUDIT = "org.merge_owner"
 """ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
 finished pull requests of a person at once; the read comes from INDEX.json."""
+ADR4767_AUDIT = "pr.rules_release"
+"""An admin of a repository released one pull request that changes rules documents alone (ADR-4767,
+contracts/changes/ADR-4767.md)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
@@ -996,9 +1004,9 @@ SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
     " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
     " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
-    " protected_path merge_method approvals named_checks quiet_time heavy_rows summary_missing"
-    " ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope constraints_unjudged"
-    " refused outdated stopped"
+    " protected_path rules_mixed rules_release merge_method approvals named_checks quiet_time heavy_rows"
+    " summary_missing ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope"
+    " constraints_unjudged refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the
 order the hub checks them, then what holds only the Ready of a draft, then the reasons a hand-over to the merge executor

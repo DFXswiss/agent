@@ -150,15 +150,16 @@ def _by_itself(row: Sequence[Any]) -> bool:
 def _by_admin(connection: Any, row: Sequence[Any], now: datetime, marked: list[UUID]) -> bool:
     """Whether the hub may still take the pull request out of draft by itself (`conditions.NOT_ADMIN`): it comes from
     an admin or from a person whose pull requests the hub merges at once (`agent_hub.automerge.owners.ADMIN_OR_OWNER`),
-    or an open merge order covers it (`orders.COVERS_PULL`). First, at the hub's time `now`, the sign of every newest
+    an open merge order covers it (`orders.COVERS_PULL`), or an admin of the repository released its rules documents at
+    its present head (`rulesrelease.CORE`). First, at the hub's time `now`, the sign of every newest
     kept read of the default branch older than `heads.MAX_AGE_S` (`heads.expire`), as the executor asks it
     (`owners.holds`), so a merge owner's head proof never decides Ready on a read older than that (follow-up of #4526,
     point R2); the repositories it marked go into `marked` (`asked.after_commit` around the caller's transaction)."""
-    from agent_hub.automerge import heads, orders, owners  # noqa: PLC0415 - `automerge` imports this package
+    from agent_hub.automerge import heads, orders, owners, rulesrelease  # noqa: PLC0415 - `automerge` imports this
 
     marked.extend(heads.expire(connection, now))
     question = (
-        f"SELECT {owners.ADMIN_OR_OWNER} OR {orders.COVERS_PULL} FROM hub.core_pull p"
+        f"SELECT {owners.ADMIN_OR_OWNER} OR {orders.COVERS_PULL} OR {rulesrelease.CORE} FROM hub.core_pull p"
         " WHERE p.repo_id = %s AND p.number = %s"
     )
     found = connection.execute(question, (row[1], int(row[2]))).fetchone()

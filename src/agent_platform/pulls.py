@@ -150,6 +150,8 @@ AUTO_MERGE_REASONS = (
     "pr_text",
     "merge_criteria",
     "protected_path",
+    "rules_mixed",
+    "rules_release",
     "merge_method",
     "approvals",
     "named_checks",
@@ -194,6 +196,7 @@ AUTO_MERGE_PERSON = {
     "release_base": "the hub merges no release by itself: a person merges it",
     "base_not_allowed": "the hub merges nothing into this base by itself: a person merges it",
     "protected_path": "it changes a protected path, or the hub could not rule that out: a person merges it",
+    "rules_release": "it changes rules documents: an admin of its repository releases it (pr release-rules)",
 }
 """Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
 from merging and no person."""
@@ -206,11 +209,16 @@ AUTO_MERGE_NEXT = {
     "not_mergeable": "the task resolves the conflict with the base, if GitHub reports one",
     "changes_requested": "the task makes the requested changes",
     "pr_text": "the task corrects the title or the text",
+    "merge_method": (
+        "a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again"
+    ),
     "heavy_rows": "the task enters the results of the heavy test runs",
     "summary_missing": "the task adds the summary to the text",
     "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
     "ready_stopped": "a person marks it ready",
-    "ready_unread": "the hub reads the draft hold and the approval rules again, or a person marks it ready",
+    "ready_unread": (
+        "the hub reads the draft hold, the approval rules and the heavy test runs again, or a person marks it ready"
+    ),
     "refused": "the hub tries again when the pull request changes",
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }

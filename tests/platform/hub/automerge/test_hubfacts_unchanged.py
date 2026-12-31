@@ -166,6 +166,33 @@ def test_the_facts_keep_how_far_no_run_of_the_head_is_missing(lane: Lane) -> Non
     assert proven() == lane.scene.clock() - timedelta(seconds=mirrored.PROVEN_S)
 
 
+@pytest.mark.parametrize("lacks", ["created_at", "workflow_file"])
+def test_a_list_of_runs_the_mirror_cannot_give_is_proven_by_the_time_github_was_asked(lane: Lane, lacks: str) -> None:
+    """The ledger proves the workflow runs of the head, but the mirror lacks the time or the file of one, so the build
+    read them at GitHub. Red before: the older time of the ledger stood for GitHub's answer and held the recovery of a
+    lost start back."""
+    lane.due()
+    lane.build()
+    lane.due()
+    lane.build()
+    lane.scene.execute(f"UPDATE hub.gh_workflow_run SET {lacks} = NULL")
+    behind = 600
+    lane.scene.clock.advance(behind + 300)
+    lane.scene.healthy(ahead=-behind)
+    lane.stored.reconciled(lane.scene.clock())
+    lane.changed()
+    held = lane.scene.held()
+    assert held.head is not None
+    assert held.head.flows
+    assert held.answer(f"/repos/{STORED}/actions/runs", (("head_sha", HEAD),)) is None
+    assert held.proven_at < lane.scene.clock() - timedelta(seconds=behind)
+    lane.github.known.clear()  # so an answer as before is counted too
+    lane.github.spent()
+    lane.build()
+    assert f"/repos/{REPO}/actions/runs" in lane.github.spent()
+    assert lane.stored.desk.rows("SELECT proven_at FROM hub.core_pull_facts") == [(lane.scene.clock(),)]
+
+
 def test_the_job_of_the_events_renews_the_same_way(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
     lane.scene.reader(review1_on_head=True, review1_result="no_defect")
     lane.ready(told=True)

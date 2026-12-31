@@ -34,7 +34,7 @@ What the platform does after a refusal (unchanged by this decision):
 
 - The runner continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes.
 - After a rate limit it then keeps probing for about eight days; after an overload or a server error it gives up after the third attempt, and nothing continues the turn.
-- It never continues a turn ended by a refused sign-in, a billing refusal or another class.
+- It never continues a turn ended by a billing refusal or another class, and one ended by a refused sign-in only in a subagent (since #4729; before, in no session).
 - Apart from the runner, the hub's supervision (ADR-1490) wakes a task whose turn ended so once after 120 seconds, and at most twice under one input of a person, but only while a pull request the task changed lacks a clean review of its head.
 - A session that got no model access at its start fails with `model_access_unavailable`; the hub continues its task only when the owner stores an access, never by time.
 
@@ -78,7 +78,8 @@ What the platform does after a refusal (unchanged by this decision):
   When the stop that gave the time no longer holds while an older one of the same class does (the session of the newer one ended), `state_at` follows the stop that holds, and so does the `since` of the record.
 - The runner reports the `idle` transition before the wait of its continuation, maybe in a later push.
   For 60 seconds after a rate limit, an overload or a server error the hub therefore expects that report: the record is `working/model_retry` with the end of that time as `wait_until`, and the job of the timed records derives it again then.
-  A refused sign-in and a billing refusal are never continued and are `blocked/model_refused` at once.
+  The hub expects it after a refused sign-in as well while a subagent of the task rests with that stop, since the runner continues a subagent's turn after one (#4729).
+  A main session's refused sign-in and a billing refusal are never continued and are `blocked/model_refused` at once.
 - The attention record is `working/model_retry` (state word `paused`, `wait_until`) while a continuation of the runner is due, as before, and `blocked/model_refused` (state word `failed`) once nothing continues the turn.
 - `blocked/model_refused` is a notification occasion like every record of `blocked`, and the task page shows it with its time.
 - The `since` of that record is the time of the stop (the task's `state_at`), not the time the wait for the runner's report ended or the task came back to the stop after a pause (`agent_hub.attention.store._next`).
@@ -100,7 +101,7 @@ What the platform does after a refusal (unchanged by this decision):
 
 ### 3. No automatic continuation is added
 
-- The classes the runner gives up on are those where a blind repetition costs money or cannot help (a refused sign-in, a billing refusal) or where three attempts already failed.
+- The classes the runner gives up on are those where a blind repetition costs money or cannot help (a main session's refused sign-in, a billing refusal) or where three attempts already failed.
 - A continuation by the hub would need a new wake of a resting session with its own bounds, which is a decision of its own and not part of this one.
 
 ### 4. Runner version
