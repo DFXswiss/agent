@@ -430,6 +430,10 @@
       "group": "read"
     },
     {
+      "action": "ops.log_access",
+      "group": "platform"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },

@@ -10,12 +10,13 @@ ADR-027 section 3 (additive), ADR-4753.
 
 ## Live channel
 
-New frame `platform_operations` of `GET /v1/stream`, `{}`: an item changed, the client reads the endpoint again.
+New frame `platform_operations` of `GET /v1/stream`, `{}`: an item changed or was measured again, the client reads the endpoint again.
 Only people with a live platform role get it.
 
 ## Audit
 
-New action `read.platform.operations` with an empty detail.
+- New action `read.platform.operations` with an empty detail.
+- New action `ops.log_access` with `{state, from_state}`: the log store answers the hub's login otherwise than before.
 
 ## Data
 

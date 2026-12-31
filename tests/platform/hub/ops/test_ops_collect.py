@@ -70,15 +70,17 @@ def test_the_data_volume_without_a_figure_is_grey(monkeypatch: pytest.MonkeyPatc
     ("status", "colour"), [("ok", GREEN), ("degraded", YELLOW), ("stale", RED), ("failed", RED), ("unknown", GREY)]
 )
 def test_the_backup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: str, colour: str) -> None:
-    """As the health route judges it, with the time of the last good one; without a read of the last minute grey."""
+    """As the health route judges it, with the time of the last good one, measured when its file was read, not when it
+    was collected; without a read of the last minute grey."""
     monkeypatch.setattr(backup, "STATES", backup.StateStore())
+    assert collect.backup_item(tmp_path, FIXED_NOW) == Item("backup", "backup", "unknown", GREY)
     last = FIXED_NOW - timedelta(hours=7)
     backup.STATES.put(tmp_path, (FIXED_NOW, BackupState(status, (), last, None, None)))
-    found = collect.backup_item(tmp_path, FIXED_NOW)
-    assert (*shown(found), found.value) == (status, colour, {"last_success_at": format_time(last)})
-    assert valid(found)
-    old = collect.backup_item(tmp_path, MINUTE)
-    assert (*shown(old), old.value) == ("unknown", GREY, {})
+    for seconds in (0, 14):
+        found = collect.backup_item(tmp_path, FIXED_NOW + timedelta(seconds=seconds))
+        assert (*shown(found), found.value) == (status, colour, {"last_success_at": format_time(last)})
+        assert valid(found, backup.CACHE_SECONDS)
+    assert collect.backup_item(tmp_path, MINUTE) == Item("backup", "backup", "unknown", GREY)
     assert collect.backup_item(None, FIXED_NOW) == Item("backup", "backup", "not_measured", GREY)
 
 

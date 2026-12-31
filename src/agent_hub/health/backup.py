@@ -39,7 +39,7 @@ import os
 import re
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -328,6 +328,8 @@ class Served:
 
     state: BackupState
     keep_seconds: int
+    read_at: datetime | None = field(default=None, compare=False)
+    """When the read of the state ended; None while no current one is held."""
 
 
 class StateStore:
@@ -360,7 +362,7 @@ class StateStore:
             return Served(UNREADABLE, 0)
         age = (now - entry[0]).total_seconds()
         if 0 <= age < CACHE_SECONDS:
-            return Served(entry[1], math.floor(CACHE_SECONDS - age))
+            return Served(entry[1], math.floor(CACHE_SECONDS - age), entry[0])
         return Served(UNREADABLE, 0)
 
 

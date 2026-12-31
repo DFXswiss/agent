@@ -8,10 +8,12 @@
 --
 -- `kind` and `state` are bound by their form only, so a further writer adds a kind without a migration. A colour that
 -- says something (green, yellow, red) needs a measurement and the end of its validity: missing data is always grey.
--- `rank` is the order "worst first", kept with the row, so no request ranks colours.
+-- `rank` is the order "worst first", kept with the row, so no request ranks colours; a reader ranks an expired row as
+-- grey (2), whatever colour its writer left.
 --
 -- The rows are derived from what the hub knows elsewhere: a writer overwrites its item, and removes it when the item is
--- gone (a removed device). No export carries the table; the next passes of the jobs fill it. This migration creates
+-- gone (a removed device). What only a row held, whether the log store answers the hub, is kept in the audit on each
+-- change (`ops.log_access`). No export carries the table; the next passes of the jobs fill it. This migration creates
 -- structure only and no entry. Additive: the previous hub code starts on this schema and never reads the new table.
 
 CREATE TABLE hub.ops_item (

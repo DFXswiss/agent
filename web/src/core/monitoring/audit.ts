@@ -192,6 +192,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'operation.received',
   'operation.rejected',
   'operation.succeeded',
+  'ops.log_access',
   'orchestration.claim',
   'orchestration.lead',
   'orchestration.pass',

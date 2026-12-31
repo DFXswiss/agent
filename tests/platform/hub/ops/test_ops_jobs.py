@@ -1,7 +1,8 @@
 """U-HUB-ops (jobs): the passes that fill the operations page (`agent_hub.ops.jobs`, ADR-4753) and everything that
 wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
-or went, an enrolment, an operator's change, a new state of the backup or of the waiting subscriptions, and the end of
-a stored measurement."""
+or went or has another capacity, an enrolment, an operator's change, a new state of the backup or of the waiting
+subscriptions, and the end of a stored measurement. That a release closes or opens a device wakes it as well is tested
+with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
 
 from __future__ import annotations
 
@@ -62,9 +63,11 @@ def test_the_jobs_and_the_subscriber_are_discovered() -> None:
     assert set(found) == {"ops.collect", "ops.log_access"}
     assert (found["ops.collect"].interval_seconds, found["ops.collect"].wakeable) == (15.0, True)
     assert found["ops.log_access"].interval_seconds == 300.0
-    assert dict(discover(SIGNAL_SUBSCRIBERS))["ops"] == {"device.presence": [ops_signals.on_presence]}
-    # a measurement outlives a late pass of its job
+    subscribers = {"device.presence": [ops_signals.on_device], "device.capacity": [ops_signals.on_device]}
+    assert dict(discover(SIGNAL_SUBSCRIBERS))["ops"] == subscribers
+    # a measurement outlives a late pass of its job, and every regular pass renews it
     assert store.FRESH_SECONDS >= 4 * jobs.COLLECT_SECONDS
+    assert store.RENEW_SECONDS < jobs.COLLECT_SECONDS
     assert collect.LOG_ACCESS_FRESH_SECONDS >= 2 * collect.LOG_ACCESS_SECONDS + client.TIMEOUT_SECONDS
 
 
@@ -83,7 +86,9 @@ def test_a_pass_fills_the_page_and_a_device_that_went_is_told(
     watch.hub.clock.advance(15)
     watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
     jobs.collect_items(context)
-    assert told(published) == []  # measured again, nothing new
+    assert told(published) == [operator]  # measured again: the new ends reach an open page by the event
+    jobs.collect_items(context)
+    assert told(published) == []  # woken again at once: nothing to say
     watch.desk.offline(watch.own)
     jobs.collect_items(context)
     assert colours(watch.hub)[f"device:{watch.own.id}"] == RED
@@ -133,18 +138,35 @@ def test_the_log_access_is_stored_by_its_own_job(
     assert colours(hub) == {"log_access": GREEN}
     assert told(published) == [operator, operator]
     logs.status = 503
+    failed_at = hub.clock.advance(300)
     assert jobs.check_log_access(configured) == "failed"
     jobs.collect_items(configured)  # the other job leaves this item alone
     assert colours(hub)["log_access"] == RED
+    hub.clock.advance(300)
+    assert jobs.check_log_access(configured) == "failed"
+    logs.status = 200
+    assert jobs.check_log_access(configured) == "ok"
+    # the row holds the newest state alone; when it changed stays in the audit, a repeated state adds nothing
+    with hub.pool.connection() as connection:
+        rows = connection.execute(
+            "SELECT at, actor_kind, detail FROM hub.audit WHERE action = 'ops.log_access' ORDER BY seq"
+        ).fetchall()
+    states = [None, "not_measured", "ok", "failed", "ok"]
+    changes = zip(states[1:], states[:-1], strict=True)
+    assert [row[1:] for row in rows] == [("hub", {"state": new, "from_state": old}) for new, old in changes]
+    assert rows[2][0] == failed_at
 
 
 # --- what wakes the collection ---------------------------------------------------------------------------------------
 
 
-def test_a_device_that_came_or_went_wakes_it(hub: HubHarness, woken: list[tuple[str, float]]) -> None:
+def test_a_device_that_came_or_went_or_has_another_capacity_wakes_it(
+    hub: HubHarness, woken: list[tuple[str, float]]
+) -> None:
     signals.configure({name: list(found) for name, found in ops_signals.SUBSCRIBERS.items()})
     signals.emit("device.presence", device_id=UUID(int=1), online=0)
-    assert woken == NOW
+    signals.emit("device.capacity", device_id=UUID(int=1))
+    assert woken == NOW + NOW
 
 
 def test_an_enrolment_and_an_operators_change_wake_it(watch: Watch, woken: list[tuple[str, float]]) -> None:

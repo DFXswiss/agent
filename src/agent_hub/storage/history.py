@@ -1989,7 +1989,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ops_item": (
             "3c",
             "the state of each item of the operations page, found anew by its writer from what the hub knows elsewhere;"
-            " the row of an item that is gone is removed (20261231113500_ops_item)",
+            " what only the row held, whether the log store answers the hub, is in the audit on each change"
+            " (ops.log_access); the row of an item that is gone is removed (20261231113500_ops_item)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

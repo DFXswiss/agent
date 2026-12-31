@@ -2660,6 +2660,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "ops.log_access": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["ok", "failed", "not_measured"]}],
+            "from_state": [{"type": "string", "enum": ["ok", "failed", "not_measured"]}, {"type": "null"}],
+        },
+        "required": ["state", "from_state"],
+    },
     "orchestration.claim": {
         "properties": {
             "step": [{"type": "string", "enum": ["take", "renew", "handover", "release"]}],
