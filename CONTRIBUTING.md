@@ -612,7 +612,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
 - **The hub merges every finished pull request of an admin by itself** ([KONZEPT E-60](docs/platform/KONZEPT.md#e-60), supplements of 2026-12-24 and 2026-12-26; [the rule](docs/pull-request-lifecycle.md#the-hub-merges-by-itself)).
   While the hub's switch `hub_self_merge` is on, a pull request into `develop` that a task of an admin of the organization created is taken out of draft and merged by the hub at once when its conditions hold at its head, and nobody asks it to.
-  Every other pull request waits `not_admin`: a person merges it, or an admin's merge order covers it.
+  Every other pull request waits `not_admin`: a person merges it, an admin's merge order covers it, or an admin of the repository released it as a rules pull request ([Rules documents](#rules-documents)).
   A pull request of a merge owner of the organization (a task they started created it, or, with no task, their own confirmed GitHub account opened it) the hub merges at once without the holds `not_admin`, `not_eligible` and `protected_path`.
   That holds also for one that changes `.github/`, the guard or the auto-merge code ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-28).
   In a core repository that holds also with no link to a task; outside the core repositories only a pull request a platform task created counts, since the hub has no row of any other there.
@@ -721,9 +721,10 @@ Every rules pull request needs the explicit release of an admin of the repositor
 - Every later push ends the release, also one that only takes the base branch in; the new head needs its own.
 - Until the head is released, the hub refuses the merge with the reason `rules_release`.
 - An admin may give the release through their own AI agent, which passes it on to the hub in the admin's name.
-  A locally connected agent does so with `agent-platform pr release-rules --repo DFXswiss/agent --pr <n>`, and the hosted orchestrator with the operation `github.release_rules`.
+  A locally connected agent and the hosted orchestrator do so with `agent-platform pr release-rules --repo DFXswiss/agent --pr <n> --head <sha>`, and the hosted orchestrator also with the operation `github.release_rules`.
 - An agent passes on only a release the admin gave for that one pull request; it never infers one from another order.
 - With the release the hub merges the pull request as soon as every other condition of **Merge** above holds; it needs no auto-merge class for that and declares none.
+  The release lifts `not_admin` and `not_eligible` for that pull request and head, as a merge order does, and nothing else.
 - The release is one more condition of the merge and replaces none: Review 1, Review 2 and the checks hold as for every pull request.
 
 **No general release.**
