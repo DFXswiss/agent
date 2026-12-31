@@ -1283,7 +1283,11 @@
    "MAX_HOLDERS": "time",
    "PREFERENCES_MAX": "answer"
   },
+  "src/agent_hub/measuring/rows.py": {
+   "_MAXIMUM": "integer"
+  },
   "src/agent_hub/measuring/rules.py": {
+   "DEFAULT_MAXIMUM": "time",
    "MAX_LINE_BYTES": "size",
    "MAX_LOSSES": "retry",
    "MAX_ROWS": "size"
