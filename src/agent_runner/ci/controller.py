@@ -232,7 +232,9 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
   names the attempts. A run whose end the schedule does not count (`uncounted`: a restart of the runner cut it) uses up
-  none of them, so no number of restarts leaves a check in `error`.
+  none of them, so no number of restarts leaves a check in `error`. While the schedule is not known the decision waits
+  (`Run.awaiting`, `_judge`), also across a restart of the controller; on a draft the poll does not follow, a check only
+  starts of ADR-4463 asked for then ends with its own error, from the ledger alone (`_judge_left`).
   `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and `cancelled` never run again
   by themselves, and without the hub's schedule nothing does.
 
@@ -527,9 +529,11 @@ BYPASS_KEEP_S = 2 * 3600.0
 confirmed (`StartIntent.since`), by the monotonic clock: longer than the hub keeps a start open
 (`agent_hub.cistart.store.OPEN_FOR_S`, one hour), so a start that is forgotten can never be taken again. One the hub
 still lists is never forgotten, nor is any while its list cannot be read."""
-CLOCK_DRIFT = 1.001
-"""How much faster this device's monotonic clock may run than the hub's clock says time passes (`_given`): twice the
-most a clock is slewed while it is set right (500 ppm), so an age is never taken for too short."""
+CLOCK_DRIFT = 1.002
+"""How much faster this device's monotonic clock may run than the hub's says time passes (`_given`), so an age is never
+taken for too short. A clock that is set right is slewed by at most 500 ppm, and the two may be slewed in opposite
+directions: 1.0005 / 0.9995 is a little more than 1.001. The rest, as much again, is margin for how far the clocks
+themselves are off. A start of the last minute counts as at most 0.12 seconds older by it."""
 (HEAD_NOT_SYNCED,) = WAITING
 """What a start of ADR-4463 waits for of the poll (`Controller._start_lacks`): it does not follow the head by itself.
 Reported to the hub, which shows it and keeps the start open."""
@@ -1296,8 +1300,9 @@ class StartIntent:
 def _given(age: object, asked: float) -> float | None:
     """The earliest moment, by this controller's monotonic clock, at which the hub can have taken a start that was `age`
     milliseconds old when the hub answered: the controller asked at `asked`, and the hub answered no earlier. No wall
-    clock of this device is read, and a device that slept counts the start as older, never as younger. None when the
-    answer says no age: an older hub or runner, or a hub whose clock was set back."""
+    clock of this device is read, and a device that slept counts the start as older, never as younger. The hub counts the
+    age by a clock nobody sets back (`agent_hub.cistart.age`). None when the answer says no age: an older hub or runner,
+    or a hub that started again since it took the start."""
     if not isinstance(age, int) or isinstance(age, bool) or age < 0:
         return None
     return asked - age / 1000.0 * CLOCK_DRIFT
@@ -1836,6 +1841,9 @@ class Controller:
     ended_runs: dict[EndedKey, Ended] = field(default_factory=dict)
     """Ended runs of an earlier start whose key a restart must know: the attempt (`Run.attempt`) and the end state, from
     the ledger (`ended`), taken up by `_new_run` (Review 1 round 3 of #1061)."""
+    unjudged_since: dict[EndedKey, float] = field(default_factory=dict)
+    """Since when the waiting retry decision of an ended run of a head not followed waits (the controller's clock,
+    `_judge_left`); in memory only, an entry goes with its decision."""
     left_runs: dict[EndedKey, tuple[int, str, float]] = field(default_factory=dict)
     """The runs of a head or definition the controller left (`_leave_run`): the last attempt, its end state and when it
     was left (wall clock); a run still open then counts as `error`. When the head or definition comes back, a check goes
@@ -2576,6 +2584,7 @@ class Controller:
         for (repository_key, number), head in list(self.heads.items()):
             if repository_key == repository.key:
                 self._end_waiting(repository, number, head.sha, NEW_DEFINITION, keep=head.version)
+        self.unjudged_since = {key: since for key, since in self.unjudged_since.items() if key in self.ended_runs}
 
     def _end_waiting(
         self,
@@ -2613,6 +2622,67 @@ class Controller:
                 if not self._reported(item, number) and not self._yields(item, number):
                     self._leave(item)
 
+    async def _judge_left(self, repository: Repository, pull: Pull) -> None:
+        """Decide the waiting retry decisions of a head that is not followed for them: only starts of ADR-4463 asked for
+        their checks (`PollOnly`), so no read at GitHub is made for them (KONZEPT E-93) and `_judge` never sees them.
+        What the ledger holds is enough (Review 2 of #4562: the status stayed `pending` for ever). Once the hub's
+        schedule, or its definite absence, is known, or the decision waited `UNJUDGED_KEEP_S` (`_judge`'s rule, counted
+        by the monotonic clock from the first look), the check ends with its own error. It is not run again, whatever
+        the schedule says: a run needs the head followed. The next start of it runs it under the next key.
+
+        The decision is over only when GitHub took the statuses, or refused them for good: until then the ledger holds
+        it as waiting and the next poll posts them again, so a restart in between loses none."""
+        key = (repository.key, pull.number)
+        marks = self.poll_only.get(key)
+        if marks is None or marks.sha != pull.head_sha:
+            return
+        judged: dict[str, dict[str, Ended]] = {}
+        for place, found in self.ended_runs.items():
+            pending, name = found[6], place[4]
+            if place[:3] != (*key, pull.head_sha) or pending is None or name not in marks.runs | marks.ordered:
+                continue
+            waited = min(max(0.0, self.wall() - pending), UNJUDGED_KEEP_S)
+            since = self.unjudged_since.setdefault(place, self.clock() - waited)
+            late = found[4] != RUNNER_RESTARTED and self.clock() - since >= UNJUDGED_KEEP_S
+            if self.schedule_known or late:
+                judged.setdefault(place[3], {})[name] = found
+        for version, ended in sorted(judged.items()):
+            if not await self._post_left(repository, pull, version, ended):
+                continue
+            for name, (attempt, state, tries, _final, reason, status, *_waited) in ended.items():
+                place = (*key, pull.head_sha, version, name)
+                self.ended_runs[place] = (attempt, state, tries, True, reason, status, None, False, False)
+                self.unjudged_since.pop(place, None)
+                self.log(f"ci.check_unjudged_ended number={pull.number} check={name}")
+
+    async def _post_left(self, repository: Repository, pull: Pull, version: str, ended: Mapping[str, Ended]) -> bool:
+        """Post the own error of each check of `ended` and the aggregate, as the repository's `statuses` names them
+        (`_judge_left`). The aggregate names the checks of this head the ledger knows as not passed. False when GitHub
+        did not take one of them now."""
+        words: list[tuple[str, str, str]] = []
+        for name, (_attempt, state, _tries, _final, reason, status, _pending, _ordered, own) in sorted(ended.items()):
+            if repository.per_check or own:
+                text = describe(state, reason, 0, None) if status is None else status
+                words.append((f"agent/{name}", STATUS_OF[state], text))
+        if repository.aggregated:
+            place = (repository.key, pull.number, pull.head_sha, version)
+            known = {key[4]: found[1] for key, found in self.ended_runs.items() if key[:4] == place and found[6] is None}
+            known |= {name: found[1] for name, found in ended.items()}
+            state = aggregate.aggregate(sorted(known.items()), held=False)[0]
+            named = ", ".join(f"{name} ({aggregate.WORDS[how]})" for name, how in sorted(known.items()) if how != "passed")
+            words.append((aggregate.CONTEXT, state, aggregate.shorten(f"not passed: {named}")))
+        taken = True
+        for context, state, text in words:
+            item = Leftover(repository, pull.head_sha, context, state, stamped(version, text), None, self.clock())
+            if self._reported(item, pull.number) or self._yields(item, pull.number):
+                continue
+            self._leave(item)
+            await self._flush(item)
+            if item in self.leftovers:
+                self.leftovers.remove(item)  # the ledger keeps the decision: posted again on the next poll
+                taken = False
+        return taken
+
     def _waits(
         self, repository: Repository, number: int, sha: str, version: str | None = None, name: str | None = None
     ) -> bool:
@@ -2620,7 +2690,8 @@ class Controller:
         still waits for the hub's schedule (`ended` with `pending`): the restarted controller follows the head for it,
         also a draft without the label `ci`, so `_new_run` restores the decision and `_judge` decides (Review 1 of
         #1181) - only for the base's current definition (`version`), the only one `_new_run` restores. Asked without a
-        check, to follow the head, one queued or ordered for a start of ADR-4463 alone gives no reason (`PollOnly`)."""
+        check, to follow the head, one queued or ordered for a start of ADR-4463 alone gives no reason (`PollOnly`):
+        `_judge_left` decides that one from the ledger."""
         marks = self.poll_only.get((repository.key, number))
         left = marks.runs | marks.ordered if marks is not None and marks.sha == sha and name is None else set[str]()
         return any(
@@ -3892,6 +3963,7 @@ class Controller:
         if not ordered and not allowed and not self._start_waits(key, pull.head_sha):
             version = await self._waiting_version(repository, pull)
             if not self._orphaned(repository, pull, version):
+                await self._judge_left(repository, pull)
                 return  # ADR-889 rule 1: such a draft starts nothing - no attribution, status or VM
         release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
         if release is not None:
@@ -3962,7 +4034,7 @@ class Controller:
         current definition (`version`, `_waiting_version`), which `_new_run` restores (`_waits`). A check queued for a
         start of ADR-4463 alone (`PollOnly.runs`) gives no reason either, nor does the order of such a start alone
         (`PollOnly.ordered`) for a check that has not started: it stays in the ledger until the regular poll follows the
-        head."""
+        head. The waiting retry decision of such a check is decided without the head (`_judge_left`)."""
         marks = self.poll_only.get((repository.key, pull.number))
         if marks is None or marks.sha != pull.head_sha:
             marks = PollOnly(pull.head_sha)

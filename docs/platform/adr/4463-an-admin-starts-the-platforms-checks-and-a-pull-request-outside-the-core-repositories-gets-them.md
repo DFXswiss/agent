@@ -95,8 +95,12 @@ The hub does not know which repositories a controller serves.
       A poll reads the starts before the pull requests, so one list without the head is enough, also when no poll saw that head before.
     - The start is older than what this controller itself saw of the head without a break (`_stands`).
       It may have been given before the controller ran, or a failed read or a full page had hidden it, and the pull request may have left and come back by then.
-      The hub says how old the start is (`age_ms`), by its own clock alone.
+      The hub says how old the start is (`age_ms`), by its own clocks alone.
+      The hub process that took the start noted the moment by its monotonic clock, which nobody sets back (`agent_hub.cistart.age`).
+      The age is the larger of what that clock and the wall clock say, so no step of the wall clock back makes a start younger.
+      A process that did not take the start, as after a restart of the hub, says no age.
       The controller counts that back from the moment it asked, by its monotonic clock, which gives the earliest moment the start can have been given.
+      It takes the age as 0.2 % longer (`CLOCK_DRIFT`): each of the two clocks may be slewed by 0.05 % while it is set right, in opposite directions, and the rest is margin.
       Only a start given after the last list without the head, or after the controller's own first poll, stands.
       No wall clock of the device counts; an answer that took long and a device that slept make a start older, never younger.
       A start without an age is over.
@@ -160,6 +164,10 @@ Every call of the controller at GitHub (`src/agent_runner/ci/github.py`) and wha
 After a restart the gate reads the Review 1 of a followed head once more, with or without such a start.
 Where such a start left no check held, the gate counts the Review 1 instead of the tick and begins with the next poll, as without the start.
 A check the label `ci` queued and only such a start ordered gives a restarted controller no reason to follow a draft without the label.
+Where that check had ended in an error whose retry still waited for the hub's schedule, the ledger decides it (`Controller._judge_left`).
+Once the schedule is known, or after the five minutes every such decision waits, the check ends with its own error, on its status and on `agent/ci`.
+A check that a restart of the runner cut waits for the schedule without that limit, as everywhere.
+It is not run again: a run needs the head followed, which is a read, and a new start runs it.
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.
 The facts read are those without the start, and the transfers those of an ordinary start of the same checks.
 
@@ -203,7 +211,7 @@ A session's `ci.rerun` stays as it was: its task's own pull requests alone conce
 A start past the review rule lives at the controller as a noted start, and from the hub's confirmation on as a release.
 Each cell names what happens; the last column names the tests that hold the row, listed below the tables.
 "Revoked" is point 13: nothing is released, and the hub gets `pull_request_left`.
-Every row but S8, S9, S11, S15, R11, the missing age and the missing download link is also an event of the random courses (T).
+Every row but S8, S9, S11, S15, R11 and the missing download link is also an event of the random courses (T).
 
 The start (`StartIntent`):
 
@@ -218,7 +226,9 @@ The start (`StartIntent`):
 | an hour passes | the hub ends it `expired`; the note goes after two hours | the hub took it before, or refuses the end | S3, S15 |
 | the device's wall clock is off, or jumps | nothing: no note and no age depends on it | the same | S24, S25 |
 | the hub's answer takes long | its age counts from the moment it was asked for | the same | S26 |
-| the answer names no age | revoked on its first read | not reached | S22 |
+| the hub's wall clock is set back | nothing: its age counts by the hub's monotonic clock | the same | S27 |
+| the hub starts again | revoked on its first read; one noted before stands | the same end is asked again | S28 |
+| the answer names no age | revoked on its first read | not reached | S22, S28 |
 | the ledger takes no write | `taken` is not asked; judged again on the next poll | written before it was asked | S4 |
 | a revocation is not written | the ledger names the start as revoked already | the same | S16 |
 | pull request closed or another head | revoked, seen before or not; `taken` is never asked | revoked; a `taken` the hub has stays its end | S5, S13, S22 |
@@ -274,6 +284,7 @@ The tests are in `tests/platform/runner/ci/`, in `test_starts_controller.py`, `t
   It drives the controller beside the runner's real area and a fake of the hub's endpoints through seeded random courses of these events.
   After every event it checks that nothing ran without a live, unspent release and that GitHub was asked nothing more.
   Whether a start still stands it judges by GitHub's answers alone, never by what the controller noticed.
+  At the end no status of a check stays `pending` that no Review 1 and no workgroup holds.
 - S1: `test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again`, `test_a_failed_end_keeps_the_intent`
 - S2: `test_a_lost_answer_to_taken_releases_nothing_once_the_pull_request_left`,
   `test_an_uncertain_taken_ends_for_good_once_the_pull_request_left`, `test_the_ledger_never_says_that_an_admins_start_is_live`
@@ -310,6 +321,11 @@ The tests are in `tests/platform/runner/ci/`, in `test_starts_controller.py`, `t
 - S24: `test_a_clock_that_jumps_never_brings_a_revoked_start_back`
 - S25: `test_no_clock_of_the_device_says_how_old_a_start_is`
 - S26: `test_an_answer_that_took_long_makes_no_start_younger`
+- S27: `test_a_hub_clock_set_back_makes_no_start_younger`, and at the hub
+  `test_the_age_of_a_start_does_not_go_back_with_the_hubs_clock` (`test_admin_and_outside.py`)
+- S28: `test_a_start_a_hub_that_began_again_no_longer_places_is_over`
+- The retry decision of a draft nobody follows: `test_a_retry_decision_of_a_draft_not_followed_ends_its_check`,
+  `test_a_retry_decision_github_did_not_hear_of_outlives_a_restart`
 - R1: `test_a_spent_release_starts_one_check_whatever_the_runner_forgot`, against the runner's real area
 - R2: `test_a_start_that_never_left_keeps_its_release`
 - R3: `test_a_restart_ends_the_release_that_waits_and_follows_the_check_that_runs`,
@@ -359,6 +375,9 @@ An admin's start in a listed repository may then be refused `other_workgroup` un
 A hub from before `age_ms` does not say the age of a start, and a runner from before it does not relay it.
 This controller then ends every start past the review rule `pull_request_left`.
 So the hub is deployed first, and the runner with this controller or before it.
+A hub of #4562 counts the age by its wall clock alone, so with it a step of that clock back still makes a start younger, whatever controller asks.
+The field itself is the same for every hub, runner and controller that knows it.
+A controller of #4562 leaves the retry decision of a draft it does not follow open; the next one decides it from the same ledger.
 The previous controller goes on judging by `created_at` and the clock of its device, whatever hub and runner it has.
 `pull_request_left` stands for a revocation after a restart as well: a reason of its own needs a migration, and an older hub refuses it.
 An older hub refuses the field `past_review` and the new reasons with `400 request_invalid`.
@@ -385,10 +404,10 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
   The admin gives it again: a list that says "not there" is never taken for a late one, because that is what let a closed one through.
 - A check such a start began is followed to its end, also when the controller restarts and the draft lost its label meanwhile.
   The poll reads the definition for that head until the check ended, as it does without the restart.
-- The age of a start is the difference of two readings of the hub's own clock.
-  When that clock is set back between them the start reads too young by as much.
-  Where it falls behind the start itself the hub says no age and the start is over; a smaller step nobody can notice.
-  A start given before a closure may then run once, if no poll read it before the closure and the pull request opened again.
+- A start given before a restart of the hub that no poll had read yet is over, because the new process does not know its age.
+  The admin gives it again.
+  That counts on the one hub process a database has ([hub-operation.md](../runbooks/hub-operation.md)); with a second one a start the other took is over as well.
+- A step of the hub's wall clock ahead makes the open starts older, so one of the minutes before may be over although its head stayed.
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.
@@ -401,6 +420,7 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 
 - Keep the keys of every started check on the runner's disk: a second durable record beside the ledger, with its own expiry.
   The ledger already says that the key is spent, so asking without starting needs no other one.
+- Follow the draft for the retry decision that waits after a restart: that reads its definition, a fact, for a start of this decision alone.
 - Let such a start follow the draft, as an ordinary one does: that reads its definition, a fact, which E-93 excludes.
 - Let the poll fetch the code of every followed head ahead and keep it, at most 8 GiB, so that a start finds it: it was built first and removed.
   It moved the code of heads nobody starts a check of, kept files on a device that [E-96](../KONZEPT.md#e-96) wants as it was, and filled a small disk.
@@ -417,6 +437,14 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
   With a clock up to two minutes behind the hub's, which the hub accepts, a start given before a closure looked younger than it, and its check ran.
 - Add those two minutes to the comparison as a margin: every start given within two minutes after a push or a reopening would be refused.
   An admin gives one exactly then, and a clock that jumps further would still let one through.
+- Count the age by the hub's wall clock alone, as #4562 did: that clock set back by some seconds let a start given before a closure run.
+- Keep the hub's boot and its boot clock in the row of the start: a migration that gains only the starts of the last poll before a restart of the hub.
+  A hub on another host, or one that booted, has no use for them.
+- Take the time of the database: that is a wall clock as well, and PostgreSQL offers no other one.
+- Number the starts and the hub's answers instead of timing them: exact only when the controller asks the hub once more after each list of pull requests.
+  Without that second call it refuses starts given right after a push or a reopening, or leaves a gap.
+- Let the hub revoke by its own rows of the pull request: they may lag, and the controller sees closures they never show.
+- Let the controller watch the hub's clock from poll to poll and correct the age: a step back and one ahead between two polls cannot be seen.
 - Tell a start's place by the order of the hub's lists: one the list before the closure did not name came after it.
   The hub leaves a start out while its own records show another head, and when the page is full, so a missing name proves nothing.
 - Mark a revocation in the ledger when it happens, as #4470 did: the mark is lost when that one write fails.

@@ -22,12 +22,14 @@ request outside the core repositories."""
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 from typing import Any
 
 import pytest
 
 from agent_hub.cistart import jobs, store
+from agent_hub.cistart.age import Taken
 from tests.platform.hub.cistart.support import ask, device_end, device_open, listed, review_row, reviewed, unled
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
@@ -88,6 +90,23 @@ def test_an_admin_starts_the_checks_past_a_missing_review_1(checkpoints: Checkpo
     assert [{key: item[key] for key in named} for item in found["past_review"]] == [named]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_open(checkpoints)[1]["past_review"] == []
+
+
+def test_the_age_of_a_start_does_not_go_back_with_the_hubs_clock(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4562, a security defect at `48174130`: the hub's clock was set back between the start and the
+    answer, and the age was too low by as much. The process that took the start says its age by its monotonic clock:
+    here the wall clock says that no time passed, and twenty seconds did. A hub that started again says none."""
+    pull(checkpoints, 48)
+    status, made = ask(checkpoints, checkpoints.scene.admin, 48, past_review=True)
+    assert (status, made["past_review"]) == (200, True), made
+    monkeypatch.setattr(store.TAKEN, "monotonic", lambda: time.monotonic() + 20.0)
+    [item] = device_open(checkpoints)[1]["past_review"]
+    assert 20_000 <= item["age_ms"] < 80_000
+    monkeypatch.setattr(store, "TAKEN", Taken())
+    [item] = device_open(checkpoints)[1]["past_review"]
+    assert (item["id"], item["age_ms"]) == (made["id"], None)
 
 
 @pytest.mark.parametrize("client", [local_client, hosted_client], ids=["local agent", "hosted orchestrator"])

@@ -93,3 +93,9 @@ No heavy check runs in the CI any more, so nothing above that starts or repeats 
 - `ci_retry.heavy`: the hub no longer sends it; the field stays optional in the contract, and a runner reads past it.
 - A retry decision an older controller left waiting for a heavy check ends for good with `error` "stopped: heavy checks never run in the CI" on the check's status, and so does a heavy check it left queued or running, which is cancelled.
 - A person's new command runs only light checks again.
+
+## Changed 2026-12-31: a decision of a draft nobody follows (#4658)
+
+- A restarted controller does not follow a draft without the label `ci` for a waiting decision of a check that only starts of ADR-4463 had ordered: it would read GitHub for such a start.
+  It decides it from the ledger once the schedule is known, or after the same 300 s: the check ends with its own error on its status and the aggregate, and is not run again.
+  The ledger then keeps it as an end judged for good (`final`), without `pending`, once GitHub took the statuses.
