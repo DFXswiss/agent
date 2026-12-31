@@ -152,7 +152,8 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   so does the task `vm-class` (reason `vm_class`: the hub named another class of the device, §1.3 `decisions.vm_size.cpus`); it
   takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
   per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s).
-  The reconcile step `decisions` asks the same way when the hub's decisions change (reason `decisions`, `runner.decisions changed`), with the same log line, record, counter and bound.
+  The reconcile step `decisions` asks the same way when the hub's decisions change (reason `decisions`, `runner.decisions changed leaves=<n> names=<leaf>,…`), with the same log line, record, counter and bound.
+  It asks for no restart when only `idle.session_s` or `idle.vm_s` changed (`decisions.READ_AT_USE`): they are read at each use, and the hub shortens them while sessions wait for room (ADR-4588).
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon.
   A planned restart (reasons `vm_class` and `decisions`) waits while a session starts or resumes, for at most 20 minutes, and while `image build` or `workvm image build` runs beside the daemon, for at most 2 hours (`check.PLANNED_WAIT_S`).
