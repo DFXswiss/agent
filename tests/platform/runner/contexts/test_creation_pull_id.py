@@ -29,7 +29,9 @@ def test_a_creation_of_a_core_pull_request_names_its_id(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
         ck.store.core_org, ck.store.core_repos = ORG, [REPO.lower()]
-        opened = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 544, "id": IDENT})
+        opened = await op(
+            ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 544, "id": IDENT}
+        )
         older = await op(ck, "github.create_pull_request", {"repo": REPO, "head": "other"}, {"number": 545})
         commented = await op(ck, "github.comment", pull(body="x"))
         elsewhere = await op(

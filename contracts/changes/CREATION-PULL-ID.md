@@ -29,6 +29,7 @@ No body, code or field of an existing answer changes.
 
 Either side may be updated first.
 
-- An older hub refuses `pull.id` at `/pull` (an unknown field). A newer runner then sends the row once more without it (`agent_runner.contexts.prlinks.send`), so the row is stored as before.
+- An older hub refuses `pull.id` at `/pull` (an unknown field).
+  A newer runner then sends the row once more without it (`agent_runner.contexts.prlinks.send`), so the row is stored as before.
 - An older runner sends no `pull.id`; the newer hub decides its rows by the times.
 - The hub's `MINIMUM` and the runner raises stay as they are.

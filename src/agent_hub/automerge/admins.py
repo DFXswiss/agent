@@ -65,7 +65,11 @@ def creation_counts(row: LiteralString) -> LiteralString:
         " FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
         " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"
         " '/', 1)) WHERE cc.repo_id = " + row + ".repo_id AND cc.number = " + row + ".number AND (" + row + ".pull_id"
-        " = cg.id OR ((" + row + ".pull_id IS NULL OR cg.id IS NULL) AND " + row + ".at >= cc.created_at - "
+        " = cg.id OR (("
+        + row
+        + ".pull_id IS NULL OR cg.id IS NULL) AND "
+        + row
+        + ".at >= cc.created_at - "
         + CREATION_SKEW
         + "))))"
     )
