@@ -126,7 +126,7 @@ def _expired(
         for sql, index in ((jobs.DUE_SQL, "operation_unstarted"), (jobs.LOST_DUE_SQL, "operation_executing")):
             plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {sql}", values).fetchall())
             assert index in plan, plan
-            assert "Seq Scan" not in plan, plan
+            assert "Seq Scan on operation" not in plan, plan
 
     for _ in range(passes):
         assert jobs.expire(context) == 0

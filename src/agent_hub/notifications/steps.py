@@ -17,6 +17,8 @@ task, for an operation a main session of the task requested:
 - an earlier main session requested it: always. No runner tells the new session.
 
 An operation that asks a person, or whose end gives a session nothing to do (`QUIET`), wakes nobody, as at the runner.
+Nothing here reads or needs a setting of the workgroup or a working mode of the task. A task a person put into the
+mode whose own driver wakes it stays as it was: none of this acts for it (`derive.moded_sql`).
 
 **A session that ended** cannot be told. Its ping waits (`next_at` `infinity`), and the next main session of the task
 takes it over (`carry`, called for every new main session, whoever creates it).
@@ -32,8 +34,12 @@ still delivers it, and the next main session of the task takes it over like that
 stored, so a restart of the hub changes nothing.
 
 **The safety net for subagents** (`missed`). The runner tells a parent the end of its subagent's turn at once. Beside
-that path the job looks for a subagent whose turn ended `MISSED_AFTER` to `MISSED_WINDOW` ago while its parent rested,
-and of which the parent was not told: it logs each as a defect of the event path (`MISSED_METRIC`) and writes the ping.
+that path the job looks for a subagent whose turn ended at least `MISSED_AFTER` ago while its parent rested, and of
+which the parent was not told: it logs each as a defect of the event path (`MISSED_METRIC`) and writes the ping. It
+reads a subagent once after each of its transitions, not in every pass: the process remembers up to where it looked
+(`_LOOKED`), so a pass without a new transition reads nothing. The first pass of a process looks back `MISSED_WINDOW`,
+so a restart loses none. A turn the runner still wants to continue after a stop by the model provider is no end when the
+pass reads it; when the runner gives it up later, only the runner tells the parent.
 
 Every attempt writes the audit row `session.wake {step, step_id, cause, attempt, attempts}` and giving up the row
 `session.wake_undelivered {step, step_id, reason, attempts}`.
@@ -46,6 +52,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import weakref
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -54,7 +61,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditHeld, AuditRow, append_audit, brief_audit_lock
 from agent_hub.notifications.pings import hint_body
-from agent_hub.sessions.derive import FINAL, MODEL_STOP_REASONS, WORKING
+from agent_hub.sessions.derive import FINAL, MODEL_STOP_REASONS, WORKING, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.whiteboards.projection import TASK
 
@@ -79,7 +86,7 @@ ASK = frozenset(
 """Operations whose end wakes nobody at the runner: a person's answer comes as a prompt (`agent_runner.pings.note.ASK`,
 a test compares them)."""
 QUIET = frozenset({*ASK, "browser.close", "mac.release", "subagent.stop", "workvm.release"})
-"""Operations nobody waits for: `ASK` and those that only give something back (`coordinator.turns.TURNS`)."""
+"""Operations nobody waits for: `ASK` and those that only give something back."""
 MAX_ATTEMPTS = 3
 WAITS = (timedelta(minutes=2), timedelta(minutes=10), timedelta(minutes=10))
 """How long the hub waits after attempt n (index n - 1) before it looks again."""
@@ -95,6 +102,9 @@ MISSED_AFTER = timedelta(minutes=3)
 MISSED_WINDOW = timedelta(hours=1)
 MISSED_METRIC = "agent_step_wake_missed_total"
 """The log metric of a subagent's turn end the event path did not tell the parent."""
+_LOOKED: weakref.WeakKeyDictionary[Any, datetime] = weakref.WeakKeyDictionary()
+"""Per database pool of this process: up to which transition the safety net looked at the subagents (`_missed_params`).
+Lost with the process on purpose: the next one looks back `MISSED_WINDOW`."""
 BATCH = 10
 """Pings per pass and transaction: every audited writer waits while the job holds the audit lock."""
 ENDED, CARRIED, MISSED, AGAIN = "ended", "carried", "missed", "again"
@@ -119,9 +129,10 @@ _ASKER = (
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed'"
     " JOIN hub.session s ON s.id = o.session_id AND s.depth = 0"
     " JOIN LATERAL (SELECT n.id, n.state, n.device_id FROM hub.session n WHERE n.task_id = o.task_id AND n.depth = 0"
-    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) m ON true WHERE o.id = %s"
+    f" ORDER BY n.created_at DESC, n.id DESC LIMIT 1) m ON true WHERE o.id = %s AND NOT {moded_sql('o.task_id')}"
 )
-"""An operation a main session of an open task requested, with the task's newest main session."""
+"""An operation a main session of an open task requested, with the task's newest main session; no row for a task whose
+working mode has a driver of its own (module docstring)."""
 
 
 def _audit(
@@ -239,7 +250,7 @@ def carry(
     rows = connection.execute(
         "UPDATE hub.session_ping p SET next_at = NULL FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
         " AND s.id <> %s AND p.session_id = s.id AND p.delivered_at IS NULL AND p.next_at IS NOT NULL"
-        f" RETURNING p.kind, p.ref, {_WORKED}",
+        f" AND NOT {moded_sql('s.task_id')} RETURNING p.kind, p.ref, {_WORKED}",
         (scope[2], session_id),
     ).fetchall()
     open_steps = sorted({(str(kind), str(ref)) for kind, ref, worked in rows if not worked})
@@ -286,17 +297,18 @@ def _missed_sql() -> str:
     """The subagents whose turn ended while their parent rested and of which the parent was not told (module docstring,
     "The safety net"): the end of the newest turn, as the runner tells it - an `idle` that is neither a cut of the
     platform nor a stop by the model provider the runner continues, or the end of a session that never got there. Not a
-    turn a person typed, a subagent the parent stopped itself, or one the hub starts again elsewhere (`retry_of`)."""
+    turn a person typed, a subagent the parent stopped itself, or one the hub starts again elsewhere (`retry_of`). A
+    parent that cannot be woken now is found too, since the subagent is read only once: `_step` waits for it."""
     return (
         "SELECT c.id, e.at, s.id, s.state, s.device_id, t.org_id, t.wg_id, t.id FROM hub.session c"
         " JOIN hub.session s ON s.id = c.parent_session_id AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
-        " JOIN hub.task t ON t.id = s.task_id AND t.state <> 'closed'"
+        f" JOIN hub.task t ON t.id = s.task_id AND t.state <> 'closed' AND NOT {moded_sql('t.id')}"
         " LEFT JOIN LATERAL (SELECT w.seq, w.reason FROM hub.session_transition w WHERE w.session_id = c.id"
         " AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1) w ON true"
         " LEFT JOIN hub.session_transition n ON n.session_id = c.id AND n.seq = w.seq + 1"
         " CROSS JOIN LATERAL (SELECT CASE WHEN n.state = 'idle' AND (n.reason IS NULL OR (n.reason = ANY(%(stops)s)"
         " AND c.retry_wait_until IS NULL)) THEN n.received_at ELSE c.ended_at END AS at) e"
-        " WHERE c.parent_session_id IS NOT NULL AND c.active_at > %(from)s AND c.active_at <= %(to)s"
+        " WHERE c.parent_session_id IS NOT NULL AND c.active_at > %(looked)s AND c.active_at <= %(to)s"
         " AND e.at > %(from)s AND e.at <= %(to)s AND w.reason IS DISTINCT FROM %(typed)s"
         " AND NOT EXISTS (SELECT 1 FROM hub.session x WHERE x.retry_of = c.id)"
         " AND NOT EXISTS (SELECT 1 FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
@@ -310,25 +322,29 @@ def _missed_sql() -> str:
         " AND p.ref = c.id::text AND p.created_at >= e.at)"
         " AND NOT (c.state = 'stopped' AND EXISTS (SELECT 1 FROM hub.operation o WHERE o.session_id = s.id"
         " AND o.type = 'subagent.stop' AND o.created_at > c.created_at))"
-        f" AND NOT {_holds()} AND {_ONLINE} ORDER BY c.active_at, c.id LIMIT %(batch)s"
+        " ORDER BY c.active_at, c.id LIMIT %(batch)s"
     )
 
 
-def _missed_params(params: dict[str, Any], now: datetime) -> dict[str, Any]:
+def _missed_params(context: Any, now: datetime) -> dict[str, Any]:
+    """The parameters of `_missed_sql` for this pass: the subagents whose newest transition came after the last pass
+    looked, those of the last `MISSED_WINDOW` in the first pass of the process."""
     from agent_hub.sessions.prompts import TYPED_TURN  # noqa: PLC0415 - as in `_holds`
 
+    start = now - MISSED_WINDOW
     return {
-        **params,
-        "from": now - MISSED_WINDOW,
+        "looked": max(start, _LOOKED.get(context.pool, start)),
+        "from": start,
         "to": now - MISSED_AFTER,
         "stops": sorted(MODEL_STOP_REASONS),
         "typed": TYPED_TURN,
+        "batch": BATCH,
     }
 
 
 def _missed(connection: Connection, params: dict[str, Any], now: datetime, effects: Effects) -> int:
     """Write the pings of the turn ends the event path lost (`_missed_sql`), each logged as a defect of that path."""
-    rows = connection.execute(_missed_sql(), _missed_params(params, now)).fetchall()
+    rows = connection.execute(_missed_sql(), params).fetchall()
     for child, ended_at, session, state, device, org, wg, task in rows:
         LOG.warning(
             "metric %s session=%s subagent=%s: the event path did not tell the end of its turn",
@@ -416,39 +432,45 @@ def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: 
     return False
 
 
-def _pass(context: Any, now: datetime, params: dict[str, Any], effects: Effects) -> int:
+def _pass(
+    context: Any, now: datetime, params: dict[str, Any], missed: dict[str, Any] | None, effects: Effects
+) -> int:
+    """One pass under the audit lock; `missed`: the parameters of `_missed_sql` when the search without a lock found a
+    turn end nobody told, else None."""
     asked = 0
     with context.pool.connection() as connection, connection.transaction():
         brief_audit_lock(connection)
         rows = connection.execute(
             "SELECT p.id, p.session_id, p.kind, p.ref, p.created_at, p.attempts, s.state, s.device_id, t.org_id,"
-            f" t.wg_id, t.id, t.state = 'closed', {_WORKED}, {_holds()}, {_ONLINE} FROM hub.session_ping p"
+            f" t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_WORKED}, {_holds()}, {_ONLINE} FROM hub.session_ping p"
             " JOIN hub.session s ON s.id = p.session_id JOIN hub.task t ON t.id = s.task_id"
             f" WHERE p.id IN ({DUE_SQL}) AND p.next_at <= %(now)s ORDER BY p.next_at, p.id FOR UPDATE OF p SKIP LOCKED",
             params,
         ).fetchall()
         for row in rows:
             asked += _step(connection, row, now, effects)
-        asked += _missed(connection, params, now, effects)
+        if missed is not None:
+            asked += _missed(connection, missed, now, effects)
     return asked
 
 
 def wake_due(context: Any) -> int:
     """The job `notifications.wake_steps` (module docstring); how many wakes it asked for. It searches without a lock
     and takes the audit lock only when it found something; while another transaction holds that lock or a row it needs,
-    the pass ends and the next one goes on."""
+    the pass ends and the next one goes on, from where the last complete one looked."""
     now = context.clock()
-    params = _params(context, now)
+    params, missed = _params(context, now), _missed_params(context, now)
     with context.pool.connection() as connection:
         due = connection.execute(DUE_SQL, params).fetchone()
-        if due is None:
-            due = connection.execute(_missed_sql(), _missed_params(params, now)).fetchone()
-    if due is None:
-        return 0
-    effects = Effects()
-    try:
-        asked = _pass(context, now, params, effects)
-    except (AuditHeld, psycopg.errors.LockNotAvailable):
-        return 0
-    effects.flush()
+        found = len(connection.execute(_missed_sql(), missed).fetchall())
+    asked = 0
+    if due is not None or found:
+        effects = Effects()
+        try:
+            asked = _pass(context, now, params, missed if found else None, effects)
+        except (AuditHeld, psycopg.errors.LockNotAvailable):
+            return 0
+        effects.flush()
+    if found < BATCH:  # a full batch: the next pass looks at the rest
+        _LOOKED[context.pool] = missed["to"]
     return asked

@@ -9,6 +9,7 @@
   never reported the end, and the task would wait for it forever. The bound is `EXECUTING_LIMIT` (4 h after the hub
   received `executing`; the longest test run takes 88 min, and a wait for a room or for GitHub's quota ends within
   2 h), and `LONG_LIMIT` (24 h) for the types that wait for a subagent, a person or an ordered machine (`LONG_TYPES`).
+  An operation of a task whose working mode has a driver of its own has no such bound, as before (`moded_sql`).
 
 Each expiry wakes the task that waits for the operation (`agent_hub.notifications.steps.operation_ended`). It writes the
 operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot and the review claim
@@ -75,7 +76,7 @@ from agent_hub.notifications import steps
 from agent_hub.operations import reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
-from agent_hub.sessions.derive import works_sql
+from agent_hub.sessions.derive import moded_sql, works_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
 
@@ -117,9 +118,11 @@ OVERDUE_SQL = (
 )
 """An operation is overdue (`_limits`); the states are literals, so the index `operation_unstarted` serves it."""
 LOST_SQL = (
-    "(state = 'executing' AND started_at <= %(executing)s AND (started_at <= %(long)s OR type <> ALL(%(long_types)s)))"
+    "(state = 'executing' AND started_at <= %(executing)s AND (started_at <= %(long)s OR type <> ALL(%(long_types)s))"
+    f" AND NOT {moded_sql('hub.operation.task_id')})"
 )
-"""An operation has been executing for too long (`_limits`); the index `operation_executing` serves it."""
+"""An operation has been executing for too long (`_limits`); the index `operation_executing` serves it. Not one of a
+task whose working mode has a driver of its own (`moded_sql`): it stays as it was."""
 DUE_SQL = (
     f"SELECT id FROM hub.operation WHERE {OVERDUE_SQL} AND id <> ALL(%(skipped)s::uuid[])"
     " ORDER BY created_at, id LIMIT %(batch)s"

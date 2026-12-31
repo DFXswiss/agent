@@ -9836,7 +9836,7 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: MCP request body
   - Value: ≤ 1 MiB, checked after the authentication (`413 size_exceeded`, journaled)
 - Item: Operation expiry
-  - Value: 10 min in `received` (hub unreachable) ⇒ `expired` (`hub_unreachable`); 30 min in `accepted` without `executing` ⇒ `expired`; 4 h in `executing`, 24 h for the types that wait for a subagent, a person or an ordered machine ⇒ `expired` (`timeout`, ADR-4685)
+  - Value: 10 min in `received` (hub unreachable) ⇒ `expired` (`hub_unreachable`); 30 min in `accepted` without `executing` ⇒ `expired`; 4 h in `executing`, 24 h for the types that wait for a subagent, a person or an ordered machine ⇒ `expired` (`timeout`, ADR-4685; a task with a working mode that has a driver of its own keeps its `executing` operations without that bound)
 - Item: Wake of a main session for the end of a step (ADR-4685)
   - Value: at most 3 attempts, at once, after 2 min and after 10 min more; given up 10 min later (`undelivered`) or after 1 h offline (`device_offline`), then `blocked/wake_undelivered`
 - Item: Guest journal long poll

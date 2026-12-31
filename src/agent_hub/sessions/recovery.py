@@ -93,7 +93,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import NoPlacement
 from agent_hub.sessions import failover, model_kinds, prompts, rechoice, rows
-from agent_hub.sessions.derive import RESTS, STOPPING, WORKING
+from agent_hub.sessions.derive import RESTS, STOPPING, WORKING, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
@@ -290,11 +290,26 @@ def turn_ended(connection: Connection, session_id: UUID) -> datetime | None:
     return None if row is None else cast(datetime, row[0])
 
 
-def repeats_open(connection: Connection, session_id: UUID, was: str, routed: prompts.Routed) -> bool:
+_MODED = f"SELECT {moded_sql('s.task_id')} FROM hub.session s WHERE s.id = %s"
+"""SQL: whether the task of the session is in the working mode that has a driver of its own."""
+
+
+def _repeats_every_cause(connection: Connection, session_id: UUID) -> bool:
+    """Whether the instruction is repeated for every cause the platform answers for (ADR-4685). A task whose working
+    mode has a driver of its own stays as it was: only for the two cases `repeats_open` names."""
+    row = cast(tuple[bool], connection.execute(_MODED, (session_id,)).fetchone())
+    return not row[0]
+
+
+def repeats_open(
+    connection: Connection, session_id: UUID, was: str, routed: prompts.Routed, cause: str | None = None
+) -> bool:
     """Whether the lost session rested (`RESTING`, or `resuming` from its rest) after a turn that ended to wait for work
     below it and no later prompt replaced its instruction, whatever ended it (ADR-4685; the caller decides whether the
     platform answers for the cause, `CAUSES`): the runner, the device or the watchdog took the session away, so the end
-    of that work wakes nobody. The successor after a device failure asks the same (`agent_hub.sessions.failover`).
+    of that work wakes nobody. The successor after a device failure asks the same without a `cause`
+    (`agent_hub.sessions.failover`). A task whose working mode has a driver of its own stays as it was: only the two
+    cases named below repeat its instruction (`_repeats_every_cause`).
 
     The first case: the hub's watchdog ended a resume of a resting session (`stalled` in `resuming`) whose turn ended to
     wait for work below it (`open_below`: a subagent or an operation at work when the rest began) and no prompt reached
@@ -310,6 +325,9 @@ def repeats_open(connection: Connection, session_id: UUID, was: str, routed: pro
     runner stopped the subagents with their parent, nothing woke the task, and it stood `failed` until a person
     wrote). Without work below it such a session only rests (`rests`), as before."""
     if was != RESUMING and was not in RESTING:
+        return False
+    named = cause == STALLED if was == RESUMING else cause == RESTS
+    if not named and not _repeats_every_cause(connection, session_id):
         return False
     rested_at = turn_ended(connection, session_id)
     if rested_at is None or paused_since(connection, session_id, rested_at) or not open_below(connection, session_id):
@@ -522,7 +540,7 @@ def planned(
     cut = (
         was == WORKING
         or _repeats_cut(connection, session_id, routed)
-        or repeats_open(connection, session_id, was, routed)
+        or repeats_open(connection, session_id, was, routed, cause)
     )
     again = routed.delivered[-1:] if cut and not interrupted else ()
     if not again and not routed.pending and not placing:

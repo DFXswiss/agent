@@ -72,8 +72,14 @@ What the three tasks show:
 ### 5. The safety net for the turns of subagents
 
 - The end of a subagent's turn is told by the runner at once, as before.
-- The job looks for a turn that ended 3 to 60 minutes ago while the parent rested and of which the parent was not told, logs each as a defect of that path (`agent_step_wake_missed_total`) and writes the ping.
+- The job looks for a turn that ended at least 3 minutes ago while the parent rested and of which the parent was not told, logs each as a defect of that path (`agent_step_wake_missed_total`) and writes the ping.
+- It reads a subagent once after each of its transitions and never again in a later pass; the first pass of a hub process looks back an hour, so a restart loses none.
 - It leaves out turns a person typed, subagents the parent stopped itself, and those the hub starts again elsewhere.
+
+### 6. No mode and no setting
+
+- Everything above acts for a task without a working mode in a workgroup without a setting, and reads neither to decide a wake.
+- A task a person put into the working mode that has a driver of its own is left exactly as it was: that driver wakes it, so no ping, no bound of `executing` and no further repeated instruction applies to it (`sessions.derive.moded_sql`).
 
 ## Consequences
 
@@ -85,7 +91,11 @@ What the three tasks show:
 ## Bounds
 
 - The end of an operation adds one read by primary keys and by the task's sessions, and at most one insert and one audit row.
-- The job reads the due pings by the partial index `session_ping_due` and the subagents of the last hour by `session_child_active`, both without a lock, and takes the audit lock only when it found one, for at most ten pings.
+- The job runs every 30 seconds with two statements: the due pings by the partial index `session_ping_due`, and the subagents with a transition since its last pass by `session_child_active`.
+  Both run without a lock; it takes the audit lock only when it found one, for at most ten pings and ten subagents.
+- A wake that nobody takes ends with its stored reason after 22 minutes on an online device, after an hour on one that is offline, and within 90 minutes on one that comes back in between, each plus one look of at most two minutes and one pass.
+  While the session holds its prompts on purpose the wait has no bound of its own: the task shows that reason instead.
+- A step that ended costs at most one model turn more: a repeated attempt carries the same ping, the ends that wait together go out with one prompt, and a working session gets no prompt.
 - The search for lost operations reads the partial index `operation_executing`.
 - A runner wakes a session for a ping for one hour after it stored it; after that the session sees the ping with its next prompt, and the task shows the reason of the hub meanwhile.
 
