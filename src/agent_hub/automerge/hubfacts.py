@@ -1876,6 +1876,41 @@ async def _left_out(
     return suites, {base_ref: at, default: trusted_at} if suites else {}
 
 
+@dataclass(frozen=True)
+class LeftOut:
+    """The check suites of a head that are no check of it (`_suites_left_out`): `named` those of the workflows the
+    lifecycle ignores, None where the workflow runs did not read; `deleted` those of the skipped runs of workflows the
+    base deleted, judged at `tips` (`_left_out`)."""
+
+    named: frozenset[int] | None = frozenset()
+    deleted: frozenset[int] = frozenset()
+    tips: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def ignored(self) -> frozenset[int] | None:
+        """Both together; None where the workflow runs did not read."""
+        return None if self.named is None else self.named | self.deleted
+
+
+async def _suites_left_out(
+    read: Any, rules: Mapping[str, Any], repo: str, head: str, *, ignored_names: set[str],
+    runs: list[dict[str, Any]] | None, others: list[dict[str, Any]], check_runs: list[dict[str, Any]], cut: set[str],
+    base_ref: str, default: str, tip: str | None, config: Mapping[str, Any],
+) -> LeftOut:  # fmt: skip
+    """The suites the checks of the head leave out (`LeftOut`): those of the workflows the lifecycle ignores
+    (`_ignored_suites`) and, only where the workflow runs read and no list was cut (`cut`), those of the skipped runs of
+    workflows the base deleted (`_left_out`)."""
+    named = _ignored_suites(ignored_names, runs, others)
+    if named is None or runs is None or cut:  # a cut list may lack a failed run of the suite
+        return LeftOut(named)
+    deleted, tips = await _left_out(
+        read, repo, head, base_ref=base_ref, default=default, tip=tip, config=config,
+        trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
+        check_runs=check_runs,
+    )  # fmt: skip
+    return LeftOut(named, deleted, tips)
+
+
 def _stands_in(
     notice: database_notice.Judged,
     workflows: tuple[str, ...],
@@ -2447,10 +2482,7 @@ async def _check_facts(
     # without the lists nobody knows the verdict on the rows either
     owes = heavyrows.owes(repo, pull, asked=verified_rows)
     alone = checks.light_unseen() if owes else {}
-    named: frozenset[int] | None = frozenset()  # the suites of the workflows the lifecycle ignores; None: unread
-    deleted: frozenset[int] = frozenset()  # those of the skipped runs of workflows the base deleted, judged at `tips`
-    ignored: frozenset[int] | None = frozenset()  # both together
-    tips: dict[str, str] = {}
+    left = LeftOut()  # the suites that are no check of the head
     rows = heavyrows.UNJUDGED  # the state of the check of the rows of the heavy runs (`heavyrows`)
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
@@ -2476,24 +2508,20 @@ async def _check_facts(
         unread = bool(workflows) and runs is None
         light_missing = runs is not None and bool(checks.not_run(workflows, runs))
         required, required_workflows = _required(workflows, names, runs, *both)
-        named = _ignored_suites(ignored_names, runs, others)
-        if named is not None and runs is not None and not cut:  # a cut list may lack a failed run of the suite
-            deleted, tips = await _left_out(
-                read, repo, head, base_ref=base_ref, default=default, tip=tip, config=config,
-                trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
-                check_runs=both[0],
-            )  # fmt: skip
-        ignored = None if named is None else named | deleted
-        if ignored is not None:
-            checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
+        left = await _suites_left_out(
+            read, rules, repo, head, ignored_names=ignored_names, runs=runs, others=others, check_runs=both[0],
+            cut=cut, base_ref=base_ref, default=default, tip=tip, config=config,
+        )  # fmt: skip
+        if left.ignored is not None:
+            checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, left.ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
         alone = {
-            **checks.light_alone(*both, verdicts, ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
-            **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=ignored),
+            **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
+            **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
         }
         details = {
             "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
-            "helpers": check_details.helpers(both[0], ignored or frozenset()),
+            "helpers": check_details.helpers(both[0], left.ignored or frozenset()),
             **await coordinator_checks.ended_outside(read, repo, both[0], verdicts),
         }
     facts: dict[str, Any] = {
@@ -2515,7 +2543,7 @@ async def _check_facts(
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
         **alone,
         **(
-            checks.ignored_checks(named, deleted, runs=both[0], statuses=both[1], verdicts=verdicts)
+            checks.ignored_checks(left.named, left.deleted, runs=both[0], statuses=both[1], verdicts=verdicts)
             if both is not None and _github_merge(repo, base_ref, pull)
             else {}
         ),
@@ -2527,12 +2555,12 @@ async def _check_facts(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
             statuses=checks.without_rows([*head_lists[1], *merge_lists[1]]),
             verdicts=verdicts, ran=verdicts | {MIGRATIONS},
-            ignored=ignored, lifecycle=required_workflows, names=names,
+            ignored=left.ignored, lifecycle=required_workflows, names=names,
         )  # fmt: skip
     return _with_platform(facts, None if both is None else aggregate, notice), Checked(
         both is not None,
         None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1]),
-        tips,
+        left.tips,
     )
 
 
