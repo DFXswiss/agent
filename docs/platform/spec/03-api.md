@@ -2108,6 +2108,8 @@ because of the device, task 01a29cae; `not_eligible` does not count, it also nam
 verify); each session counts once, so a session that asks
 again after failed work VM starts counts once - is no candidate while a device that passed the points before has fewer
 than three; when every such device has that many, all stay eligible.
+A placed test run and a placed work VM do not leave such a device out: it comes after every other one and takes the VM
+when no other device has the room for it (`core.failing_last`, ADR-4588).
 Nothing is stored for it:
 the count of the candidates is read from the session and operation rows (partial indexes, migration
 `20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and

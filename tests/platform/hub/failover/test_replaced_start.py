@@ -372,6 +372,15 @@ def test_resting_sessions_give_their_vm_back_sooner_while_others_wait_for_room(o
     table, key = ("hub.task", task) if kind == "main" else ("hub.session", waiting)
     ops.desk.execute(f"UPDATE {table} SET state_reason = 'device_offline' WHERE id = %s", key)
     assert idle_times(ops) == (1800, 1800, 600)
+    ops.desk.execute(f"UPDATE {table} SET state_reason = 'capacity_exhausted' WHERE id = %s", key)
+    assert idle_times(ops) == pressed
+    # nor does one whose task is closed
+    ops.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = now()"
+        " WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+        waiting,
+    )
+    assert idle_times(ops) == (1800, 1800, 600)
 
 
 def test_a_stalled_start_of_a_child_gets_its_attempt_in_every_start_state(ops: Ops) -> None:

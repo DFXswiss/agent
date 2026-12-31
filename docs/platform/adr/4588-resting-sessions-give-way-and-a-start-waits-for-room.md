@@ -50,6 +50,9 @@ It amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (addendum of
 - A session that rested gets its VM back with its next prompt, which takes as long as a resume does, and on a full device it may move to another one.
 - A start that waits for room now shows `capacity_exhausted`, the reason that makes the devices give idle VMs back.
 - An older runner reads the idle time of sessions once at its start; it takes the shorter time for its VMs only.
+  The runner raise `ADR-4588` names it.
+- A main session that waits for a subagent or an operation is suspended sooner too, and its wake then needs room for its VM.
+  The runner tries that wake for an hour (`agent_runner.pings.wake.WINDOW_S`); on a device that stays full longer, the session sees the end with its next prompt.
 - A test VM or work VM may be placed on a device that really is broken once the others are full; the device's refusal or silence holds that device back for the ticket for a minute, as before.
 - The device state reads whether sessions wait in the statement of the decisions, by the partial indexes of the waiting sessions.
 
