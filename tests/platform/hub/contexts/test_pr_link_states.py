@@ -96,6 +96,7 @@ EARLIER, LATER = NOW - timedelta(minutes=5), NOW + timedelta(minutes=5)
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "MARKED", linkstates.Asked())
 
 
 def shown(*links: Fact) -> tuple[str, str | None]:
@@ -358,6 +359,53 @@ def test_an_open_page_learns_once_that_a_pull_request_is_from_a_fork(
     assert frames() == [{"wg_id": wg, "epoch": 1, "tag": forked, **shown, "fork": True}]
     link_pass(checkpoints)
     assert frames() == []
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["committed", "taken back"])
+def test_the_pass_after_a_request_that_stored_the_mark_sends_its_frame(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, kept: bool
+) -> None:
+    """A request can store the mark before the pass does (`renew`). The next pass then sends the frame, once; for a
+    mark the request took back with its transaction it sends the one of its own store."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    link_pass(checkpoints)
+    read_as(checkpoints, listed, fork=True)
+    published.clear()
+    wg, now = UUID(checkpoints.scene.wg), checkpoints.outbox.hub.clock()
+    with checkpoints.outbox.hub.pool.connection() as own, own.transaction(force_rollback=not kept):
+        linkstates.hold(own, wg)
+        assert linkstates.renew(own, wg, [(1, link)], now=now, online=90) == {(1, link)}
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [True if kept else None]
+
+    def forks() -> list[Any]:
+        found = [entry.data["tag"] for entry in published.items() if entry.frame == watch.FRAME and "fork" in entry.data]
+        published.clear()
+        return found
+
+    assert forks() == []
+    link_pass(checkpoints)
+    assert forks() == [link]
+    link_pass(checkpoints)
+    assert forks() == []
+
+
+def test_a_failed_pass_leaves_the_marks_of_requests_to_the_next_one(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    tied(checkpoints, link)
+    wg = UUID(checkpoints.scene.wg)
+    linkstates.MARKED.add(wg, [(1, link)])
+
+    def refresh(*_: Any, **_named: Any) -> Any:
+        raise psycopg.OperationalError
+
+    monkeypatch.setattr(linkstates, "refresh", refresh)
+    link_pass(checkpoints)
+    assert linkstates.MARKED.take() == {wg: [(1, link)]}
 
 
 def watched(checkpoints: Checkpoints, link: str, state: str) -> None:

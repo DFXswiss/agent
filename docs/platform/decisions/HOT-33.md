@@ -85,6 +85,7 @@ The App was used only where a session named it as `github_identity`.
     With one, `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` act with it, by the rules of ADR-078 (addendum of 2026-12-31).
     Without one, points 2 to 8 hold as before.
     A failure of the moment at GitHub or the hub while it looks is no answer: the operation is not sent to a fork for it, and one GitHub did not answer is held and checked again (HOT-52).
+    So is one for which the credential key of the writing record is still on its way to the device; a hub that gives no answer is `upstream_error`.
     A chosen identity is never replaced: the operation is `repo_read_only` and names the writing identity, except for the pull request of a branch that is in the repository and not in the fork, which needs no fork.
 12. **A branch that is in the fork already stays there.**
     A pushed commit goes where the task made it.

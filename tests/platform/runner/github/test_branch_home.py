@@ -15,17 +15,19 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import acting
+from agent_runner.credentials import acting, cache
 from agent_runner.credentials.identities import Identity
 from agent_runner.github import branch_home, fork, gitdata, identity
 from agent_runner.github.branch_home import PULL_TYPE
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import store_scope_key
 from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubTransportError
 
-from ..credentials.identity_kit import choose, identity_body
-from ..credentials.kit import ALICE
+from ..credentials.identity_kit import ORG_A, choose, identity_body
+from ..credentials.kit import ALICE, ck
 from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, refused, run10, user_signing_key
@@ -193,6 +195,76 @@ def test_a_failure_of_the_moment_holds_the_operation_and_never_sends_it_to_the_f
         assert acted(op) == company
         assert WORK in refs(github, REPO)
         assert refs(github, FORK) == forks
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize(
+    ("place", "status", "code", "passes"),
+    [
+        ("list", 503, "unavailable", True),
+        ("record", 503, "unavailable", True),
+        ("list", 429, "rate_limited", True),
+        ("list", 404, "not_found", False),
+        ("record", 403, "forbidden", False),
+    ],
+)
+def test_a_hub_that_cannot_answer_never_sends_a_branch_to_the_fork(  # noqa: PLR0917 - the cases
+    store_dsn: str, start_github: Any, tmp_path: Path, place: str, status: int, code: str, passes: bool
+) -> None:
+    """The App's record is not on this device yet, and the hub gives no list or no record: whether the App may write is
+    not known, so nothing goes to the fork. A final refusal is an answer: there is no such record for this device."""
+    github = start_github(world=forked_world())
+    forks = refs(github, FORK)
+
+    async def body(r: R10) -> None:
+        kit, company, sid = await started(r)
+        refusals = kit.hub.list_refusals if place == "list" else kit.hub.refusals
+        key = ORG_A if place == "list" else company
+        refusals[key] = (status, {"error": code})
+        op = await r.run(sid, "github.create_branch", CREATE)
+        if not passes:
+            assert ok(op, "github.create_branch")["fork"] == FORK
+            return
+        assert refused(op) == "upstream_error"
+        assert message(op) == identity.HUB_FAILED
+        assert writes(github) == []
+        del refusals[key]
+        again = await r.run(sid, "github.create_branch", CREATE)
+        assert "fork" not in ok(again, "github.create_branch")
+        assert acted(again) == company
+        assert refs(github, FORK) == forks
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize("comes", [True, False], ids=["the key is on its way", "the key never comes here"])
+def test_a_writer_whose_key_is_on_its_way_holds_the_operation(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, comes: bool
+) -> None:
+    github = start_github(world=forked_world())
+
+    async def body(r: R10) -> None:
+        kit, company, sid = await started(r)
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s", (ORG_A,))
+        eligible = cache.eligible
+        monkeypatch.setattr(
+            cache, "eligible", lambda context, owner: comes if owner == ORG_A else eligible(context, owner)
+        )
+        op = await r.run(sid, "github.create_branch", CREATE)
+        if comes:
+            assert (op.state, op.held_reason) == ("received", "github_connection")
+            assert writes(github) == []
+            async with session(kit.env.pool) as conn:
+                await store_scope_key(conn, kit.env.sync.storage_key, ("cred", ORG_A, 1), ck(ORG_A, 1), source="wrap")
+            await r.ok.pipeline.process(op.id)
+            op = await r.ok.op(op.id)
+            assert op.state == "succeeded", op.answer
+            assert "fork" not in op.result
+            assert acted(op) == company
+        else:
+            assert ok(op, "github.create_branch")["fork"] == FORK
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 

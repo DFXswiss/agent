@@ -134,7 +134,8 @@ link a device made since counts after the next pass, which its registration wake
 
 **A pull request from a fork** is known once the hub's reader built its facts, which wakes a pass
 (`automerge.hubfacts._build_one`). The pass that stores `fork` first sends the `pr_watch` frame of the link with it
-(`LinkStates._frames`), so an open page shows the hint at once. contracts/changes/PR-LINK-FORK.md.
+(`LinkStates._frames`), so an open page shows the hint at once. Where a request stores it first, it leaves the link to
+the pass it wakes (`MARKED`), which sends the frame. contracts/changes/PR-LINK-FORK.md.
 
 **The first fill** (`fill`): a link without a row (one of before the migration) or with a row nobody worked out
 (`person_id` null) is unfilled; the rows are the lasting mark. Before the hub serves its first request, the job
@@ -987,7 +988,11 @@ def renew(
     connection.execute(store.NO_JIT)
     batch = [key for links in next(_batches(connection, wg, keys[:BATCH]), []) for key in links]
     groups = _work_out(connection, wg, batch, now, online)[0] if batch else []
-    _keep(connection, wg, groups, whole=True, tasks=tasks)
+    marked: list[Key] = []
+    _keep(connection, wg, groups, whole=True, tasks=tasks, marked=marked)
+    if marked:
+        MARKED.add(wg, marked)
+        wake()  # the pass waits for the caller's `hold`, so for its commit (`_still_marked`)
     return set(batch)
 
 
@@ -1143,6 +1148,9 @@ class Asked:
 
 
 ASKED = Asked()
+MARKED = Asked()
+"""The links whose row a request stored with `fork` first (`renew`): the next pass sends their frames, as for those it
+stores itself (module docstring, "A pull request from a fork")."""
 
 
 def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], set[Key]], wait_ms: int) -> None:
@@ -1297,6 +1305,17 @@ def settle(connection: Connection, wg: UUID, ends: dict[Key, str], now: datetime
     return done
 
 
+def _still_marked(connection: Connection, wg: UUID, keys: Sequence[Key]) -> list[Key]:
+    """Those of `keys` (`MARKED`) whose stored row says `fork`. The request that stored it may not have ended yet: it
+    has `hold` until then, so this waits for it, and a mark it took back with its transaction is none."""
+    if not keys:
+        return []
+    with connection.transaction():
+        hold(connection, wg)
+        found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall()
+    return [(row[0], row[1]) for row in found if row[5] is not None]
+
+
 def _by_workgroup(rows: Sequence[tuple[Any, ...]]) -> dict[UUID, list[Key]]:
     found: dict[UUID, list[Key]] = {}
     for row in rows:
@@ -1326,13 +1345,15 @@ class LinkStates:
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 asked = ASKED.take()  # after the statements above: what they fail with leaves the links asked for
-                for wg in dict.fromkeys([*asked, *(row[0] for row in found), *walked]):
+                told = MARKED.take()
+                for wg in dict.fromkeys([*asked, *told, *(row[0] for row in found), *walked]):
                     besides = asked.get(wg, []) + walked.get(wg, [])
                     try:
-                        changed += self._workgroup(context, connection, wg, besides, now)
+                        changed += self._workgroup(context, connection, wg, besides, now, told=told.get(wg, []))
                     except Exception:
                         connection.rollback()
                         ASKED.add(wg, asked.get(wg, []))
+                        MARKED.add(wg, told.get(wg, []))
                         LOG.exception("%s workgroup %s failed", JOB, wg)
                 if back:
                     self._frames(context, back, now)
@@ -1376,19 +1397,22 @@ class LinkStates:
                 watch.link_frames(reading, frames, org, wg, links[wg], now=now, shown=shown, fork=fork)
         frames.flush()
 
-    def _workgroup(self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime) -> int:
+    def _workgroup(
+        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, *, told: list[Key]
+    ) -> int:
         """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a
-        workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`)."""
+        workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`). `told`: the links whose
+        mark `fork` a request stored (`MARKED`)."""
         if connection.execute("SELECT 1 FROM hub.wg WHERE id = %s", (wg,)).fetchone() is None:
             connection.commit()
             return 0
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
         connection.commit()
         online = context.config.device_online_seconds
-        marked: list[Key] = []
+        marked = _still_marked(connection, wg, told)
         changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, marked=marked)
         if marked:
-            self._frames(context, {wg: marked}, now, fork=True)
+            self._frames(context, {wg: list(dict.fromkeys(marked))}, now, fork=True)
         settled = settle(connection, wg, ends, now) if ends else []
         if settled:
             refresh(connection, wg, settled, now, online)  # an ended row shows the end its watch row says now

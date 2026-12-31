@@ -233,6 +233,10 @@ KEY_MISSING = (
     "The GitHub connection of the task owner exists, but this device has not received the owner's credential key yet;"
     " the operation waits for it and continues by itself once the key arrives."
 )
+KEY_LATE = (
+    "The GitHub identity {identity} may write for this task, but this device has not received its credential key yet;"
+    " the operation waits for it and continues by itself once the key arrives."
+)
 
 
 class Held(Exception):
@@ -604,19 +608,45 @@ def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[s
     return owners
 
 
-async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, listed: bool = False) -> list[Keyed]:
+async def _unanswered(
+    context: Any, book: OrgBook, found: Identity, session: Any, user: str, unopened: CredentialUnavailable | HubRefusal
+) -> Exception | None:
+    """The failure of the moment behind a record that did not open (`keyed`, `missed`): the hub could not answer, or the
+    credential key of a record the task owner may act with is still on its way to this device (`cache.eligible`; to any
+    other device it never comes). None: the record opens at no later time either."""
+    if isinstance(unopened, HubRefusal):
+        return unopened if cache.passing(unopened) else None
+    if unopened.reason != "key_missing" or not cache.eligible(context, found.owner):
+        return None
+    if await usable_in(context, book, found, user=user, session=session) not in (OWN, TASK_ORG):
+        return None
+    return CheckFailed("github_not_connected", message=KEY_LATE.format(identity=found.id))
+
+
+async def keyed(
+    context: Any,
+    operation: Any,
+    session: Any,
+    book: OrgBook,
+    *,
+    listed: bool = False,
+    missed: list[Exception] | None = None,
+) -> list[Keyed]:
     """Every cached record of a `signer_owners` owner that opens with a valid token and login, holds a signing key and
     is no copy of the operator's token, or is a company record's App (GitHub signs its commits, ADR-681 section 4)
     (FIX-03), in the order of the owners and then by ID. `listed`: every owner's
     list is read at the hub first (`identities.sync_owner`), so a record added at the hub since the cache was filled
-    is found; else only an owner with nothing cached is listed (`identities.known`)."""
+    is found; else only an owner with nothing cached is listed (`identities.known`). `missed` takes the failures of the
+    moment behind records this answer may lack: a list or a record the hub could not answer now, and `_unanswered`."""
     user = str(acting.identity_user(operation))
     owners = signer_owners(context, book, user, session.org_id)
     for owner in owners:
-        if listed:
-            await identities.sync_owner(context, owner)  # a failing list is logged; the cache is looked at all the same
-        else:
-            await identities.known(context, owner)
+        try:  # a failing list is logged; the cache is looked at all the same
+            await (identities.sync_owner if listed else identities.known)(context, owner, sure=missed is not None)
+        except (HubRefusal, HubTransportError) as failed:
+            if missed is None:
+                raise
+            missed.append(failed)
     async with store_session(context.pool) as conn:
         records = [found for owner in owners for found in await identities.cached_of(conn, owner)]
     out: list[Keyed] = []
@@ -630,7 +660,10 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
                 signer = isinstance(body.get("signing_key"), dict) and valid_token(body) and found.owner_kind != ORG
                 key = signer or company_app(body, found.owner_kind)
                 copy = body.get("source") == "operator"
-        except (CredentialUnavailable, HubRefusal):
+        except (CredentialUnavailable, HubRefusal) as unopened:
+            if missed is not None:
+                failure = await _unanswered(context, book, found, session, user, unopened)
+                missed += [] if failure is None else [failure]
             continue
         if named is None or not key or copy:
             continue
@@ -717,7 +750,8 @@ async def keyed_writer(
     a person without an own account) that holds a signing key and may write `repo` (`may_write`, with `through_fork`
     also through its fork); `skip`: a record ID left out. In a pre-check the first answer for `repo` is kept (`SCANS`)
     and reused whenever it is not the record left out. `sure`: None only when no record writes it - a failure of the
-    moment is raised (`may_write`), and a kept None, which may stand for such a failure, is not reused."""
+    moment is raised, one of GitHub (`may_write`) and, when no record qualifies, one behind a record that may be missing
+    (`keyed`, `missed`) - and a kept None, which may stand for such a failure, is not reused."""
     key = (repo, through_fork)
     scans = SCANS.get()
     if scans is not None and key in scans:
@@ -725,14 +759,18 @@ async def keyed_writer(
         if (kept is None and not sure) or (kept is not None and kept.found.id != skip):
             return kept
     found = None
+    missed: list[Exception] | None = None
     for listed in (False, True):  # the cached records first; the owners' lists at the hub only when none qualifies
-        for item in await keyed(context, operation, session, book, listed=listed):
+        missed = [] if sure else None  # of the last look alone: the second one asks for all of the first again
+        for item in await keyed(context, operation, session, book, listed=listed, missed=missed):
             acts = item.source in (OWN, TASK_ORG) and item.found.id != skip
             if acts and await may_write(context, operation, item, repo, through_fork=through_fork, sure=sure):
                 found = item
                 break
         if found is not None:
             break
+    if found is None and missed:
+        raise missed[0]
     # a writer found beside `skip` takes the place of a kept None, so the step after it (`_writer`) finds it as well
     if scans is not None and (skip is None or (found is not None and scans.get(key) is None)):
         scans[key] = found
@@ -789,13 +827,13 @@ def _acting_as(operation: Any, found: Keyed) -> Resolved:
 async def other_writer(request: PrecheckRequest, repo: str) -> Keyed | None:
     """The record that would act in place of the identity of the running pre-check because it writes `repo` itself
     (`keyed_writer`, as `_writer` takes it), None when no other one does (`branch_home.writes_here`). None sends the
-    branch to a fork for good, so a failure of the moment is none (`sure`), and a hub that cannot be reached is
-    `upstream_error` as in the resolution."""
+    branch to a fork for good, so a failure of the moment is none (`sure`): a hub that cannot be reached or cannot answer
+    is `upstream_error` as in the resolution, and a record whose key is on its way holds the operation (`KEY_LATE`)."""
     context, operation, session = request.context, request.operation, request.session
     skip = current().identity_id
     try:
         return await keyed_writer(context, operation, session, await loaded(context), repo, skip=skip, sure=True)
-    except HubTransportError:
+    except (HubRefusal, HubTransportError):
         raise CheckFailed("upstream_error", message=HUB_FAILED) from None
 
 

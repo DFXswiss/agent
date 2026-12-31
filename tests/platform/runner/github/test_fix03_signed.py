@@ -370,7 +370,7 @@ def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatc
     writer = identity.Keyed(Identity("w", ORG_A, "org", False, 1, {}), identity.TASK_ORG, 103, "octo-bot")
     scanned: list[bool] = []
 
-    async def keyed(*_args: Any, listed: bool = False) -> list[identity.Keyed]:
+    async def keyed(*_args: Any, listed: bool = False, **_named: Any) -> list[identity.Keyed]:
         scanned.append(listed)
         return [writer]
 
