@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
@@ -106,35 +105,6 @@ def test_an_edited_and_a_closed_pull_request(covered: World) -> None:
     # finds this row then and writes nothing (`store.write_read`)
     hand(covered, "pull_request", gh.pull_request(github(), pull(13, state="closed", closed=3000), "closed", 3000))
     assert covered.pull(13, "state, due_at, generation") == ("closed", None, 5)  # one order across all of them
-
-
-def test_two_first_writers_of_a_pull_request_meet_before_either_writes(covered: World) -> None:
-    """Review 2 of #4657: a pull request the hub does not hold has no row to hold, so a delivery and a read of GitHub
-    could both find nothing, and the second one's insert wrote its older answer over the first one's row and its
-    `generation` at the unique key. The first holds the pull request's place; the second waits for it and then finds
-    the row. Red before: the second found nothing at once."""
-    repo = covered.repo(NAME)
-    said: list[dict[str, Any] | None] = []
-
-    def second_writer() -> None:  # a full read that holds nothing of the pull request either
-        with covered.pool.connection() as other, other.transaction():
-            said.append(store.found(other, repo, 12))
-
-    second = threading.Thread(target=second_writer)
-    with covered.writer.transaction():
-        assert store.found(covered.writer, repo, 12) is None  # the delivery found nothing and holds the place
-        second.start()
-        second.join(0.5)
-        assert second.is_alive()  # the read waits for the delivery
-        assert said == []
-        closed = gh.pull_request(github(), pull(state="closed", closed=3000), "closed", 3000)
-        delivery.from_delivery(covered.writer, "pull_request", closed, covered.clock())
-    second.join(10)
-    assert not second.is_alive()
-    [before] = said
-    assert before is not None  # the read decides with the delivery's row
-    assert (before["state"], before["generation"]) == ("closed", covered.pull(12, "generation")[0])
-    assert before["generation"] > 0
 
 
 def test_a_new_head_has_no_check_and_no_merge_state_yet(covered: World) -> None:

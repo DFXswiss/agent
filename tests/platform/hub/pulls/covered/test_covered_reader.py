@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -275,10 +277,17 @@ def test_a_delivery_during_a_read_makes_it_due_again(scene: Scene, monkeypatch: 
 
 
 def delivered(
-    scene: Scene, action: str, *, head: str = REVIEWED, number: int = 11, at: int | None = None, **change: Any
+    scene: Scene,
+    action: str,
+    *,
+    head: str = REVIEWED,
+    number: int = 11,
+    at: int | None = None,
+    connection: Any = None,
+    **change: Any,
 ) -> None:
     """GitHub delivers a `pull_request` event of `number` now, as the double sends it; `at` is the second it names as
-    `updated_at`, the present one without it."""
+    `updated_at`, the present one without it. In a transaction of its own, or in the one of `connection`."""
     github = Repo("Second-Org", "App", 7, 71, "Organization", True, "main", None, 0)
     github.refs |= {"refs/heads/feat/invented": head, "refs/heads/main": "d" * 40}
     values: dict[str, Any] = {
@@ -295,6 +304,9 @@ def delivered(
     }
     at = int(scene.world.clock().timestamp()) if at is None else at
     payload = webhooks.pull_request(github, Pull(**{**values, **change}), action, at)
+    if connection is not None:
+        delivery.from_delivery(connection, "pull_request", payload, scene.world.clock())
+        return
     with scene.world.writer.transaction():
         delivery.from_delivery(scene.world.writer, "pull_request", payload, scene.world.clock())
 
@@ -518,6 +530,150 @@ def test_a_list_does_not_reopen_what_a_delivery_closed_before_the_failed_read_wa
     assert scene.world.pull(12, "state, generation") == ("closed", turn)
     assert scene.lane()[1] > 0
     assert scene.reader.waiting == {}
+
+
+def raced(scene: Scene, monkeypatch: pytest.MonkeyPatch, first: Any, second: Any) -> None:
+    """Two first writers of one pull request, each in a transaction of a connection of its own. `first` is stopped right
+    after its lookup found no row; `second` then begins and is seen waiting in the database for the first writer's
+    place (`store._FIRST`); then `first` goes on, and both end. Synchronized by events and by the database's own list
+    of the locks that wait, with no sleep; the bound of 30 seconds only ends a failing test."""
+    world, look = scene.world, store.found
+    stopped, resume, guard = threading.Event(), threading.Event(), threading.Lock()
+    looked: list[int] = []
+    errors: list[BaseException] = []
+
+    def stopping(connection: Any, repo: store.Repo, number: int) -> Any:
+        before = look(connection, repo, number)
+        with guard:
+            mine = len(looked)
+            looked.append(number)
+        if mine == 0:
+            assert before is None  # the first writer found nothing
+            stopped.set()
+            assert resume.wait(30)
+        return before
+
+    def own(work: Any) -> threading.Thread:
+        def run() -> None:
+            try:
+                with world.pool.connection() as connection, connection.transaction():
+                    work(connection)
+            except BaseException as error:
+                errors.append(error)
+                resume.set()
+
+        return threading.Thread(target=run)
+
+    monkeypatch.setattr(store, "found", stopping)
+    one, two = own(first), own(second)
+    one.start()
+    assert stopped.wait(30)
+    two.start()
+    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted"
+    ends = time.monotonic() + 30
+    while world.one(waits) != (1,):  # the second writer has not reached the first one's place yet
+        assert time.monotonic() < ends, "the second writer never waited for the first"
+        assert two.is_alive(), errors
+    resume.set()
+    one.join(30)
+    two.join(30)
+    monkeypatch.setattr(store, "found", look)
+    assert not one.is_alive()
+    assert not two.is_alive()
+    assert errors == []
+
+
+def first_read(scene: Scene) -> tuple[store.Repo, Any, store.Claim, int]:
+    """Number 12, a pull request the hub does not hold yet, of which GitHub answered the first full read: its
+    repository, the answer, the read's claim and the second the answer names as `updated_at`."""
+    scene.run()
+    scene.github.repos[NAME].pulls[12] = ready(12)
+    world = scene.world
+    repo = world.repo(NAME)
+    with world.writer.transaction():
+        claim = store.claim(world.writer, repo, 12, world.clock())
+    answer = asyncio.run(scene.reader._pull(repo, 12))
+    assert answer is not None
+    assert world.one("SELECT count(*) FROM hub.covered_pull WHERE number = 12") == (0,)
+    return repo, answer, claim, answered_second(scene, 12)
+
+
+def test_a_first_read_and_a_close_that_both_find_no_row_leave_the_close(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 (to-do 01a2c99f-9327-7b03-96c2-28d1f0409a12): a pull request the hub does not hold has no row
+    a lookup could hold, so a first full read and the delivery of its close both found nothing, and the read's insert
+    then replaced the delivery's row at the unique key with the stale open state and generation 0. A first writer now
+    holds the pull request's place, so the two write one after the other. Here the read is first: it is stopped right
+    after its lookup found nothing, the close of the very second its answer names waits for it, and then writes over
+    the read's row. Red before: the delivery did not wait and wrote first, and the read reopened the row."""
+    repo, answer, claim, at = first_read(scene)
+    world, now = scene.world, scene.world.clock()
+    raced(
+        scene,
+        monkeypatch,
+        lambda connection: store.write_read(connection, repo, answer, asked=now, claim=claim, now=now),
+        lambda connection: delivered(
+            scene, "closed", number=12, at=at, state="closed", closed=at, connection=connection
+        ),
+    )
+    assert world.pull(12, "state, due_at, updated_at") == ("closed", None, datetime.fromtimestamp(at, UTC))
+    assert world.pull(12, "generation") > (0,)  # the delivery's turn, never 0 again
+    assert world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open'") == (1,)  # number 11 alone
+
+
+def test_an_older_first_read_does_not_take_back_the_head_of_a_delivery_that_found_no_row_either(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other order, with a new head: the delivery is first and is stopped right after its lookup found nothing; the
+    older answer of the first full read waits for it, then finds the delivery's row with its generation and writes
+    nothing of itself. The read stays scheduled. Red before: the read did not wait, and its insert took the head
+    back with generation 0."""
+    repo, answer, claim, at = first_read(scene)
+    world, now, newer = scene.world, scene.world.clock(), comments.OTHER
+    raced(
+        scene,
+        monkeypatch,
+        lambda connection: delivered(scene, "synchronize", number=12, at=at, head=newer, connection=connection),
+        lambda connection: store.write_read(connection, repo, answer, asked=now, claim=claim, now=now),
+    )
+    assert world.pull(12, "state, head_sha, ci, mergeable_current") == ("open", newer, "none", False)
+    assert world.pull(12, "generation") > (0,)
+    due = scene.due(12)
+    assert due is not None  # the read of the new head stays due
+    assert due <= store.READ_SECONDS
+
+
+def test_a_failed_first_read_does_not_store_its_list_over_a_close_that_found_no_row_either(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for a first read that failed and stores what the list said (`store.write_unread`): the close is first
+    and is stopped right after its lookup found nothing, the fallback waits for it and then finds the closed row with
+    a generation above the mark of its list. Red before: the fallback did not wait and stored the list's open state
+    over the close."""
+    repo, _answer, claim, at = first_read(scene)
+    world, now = scene.world, scene.world.clock()
+    listed = reader.from_list(scene.github.repos[NAME].pulls[12].listed())
+    assert listed is not None
+    with world.writer.transaction():
+        mark = store.turn(world.writer)  # the reconciliation drew it before it asked for the list
+    kept: list[store.Unread] = []
+
+    def fallback(connection: Any) -> None:
+        kept.append(store.write_unread(connection, repo, 12, listed, asked=now, now=now, claim=claim, mark=mark))
+
+    raced(
+        scene,
+        monkeypatch,
+        lambda connection: delivered(
+            scene, "closed", number=12, at=at, state="closed", closed=at, connection=connection
+        ),
+        fallback,
+    )
+    assert kept == [store.Unread.OVERTAKEN]  # a fresh comparison is arranged by the reader (`write_again`)
+    assert world.pull(12, "state, due_at, updated_at") == ("closed", None, datetime.fromtimestamp(at, UTC))
+    assert world.pull(12, "generation") > (mark,)
+    assert world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open'") == (1,)
 
 
 def test_a_reopened_pull_request_whose_read_fails_is_open_again(scene: Scene) -> None:
