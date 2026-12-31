@@ -39,12 +39,14 @@ from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
+from agent_hub.stream.backlog import Backlog
 
 LOG = logging.getLogger("agent_hub.stream")
 HINT_BUFFER = 256
@@ -291,9 +293,16 @@ class DeviceSocket:
             self._wake.clear()
             await self._wake.wait()
 
-    async def receive_loop(self, window: float, on_heartbeat: Any, on_frame: Any = None) -> None:
+    async def _beat(self, on_heartbeat: Any, capacity: dict[str, Any]) -> None:
+        if not await on_heartbeat(capacity):
+            self.close(POLICY)
+
+    async def receive_loop(
+        self, window: float, on_heartbeat: Any, on_frame: Any = None, backlog: Backlog | None = None
+    ) -> None:
         """Read heartbeats, and the frames of placed runs' streams (`run.*`, handed to `on_frame`), until the device
-        leaves, stays silent for `window` seconds or sends an invalid frame."""
+        leaves, stays silent for `window` seconds or sends an invalid frame. With `backlog` the next frame is read while
+        a heartbeat is still written; the heartbeats keep their order."""
         while self.close_code is None:
             try:
                 message = await asyncio.wait_for(self.websocket.receive(), window)
@@ -321,6 +330,8 @@ class DeviceSocket:
             except FrameInvalid:
                 self.close(POLICY)
                 return
-            if not await on_heartbeat(capacity):
-                self.close(POLICY)
-                return
+            beat = partial(self._beat, on_heartbeat, capacity)
+            if backlog is None:
+                await beat()
+            else:
+                await backlog.add("heartbeat", beat)

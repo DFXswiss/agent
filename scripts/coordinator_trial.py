@@ -193,7 +193,8 @@ def table(found: dict[str, Any]) -> str:
         *(f"  {name}: {value}" for name, value in found["minutes"].items()),
         f"  waits (minutes): {found['waits_minutes']}",
         f"  longest unnamed: {found['longest_unnamed_minutes']} min; longest wait for work the hub names and nobody"
-        f" does: {found['longest_named_but_idle_minutes']} min; in parallel: {found['in_parallel']}",
+        f" does: {found['longest_named_but_idle_minutes']} min; longest wait for ended checks:"
+        f" {found['longest_ended_checks_minutes']} min; in parallel: {found['in_parallel']}",
         f"  effects of the disturbances: {found['effects']}",
         f"  jobs: {found['jobs']}; refused: {found['refused']}; other notices: {found['other_notices']}",
         f"  jobs given again: {found['jobs_given_again'][:12]}",
