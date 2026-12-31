@@ -682,6 +682,7 @@ class Reader:
             self.guard_read[repo.id] = now.timestamp()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
+            store.lock_branches(connection, repo, page.branches)
             changed, default_branch = store.write_repo(
                 connection,
                 repo,
@@ -694,7 +695,7 @@ class Reader:
                 default_read=page.default_read,
             )
             outdated: frozenset[int] = frozenset()
-            store.lock_branches(connection, repo, page.branches)
+            store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
                 wrote, moved = store.write_branch(connection, repo, branch, now, written=context.clock())
                 changed, outdated = wrote or changed, outdated | moved

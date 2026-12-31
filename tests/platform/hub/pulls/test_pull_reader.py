@@ -27,7 +27,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, handoff, jobs, leftovers, locks, metrics, reader, store, sync
+from agent_hub.pulls import core_repos, derive, handoff, jobs, leftovers, locks, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -402,6 +402,26 @@ def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryP
     assert ("class", "draft", "conflict", "reconcile") in scene.changes(12)
 
 
+@pytest.mark.parametrize(
+    ("held", "left"), [("", "platform-pr-check"), (derive.apart(2), derive.apart(2))], ids=["no workflow", "apart"]
+)
+def test_the_reader_keeps_one_row_of_a_run_a_delivery_stored(scene: Scene, held: str, left: str) -> None:
+    """Review 1 of #4628: it wrote a second row under the workflow it read, and no delivery ended both. A run a delivery
+    kept apart stays so, since the reader does not see what its App contradicts."""
+    scene.run()
+    scene.writer.execute(
+        "UPDATE hub.core_check SET workflow = %s, status = 'in_progress', conclusion = NULL WHERE head_sha = %s"
+        " AND kind = 'check_run'",
+        (held, HEAD),
+    )
+    scene.github.repos[NAME].pulls[11].updated = "2026-11-21T12:01:00Z"
+    scene.run(60)
+    assert scene.writer.execute(
+        "SELECT workflow, name, conclusion, github_id FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'",
+        (HEAD,),
+    ).fetchall() == [(left, "test", "success", 2)]
+
+
 def push_of_develop(before: str, after: str) -> dict[str, Any]:
     """GitHub's delivery of a push to `develop` in the fields the hand-off reads."""
     named = {"ref": "refs/heads/develop", "before": before, "after": after, "forced": False}
@@ -601,6 +621,73 @@ def beside(
     thread.join(20)
     assert ended == [None]
     return changed
+
+
+ORDER = (
+    "core_check_head:",
+    r"UPDATE hub\.core_repo\b|FROM hub\.core_repo\b.*FOR (NO KEY )?UPDATE",
+    "core_heads:",
+    "core_pull_claimed:|core_pull_title_lock",
+    r"(UPDATE|INSERT INTO|DELETE FROM) hub\.core_(pull|branch|check)\b"
+    r"|FROM hub\.core_(pull|branch|check)\b.*FOR (NO KEY )?UPDATE",
+)
+"""The statements that take each step of the order of `agent_hub.pulls.locks`: 0 the commits, 1 the row of the
+repository, 2 the heads, 3 the claims, 4 the rows."""
+
+
+def test_every_writer_of_the_heads_takes_its_locks_in_one_order(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The order of `agent_hub.pulls.locks` on every path that takes the lock of the heads, read from the statements of
+    each transaction: no commit is locked after a later step, and no later step comes before an earlier one."""
+    scene.run()
+    scene.run(5)
+    taken: dict[str, dict[tuple[int, str], None]] = {}
+    execute: Any = psycopg.Connection.execute
+
+    def recorded(self: Any, query: Any, params: Any = None, **more: Any) -> Any:
+        step = next((step for step, found in enumerate(ORDER) if re.search(found, str(query), re.DOTALL)), None)
+        if step is not None:
+            own = "SELECT virtualtransaction FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'virtualxid'"
+            transaction = execute(self, own).fetchone()[0]
+            taken.setdefault(transaction, {})[(step, str(params) if step == 0 else "")] = None
+        return execute(self, query, params, **more)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", recorded)
+
+    def steps(work: Any) -> set[tuple[int, ...]]:
+        taken.clear()
+        work()
+        found = [[step for step, _ in locked] for locked in taken.values()]
+        with_heads = [order for order in found if 2 in order]
+        assert with_heads == [sorted(order) for order in with_heads]
+        return {tuple(dict.fromkeys(order)) for order in with_heads}
+
+    def handed(event: str, payload: dict[str, Any]) -> set[tuple[int, ...]]:
+        def work() -> None:
+            with scene.writer.transaction():
+                handoff.hand_off_safely(scene.writer, event, payload, 1, scene.clock())
+
+        return steps(work)
+
+    def check(slug: str, when: str, **repository: Any) -> dict[str, Any]:
+        run = {"id": 41, "name": "build", "head_sha": HEAD, "status": "completed", "conclusion": "success"}
+        named = {**run, "completed_at": when, "app": {"id": 6080269, "slug": slug}}
+        return {"action": "completed", "check_run": named, "repository": {"full_name": NAME, **repository}}
+
+    # the first page of a reconciliation and the read of a pull request
+    scene.github.repos[NAME].branches["staging"] = FakeBranch("8" * 40, "SUCCESS", [check_run("lint", 6)])
+    assert (0, 1, 2, 4) in steps(lambda: scene.run(60))
+    scene.github.repos[NAME].pulls[11].title = "Hub pulls: another title"
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    assert steps(lambda: scene.run(3)) == {(0, 2, 3, 4)}
+    # a push; a check whose delivery names no ID of its repository, so it gives no sign before, and one that does
+    assert handed("push", push_of_develop(D_SHA, "9" * 40)) == {(1, 2, 4)}
+    assert handed("check_run", check("other-ci", "2026-11-21T12:01:00Z")) == {(0, 2, 4)}
+    assert handed("check_run", check("other-ci", "2026-11-21T12:02:00Z", id=8)) == {(0, 1, 2, 4)}
+    # the same run proves to be a display of the hub, and its row goes (`handoff.retire_check`)
+    rows = "SELECT count(*) FROM hub.core_check WHERE github_id = 41"
+    assert scene.one(rows) == (1,)
+    assert handed("check_run", check("dfx-agent", "2026-11-21T12:03:00Z", id=8)) == {(0, 1, 2, 4)}
+    assert scene.one(rows) == (0,)
 
 
 def moved_main(scene: Scene) -> None:

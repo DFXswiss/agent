@@ -163,7 +163,7 @@ class Bench:
             monkeypatch.setattr(module, name, call)
 
         told(handoff, "_pulls")
-        told(store, "lock_branches")
+        told(store, "lock_pulls")
         told(store, "_before")
 
     # the holders: each prepares what costs no time of the hold and returns the hub's own work

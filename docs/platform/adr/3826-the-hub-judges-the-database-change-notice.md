@@ -271,6 +271,7 @@ Points 1 and 3 of the second amendment are extended; the rest stands.
    The delivery of a check locks the check first and then, by a trigger, the pull requests of its head, so the two could wait for each other.
    The trigger runs between two checks of one writer, so no order of the rows alone serves all of them.
    The reconciliation's first page, the read of a pull request, the hand-off of a push and that of a check now take one advisory lock of the repository before those rows (`agent_hub.pulls.locks`, which names the whole order).
+   The locks of the commits whose checks one of them writes (`agent_hub.pulls.sync.lock_head`, #4628) come before the row of the repository, and the lock of the heads after it.
    The reconciliation also locks every pull request it may write before the first one, in the order of their numbers, as the merge executor locks those of a base.
    It locks the row of the repository in a mode the foreign keys of other writers' rows pass.
    All four run in the background and in short transactions without a request to GitHub; no route takes the lock.

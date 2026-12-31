@@ -636,6 +636,54 @@ def test_a_device_without_a_load_measurement_hides_a_lost_session_up_to_the_boun
     assert seen == [(True, True)] * (watchdog.HELD_SECONDS // 15) + [(False, True)] * 2
 
 
+def test_a_device_that_cannot_read_its_sessions_takes_no_protection_away(hub: HubHarness, scene: Scene) -> None:
+    """Review 2 of #4764: a failed read of the sessions reached the hub as an empty list, and after 45 s of them a
+    session at work was judged. Unknown (`states` None) says nothing of a session, up to the bound of an unsteady
+    contact; once the device reads its sessions again, two heartbeats without a session prove that it is lost."""
+    device = UUID(scene.device.id)
+    session, other = (UUID(f"01a20000-0000-7000-8000-00000000004{n}") for n in "ab")
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": MEASURED}
+    states = {str(session): "working"}
+
+    def times() -> tuple[Any, ...]:
+        with hub.pool.connection() as connection:
+            row = connection.execute("SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (device,))
+            found = row.fetchone()[0]  # type: ignore[index]
+        return tuple(found[name] for name in (presence.FRAME, presence.BACK, presence.WHOLE, presence.UNSTEADY))
+
+    named = hub.clock()
+    assert _do(hub, presence.heartbeat, device, now=named, states=states, **beat).current
+    early = beat | {"capacity": CAPACITY}
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), states=None, **early).current
+    assert times() == (named.timestamp(), named.timestamp(), None, connected.timestamp())  # it says nothing at all
+    proof = hub.clock.advance(14)
+    for turn in range(watchdog.HELD_SECONDS // 15 - 1):
+        assert _do(hub, presence.heartbeat, device, now=hub.clock(), states=None, **beat).current
+        # the first one proves the heartbeat before it complete, and none of them is complete itself
+        assert times() == (named.timestamp(), None, named.timestamp(), proof.timestamp())
+        assert _works(hub, device, session), turn
+        hub.clock.advance(15)
+    seen = []
+    for _ in range(3):  # the device reads its sessions again
+        assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(other): "idle"}, **beat).current
+        seen.append(_works(hub, device, session))
+        hub.clock.advance(15)
+    assert seen == [True, False, False]
+
+
+def test_unknown_sessions_hide_a_lost_session_up_to_the_bound(hub: HubHarness, scene: Scene) -> None:
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-00000000004c")
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": MEASURED}
+    seen = []
+    for _ in range(watchdog.HELD_SECONDS // 15 + 2):
+        assert _do(hub, presence.heartbeat, device, now=hub.clock(), states=None, **beat).current
+        seen.append(_works(hub, device, session))
+        hub.clock.advance(15)
+    assert seen == [True] * (watchdog.HELD_SECONDS // 15) + [False] * 2
+
+
 def test_a_changed_capacity_is_kept(hub: HubHarness, scene: Scene) -> None:
     """Rule E-66: a heartbeat with another capacity overwrites `device.capacity` (`presence.heartbeat`); the old
     capacity stays in `hub.row_history` (scope: the device) and the device list serves the new one."""
