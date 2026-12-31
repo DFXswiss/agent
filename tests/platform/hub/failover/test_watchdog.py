@@ -515,7 +515,8 @@ def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_not
         assert watchdog.worked_since(connection, UUID(first), "idle", since, now) == since
     assert watchdog.proved_at("resuming", since, now, now) == now
     assert watchdog.proved_at("stopping", since, now, now) == watchdog.proved_at("idle", since, now, now) == since
-    assert watchdog.proved_at("resuming", since, None, now) == watchdog.proved_at("resuming", since, since, now) == since
+    assert watchdog.proved_at("resuming", since, None, now) == since
+    assert watchdog.proved_at("resuming", since, since, now) == since
 
 
 def test_an_operation_registered_while_the_end_is_prepared_still_counts(

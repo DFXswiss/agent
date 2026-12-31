@@ -331,8 +331,7 @@ def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) 
 Evidence = tuple[UUID, str, datetime, timedelta]
 """`_evidence`: the device, state and `since` of a session, and the delay of its device's reports."""
 NEWEST_SQL = (
-    "(SELECT o.created_at FROM hub.operation o WHERE o.session_id = s.id"
-    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1)"
+    "(SELECT o.created_at FROM hub.operation o WHERE o.session_id = s.id ORDER BY o.created_at DESC, o.id DESC LIMIT 1)"
 )
 """SQL over `hub.session s`: when the session requested its newest operation, by the index `operation_session`; part
 of the statement that locks the session row (`_locked`), so an operation registered until then is seen."""
@@ -423,7 +422,7 @@ def monitor_runs(connection: Connection, task_id: UUID, session_id: UUID, since:
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime, lag: timedelta = timedelta(0)) -> bool:
     """The locked session is still to be ended now (module docstring); `lag`: what the reports of the device of a
     waiting session run behind, read before the locks (`_evidence`)."""
-    # the guard counts from the real beginning of the resume: an operation since moves the limit, never the guard's bound
+    # the guard counts from the real beginning of the resume: an operation since moves the limit, never its bound
     began = found.began_at
     if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, task.id, found.id, began, now):
         return False
