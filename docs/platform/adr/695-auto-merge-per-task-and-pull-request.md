@@ -1227,7 +1227,8 @@ A listing counts as read only when each entry names a file of its own by its bar
 A path of the comparison, the listing or a run counts only in the one form GitHub writes it: relative, without an empty, `.` or `..` part, a backslash or a control character (`hubfacts._is_path`).
 An ID counts only as a whole number above zero (`hubfacts._github_id`), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
 A check suite that is there but out of form is never taken for an absent one (`hubfacts.ODD_SUITE`): only a check run GitHub names no suite of reaches the older exception for the cancellers' skipped job `nothing to run`, any other stays a check.
-A run whose own ID does not read has no place in an order by ID, so an older green one never hides it unless it passed itself (`rules.checks.age`).
+A run whose own ID does not read has no place in an order by ID, so it neither replaces another run of its name nor is replaced by one (`rules.checks.undisplaced`), and of workflow runs the same holds within one second (`rules.checks.latest`).
+Each such run is judged beside the newest one with an ID, and the worst result counts.
 A list of jobs that does not read or does not prove point 5 is asked again by each later build, like the comparison.
 A skipped run in general stays no pass.
 

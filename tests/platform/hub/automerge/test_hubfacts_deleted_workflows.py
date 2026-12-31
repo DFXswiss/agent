@@ -1001,6 +1001,29 @@ def test_a_run_whose_id_does_not_read_is_never_hidden_by_an_older_green_one(iden
     assert checks.workflows_state((PR_YML,), listed) == "failure"
 
 
+@pytest.mark.parametrize("turn", [1, -1], ids=["as listed", "turned"])
+@pytest.mark.parametrize(
+    ("first", "second", "state"),
+    [
+        (("failure", 5), (None, None), "failure"),
+        (("failure", 5), ("success", None), "failure"),
+        (("success", 5), (None, None), "pending"),
+        (("failure", None), ("success", None), "failure"),
+        ((None, None), ("success", None), "pending"),
+        (("success", 5), ("success", None), "success"),
+    ],
+)
+def test_the_worst_of_two_workflow_runs_no_order_tells_apart_decides(
+    first: tuple[str | None, int | None], second: tuple[str | None, int | None], state: str, turn: int
+) -> None:
+    """Two runs of one workflow in the same second, one of them or both without an ID: none replaces the other."""
+    read = head()
+    flows = [{**workflow(PR_YML, 1, conclusion), "id": ident} for conclusion, ident in (first, second)]
+    read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": flows[::turn]}
+    listed = asyncio.run(hubfacts.workflow_runs(read, built.REPO, HEAD, NUMBER))
+    assert checks.workflows_state((PR_YML,), listed) == state
+
+
 def test_a_budget_that_holds_the_reader_holds_the_build(app: Rules) -> None:
     paths: list[Callable[[], str]] = [listing_at, lambda: jobs_at(1100)]
     for path in paths:

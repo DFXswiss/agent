@@ -1667,18 +1667,20 @@ async def _newest_reported(read: Any, repo: str, sha: str, runs: list[dict[str, 
     GitHub takes that end late, after the newer one completed, the older one ended last, and GitHub's list of the latest
     runs goes by the time of the end. So where the newest one listed is `cancelled`, GitHub's full list of that name
     says whether a newer one stands (`_own_runs`, one request for such a name, none for another). A list that does not
-    read leaves the `cancelled` one, which passes no head, and notes `UNREAD`. The aggregate is judged by itself
-    (`_aggregate`)."""
-    newest: dict[str, dict[str, Any]] = {}
+    read leaves the `cancelled` one, which passes no head, and notes `UNREAD`. A run without an ID stays beside the
+    newest one (`checks.undisplaced`). The aggregate is judged by itself (`_aggregate`)."""
+    named: dict[str, list[dict[str, Any]]] = {}
     for run in runs:
         name = run["name"]
         if run.get(checks.OWN) and name != platform_light.STATUS and _reported(name):
-            newest[name] = max(newest.get(name, run), run, key=checks.age)
-    if not newest:
+            named.setdefault(name, []).append(run)
+    if not named:
         return runs
-    rest = [run for run in runs if not (run.get(checks.OWN) and run["name"] in newest)]
-    for name, run in newest.items():
-        if run["conclusion"] != "cancelled":
+    kept = [run for run in runs if not (run.get(checks.OWN) and run["name"] in named)]
+    for name, found in named.items():
+        counted = checks.undisplaced(found)
+        if all(run["conclusion"] != "cancelled" for run in counted):
+            kept += counted
             continue
         try:
             own = await _own_runs(read, repo, sha, name)
@@ -1688,8 +1690,8 @@ async def _newest_reported(read: Any, repo: str, sha: str, runs: list[dict[str, 
             own, listed = None, []
         if own is None:
             _fault(UNREAD)
-        newest[name] = max([run, *listed], key=checks.age)
-    return [*rest, *newest.values()]
+        kept += checks.undisplaced([*counted, *listed])
+    return kept
 
 
 async def _counting(
@@ -1744,7 +1746,7 @@ async def _commit_runs(
                 "path": item.get("path"),
                 "status": item.get("status"),
                 "conclusion": item.get("conclusion"),
-                "order": (str(item.get("created_at") or ""), checks.age({**item, "id": ident})),
+                "order": (str(item.get("created_at") or ""), ident or 0),
                 "suite": _github_id(item.get("check_suite_id")),
                 "id": ident,
                 "attempt": item.get("run_attempt"),  # which attempt `status` and `conclusion` are of (`heavyrows`)
@@ -2365,11 +2367,12 @@ async def _outlived(read: Any, repo: str, head: str, run: Mapping[str, Any]) -> 
 
 
 async def _own_success(read: Any, repo: str, head: str, name: str, runs: list[dict[str, Any]]) -> bool:
-    """Whether the App itself says `success` under `name`: its newest check run among `runs` does, or, without one, the
-    newest status of that context is a `success` of the controller's account. What does not read proves nothing."""
+    """Whether the App itself says `success` under `name`: its newest check run among `runs` does, and each one without
+    an ID (`checks.undisplaced`), or, without a run, the newest status of that context is a `success` of the
+    controller's account. What does not read proves nothing."""
     own = [run for run in runs if run["name"] == name and run.get(checks.OWN)]
     if own:
-        return bool(max(own, key=checks.age)["conclusion"] == "success")
+        return all(run["conclusion"] == "success" for run in checks.undisplaced(own))
     login = platform_light.controller()
     if login is None:
         return False
