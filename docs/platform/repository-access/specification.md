@@ -1073,7 +1073,7 @@ Module `src/agent_hub/repoaccess/decision.py` (new area `repoaccess`):
 | `not_released` | everything else: unknown, gone, unreachable, not assigned, wrong organization, archived workgroup for a write |
 
 - `read_public` is a read that may be satisfied by public content (section 4.3); the decision for it is `allowed` or `public`, never a statement about a record.
-- `admin` (assign, set rules, decide) is allowed to an organization admin acting in person only.
+- `admin` (assign, set rules, decide) is allowed to an organization admin acting in person only (section 1, rule 5: their agent with full access counts as that admin, an agent that acts as a session does not).
 - The visibility of a record is never part of a `not_released` answer.
 - The decision is an additional condition: the right of the route (`wg:write`, `task:read`, …) is checked as today.
 
