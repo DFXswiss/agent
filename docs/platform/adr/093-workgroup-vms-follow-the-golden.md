@@ -783,7 +783,7 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
 ### Consequences
 - An older runner reads past the field, and an older hub sends none: the child then holds its VM as before.
   So `parent_rests` alone lets the hub and the runners be released in either order.
-  The storage notice of the same pull request asks for the hub first ([STORAGE-NOTICE](../../../contracts/changes/STORAGE-NOTICE.md)): a newer runner beside an older hub reports `decision_missing` for `vm_held_warn_s` once.
+  The storage notice of the same pull request asks for the hub first (`contracts/changes/STORAGE-NOTICE.md`): a newer runner beside an older hub reports `decision_missing` for `vm_held_warn_s` once.
 - For a device with a suspended child the device state decides `parent_rests` in one statement for all of them, by primary keys and partial indexes.
   It also reads the pending prompts of the `suspended` main sessions among their ancestors that the device does not run, when there are any.
   A device without a suspended child runs none of this.
