@@ -67,7 +67,8 @@ def test_a_running_operation_of_a_resting_session_keeps_the_task_working(situati
     assert (situation.kind(task), _word(situation, task)) == (("working", "operation"), "working")
     situation.ops.finish(operation)  # the reported step settles the task in its own transaction
     assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    # nothing works any more, and the hub wakes the session for the end it was not told of (ADR-4685)
+    assert situation.kind(task) == ("blocked", "wake_pending")
     # an operation registered while the session rests makes the task work again, and its expiry ends that
     waiting, _answer = situation.ops.decide(session, "github.comment")
     assert _state(situation, task) == ("working", None)
@@ -76,7 +77,7 @@ def test_a_running_operation_of_a_resting_session_keeps_the_task_working(situati
     assert operation_jobs.expire(situation.hub.app.state.hub) == 1
     assert situation.ops.state(waiting) == "expired"
     assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == ("blocked", "wake_pending")
 
 
 def test_an_operation_of_an_ended_session_wakes_nobody(situation: Situation) -> None:
@@ -369,6 +370,10 @@ def test_an_instruction_behind_a_refused_login_is_no_work(situation: Situation) 
     operation = _instructed(situation, session)
     assert situation.ops.state(operation) == "executing"
     assert _state(situation, task) == ("idle", "model_authentication_failed")
+    assert situation.kind(task) == ("blocked", "model_retry")  # the runner's report is still expected
+    assert _busy(situation, task)
+    situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
+    situation.refresh(task)
     record = situation.record(task)
     assert record is not None
     assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
@@ -463,6 +468,38 @@ def test_a_refused_subagent_without_an_access_keeps_the_beginning_of_its_wait(si
     assert record is not None
     assert (record.kind, record.since) == (("blocked", "model_access_missing"), later)
     assert _told(situation, task) == 1
+
+
+def test_a_refused_login_is_expected_to_continue_in_a_subagent_only(situation: Situation) -> None:
+    """The runner continues a subagent's turn after a refused login, never a main session's: the hub waits for the
+    report of the first and names the second at once."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    situation.step(session, "idle")
+    situation.step(child, "idle", "model_authentication_failed")
+    stopped = situation.hub.clock()
+    assert _state(situation, task) == ("idle", "model_authentication_failed")
+    assert situation.kind(task) == ("blocked", "model_retry")
+    assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
+        (stopped + STOP_REPORT_WAIT,)
+    ]
+    # the runner reported no continuation in time: the record names the stop
+    situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
+    assert attention_jobs.recheck(situation.hub.app.state.hub) == 1
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
+    # a main session's refused login is never continued
+    situation.step(child, "stopped")
+    situation.step(session, "working")
+    situation.step(session, "idle", "model_authentication_failed")
+    assert _state(situation, task) == ("idle", "model_authentication_failed")
+    assert situation.kind(task) == ("needs_decision", "model_refused")
 
 
 def test_a_stop_of_a_subagent_is_the_reason_of_its_idle_task(situation: Situation) -> None:

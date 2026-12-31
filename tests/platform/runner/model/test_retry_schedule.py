@@ -49,8 +49,13 @@ def due(sid: str, failed_at: float, attempt: int) -> Any:
 
 
 async def exhausted(found: FKit, sid: str, attempts: int) -> None:
+    """`attempts` continuations went after the errors of the row's kind: a refused login has a count of its own."""
     async with found.env.pool.connection() as conn:
-        await conn.execute("UPDATE runner.turn_retry SET attempts = %s WHERE session_id = %s", (attempts, sid))
+        await conn.execute(
+            "UPDATE runner.turn_retry SET attempts = CASE WHEN stop_error = %s THEN attempts ELSE %s END,"
+            " login_attempts = CASE WHEN stop_error = %s THEN %s ELSE login_attempts END WHERE session_id = %s",
+            (retry.LOGIN_REFUSED, attempts, retry.LOGIN_REFUSED, attempts, sid),
+        )
 
 
 def test_the_waits_grow_by_the_hubs_schedule_and_the_last_one_repeats(store_dsn: str) -> None:

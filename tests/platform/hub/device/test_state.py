@@ -52,6 +52,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
             "worked_s": 900,
             "pace": {"answer_s": 60, "refused_s": 300},
         },
+        # child_login: the schedule of a subagent's turn a refused login ended (contracts/changes/CHILD-LOGIN-RETRY.md)
+        "child_login": {"backoff_s": [10, 180, 600]},
     },
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},

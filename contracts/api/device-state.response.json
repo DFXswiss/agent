@@ -1383,6 +1383,26 @@
                 "pace"
               ],
               "additionalProperties": false
+            },
+            "child_login": {
+              "type": "object",
+              "description": "contracts/changes/CHILD-LOGIN-RETRY.md: the hub's schedule of the continuations of a subagent's turn that a refused login (authentication_failed) ended (KONZEPT E-76, ADR-820 section 4). The runner continues such a turn after backoff_s[n-1] seconds for the n-th time, as many times as there are values, counted until the instruction's turn ends, and then ends it. A runner that knows retry (api 6, ADR-4686) follows that schedule instead. Absent (an older hub): the runner continues no such turn, unless retry orders it",
+              "properties": {
+                "backoff_s": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600
+                  },
+                  "minItems": 1,
+                  "maxItems": 9
+                }
+              },
+              "required": [
+                "backoff_s"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

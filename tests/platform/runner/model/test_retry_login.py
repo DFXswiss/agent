@@ -13,7 +13,21 @@ from agent_runner.model import access, retry, revocation
 from agent_runner.prompts import speaker
 
 from .fallback_kit import T0, FKit
-from .test_retry import FIRST, at, child_of, failed, observe, row, run, shown, started, waits
+from .test_retry import (
+    LOGIN_WAITS,
+    at,
+    child_of,
+    counts,
+    failed,
+    observe,
+    orders_login,
+    refused_before_the_first_state,
+    row,
+    run,
+    shown,
+    started,
+    waits,
+)
 from .test_retry_schedule import RETRY, due, exhausted, hub_sends
 
 LOGIN = retry.LOGIN_REFUSED
@@ -64,11 +78,29 @@ def test_a_refused_sign_in_takes_the_growing_waits_with_a_count_of_its_own(store
         for own in range(5):
             await failed(found, child, LOGIN)
             expected = due(child, T0, own)
-            assert await row(found, child) == (LOGIN, 200 + own, expected, None)
+            assert await row(found, child) == (LOGIN, 200, expected, None)
+            assert await counts(found, child) == (200, own)
             assert await look(found, child) == expected
-            await exhausted(found, child, 201 + own)
+            await exhausted(found, child, own + 1)
         await failed(found, child)
-        assert await row(found, child) == ("rate_limit", 205, due(child, T0, 3), None)
+        assert await row(found, child) == ("rate_limit", 200, due(child, T0, 3), None)
+        await failed(found, child, LOGIN)  # another error between two refused logins gives none of them back
+        assert await counts(found, child) == (200, 5)
+
+    run(store_dsn, body)
+
+
+def test_a_login_refused_before_the_first_device_state_follows_the_schedule(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        child = await refused_before_the_first_state(found)
+        hub_sends(found, RETRY)
+        await retry.run_once(found.deliverer)
+        assert await row(found, child) == (LOGIN, 0, due(child, T0, 0), None)
+        assert await waits(found) == []  # it waits for the person who can sign in
+        found.wall.now = due(child, T0, 0).timestamp()
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+        assert await counts(found, child) == (0, 1)
 
     run(store_dsn, body)
 
@@ -78,10 +110,12 @@ def test_a_hub_without_the_schedule_hears_the_time(store_dsn: str) -> None:
     goes on, also when the order moves it."""
 
     async def body(found: FKit) -> None:
-        found.set_desired({**(found.kit.session_env.desired or {}), "model_fallback": {"api": retry.REPORT_API}})
+        orders_login(found)
+        desired = dict(found.kit.session_env.desired or {})
+        found.set_desired({**desired, "model_fallback": {**desired["model_fallback"], "api": retry.REPORT_API}})
         child = await child_of(found)
         await failed(found, child, LOGIN)
-        assert await waits(found) == [(child, shown(T0 + FIRST))]
+        assert await waits(found) == [(child, shown(T0 + LOGIN_WAITS[0]))]
         assert await look(found, child, T0 + 3600) == at(T0 + 3600)
         assert (await waits(found))[-1] == (child, shown(T0 + 3600))
 
@@ -92,7 +126,8 @@ def test_a_refused_sign_in_goes_on_right_after_its_renewal(store_dsn: str) -> No
     async def body(found: FKit) -> None:
         child = await refused_child(found)
         longest = due(child, T0, 3)
-        assert await row(found, child) == (LOGIN, 3, longest, None)
+        assert await row(found, child) == (LOGIN, 0, longest, None)
+        assert await counts(found, child) == (0, 3)
         assert await look(found, child) == longest  # nobody signed in
         assert await waits(found) == []  # it is a wait for a person: no time of its own goes to the hub
         found.wall.now = T0 + 300
@@ -153,7 +188,7 @@ def test_after_a_restart_the_first_credential_counts_once(store_dsn: str) -> Non
         now = found.wall.now
         await failed(found, child, LOGIN)
         assert await look(found, child) == due(child, now, 4)
-        assert (await row(found, child) or ())[1] == 4
+        assert await counts(found, child) == (0, 4)
 
     run(store_dsn, body)
 
@@ -172,7 +207,7 @@ def test_a_refused_sign_in_is_given_up_after_the_hubs_count(store_dsn: str) -> N
 @pytest.mark.parametrize("case", ["main session", "a hub without attempts"])
 def test_whose_refused_sign_in_is_not_continued_here(store_dsn: str, case: str) -> None:
     """A main session goes on by `model.revocation` and the hub's wake; a schedule that names no attempts for the class
-    continues no subagent. Towards a hub without a schedule `test_retry` covers the runner's own waits."""
+    continues no subagent. Towards a hub without a schedule `test_retry` covers the waits of its `child_login`."""
 
     async def body(found: FKit) -> None:
         attempts = {name: count for name, count in RETRY["attempts"].items() if name != LOGIN}
@@ -252,7 +287,7 @@ def test_a_turn_that_ended_without_an_error_is_done_and_the_next_refusal_is_not(
     run(store_dsn, body)
 
 
-def test_without_a_schedule_the_first_wait_is_the_runners_own() -> None:
+def test_the_runner_has_no_wait_of_its_own_after_a_refused_sign_in() -> None:
     assert not retry.retryable(LOGIN)
-    assert retry.backoff(LOGIN, 0) == FIRST
-    assert retry.backoff(LOGIN, retry.MAX_ATTEMPTS) is None
+    assert retry.backoff(LOGIN, 0) is None
+    assert [retry.backoff(LOGIN, attempts, (10.0, 180.0)) for attempts in range(3)] == [10.0, 180.0, None]

@@ -54,7 +54,7 @@ that an open question (rule 3a) comes before the record of every other rule but 
    2026-12-21), so the task is "In progress" and its text names the time of the next check; a time that has
    passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
 3d. task `idle` and the platform continues by itself a turn of a live session of the task that a refusal of the model
-   provider ended (the item `session_wait` with `cause: model_retry`, FIX-02 amendment 2026-12-11; a wake the hub
+   provider ended - a rate limit, an overload, a server error or, of a subagent, a refused login - (the item `session_wait` with `cause: model_retry`, FIX-02 amendment 2026-12-11; a wake the hub
    planned, `agent_hub.sessions.model_wake`) → `blocked/model_retry` with the earliest such time and `since` the
    beginning of the wait: nobody needs to write to it, and nothing works either, so it is "Paused" and never "In
    progress" (KONZEPT E-106, ADR-4686; before `working/model_retry`); a time that passed longer ago than the start of
@@ -883,8 +883,12 @@ def _by_state(inputs: Inputs) -> Attention:
 
 
 CONTINUED_STOPS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
-"""The stops of a main session by the model provider the runner continues by itself at a time it reports
-(`agent_runner.model.retry`); a refused sign-in waits for a person, a billing refusal is never continued."""
+"""The stops by the model provider the runner continues by itself in every session at a time it reports
+(`agent_runner.model.retry`); it never continues a billing refusal."""
+LOGIN_STOP = "model_authentication_failed"
+"""The refused login, which the runner continues in a subagent only: never in a main session. By the hub's schedule
+(ADR-4686) it reports no time for it, so once `STOP_REPORT_WAIT` passed the record waits for the person who can sign in,
+as it does for a main session at once; a runner that follows `model_fallback.child_login` reports its time."""
 STOP_REPORT_WAIT = timedelta(seconds=60)
 """How long after such a stop the hub expects the runner's report of its continuation (ADR-4581): the runner reports
 the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
@@ -893,10 +897,13 @@ continuation follows 10 seconds after the stop. Until then the record is `blocke
 again when the time has passed."""
 
 
-def continuation_expected(state: str, reason: str | None, stopped_at: datetime, now: datetime) -> datetime | None:
+def continuation_expected(
+    state: str, reason: str | None, stopped_at: datetime, now: datetime, *, subagent_login: bool = False
+) -> datetime | None:
     """Until when the report of a continuation is expected for an `idle` task with the stop `reason` since
-    `stopped_at` (`STOP_REPORT_WAIT`), None for every other task and once that time has passed."""
-    if state != "idle" or reason not in CONTINUED_STOPS:
+    `stopped_at` (`STOP_REPORT_WAIT`), None for every other task and once that time has passed. `subagent_login`: a
+    subagent of the task rests with a refused login (`LOGIN_STOP`)."""
+    if state != "idle" or not (reason in CONTINUED_STOPS or (reason == LOGIN_STOP and subagent_login)):
         return None
     until = stopped_at + STOP_REPORT_WAIT
     return until if until > now else None
