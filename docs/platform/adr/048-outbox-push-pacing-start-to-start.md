@@ -134,6 +134,9 @@ Decision:
    A `ci.check`, a prompt, a task field and every unknown kind still stand only beside events.
 3. A step may name a result event that stands before it in the same part.
 4. A device call that takes the audit lock waits for its turn before it takes a thread or a connection (`agent_hub.audit.turns`).
+5. The tasks of the reported steps are settled once a part, after its last item, and a step sends its statements in two pipelines.
+   Every answer the hub waits for behind the audit lock also costs a wait for the interpreter, so the lock is held for fewer of them.
+   A task whose operation begins and ends in one part keeps no transition in between.
 
 Rejected:
 

@@ -74,6 +74,39 @@ def test_many_operations_end_in_one_part(ops: Ops, pushes: parts.Pushes) -> None
     assert {row[0] for row in named} == {event for event, _seq in rows[before:]}
 
 
+def test_the_tasks_of_the_steps_of_a_part_are_settled_once_after_the_last(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole hub waits for the audit lock behind which a task is settled: each task once a part, however many steps
+    name it, before the scope heads; a refused step settles nothing, and the task ends in the state its rows give."""
+    order: list[Any] = []
+    settle_all, send_events = process.settle_all, process.send_events
+
+    def settled(connection: Any, tasks: Any, *args: Any) -> None:
+        order.append([str(task) for task in tasks])
+        settle_all(connection, tasks, *args)
+
+    def sent(*args: Any, **kwargs: Any) -> Any:
+        order.append("heads")
+        return send_events(*args, **kwargs)
+
+    monkeypatch.setattr(process, "settle_all", settled)
+    monkeypatch.setattr(process, "send_events", sent)
+    (first, session), (second, other) = ops.session(), ops.session()
+    done = [ops.decide(session)[0] for _ in range(3)]
+    begun = ops.decide(other)[0]
+    items = [one for at, name in enumerate(done) for one in ended(ops, 3 * at + 1, name)]
+    assert {found[1] for found in ops.outbox.statuses(*items, step(ops, 10, begun, "executing"))} == {"ok"}
+    assert order == [sorted([first, second]), "heads"]
+    assert ops.desk.rows("SELECT DISTINCT state FROM hub.task WHERE id = ANY(%s::uuid[])", [first, second]) == [
+        ("working",)
+    ]
+    order.clear()
+    refused = step(ops, 11, done[0], "executing")  # it ended already
+    assert ops.outbox.statuses(refused) == [(11, "rejected", "request_invalid")]
+    assert order == [[]]
+
+
 def test_an_event_with_an_audit_row_names_its_seq_beside_a_step(ops: Ops, pushes: parts.Pushes) -> None:
     task, session = ops.session()
     operation = ops.decide(session)[0]
