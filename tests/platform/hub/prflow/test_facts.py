@@ -1032,8 +1032,13 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     assert limited() == (41, 42)
     assert limited({}) == ()  # a build that names none
     assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it
+    # a runner or GitHub ended one of them, the time limit the other one (`check_details.runner`)
+    assert limited({"check_details": {"time_limit": [41], "runner": [42]}}) == (41, 42)
+    assert limited({"check_details": {"runner": [41, 42]}}) == (41, 42)
+    assert limited({"check_details": {"runner": [42]}}) == ()
     _red_check(owner, pull, "types", 45)
     assert limited() == ()
+    assert limited({"check_details": {"runner": [41, 42]}}) == ()
 
 
 def _led(owner: psycopg.Connection[Any], repo_id: UUID, number: int) -> None:
@@ -1055,13 +1060,15 @@ def _led(owner: psycopg.Connection[Any], repo_id: UUID, number: int) -> None:
     )
 
 
-def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix(
-    owner: psycopg.Connection[Any],
+@pytest.mark.parametrize("ended", ["time_limit", "runner"])
+def test_the_passes_start_a_light_run_a_limit_or_a_runner_ended_once_more_and_then_order_the_fix(
+    owner: psycopg.Connection[Any], ended: str
 ) -> None:
     """End to end on `jobs.decide` while the hub leads: one marked `ci_recover` with the reason `time_limit`, live;
-    nothing while it is waited for, no `ci_lost`, and the fix job once it had its time."""
+    nothing while it is waited for, no `ci_lost`, and the fix job once it had its time. Red before for `runner`: the
+    fix job at once, for a check the change did not break."""
     _comment_only, record_only = _record_only(owner)
-    details = {"not_started": [], "helpers": [], "time_limit": [41]}
+    details = {"not_started": [], "helpers": [], "time_limit": [], ended: [41]}
     _facts_set(owner, [record_only.repo_id], {"checks": "failure", "red_checks": True, "check_details": details})
     _red_check(owner, record_only, "unit", 41)
     # the check's row is a change of the pull request: the facts are those of a build after it

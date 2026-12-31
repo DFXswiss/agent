@@ -958,18 +958,16 @@ def test_a_start_github_refused_for_its_rate_limit_is_sent_once_the_quota_is_bac
     assert [row[0] for row in kept] == ["refused:limited_github_403"]
 
 
-@pytest.mark.parametrize(("repo", "recovered"), [(AGENT, 0), (APP, 1)])
+@pytest.mark.parametrize("repo", [AGENT, APP])
 def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
-    *,
     repo: str,
-    recovered: int,
 ) -> None:
     """The first start and `plan.LIMITED_TRIES` more, over more than the hour of GitHub's quota; then what follows a
-    start that did not help: the one recovery where there is one, and the question to a person."""
+    start that did not help: the one recovery, and the question to a person."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, repo)
     decide(writer, review(scene, at=now), FLOW, now=now)
@@ -977,10 +975,71 @@ def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
     dispatcher = Refusing(*(_quota() for _ in range(30)))
     assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=3600) == {}
     assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES}
+    _built(owner, scene, now + timedelta(hours=2))
     assert _passes(hub_pool, now, monkeypatch, dispatcher, first=3630, last=7200) == {}
-    assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES + 1, **({"ci_recover": 1} if recovered else {})}
-    assert len(dispatcher.answers) == 30 - LIMITED_TRIES - 1 - recovered
+    assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES + 1, "ci_recover": 1}
+    assert len(dispatcher.answers) == 30 - LIMITED_TRIES - 2
     assert "ci_lost" in _asked(owner, scene)
+
+
+def _built(owner: psycopg.Connection[Any], scene: Scene, at: datetime) -> None:
+    """The next build of the head's facts, which began to read GitHub at `at` and found the same."""
+    owner.execute("UPDATE hub.core_pull_facts SET source_read_at = %s WHERE repo_id = %s", (at, scene.repo))
+
+
+def _one_of_two(owner: psycopg.Connection[Any], scene: Scene, missing: str, ran: str) -> None:
+    """The facts of a head whose required light workflow `missing` has no run, while `ran` has one."""
+    names = [missing, ran]
+    both = {"enabled": True, "auto_ready": True, "required_workflows": names, "light_workflows": names}
+    more = {
+        inputs.KEY: {"config": {"lifecycle": both}},
+        checks.LIFECYCLE_OPEN: {"missing": [missing], "running": [], "read": True, "ran": [ran]},
+    }
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)
+    )
+
+
+@pytest.mark.parametrize("partly", [False, True])
+@pytest.mark.parametrize("lost", ["github_502", "timeout", "killed"])
+def test_a_start_that_brought_no_run_is_recovered_once_where_retries_are_a_person_s(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    lost: str,
+    partly: bool,
+) -> None:
+    """GitHub answered the start with a failure or not at all, or the hub was stopped after the claim (`killed`: it
+    stands without an outcome). Ten minutes later the facts of a build after the start show no run: one recovery goes
+    out, which leaves out the workflow that has its run (`partly`); lost as well, the question `ci_lost` follows, and
+    nothing else is ever started. Red before: the question at once, and never a second start."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(*([] if lost == "killed" else [WriteRefused(lost)]))
+    if lost == "killed":
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) SELECT gen_random_uuid(), org_id,"
+            " key, 'claimed', %s FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'ci_dispatch'",
+            (now, scene.repo),
+        )
+    if partly:
+        _one_of_two(owner, scene, LIGHT[0], ".github/workflows/other.yml")
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=1200) == {}
+    assert (_kinds(owner), "ci_lost" in _asked(owner, scene)) == ({"ci_dispatch": 1}, False)  # no build after the start
+    _built(owner, scene, now + timedelta(minutes=19))
+    assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=1230, last=1500)) == [scene.org]
+    [sent] = dispatcher.writes
+    assert (sent.kind, sent.detail["no_run"], sent.begun) == ("ci_recover", "true", ("other.yml",) if partly else ())
+    assert "ci_lost" not in _asked(owner, scene)
+    _built(owner, scene, now + timedelta(hours=2))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=1530, last=5400)
+    assert _asked(owner, scene).count("ci_lost") == 1
+    assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}
+    assert len(dispatcher.writes) == 1
 
 
 @pytest.mark.parametrize("repo", [AGENT, APP])

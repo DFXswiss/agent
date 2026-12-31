@@ -2692,7 +2692,9 @@ def _counted(facts: Facts, state: State, now: datetime) -> State:
     """While the hub leads, the step `checks` with the starts its ends count from (`_checks_end`)."""
     if not facts.leads:
         return state
-    stuck = (state.stuck_since or now) if _stuck(facts) else state.stuck_since
+    stuck = None if facts.wait[0] == CHECKS_PENDING else state.stuck_since
+    if _stuck(facts):
+        stuck = stuck or now
     return replace(state, checks_since=state.checks_since or state.since, stuck_since=stuck)
 
 

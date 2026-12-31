@@ -637,9 +637,12 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
         ({"required_workflows": [".github/workflows/none.yml", ".github/workflows/check.yml"]}, "skipped",
          {"missing": [".github/workflows/check.yml", ".github/workflows/none.yml"], "running": [], "read": True}),
         (CONFIG["lifecycle"], "skipped", {"missing": [".github/workflows/check.yml"], "running": [], "read": True}),
+        # GitHub could not start it: no job ran, so the hub starts it (red before: it stood under `ran`)
+        (CONFIG["lifecycle"], "startup_failure",
+         {"missing": [".github/workflows/check.yml"], "running": [], "read": True}),
     ],
     ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread",
-         "a skipped workflow beside a missing one", "a skipped workflow alone"],
+         "a skipped workflow beside a missing one", "a skipped workflow alone", "a workflow that could not start"],
 )  # fmt: skip
 def test_what_the_lifecycle_waits_for_is_kept_by_name(
     rules: Rules, lifecycle: dict[str, Any], running: bool | str | None, named: dict[str, Any] | None
@@ -650,8 +653,8 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
     read, path = world(), f"/repos/{REPO}/actions/runs"
     if running is None:
         read.answers[path] = GitHubAppError("unavailable", 502)
-    elif running == "skipped":
-        read.answers[path]["workflow_runs"][0].update(conclusion="skipped")
+    elif isinstance(running, str):
+        read.answers[path]["workflow_runs"][0].update(conclusion=running)
     elif running:
         read.answers[path]["workflow_runs"][0].update(status="in_progress", conclusion=None)
     built = build(read)
@@ -833,6 +836,18 @@ def test_the_details_name_the_helper_jobs_and_the_runs_the_time_limit_stopped(ru
         "helpers": ["${{ matrix.name }}", canceller],
         "time_limit": [21],
     }
+
+
+def test_the_details_name_the_runs_a_runner_or_github_ended(rules: Rules) -> None:
+    read = world()
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("check", "failure", ident=21), run_("unit", "failure", ident=22)]
+    }
+    lost, failed = "The runner has received a shutdown signal.", "Process completed with exit code 1."
+    for ident, message in ((21, lost), (22, failed)):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert (details["time_limit"], details["runner"]) == ([], [21])
 
 
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:

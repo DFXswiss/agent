@@ -707,7 +707,9 @@ def test_a_failed_read_of_the_tasks_to_lead_never_ends_the_pass(
     assert "coordinator.enrol reading the tasks failed" in caplog.text
 
 
-def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> None:
+@pytest.mark.parametrize("ended", ["time_limit", "runner"])
+def test_a_light_run_only_its_time_limit_or_a_runner_ended_is_no_fix_job_yet(ops: Ops, ended: str) -> None:
+    """Red before for `runner`: the fix job at once, for a check no change of the head broke."""
     task, session = ops.session()
     repo = _pull(ops, task)
     _session(ops, session, "idle")
@@ -720,7 +722,7 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
         repo,
     )
     _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
-    details = {"check_details": {"not_started": [], "helpers": [], "time_limit": [91]}}
+    details = {"check_details": {"not_started": [], "helpers": [], "time_limit": [], ended: [91]}}
     _checks(ops, repo, "failure", built=now, red=True, more=details)
     _sweep(ops, now)
     state = _state(ops, task)
@@ -731,6 +733,78 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
     ordered = _state(ops, task).order
     assert ordered is not None
     assert ordered.kind == "fix_checks"
+
+
+def test_light_checks_nobody_starts_get_a_job_after_the_light_wait(ops: Ops) -> None:
+    """Red before: after 6 hours."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    orders = []
+    for later in (timedelta(), machine.LIGHT_WAIT - timedelta(minutes=1), machine.LIGHT_WAIT + timedelta(minutes=1)):
+        _checks(ops, repo, "none", built=now + later, light_missing=True)
+        _sweep(ops, now + later)
+        orders.append(_state(ops, task).order)
+    assert orders[:2] == [None, None]
+    assert orders[2] is not None
+    assert (orders[2].kind, orders[2].reason) == ("ask", "checks")
+
+
+def _start(
+    ops: Ops, repo: str, kind: str, at: datetime, *, claimed: bool = True, head: str = HEAD, **detail: str
+) -> None:
+    """A start of the light checks, or the question about a lost one, as the flow records it."""
+    key = (uuid7().hex * 2)[:64]
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'live', %s, %s)",
+        *(str(uuid7()), ops.desk.org, repo, NUMBER, head, kind, key, Jsonb({"cycle": "0", **detail}), at),
+    )
+    if claimed:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'claimed', %s)",
+            *(str(uuid7()), ops.desk.org, key, at),
+        )
+
+
+def test_light_checks_whose_start_and_recovery_were_lost_get_a_job_at_once(ops: Ops) -> None:
+    """The flow asked `ci_lost`, which nobody carried out. Red on the old state: the job came after 6 hours."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now, minute = _now(ops), timedelta(minutes=1)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+
+    def swept(later: timedelta) -> machine.State:
+        _checks(ops, repo, "none", built=now + later, light_missing=True)
+        _sweep(ops, now + later)
+        found: machine.State = _state(ops, task)
+        return found
+
+    _start(ops, repo, "ci_dispatch", now, records="true")
+    waiting = swept(minute)
+    assert (waiting.step, waiting.order, waiting.wait_reason) == ("checks", None, "light_missing")
+    assert waiting.wait_until == waiting.stuck_since + machine.LIGHT_WAIT  # type: ignore[operator]
+    _start(ops, repo, "ci_recover", now + 11 * minute, records="true", no_run="true")
+    # what another head, an earlier open cycle or another question recorded counts nothing
+    _start(ops, repo, "ask", now, claimed=False, reason="ci_lost", head="d" * 40)
+    _start(ops, repo, "ask", now, claimed=False, reason="ci_lost", cycle="1")
+    _start(ops, repo, "ask", now, claimed=False, reason="light_not_started")
+    recovered = swept(20 * minute)
+    assert recovered.order is None
+    assert recovered.wait_until is not None
+    assert abs(recovered.wait_until - (now + 26 * minute)) < timedelta(milliseconds=2)
+    _start(ops, repo, "ask", now + 21 * minute, claimed=False, reason="ci_lost")
+    asked = swept(22 * minute).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
+    # a run came after all: the job no session got is withdrawn, and the head waits for its checks
+    _checks(ops, repo, "pending", built=now + 23 * minute)
+    _sweep(ops, now + 23 * minute)
+    runs = _state(ops, task)
+    assert (runs.step, runs.order, runs.wait_reason) == ("checks", None, "checks_pending")
 
 
 def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:
