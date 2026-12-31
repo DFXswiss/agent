@@ -756,6 +756,43 @@ def test_a_move_in_place_to_another_access_releases_the_providers_time(store_dsn
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("child", [False, True])
+def test_a_suspended_session_moved_to_another_access_drops_the_providers_time(store_dsn: str, child: bool) -> None:
+    """ADR-818, amendment of 2026-12-31: a session suspended (by the idle timer) while its turn waits for the time the
+    provider named follows its order like a running one. Red before: only `working` and `idle` sessions were aligned, so
+    it kept the four hours of the used-up subscription after the hub had moved it to a free one."""
+
+    async def body(found: FKit) -> None:
+        sid = await child_of(found) if child else await started(found)
+        number = 2 if child else 1
+        retry.note(found.kit.session_env, sid, 14400, 1)
+        await failed(found, sid)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_access = 'subscription' WHERE id = %s", (sid,))
+        await found.state(sid, "suspended")
+        due = at(T0 + 14400)
+        # the order of the refusal, no order at all and a newer order that waits keep the provider's time
+        hub_orders(found, listed(number, on_entry("a", seq=1)))
+        await fallback.run_once(found.deliverer)
+        assert (await row(found, sid) or ())[2] == due
+        waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
+        hub_orders(found, listed(number, on_entry("a", seq=2, wait=waits_until)))
+        await fallback.run_once(found.deliverer)
+        hub_orders(found)
+        await fallback.run_once(found.deliverer)
+        assert (await row(found, sid) or ())[2] == due
+        assert "retry_released" not in found.log()
+        # the hub moves it to a free one: due at its own time, and the hub hears the time drop
+        hub_orders(found, listed(number, on_entry("b", seq=3)))
+        await fallback.run_once(found.deliverer)
+        assert (await row(found, sid) or ())[2] == at(T0 + FIRST)
+        assert f"runner.model retry_released session_id={sid} seq=3" in found.log()
+        assert (await waits(found))[-1] == (sid, shown(T0 + FIRST))
+        assert "model_fallback_failed" not in found.log()
+
+    run(store_dsn, body)
+
+
 def test_a_subagent_on_another_access_is_due_again_unless_its_order_waits(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         child = await child_of(found)
