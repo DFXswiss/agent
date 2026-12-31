@@ -6216,7 +6216,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{repos}` the whole list → the answer of `GET`; more than 50 entries `400 request_invalid` (the request's shape); an entry that is no `owner/name` or names a repository an earlier one names (any case) `400 params_invalid` at its pointer `/repos/<index>`; an unchanged list writes nothing; audit `org.pull_overview` (`before_count`, `count`).
   - A change of the core organization's list no longer writes the reader's list (ADR-1191 V51): the job `pulls.sync_overview` writes it within a second, and the answer's `list_pending` says whether it still lags.
   - A repository the change removes is out of the authorized scope, the reader's reads and the webhook hand-off at the commit (ADR-1516 section 2); every change sends the frame `pulls` of the organization after the commit.
-  - The save waits for no lock another transaction holds (ADR-1191 V51), for this route only.
+  - The save takes neither the global audit lock nor the lock of the reader's list (ADR-1191 V51), for this route only.
+  - It waits only for another save of the same organization, which holds the setting's row or inserts the first one until its commit and takes no lock that waits; that wait is measured in V51 of `hub-call-inventory`.
+  - The answer reads `repos`, `set_at` and `list_pending` in one statement, so all three describe the same committed setting.
   - Its audit row `org.pull_overview` and the write log's first row of a key of this route (`request.write`, `request.refused`) are appended at once while the global audit lock is free, else committed to `hub.audit_read_wait` before the answer leaves and appended by the read log's sweeper.
 - Method and path: `GET /v1/orgs/{org}/pr-intents` **(ADR-1661, only while the switch `hub_pr_orchestration` is on)**
   - Auth, right: browser, `org:member`; a non-member or an unknown organization `404 not_found`
