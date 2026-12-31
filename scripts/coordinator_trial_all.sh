@@ -89,7 +89,7 @@ case "$set" in
       for profile in "${alone[@]}"; do
         echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
       done
-    } | xargs -P "$(($(nproc) * 3 / 4 + 1))" -I{} bash -c 'run {}'  # 7 at once on 8 cores, 10 on 12
+    } | xargs -P "$(($(nproc) * 3 / 4 + 1))" -I{} bash -c 'run {}'  # 7 at once on 8 cores, 13 on 16
     [ "$set" = proof ] || run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
     ;;
   full)

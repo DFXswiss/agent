@@ -50,6 +50,7 @@ from tests.platform.trial.actors import (
     Task,
     Times,
     Work,
+    body_of,
     reason_of,
     states_of,
 )
@@ -1003,12 +1004,14 @@ JOBS_OF_THE_HUB: dict[str, dict[str, Any]] = {
     "conflict": {"kind": machine.CONFLICT},
     "conflict of paths": {"kind": machine.CONFLICT, "paths": ("a.py",), "overlap": 1},
     "conflict not known": {"kind": machine.CONFLICT, "reason": machine.MERGE_UNKNOWN},
-    "closing": {"kind": machine.CLOSING, "recorded": True},
+    "closing": {"kind": machine.CLOSING, "recorded": True, "comments": (None, None)},
     "rerun": {"kind": machine.RERUN, "runs": ((11, 1),)},
     "ask no_verdict": {"kind": machine.ASK, "reason": machine.NO_VERDICT, "run": 1},
     "ask rounds": {"kind": machine.ASK, "reason": machine.ROUNDS_REASON},
     "ask not_merged": {"kind": machine.ASK, "reason": machine.NOT_MERGED},
     "ask migrations": {"kind": machine.ASK, "reason": machine.MIGRATIONS},
+    "ask merge_order_ring": {"kind": machine.ASK, "reason": machine.MERGE_RING},
+    "ask merge_stopped": {"kind": machine.ASK, "reason": machine.MERGE_STOPPED, "code": "unavailable"},
     "hand_back": {"kind": machine.HAND_BACK, "reason": "read_failed"},
     "write_back": {"kind": machine.WRITE_BACK, "reason": machine.LABEL_CI},
 }
@@ -1046,6 +1049,8 @@ def test_the_hubs_own_text_of_each_job_is_right(name: str) -> None:
         ("conflict", "github.merge_base", "nothing", "the text lacks"),
         ("closing", "with draft false", "", "the text lacks"),
         ("ask not_merged", "it was not marked ready or merged", "it waits", "the text lacks"),
+        ("ask merge_order_ring", "correct the line of this one", "look at it", "the text lacks"),
+        ("ask merge_stopped", "push a new head", "wait", "the text lacks"),
         ("ask rounds", "The coordinator stopped at this head: ", "", "the text names no reason of the question"),
         ("rerun", "Do not re-run this", "Look at this", "the text asks for the runs []"),
     ],
@@ -1742,24 +1747,46 @@ def test_only_a_lost_or_late_delivery_explains_a_late_read() -> None:
     assert (_covered(crew, late), _covered(crew, late, 36)) == (True, False)
 
 
-def test_two_pull_requests_wait_for_each_other_only_when_the_hub_says_so_of_both() -> None:
-    """Red before: two open pull requests at minute 120 counted, whatever the hub made of their merge order."""
+def test_only_the_job_of_the_hub_ends_a_ring_of_merge_orders() -> None:
+    """Red before: a person ended the ring after two hours, though the hub gives a session the job for it."""
     crew, github, repo = _disturbed("mutual_order")
+    crew.author = "dev-one"
     works = []
     for name in ("one", "two"):
         _branch(repo, name, {f"{name}.py": "1\n"})
         works.append(Work(name, "task", Plan(), github.open_pull(repo, name, name, "", "dev-one").number, 0.0))
     crew.tasks["task"].works = works
-    first, second = (machine.State(repo=REPO, number=work.number, wait_reason=machine.EARLIER_OPEN) for work in works)
-    effect = "two pull requests waited for each other"
-    crew.hub.kept["task"] = [first, replace(second, wait_reason=machine.CHECKS_PENDING)]
+    [effect] = disturbances.DISTURBANCES["mutual_order"].effects
     crew.driver.run(130 * 60, lambda: False)
-    assert crew.effects[effect] == 0
-    assert f"after #{works[1].number}" in repo.pulls[works[0].number].body
-    crew.hub.kept["task"] = [first, second]
-    crew.driver.run(132 * 60, lambda: False)
-    assert (crew.effects[effect], dict(crew.driver.failures)) == (1, {})
-    assert "after #" not in repo.pulls[works[0].number].body
+    first, second = (repo.pulls[work.number] for work in works)
+    assert (crew.effects[effect], dict(crew.driver.failures)) == (0, {})
+    assert f"after #{second.number}" in first.body
+    assert f"after #{first.number}" in second.body
+    order = machine.Order(UUID(int=1), machine.ASK, "a" * 40, START, reason=machine.MERGE_RING)
+    for worked in (True, False):  # the text has no order left the second time
+        given = Given("one", machine.ASK, machine.MERGE_RING, "a" * 40)
+        crew.decide(crew.sessions["s"], works[1], order, given)
+        assert (given.worked, crew.effects[effect]) == (worked, 1)
+    assert second.body == body_of("two")
+    assert f"after #{second.number}" in first.body
+
+
+def test_a_session_makes_no_draft_ready_that_a_person_holds() -> None:
+    """Red before: it did, though the platform refuses it, so the trial merged against a person's hold."""
+    work, repo = _merged(CLEAN)
+    crew, (_clock, github, _repo) = _Alone(work, repo=repo), _world()
+    crew.github, crew.author = github, "dev-one"
+    pull = repo.pulls[work.number]
+    pull.draft = True
+    github.set_draft(repo, pull, True, "dev-one")  # its own draft holds nothing
+    github.set_draft(repo, pull, True, disturbances.STRANGER)
+    github.set_draft(repo, pull, True, BOT)
+    assert not crew.ready(work)
+    assert pull.draft
+    github.set_draft(repo, pull, False, disturbances.STRANGER)
+    github.set_draft(repo, pull, True, "dev-one")
+    assert crew.ready(work)
+    assert not pull.draft
 
 
 def test_every_gap_of_the_investigation_is_reached_or_named_with_its_reason() -> None:

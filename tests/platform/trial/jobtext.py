@@ -65,6 +65,11 @@ def _asked(order: machine.Order) -> tuple[str, ...]:
         return (_HELD, "it was not marked ready or merged")
     if order.reason == machine.MIGRATIONS:
         return (_HELD, "its migrations do not fit")
+    if order.reason == machine.MERGE_RING:
+        ring = "name each other as the earlier one"
+        return (_HELD, ring, "correct the line of this one with github.update_pull_request")
+    if order.reason == machine.MERGE_STOPPED:
+        return (_HELD, "its merge was refused again and again", "push a new head")
     return ()
 
 
