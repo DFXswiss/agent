@@ -1297,8 +1297,9 @@ def _lost(working: Working, pull: str, main: Newest, worked: datetime | None) ->
     session `main` took the place of since. `main` may go on with what it took over, so the job is left to it for
     `DELIVERY_BOUND` of its first turn (`worked`; of its rest, where it never had one), and so it is to what may answer
     the job (`_answers`) while that runs and as long after it. None for every other job, while such work runs, while
-    `main` still starts, and for a job that writes the head while a turn of `main` may be on it. Other work of the task counts for
-    nothing here: in a task where something always runs a lost review came again only after `machine.REVIEW_WAIT`."""
+    `main` still starts, and for a job that writes the head while a turn of `main` may be on it. Other work of the task
+    counts for nothing here: in a task where something always runs a lost review came again only after
+    `machine.REVIEW_WAIT`."""
     job = next((touch for touch in reversed(working.touches.jobs) if touch.pull == pull), None)
     if job is None or job.session is None or main is None or main[0] == job.session:
         return None
