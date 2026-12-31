@@ -45,6 +45,10 @@
   state keeps `others` (`with_others`). A kept one that is merged or closed is decided once more - the machine's
   `closed`, audited with its number - and stays kept, so its carried runs count for its merged head (`_closed`,
   `carry.covered`).
+- One failing pull request stops no other of its task (`failing`, the addendum of that name of ADR-1417): what `step`
+  does for one pull request is undone alone when it raises. That one keeps its old state, the others go on, and after
+  `failing.LIMIT` failures in a row the class of the error is audited (`step_failed`) and shown (`nextstep`). A failure
+  of what they share undoes the whole decision and is counted by itself (`failed`).
 - `delivered`: the device's outcome `delivered` of the jobs of one prompt (`agent_hub.notices.coordinator`), of any
   pull requests of the task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
@@ -78,6 +82,7 @@ from __future__ import annotations
 import logging
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -111,7 +116,8 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, hubleads, light, light_begun, machine, texts, untaken
+from . import basemerge, failing, hubleads, light, light_begun, machine, texts, untaken
+from .failing import FAILED
 
 LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
@@ -796,26 +802,41 @@ def _cut(links: list[tuple[Any, ...]]) -> datetime | None:
 
 
 def _given(stored: dict[str, Any] | None) -> list[Touch]:
-    """The delivered jobs of the driver state `stored`, of every pull request of the task."""
+    """The delivered jobs of the driver state `stored`, of every pull request of the task; one that cannot be read is
+    left out, so it stops no other (`failing`)."""
     found = []
     for state in (stored or {}, *((stored or {}).get(OTHERS) or {}).values()):
         order = state.get("order") if isinstance(state, dict) else None
-        if order and order.get("delivered_at") and state.get("repo") and state.get("number"):
-            session = None if order.get("session_id") is None else UUID(order["session_id"])
-            repo, base = str(state["repo"]), order.get("base")
-            plain = order["kind"] == machine.REVIEW_2 and not order.get("records") and not texts.answers(2, repo, base)
-            pull, at = key_of(repo, int(state["number"])), parse_time(order["delivered_at"])
-            found.append(Touch(session, pull, at, job=True, plain=plain, mid=order.get("mid") is True))
+        if order and state.get("repo") and state.get("number"):
+            with suppress(*_UNREADABLE):
+                found += _touch(state, order)
     return found
 
 
+_UNREADABLE = (AttributeError, LookupError, TypeError, ValueError)
+"""What a part of a kept state raises that is not in its form."""
+
+
+def _touch(state: dict[str, Any], order: dict[str, Any]) -> list[Touch]:
+    """The job `order` of the kept `state` as what its session turned to, none while it is not delivered."""
+    if not order.get("delivered_at"):
+        return []
+    session = None if order.get("session_id") is None else UUID(order["session_id"])
+    repo, base = str(state["repo"]), order.get("base")
+    plain = order["kind"] == machine.REVIEW_2 and not order.get("records") and not texts.answers(2, repo, base)
+    pull, at = key_of(repo, int(state["number"])), parse_time(order["delivered_at"])
+    return [Touch(session, pull, at, job=True, plain=plain, mid=order.get("mid") is True)]
+
+
 def _taken(stored: dict[str, Any] | None) -> dict[str, tuple[UUID, datetime]]:
-    """`machine.State.taken` of every pull request of the task in the driver state `stored`."""
+    """`machine.State.taken` of every pull request of the task in the driver state `stored`; one that cannot be read is
+    left out (`_given`)."""
     found = {}
     for value in (stored or {}, *((stored or {}).get(OTHERS) or {}).values()):
         if isinstance(value, dict) and value.get("taken") and value.get("repo") and value.get("number"):
-            session, at = value["taken"]
-            found[key_of(str(value["repo"]), int(value["number"]))] = (UUID(session), parse_time(at))
+            with suppress(*_UNREADABLE):
+                session, at = value["taken"]
+                found[key_of(str(value["repo"]), int(value["number"]))] = (UUID(session), parse_time(at))
     return found
 
 
@@ -1033,11 +1054,14 @@ def facts(
     org: UUID | None = None,
     *,
     leads: bool = False,
+    pull: Any = None,
 ) -> tuple[machine.Facts, UUID | None] | None:
     """The facts of the task's pull request and the device of its newest main session (module docstring); `org` the
     task's organization, for whether the hub writes for it now (`Facts.hub_writes`, `writes.writes_for`); `leads`
-    whether the hub leads the pull requests of the task's workgroup (`hubleads`, read by `step`)."""
-    pull = connection.execute(_PULL, (task_id,)).fetchone()
+    whether the hub leads the pull requests of the task's workgroup (`hubleads`, read by `step`); `pull` the row of
+    `_PULL` when the caller read it already."""
+    if pull is None:
+        pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
     return _facts_of(connection, task_id, pull, switches, now, org=org, leads=leads)
@@ -1053,32 +1077,30 @@ def others(
     task_id: UUID,
     switches: Switches | None,
     now: datetime,
-    newest: machine.Facts,
+    newest: str,
     *,
     leads: bool = False,
-) -> list[machine.Facts]:
-    """The facts of every open pull request of the task besides the newest one (`newest`), the newest first, each once
-    (a pull request the task both opened and names in its title has two links); `leads` as for `facts`."""
-    found: list[machine.Facts] = []
-    seen = {key_of(newest.repo, newest.number)}
-    working: Working | None = None
+) -> dict[str, Callable[[], tuple[machine.Facts, UUID | None]]]:
+    """How to read the facts of every open pull request of the task besides the newest one (its key `newest`), by
+    `key_of`, the newest first, each once (a pull request the task both opened and names in its title has two links);
+    `leads` as for `facts`. Each is read by its own call, so one that fails stops no other (`failing`); what they share,
+    the work of the task, is read here once."""
+    pulls: dict[str, Any] = {}
     for pull in connection.execute(_OPEN, (task_id,)).fetchall():
-        key = key_of(str(pull[1]), int(pull[2]))
-        if key not in seen:
-            seen.add(key)
-            if working is None and leads:
-                working = working_of(connection, task_id, now)
-            found.append(
-                _facts_of(connection, task_id, pull, switches, now, own=False, working=working, leads=leads)[0]
-            )
-    return found
+        pulls.setdefault(key_of(str(pull[1]), int(pull[2])), pull)
+    pulls.pop(newest, None)
+    working = working_of(connection, task_id, now) if pulls and leads else None
+    return {
+        key: partial(_facts_of, connection, task_id, pull, switches, now, own=False, working=working, leads=leads)
+        for key, pull in pulls.items()
+    }
 
 
 def with_others(stored: dict[str, Any] | None, own: dict[str, Any]) -> dict[str, Any]:
-    """The driver state `own` of the task's newest pull request with the `others` of the stored one: every writer of
-    the newest one's state keeps the states of the task's other open pull requests (`carry.keep`, `scope.keep`)."""
-    kept = (stored or {}).get(OTHERS)
-    return {**own, OTHERS: kept} if kept else own
+    """The driver state `own` of the task's newest pull request with the `others` of the stored one and its failures
+    (`FAILED`): every writer of the newest one's state keeps the states of the task's other open pull requests
+    (`carry.keep`, `scope.keep`)."""
+    return {**own, **{key: kept for key in (OTHERS, FAILED) if (kept := (stored or {}).get(key))}}
 
 
 Named = tuple[machine.Reviewed | None, machine.Reviewed | None]
@@ -1592,6 +1614,7 @@ def hand_backs(
     main: Newest,
     *,
     leads: bool = False,
+    unread: Collection[str] = (),
 ) -> list[Decision]:
     """The hand-back (the addendum "The hand-back" of ADR-1417): once the task's newest main session has ended its turn
     (`TURN_ENDED`) or is `gone`, every open pull request the task takes part in (`involved`) that the machine does not
@@ -1624,7 +1647,10 @@ def hand_backs(
        under its own key with that kept reason, without a job (`_WHY` leaves a handed-back pull request out, so its own
        reason would be a false one); of several new places of one pull request not yet handed back, the oldest gets
        the job and joins the view, the others are kept with its reason (`Decision.follows`: they drop with it when
-       the job must wait, `_followed`)."""
+       the job must wait, `_followed`).
+
+    `unread` are the places whose kept hand-back the machine cannot read (`failing`): it stays as it is, and the place
+    is no new one."""
     places = involved(connection, task_id)
     if not places:
         return []
@@ -1633,6 +1659,7 @@ def hand_backs(
     # a driven pull request no place names in the clear: an unnamed place may be it (its title link has no row)
     unnamed = bool(driven - {place.pull for place in places if place.pull is not None})
     kept, taken = _handed_view(places, handed)
+    places = [place for place in places if place.key not in unread]
     if leads and handed:
         # what the machine can drive is handed back no longer: its places drop out (`_held_backs` keeps one whose
         # delivered job may still run)
@@ -1843,19 +1870,150 @@ def _others_of(stored: dict[str, Any]) -> tuple[Kept, Kept, Kept]:
     return found, {key: value for key, value in found.items() if key not in handed}, handed
 
 
-def _swapped(
-    before: machine.State, read: machine.Facts | None, kept: Kept, now: datetime
-) -> tuple[machine.State, bool]:
-    """The state to decide the task's newest pull request from, and whether a newer pull request became the task's:
-    the one before keeps its own state among the others (`kept`, changed in place), and a pull request kept there
-    before goes on from its own, any other one starts from its own empty state - its rounds are its own, never those
-    of the pull request before (the addendum "Every open pull request"); a closed one too: its carried runs count for
-    its merged head (`carry.covered`)."""
-    if read is None or before.number is None or (before.repo, before.number) == (read.repo, read.number):
-        return before, False
-    kept[key_of(cast(str, before.repo), before.number)] = before.json(now)
-    earlier = kept.pop(key_of(read.repo, read.number), None)
-    return (machine.State.of(earlier) if earlier is not None else machine.State()), True
+def _swapped(stored: dict[str, Any], newest: str | None, kept: Kept) -> tuple[dict[str, Any], bool]:
+    """The kept state to decide the task's newest pull request (`newest`, its key; None: the hub keeps none) from, and
+    whether a newer pull request became the task's: the one before keeps its own state among the others (`kept`,
+    changed in place), and a pull request kept there before goes on from its own, any other one starts from its own
+    empty state - its rounds are its own, never those of the pull request before (the addendum "Every open pull
+    request"); a closed one too: its carried runs count for its merged head (`carry.covered`). It moves as it is
+    stored, so also one the machine cannot read (`failing`)."""
+    repo, number = stored.get("repo"), stored.get("number")
+    if newest is None or not isinstance(repo, str) or not isinstance(number, int) or key_of(repo, number) == newest:
+        return stored, False
+    kept[key_of(repo, number)] = stored
+    return kept.pop(newest, None) or {}, True
+
+
+def _newest_decision(
+    connection: Connection,
+    task_id: UUID,
+    pull: Any,
+    value: dict[str, Any],
+    now: datetime,
+    *,
+    switches: Switches | None,
+    org: UUID,
+    leads: bool,
+) -> Decision:
+    """The decision of the task's newest pull request (`pull`, its row of `_PULL`; None: the hub keeps none) from its
+    kept state `value`."""
+    before = machine.State.of(value)
+    read = None if pull is None else facts(connection, task_id, switches, now, org, leads=leads, pull=pull)
+    found = None if read is None else read[0]
+    why = start_reason_of(connection, task_id) if found is None else machine.NO_WHY
+    after = machine.decide(found, before, now, lambda: UUID(uuid7()), why)
+    return Decision(None, {}, before, after, hidden=found is not None and machine.hidden(found, after))
+
+
+def _other_decision(
+    key: str,
+    read: Callable[[], tuple[machine.Facts, UUID | None]],
+    value: dict[str, Any] | None,
+    now: datetime,
+) -> Decision | None:
+    """The decision of another open pull request of the task with its own state (`value`, None: seen for the first
+    time), its rows naming its number. None: seen first while its session's turn runs, kept from a decision that
+    judges it (`first_seen`)."""
+    was, found = machine.State.of(value), read()[0]
+    decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
+    if value is None:
+        decided = first_seen(cast(machine.State, decided), found)
+    if decided is None:
+        return None
+    return Decision(key, {"number": found.number}, was, decided, hidden=machine.hidden(found, decided))
+
+
+def _backs(
+    connection: Connection,
+    task_id: UUID,
+    handed: Kept,
+    now: datetime,
+    main: Newest,
+    *,
+    running: Callable[[machine.State], bool],
+    leads: bool,
+    unread: Collection[str],
+) -> tuple[list[Decision], list[Decision]]:
+    """The hand-backs of the pass (`hand_backs`), and the kept ones that dropped out of it and still hold
+    (`_held_backs`)."""
+    found = hand_backs(connection, task_id, handed, now, main, leads=leads, unread=unread)
+    return found, _held_backs(handed, {item.key for item in found}, running)
+
+
+def _left(
+    connection: Connection,
+    task_id: UUID,
+    kept: Kept,
+    failures: failing.Failures,
+    now: datetime,
+    *,
+    newest: str | None,
+    running: Callable[[machine.State], bool],
+    switches: Switches | None,
+    leads: bool,
+) -> tuple[list[Decision], set[str]]:
+    """The kept pull requests that are no longer open (`kept`): each its own decision `closed`, audited with its number,
+    and kept - but while its delivered job's turn may still run it stays as it was and holds a hand-back (`_one_job`'s
+    rule). The decisions, and the keys that hold. Only a delivered job whose turn may still run holds: an undelivered
+    one of a closed pull request is never handed (its `closed` ends it), and a kept state of the task's newest pull
+    request (`newest`) beside its own holds nothing."""
+    states = failures.read(kept)
+    holds = failures.each(
+        {key: partial(running, state) for key, state in states.items() if key != newest and _delivered(state)}
+    )
+    busy = {key for key, runs in holds.items() if runs}
+    closed = failures.each(
+        {
+            key: partial(_closed, connection, task_id, key, kept[key], switches=switches, now=now, leads=leads)
+            for key in states
+            if key not in busy and key not in failures.found
+        }
+    )
+    found = [Decision(key, {}, states[key], states[key]) for key in busy]
+    return found + [item for item in closed.values() if item is not None], busy
+
+
+def _failed_rows(failures: failing.Failures, own: dict[str, Any], newest: str, kept: Kept) -> list[dict[str, Any]]:
+    """The details of the audit rows of the failures that reached `failing.LIMIT` with this pass: the step the pull
+    request stays in, the class of the error, and the number of one besides the task's newest (`own`, under the key
+    `newest`)."""
+    rows: list[dict[str, Any]] = []
+    for key in failures.reached:
+        mine = key in (newest, failing.SHARED)
+        kept_step = (own if mine else kept.get(key, {})).get("step")
+        number = key.rpartition("#")[2]
+        rows.append(
+            {
+                "mode": MODE,
+                "step": kept_step if isinstance(kept_step, str) and kept_step in _STEPS else machine.START,
+                "reason": failing.STEP_FAILED,
+                "error": failures.found[key]["error"],
+                **({} if mine or "#" not in key or not number.isdecimal() else {"number": int(number)}),
+            }
+        )
+    return rows
+
+
+_STEPS = frozenset({*machine.STEPS, machine.HANDED_BACK, machine.CLOSED})
+"""The steps a kept state may name in an audit row; what an unreadable one names instead is none."""
+
+
+def failed(connection: Connection, task_id: UUID, now: datetime, error: Exception) -> None:
+    """Count a failure of the whole decision (`failing.SHARED`), whose transaction was rolled back: in the caller's own
+    one, on the state as that decision found it. The next decision that ends clears it."""
+    row = connection.execute(ROW, (task_id, MODE)).fetchone()
+    if row is None:
+        return
+    now, stored = in_ms(now), dict(row[0] or {})
+    failures = failing.Failures.of(connection, task_id, stored.get(FAILED), now)
+    failures.count(failing.SHARED, error)
+    found = {**failures.kept, **failures.found}
+    if found == failures.kept:
+        return
+    task = TaskRow(*row[1:])
+    modes.keep_hub_driver(connection, task, MODE, {**stored, FAILED: found}, now=now)
+    for detail in _failed_rows(failures, stored, failing.NEWEST, {}):
+        audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
 
 
 def step(
@@ -1876,80 +2034,84 @@ def step(
         return None
     now = in_ms(now)
     stored: dict[str, Any] = dict(row[0] or {})
+    # each part of one pull request goes through `failures`: one that raises keeps its old state, the others go on
+    failures = failing.Failures.of(connection, task_id, stored.pop(FAILED, None), now)
     stored_others, kept, handed = _others_of(stored)
-    before = machine.State.of(stored)
-    read = facts(connection, task_id, switches, now, cast(UUID, row[2]), leads=(leads := bool(row[7])))
-    task = TaskRow(*row[1:7])
+    task, leads = TaskRow(*row[1:7]), bool(row[7])
+    pull = connection.execute(_PULL, (task_id,)).fetchone()
+    newest = None if pull is None else key_of(str(pull[1]), int(pull[2]))
     main = newest_main(connection, task_id)
-    stored_keys = set(stored_others)
-    before, swapped = _swapped(before, None if read is None else read[0], kept, now)
+    base, swapped = _swapped(stored, newest, kept)
     # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
     wakes = {"online_seconds": online_seconds, "effects": effects}
-    why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
-    after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
-    decisions = [Decision(None, {}, before, after, hidden=read is not None and machine.hidden(read[0], after))]
+    name = newest or failing.NEWEST
+    actions: dict[str, Callable[[], Decision | None]] = {
+        name: partial(
+            _newest_decision, connection, task_id, pull, base, now, switches=switches, org=row[2], leads=leads
+        )
+    }
     # every other open pull request of the task: decided with its own state, its rows naming its number
-    for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
-        key = key_of(found.repo, found.number)
-        was = machine.State.of(kept.get(key))
-        decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
-        if key not in kept:
-            decided = first_seen(cast(machine.State, decided), found)
-        if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
-            decisions.append(
-                Decision(key, {"number": found.number}, was, decided, hidden=machine.hidden(found, decided))
-            )
+    if newest is not None:
+        for key, read in others(connection, task_id, switches, now, newest, leads=leads).items():
+            actions[key] = partial(_other_decision, key, read, kept.get(key), now)
+    decisions = [item for item in failures.each(actions).values() if item is not None]
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
-    decisions += hand_backs(connection, task_id, handed, now, main, leads=leads)
-    open_keys = {item.key for item in decisions}
-    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
-    # while its delivered job's turn may still run it stays as it was and holds a hand-back (`_one_job`'s rule)
     running = partial(_running, connection, now=now)
-    left = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
-    # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
-    # (its `closed` ends it), and a kept state of the task's newest pull request beside its own holds nothing
-    newest = key_of(read[0].repo, read[0].number) if read is not None else None
-    # a hand-back whose pull request dropped out under the same rule (`_held_backs`)
-    held = _held_backs(handed, open_keys, running)
-    busy = {key for key, state in left.items() if key != newest and _delivered(state) and running(state)}
+    whole = {key: handed[key] for key in failures.read(handed)}
+    back = partial(_backs, connection, task_id, whole, now, main, running=running, leads=leads)
+    unread = handed.keys() - whole.keys()
+    backs, held = failures.each({HANDED: partial(back, unread=unread)}).get(HANDED, ([], []))
+    decisions += backs
+    # a kept pull request that is no longer open; one that failed keeps its state below
+    seen = {item.key for item in decisions} | failures.found.keys()
+    ended, busy = _left(
+        connection,
+        task_id,
+        {key: value for key, value in kept.items() if key not in seen},
+        failures,
+        now,
+        newest=newest,
+        running=running,
+        switches=switches,
+        leads=leads,
+    )
     # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
     # them whose new job must wait keeps its state, it is never dropped
     decisions = _followed(
         _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
     )
-    ended: list[Decision | None] = [
-        Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
-        if key in busy
-        else _closed(connection, task_id, key, kept[key], switches=switches, now=now, leads=leads)
-        for key, state in left.items()
-    ]
-    ended += held
+    decisions = _closing_records(connection, task.id, decisions, switches, now, name=name, failures=failures)
     _log_silent(task_id, decisions)
-    decisions = _one_wake(connection, task, decisions, now, wakes)
-    after = decisions[0].after
+    decisions = _one_wake(connection, task, decisions, now, wakes, name=name, failures=failures)
     rows: list[dict[str, Any]] = []
     told = False
     others_after: dict[str, Any] = {}
-    for item in [*decisions, *(found for found in ended if found is not None)]:
+    for item in [*decisions, *ended, *held]:
         more, new = _rows(item.before, item.after, extra=item.extra, started=item.started)
         rows, told = rows + more, told or new
         if item.key is not None:
             unchanged = item.key in stored_others and item.after == item.before
             others_after[item.key] = stored_others[item.key] if unchanged else item.after.json(now)
-    if after == before and not swapped and others_after == stored_others and set(others_after) == stored_keys:
+    raw = {**kept, **handed}
+    for key, value in raw.items():  # one that failed keeps its old state, unless its decision stands (a failed wake)
+        if key in failures.found or (key in handed and HANDED in failures.found):
+            others_after.setdefault(key, value)
+    own = next((item for item in decisions if item.key is None), None)
+    moved = swapped or (own is not None and own.after != own.before)
+    if not moved and others_after == stored_others and failures.found == failures.kept:
         return None
-    base = after.json(now) if after != before or swapped or not stored else stored
-    state = {**base, OTHERS: others_after} if others_after else base
+    if own is not None and (moved or not base):
+        base = own.after.json(now)
+    state = {**base, **{key: value for key, value in ((OTHERS, others_after), (FAILED, failures.found)) if value}}
     modes.keep_hub_driver(connection, task, MODE, state, now=now)
-    _closing_records(connection, task.id, decisions, switches, now)
     # the audit rows of every pull request of the decision last, after every read and the write
-    for detail in rows:
+    for detail in rows + _failed_rows(failures, base, name, raw):
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
-    return Stepped(after.step, main[2] if main is not None and told else None)
+    return Stepped(str(base.get("step") or machine.START), main[2] if main is not None and told else None)
 
 
 def _log_silent(task_id: UUID, decisions: list[Decision]) -> None:
@@ -1977,19 +2139,30 @@ def _became_late(before: machine.State, after: machine.State) -> bool:
 
 
 def _closing_records(
-    connection: Connection, task_id: UUID, decisions: list[Decision], switches: Switches | None, now: datetime
-) -> None:
+    connection: Connection,
+    task_id: UUID,
+    decisions: list[Decision],
+    switches: Switches | None,
+    now: datetime,
+    *,
+    name: str,
+    failures: failing.Failures,
+) -> list[Decision]:
     """The hub's closing record of each new closing job of the pass (`agent_hub.records.hub_records.closing`), in the
     transaction that keeps the job, while `pull_records` and `pull_records_closing` are on: one statement per new
-    closing job, at most one per pull request of the task; a head that has its closing record already gets none."""
+    closing job, at most one per pull request of the task; a head that has its closing record already gets none. The
+    decisions without those whose record failed: the job names the record, so it is kept only with it. `name` is the
+    key of the task's newest pull request in `failures`."""
     if not kinds.stored(switches, "closing"):
-        return
+        return decisions
+    records: dict[str, Callable[[], object]] = {}
     for item in decisions:
         order, was = item.after.order, item.before.order
         new = order is not None and order.kind == machine.CLOSING and (was is None or was.id != order.id)
         if new and item.after.repo is not None and item.after.number is not None:
             closing = cast(machine.Order, order)
-            hub_records.closing(
+            records[item.key or name] = partial(
+                hub_records.closing,
                 connection,
                 task=task_id,
                 repo=item.after.repo,
@@ -1998,6 +2171,8 @@ def _closing_records(
                 carried=closing.carried,
                 at=now,
             )
+    written = failures.each(records)
+    return [item for item in decisions if (item.key or name) in written or (item.key or name) not in records]
 
 
 _ENTERED = (
@@ -2157,6 +2332,9 @@ def _one_wake(
     decisions: list[Decision],
     now: datetime,
     wakes: dict[str, Any],
+    *,
+    name: str,
+    failures: failing.Failures,
 ) -> list[Decision]:
     """The wake of the pass (`wake`), after every read: the decisions in their order until one starts a session; the
     rest get no wake of their own, since a started session is no `gone` one and it would start nothing. A started
@@ -2167,7 +2345,9 @@ def _one_wake(
     (`Decision.hidden`) wakes nothing: no session could take it now. Its time goes on, and so does the time a resting
     session has to take it (`Order.able_since`), unless the job was hidden for longer than `DELIVERY_BOUND` after the
     newest contact it keeps (`untaken._watched`). `wakes` holds `step`'s
-    `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
+    `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`). A wake that fails is counted
+    under its pull request (`failures`, `name` the key of the task's newest), whose decision stands: the next pass
+    tries again."""
     found: list[Decision] = []
     session: UUID | None = None
     orders = [item.after.order for item in decisions if item.after.waiting]
@@ -2175,7 +2355,8 @@ def _one_wake(
     wakes = {**wakes, "wait": max(waits, default=timedelta())}
     for item in decisions:
         idle = session is not None or item.hidden
-        woken = item.after if idle else _woken(connection, task, item.after, now, wakes)
+        key = item.key or name
+        woken = item.after if idle else _woken(connection, task, item.after, now, wakes, key=key, failures=failures)
         started = _started(item.after, woken)
         if started:
             session = cast(machine.Order, woken.order).woken
@@ -2257,13 +2438,22 @@ def _woken(
     state: machine.State,
     now: datetime,
     wakes: dict[str, Any],
+    *,
+    key: str,
+    failures: failing.Failures,
 ) -> machine.State:
     """`wake` of a decided state when `step` was called with both values a start needs (`wakes`: its `online_seconds`
     and `effects`, passed for every task, with facts or without, and the `wait` of `_one_wake`; the sweep gives both, a
-    call without them starts nothing); at most one start in a pass (`_one_wake`)."""
-    if wakes["online_seconds"] is None or wakes["effects"] is None:
+    call without them starts nothing); at most one start in a pass (`_one_wake`). The hints of a start that failed go
+    out no more than its rows (`failures`, `key`)."""
+    if not state.waiting or wakes["online_seconds"] is None or wakes["effects"] is None:
         return state
-    return wake(connection, task, state, now, **wakes)
+    effects = Effects()
+    done = failures.each({key: partial(wake, connection, task, state, now, **{**wakes, "effects": effects})})
+    if key not in done:
+        return state
+    wakes["effects"].extend(effects)
+    return done[key]
 
 
 def _rows(
@@ -2357,8 +2547,10 @@ def delivered(
         return _into_turn(moves, order.at)
 
     def handed(value: dict[str, Any]) -> dict[str, Any] | None:
-        """The state `value` with its job delivered; None when it holds none of `order_ids` that waits."""
-        order = machine.State.of(value).order
+        """The state `value` with its job delivered; None when it holds none of `order_ids` that waits, or cannot be
+        read (`failing`)."""
+        kept = failing.readable(value)
+        order = None if kept is None else kept.order
         if order is None or order.id not in order_ids or order.delivered_at is not None:
             return None
         # a turn a person began is on that instruction, also when the job was ordered before it

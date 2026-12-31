@@ -4,7 +4,9 @@ of the pass before), each in a transaction of its own (`store.step`), so it hold
 one decision (ADR-1191 section 3). A new job is told to the device of the task's newest main session after the
 commit (the hint `notice_now`, ADR-1316 P4); the device fetches it with `GET /v1/device/notices`. A job no session can
 take starts a main session (`store.wake`), whose placement hints go out after the same commit. A task whose
-decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task. Each pass
+decision fails as a whole is logged with its ID, its transaction rolled back and the failure counted on the task
+(`store.failed`); the pass goes on with the next task. One pull request that fails stops no other of its task
+(`failing`). Each pass
 first switches the mode on for the tasks whose open pull requests nobody leads in the workgroups where the hub leads
 them (`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same pass decides them; each decision
 reads that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
@@ -62,14 +64,25 @@ def _step(context: Any, task_id: UUID, now: datetime) -> bool:
                 online_seconds=context.config.device_online_seconds,
                 effects=effects,
             )
-    except Exception:
+    except Exception as error:
         LOG.exception("coordinator.sweep task=%s failed", task_id)
+        _failed(context, task_id, now, error)
         return False
     told = stepped is not None and stepped.device is not None
     if stepped is not None and stepped.device is not None:
         effects.hint(stepped.device, NOTICE_HINT, {})
     effects.flush()
     return told
+
+
+def _failed(context: Any, task_id: UUID, now: datetime, error: Exception) -> None:
+    """Count the failure of the whole decision on the task (`store.failed`), so it becomes visible there and not only
+    in the log. Where that fails too, as without a database, the log is all there is, and the pass goes on."""
+    try:
+        with transaction(context.pool) as connection:
+            store.failed(connection, task_id, now, error)
+    except Exception:
+        LOG.exception("coordinator.sweep task=%s failure not counted", task_id)
 
 
 def sweep(context: Any) -> int:

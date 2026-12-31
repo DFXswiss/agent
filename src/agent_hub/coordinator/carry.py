@@ -76,6 +76,7 @@ from agent_hub.pulls.unchanged import unchanged
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import machine, store
+from .failing import readable
 from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry, State
 
 Connection = psycopg.Connection[Any]
@@ -276,7 +277,9 @@ def due(
     source = True if records else None
     for row in rows:
         task_id, state, repo, repo_id, number, head, base, author, org_id = row
-        judged = State.of(state)
+        judged = readable(state)
+        if judged is None:
+            continue  # the coordinator's own pass counts and shows it (`failing`); the other tasks go on
         own = {int(run[0]) for run in connection.execute(OWN[records], (repo_id, number, head)).fetchall()}
         found_runs = candidates(connection, repo_id, number, head, author, records=records)
         runs = tuple(

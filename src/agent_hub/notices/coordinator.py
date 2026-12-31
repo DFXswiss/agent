@@ -46,6 +46,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
+from agent_hub.coordinator.failing import FAILED, readable
 from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated, rows_job
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
@@ -87,10 +88,12 @@ _LISTED = (
 
 
 def _states(value: dict[str, Any]) -> list[State]:
-    """The states of the driver state: the task's newest pull request's, then those of its other open ones."""
-    own = {key: item for key, item in value.items() if key != store.OTHERS}
-    found = [State.of(own)] if own else []
-    return found + [State.of(item) for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
+    """The states of the driver state: the task's newest pull request's, then those of its other open ones; one the
+    machine cannot read holds no job a session could get, and stops no other (`failing`)."""
+    own = {key: item for key, item in value.items() if key not in (store.OTHERS, FAILED)}
+    kept = [own] if own else []
+    kept += [item for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
+    return [state for item in kept if (state := readable(item)) is not None]
 
 
 def listed(
