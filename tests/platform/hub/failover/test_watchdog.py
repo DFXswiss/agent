@@ -830,7 +830,7 @@ def test_a_device_that_reconnected_is_not_judged_before_its_first_heartbeat(desk
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
-@pytest.mark.parametrize("named",["working", "prompt_delivering"])
+@pytest.mark.parametrize("named", ["working", "prompt_delivering"])
 def test_a_heartbeat_that_comes_while_the_end_is_prepared_still_counts(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, named: str
 ) -> None:
