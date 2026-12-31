@@ -442,6 +442,8 @@ smallest ID, so mostly on the device it had just failed on.
   Up to 10 s a report is on time; the delay counts 30 min at most (`LAG_CAP_SECONDS`) and only from a report the hub received within the last 20 min (`LAG_FRESH_SECONDS`).
 - The delay moves the age of `requested` and `vm_ready`, which the hub counts from a moment the device acts on at once, and of a state an operation moved; a state between two reports of the device is late at both ends alike and keeps its age.
 - Both hold for the early placement on another device (`PLACE_SECONDS`) and for the maximum (`MAX_SECONDS`) alike.
+- The delay moves the time a prompt may wait undelivered for a waiting main session too (`PROMPT_SECONDS`, `watchdog.lost_prompt`): the report of `working` that shows the delivery is a transition of the device.
+  A `stopping` the hub begins itself is not corrected: it ends `stopped`, and nothing is started again after it.
 
 ### Consequences
 - A start that really hangs on a device whose reports are late is placed again or ended later by the delay, 30 min at most; on a device that reports on time or not at all, nothing changes.
@@ -452,8 +454,6 @@ smallest ID, so mostly on the device it had just failed on.
 
 ### Finding
 - The delay of the addendum before is an estimate from the last report that arrived: it is too small while the delay grows, and delays of up to 38 minutes were measured, above its bound of 30 minutes.
-- An `idle` or `suspended` session with an undelivered prompt was judged without any delay.
-  The hub learns the delivery only from the late `working`, so a delay above 5 minutes could end the session that worked on that very prompt.
 - The watchdog waited for the global audit lock without a bound, once for each session it handled.
 
 ### Decision
@@ -463,7 +463,6 @@ smallest ID, so mostly on the device it had just failed on.
 - A session the device names `working` is never ended by the watchdog, `stopping` excepted.
 - A session it names in another state than the hub reads has moved on (`moved_on`); its limit runs out `LAG_CAP_SECONDS` later at the earliest.
 - A session it names in the very state the hub reads is in it and is judged as before.
-- A waiting session with an undelivered prompt is judged later by the delay of the device's reports, since its turn may have begun and ended meanwhile.
 - **The watchdog waits at most 80 ms for each lock** (`brief_audit_lock`, as `scheduler.reschedule`): the end and its attempt are audit rows and need the global lock, the waiting does not.
   When the audit lock stays held, the pass ends and the next one begins again after 30 s; a session whose further locks are held is passed over.
 

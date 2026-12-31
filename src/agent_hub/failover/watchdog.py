@@ -100,19 +100,18 @@ every hub process) ends a session that stays longer:
   moved, counts later by that delay (`judged_since`), so a limit runs out only once the hub holds the
   device's reports up to its end. The delay is bounded (`LAG_CAP_SECONDS`) and read only from a report the hub
   received lately (`LAG_FRESH_SECONDS`): a start that really hangs is placed again or ended later by that bound at
-  most. A device that reports nothing has no delay and is judged by the hub's clock alone.
+  most. A device that reports nothing has no delay and is judged by the hub's clock alone. The same delay moves
+  `PROMPT_SECONDS` of a waiting main session (`lost_prompt`): the report of `working` that shows a delivery is a
+  transition of the device too, so a prompt counts as lost only once the hub holds the device's reports that far.
 - **What the device's heartbeat names counts before its late reports** (addendum to ADR-371 of 2026-12-31).
-  The delay above is an estimate from the last report that arrived: it is too small while the delay grows, it is
-  bounded, and it left the waiting states out, whose prompt the hub counts as delivered only by the late `working`.
-  The heartbeat names the state of every open session every 15 s and does not pass the outbox
+  The delay above is an estimate from the last report that arrived: it is too small while the delay grows, and it is
+  bounded. The heartbeat names the state of every open session every 15 s and does not pass the outbox
   (`device_presence.reported_states`, `agent_hub.stream.presence`), so it needs no clock of the device:
   a session it names `working` works and is never ended here; one it names in another state than the hub reads has
   moved on (`moved_on`), and its limit runs out `LAG_CAP_SECONDS` later at the earliest, so a device whose outbox never
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
-  judged as above. A waiting session with an undelivered prompt is judged by the hub's knowledge as far as the
-  device's reports reach (`report_lag`), since the turn that took the prompt may have begun and ended meanwhile.
-  `stopping` is judged as before. A session the newest heartbeat frame does not name (a heartbeat split into several
-  frames keeps the last one's share) is judged by the rules above alone.
+  judged as above. `stopping` is judged as before. A session the newest heartbeat frame does not name (a heartbeat
+  split into several frames keeps the last one's share) is judged by the rules above alone.
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -242,9 +241,11 @@ def undelivered_since(connection: Connection, task_id: UUID, session_id: UUID) -
     return pending[0].received_at if pending else None
 
 
-def lost_prompt(waited: datetime | None, since: datetime, now: datetime) -> bool:
-    """A prompt waits longer than `PROMPT_SECONDS` for a session that has been waiting at least as long."""
-    return waited is not None and max(waited, since) <= now - timedelta(seconds=PROMPT_SECONDS)
+def lost_prompt(waited: datetime | None, since: datetime, now: datetime, lag: timedelta = timedelta(0)) -> bool:
+    """A prompt waits longer than `PROMPT_SECONDS` for a session that has been waiting at least as long - and longer
+    by `lag`, what the reports of the session's device run behind (`report_lag`): the report of `working` that shows
+    the delivery reaches the hub that much later (module docstring, "the reports of its device")."""
+    return waited is not None and max(waited, since) + lag <= now - timedelta(seconds=PROMPT_SECONDS)
 
 
 PROVED_BY_WORK = frozenset(MAX_SECONDS) - {STOPPING}
@@ -263,7 +264,8 @@ def worked_since(connection: Connection, session_id: UUID, state: str, since: da
     """Since when the age of the session's state counts (module docstring, "a session that demonstrably works"):
     `since`, or the later moment the session requested its newest operation, which reached the hub directly while the
     transitions that end the state may still wait in the device's outbox. That moment is the requesting side's clock,
-    so it counts at `now` at the latest. Any other state keeps `since`."""
+    so it counts at `now` at the latest; on a device whose clock runs behind, an operation may lie before `since` and
+    then proves nothing. Any other state keeps `since`."""
     if state not in PROVED_BY_WORK:
         return since
     found = connection.execute(WORKED_SQL, (session_id, since)).fetchone()
@@ -296,9 +298,12 @@ device whose reports run behind is therefore placed again or ended at most this 
 LAGGING = frozenset({"requested", "vm_ready"})
 """The transitional states whose age the hub counts from a moment the device acts on at once, so the report that ends
 them is late by the whole delay: `requested` (since the hub placed the session) and `vm_ready` (the device creates
-the session in its VM only once the hub took that report, `agent_runner.sync.confirm`). Every other one begins with a
-report of the device and ends with the next, both late alike while the delay stays the same; while it grows, the
-device's heartbeat shows that the session moved on (`moved_on`)."""
+the session in its VM only once the hub took that report, `agent_runner.sync.confirm`). Every other state of the start
+chain and `resuming` begin with a report of the device and end with the next, both late alike while the delay stays the
+same; while it grows, the device's heartbeat shows that the session moved on (`moved_on`). A
+`stopping` the hub begins itself (a stop a person or the hub ordered) is not corrected either: its end is `stopped` with
+the reason `stalled`, after which nothing is started again, so a report that comes late costs only the reason of the
+end."""
 
 
 def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timedelta:
@@ -467,7 +472,8 @@ def monitor_runs(connection: Connection, task_id: UUID, session_id: UUID, since:
 
 
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
-    """The locked session is still to be ended now (module docstring)."""
+    """The locked session is still to be ended now (module docstring); what the hub's knowledge of a waiting session
+    runs behind (`Watched.behind`) was read before the locks (`_evidence`)."""
     if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, task.id, found.id, found.since, now):
         return False
     if found.state in WAITING:
@@ -477,7 +483,7 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
             # credit first (ADR-081 section 4 point 6): the quota wait was lifted, but the device keeps the session
             # suspended while the organization's credit is used up
             return False
-        return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now - found.behind)
+        return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now, found.behind)
     if found.state == PROMPT_DELIVERING and found.depth == 0:
         # read again under the lock: a prompt routed meanwhile makes the waiting start a delivery that must end
         waited = undelivered_since(connection, task.id, found.id)
@@ -678,7 +684,7 @@ def run(context: Any) -> int:
             if judgment.works:
                 due = False
             elif state in WAITING:
-                due = lost_prompt(waited, since, now - judgment.behind)
+                due = lost_prompt(waited, since, now, judgment.behind)
             elif judgment.since != since:
                 counted = delivering_since(judgment.since, waited)
                 late = overdue(state, counted, now) and not at_terminal(state, depth, waited)

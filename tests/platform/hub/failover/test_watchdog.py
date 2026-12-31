@@ -114,6 +114,54 @@ def test_a_prompt_that_is_never_delivered_is_delivered_by_a_new_attempt(
     assert desk.task(task)["state"] == "starting"
 
 
+def test_a_prompt_counts_as_lost_only_as_far_as_the_reports_of_the_device_reach(desk: Desk) -> None:
+    """2026-12-30: the reports of the devices ran minutes behind. The `working` that shows a delivery is such a
+    report, so a prompt an idle session took at once still looked undelivered after `PROMPT_SECONDS`, and the hub
+    ended the working session. A device whose newest report came 200 s late is judged 200 s later."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", device=device)
+    desk.hub.clock.advance(400)  # its turn
+    late = timedelta(seconds=200)
+    desk.transition(first, "idle", device=device, at=context(desk).clock() - late)
+    desk.hub.clock.advance(1)
+    assert desk.prompt(desk.scene.writer, task).json()["session_id"] == first
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 199)
+    keep_online(desk)
+    assert run(desk) == 0  # the hub holds the device's reports only up to 200 s ago
+    assert desk.session(first)["state"] == "idle"
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1  # a prompt that is really lost is still taken by the next attempt
+    assert [row[1:] for row in mains(desk, task)] == [("failed", "stalled", None), ("requested", None, "stalled")]
+
+
+def test_a_session_that_moved_on_since_the_evidence_was_read_is_left_to_the_next_pass(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`handle` reads its evidence before the locks: when the locked row shows another state by then, it ends
+    nothing; a session without a device has no evidence at all."""
+    started, first = desk.started()
+    device = placed_on(desk, first)
+    task = UUID(started)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    read = watchdog._evidence
+
+    def moved(connection: Any, session_id: UUID, now: Any) -> Any:
+        found = read(connection, session_id, now)
+        desk.transition(first, "vm_assigning", device=device)
+        return found
+
+    monkeypatch.setattr(watchdog, "_evidence", moved)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, task, UUID(first), desk.hub.clock(), Effects())
+    assert desk.session(first)["state"] == "vm_assigning"
+    with desk.hub.pool.connection() as connection:
+        assert read(connection, UUID(str(new_id())), desk.hub.clock()) is None
+
+
 def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(desk: Desk) -> None:
     """An idle session with nothing to deliver, a young prompt, and a session that holds its prompts on purpose (a
     model-quota wait; a credit stop) are left alone; so is one whose pause began after the candidates were read."""
