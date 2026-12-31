@@ -83,9 +83,12 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     That holds because Review 2 falls due only after the verdict of Review 1.
     The hub knows such a review from its creation: a subagent with the profile `review` that no job asked for (`store.Touches.own_review`), created since the newest push to the pull request.
     It holds the first job of a run, and a review job no session got yet is withdrawn (`machine._beside`), so no second review starts when both act at the same moment.
-    One case is left out: a review started after two jobs of different pull requests that came within 15 minutes of each other, with no push and no further job in between.
+    Two cases are left out of the withdrawal.
+    The first is a review started after two jobs of different pull requests that came within 15 minutes of each other, with no push and no further job in between.
     The hub cannot tell whether it answers one of those jobs (point 3), so it does not count as the session's own: it holds a first job only once it read the pull request, and it withdraws none.
-    That job then stays and reaches the session, and its text says what the running review means for it, as for a job the session got in that moment (below).
+    The second is the next review the session starts after a review that was already running answered a job, with no push and no further job in between.
+    The hub ties a job to the first review that starts after it, so it counts this one as asked for by that job, for the pull request of that job: it withdraws none and never holds a job of another pull request.
+    In both cases the job stays and reaches the session, and its text says what the running review means for it, as for a job the session got in that moment (below).
     A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
     The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._own_review`).
     A job the session got in that moment says that the review that runs already is its answer when it began at most 15 minutes before the job, and that the job replaces an older one (`texts.OWN_REVIEW`).
