@@ -266,6 +266,7 @@ OWN_ACCOUNT = frozenset(
         "POST /v1/community/join",
         "POST /v1/me/orchestration/claim",
         "POST /v1/me/orchestration/passes",
+        "POST /v1/me/orchestration/watched",  # ending a watch of the own list; a task of another person is not found
         "POST /v1/me/pr-involvement",
         "POST /v1/me/push-subscriptions",
         "POST /v1/me/host/poll",
