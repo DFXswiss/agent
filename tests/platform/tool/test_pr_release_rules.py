@@ -100,7 +100,7 @@ def test_the_tool_waits_for_the_read_of_the_right_and_ends(tool: Tool, releases:
 
 
 @pytest.mark.parametrize(
-    ("account", "expected"),
+    ("github", "expected"),
     [
         ((None, False), ("account_unknown", 1)),
         ((object(), False), ("account_unconfirmed", 1)),
@@ -111,10 +111,10 @@ def test_an_account_the_hub_does_not_know_is_named_and_confirmed_first(
     tool: Tool,
     releases: Releases,
     monkeypatch: pytest.MonkeyPatch,
-    account: tuple[object | None, bool],
+    github: tuple[object | None, bool],
     expected: tuple[str | None, int],
 ) -> None:
-    named, proven = account
+    named, proven = github
     outcome, asked = expected
     monkeypatch.setattr(personacts, "name_account", lambda account: named)
     monkeypatch.setattr(personacts, "prove", lambda account: proven)
