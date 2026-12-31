@@ -398,8 +398,8 @@ def test_the_dashboard_counters(desk: Desk) -> None:
     assert everything == {
         "by_status": {"todo": 2, "inProgress": 1, "completed": 1},
         "by_urgency": {"low": 0, "normal": 3, "high": 0, "urgent": 1},
-        # the agent task waits for its start; the open captured task of the reader waits for the reader (ADR-351), the other one has
-        # no agent; the completed one is not open
+        # the agent task waits for its start; the open captured task of the reader waits for the reader (ADR-351), the
+        # other one has no agent; the completed one is not open
         "by_overview": {"working": 0, "pending": 1, "unknown": 0, "waiting": 1, "no_agent": 1},
         # the same tasks by situation (HOT-53): it waits for the reader as a person, nobody started the other one
         "by_situation": {
