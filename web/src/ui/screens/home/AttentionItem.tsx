@@ -91,8 +91,8 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
           {/* since when, for people (C7): a relative time or a duration, the exact local time in the detail */}
           <span className="text-gray-700" data-testid="attention.item.since">
             {row.since_kind === 'done' || row.since_kind === 'none'
-              ? t(`attention.since.${row.since_kind}`, {time: relativeTime(since, { ...zone, now }) })
-              : t(`attention.since.${row.since_kind}`, {duration: durationLabel(locale, now - since) })}
+              ? t(`attention.since.${row.since_kind}`, { time: relativeTime(since, { ...zone, now }) })
+              : t(`attention.since.${row.since_kind}`, { duration: durationLabel(locale, now - since) })}
           </span>
           {agent === 'working' && row.subagents_total > 0 && (
             <span className="text-gray-700" data-testid="attention.item.subagents" data-active={row.subagents_active}>

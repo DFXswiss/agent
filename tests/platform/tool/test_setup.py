@@ -1279,7 +1279,7 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
         (7, [], "task_running"),
     ],
 )
-def test_diagnose_a_pull_request_nobody_moves_on(
+def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
     tool: Tool, hub: HubFake, account: User, record: Any, prompts: list[dict[str, Any]], reason: str
 ) -> None:
     task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"

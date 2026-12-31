@@ -329,7 +329,7 @@ RUN, SINCE, CHANGED = (datetime(2026, 12, 31, hour, tzinfo=UTC) for hour in (8, 
         ("session", "running", ("checks_running",), RUN, SINCE, SINCE),  # a review runs beside the checks
     ],
 )
-def test_the_age_of_what_runs_is_its_own(
+def test_the_age_of_what_runs_is_its_own(  # noqa: PLR0917 - the cases
     actor: str,
     kind: str,
     blockers: tuple[str, ...],
