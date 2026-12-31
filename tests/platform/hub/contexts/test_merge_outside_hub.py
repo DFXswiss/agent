@@ -361,9 +361,10 @@ def test_the_hold_ends_with_the_setting_that_takes_the_last_off_back(ops: Ops, n
 
 def test_a_setting_that_leaves_another_off_ends_no_hold(ops: Ops) -> None:
     ready(ops)
+    key = created_link(ops)  # before the other link has the same name
     set_to(ops, another_link(ops, ops.session()[0], wg=new_id()), "off")
     assert merged(ops) == {"opt_out": 1}
-    person_sets(ops, created_link(ops), "inherit")
+    person_sets(ops, key, "inherit")
     assert shown(ops) == ("opt_out", "person")
     assert merged(ops) == {}
     assert marks(ops) == [(None, "held:opt_out")]

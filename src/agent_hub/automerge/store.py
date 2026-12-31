@@ -559,9 +559,9 @@ keeps for the same core pull request, under every key epoch (`merging.requests.o
 (`merging.requests.LINK_PULL`), a link named as it or an unnamed one marked same with such a link
 (`merging.requests.LINKS_OFF`), which is how the links of a repository outside the core list are found for the merge as
 well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that only shares a task: that one may be
-another pull request's, so no other link shows it); false for a link with neither a core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22:
-DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest one was
-`off`)."""
+another pull request's, so no other link shows it); false for a link with neither a core pull request nor a name. An
+opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged
+under a merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -2654,8 +2654,9 @@ named as the same pull request (`pr_link_pull_number`) - a link without a name i
 agree on (`merging.requests.LINK_PULL`) - and the unnamed ones marked same with the link or with one of those
 (`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
 to another pull request, the word for the link reaches no other pull request: a link without a name then names none,
-and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets
-that link itself, or names it first."""
+and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task
+keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets that link
+itself, or names it first."""
 
 
 def _take_back_offs(
@@ -2700,8 +2701,8 @@ def set_link(
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). The hold `held:opt_out` of a pull request outside the core list that no `off` holds any more ends in
     the same transaction (`merging.requests.RELEASE_LINK`). It ends the wait of the pull request for a person as well
-    (`agent_hub.personwaits.end`), also when the setting stays as it is. The changed links go into `touched`: the caller stores what the lists show of them and
-    the figures after the commit, when the audit lock is not held any more
+    (`agent_hub.personwaits.end`), also when the setting stays as it is. The changed links go into `touched`: the caller
+    stores what the lists show of them and the figures after the commit, when the audit lock is not held any more
     (`agent_hub.contexts.linkstates.store_later`)."""
     merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
