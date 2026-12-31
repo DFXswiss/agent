@@ -21,10 +21,11 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
-   entered its category (a phase change inside `working` changes neither, except that `since` begins again when the next
-   step of the hub changes there: a wait names its own beginning, a silent device the time it went silent, and the work
-   after it is not counted from before it, ADR-4783; so does a wait of `derive.OWN_WAITS`) - inside `done` the time it
-   entered
+   entered its category (a phase change inside `working` changes neither). A wait that ends by itself (`_waits`) names
+   the beginning of its own reason (ADR-4783): `since` begins again when such a wait begins, when its reason becomes
+   another one (`queued` to `starting`, `quota_wait` to `urgency_hold`) and when it ends, a silent device names the time
+   it went silent, and the work after a wait is not counted from before it. Between two reasons a person has to act on
+   `since` stays: it says since when the task has needed somebody. Inside `done` it is the time the task entered
    its reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
    ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
@@ -32,9 +33,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
    1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays). `stands_since` is the
    beginning of the whole standstill: since when nothing of the task has worked, whatever reasons its record named
-   since; null while something works and of a closed task. `cause_since` is the beginning of the part of it in which the
-   reason has said why the task stands, or has not (`derive.UNNAMED_REASONS`); the job `attention.standstill` counts by it, and
-   it is not served;
+   since; null while something works, while nobody can tell whether a test runs (`Inputs.run_untold`) and of a closed
+   task. `cause_since` is the beginning of the part of it in which the reason has said why the task stands, or has not
+   (`derive.UNNAMED_REASONS`); the job `attention.standstill` counts by it, and it is not served;
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
@@ -56,7 +57,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -68,6 +69,7 @@ from agent_hub.attention.derive import (
     CLOSED,
     DONE,
     GITHUB_WAIT,
+    HUB_CONTINUES,
     HUB_UNKNOWN,
     MODEL_REFUSED,
     MODEL_RETRY,
@@ -124,6 +126,11 @@ ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id"
 """The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner."""
 ROW_WIDTH = len(ROW_FIELDS) + 1
 """The number of `ROW_COLUMNS`."""
+SELF_ENDING = frozenset({HUB_CONTINUES, HUB_UNKNOWN})
+"""The next steps of a wait nobody has to end (`_waits`)."""
+UNSEEN_SILENCE = timedelta(minutes=2)
+"""How old the silence of a device may be when a record first says that nothing works: two passes of the job
+`attention.recheck`. An older one was seen while something else of the task still worked."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
     " wait_until, need, hub_next, stands_since, cause_since"
@@ -177,10 +184,10 @@ _NEWEST_WORKING = (
 )
 """The main session's newest `working` transition (`session_transition_pkey`, newest first), NULL while it never
 worked."""
-_RUNNING_LIST = ", ".join(f"'{state}'" for state in RUNNING_OPERATION_STATES)
+RUNNING_LIST = ", ".join(f"'{state}'" for state in RUNNING_OPERATION_STATES)
 _RUNNING = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = t.id"
-    f" AND o.state IN ({_RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
+    f" AND o.state IN ({RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
 )
 """The task has a running operation (`operation_task_running`, whose predicate names the same literal states)."""
 LINK_OPEN = (
@@ -209,17 +216,21 @@ _RUNS = (
     f" OR (n.state = 'executing' AND n.type NOT IN ({_WAITING_LIST}) AND NOT starts_with(n.type, 'host.')"
     " AND NOT COALESCE(starts_with(n.type, 'github.') AND y.github_wait_until > %(now)s, false)"
     " AND LEAST(h.offline_since, h.retired_at) IS NULL)), false) AS machine_runs,"
-    " min(LEAST(g.offline_since, g.retired_at, h.offline_since, h.retired_at)) AS silent_since"
+    " min(LEAST(g.offline_since, g.retired_at, h.offline_since, h.retired_at)) AS silent_since,"
+    # every test the hub places has its ticket from the first moment it queues (`hub.work_start`)
+    " COALESCE(bool_or(n.type = 'test.run' AND n.state = 'executing' AND LEAST(h.offline_since, h.retired_at) IS NULL"
+    " AND (SELECT k.seq FROM hub.work_start k WHERE k.operation_id = n.id ORDER BY k.operation_id LIMIT 1) IS NULL),"
+    " false) AS run_untold"
     # the newest running operations in the order of `operation_task_running`, then only lookups by primary keys
     " FROM (SELECT o.id, o.type, o.state, o.session_id FROM hub.operation o WHERE o.task_id = t.id"
-    f" AND o.state IN ({_RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 50) n"
+    f" AND o.state IN ({RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 50) n"
     " JOIN hub.session y ON y.id = n.session_id AND y.state NOT IN ('stopped', 'failed')"
     " LEFT JOIN hub.device h ON h.id = y.device_id"
     " LEFT JOIN hub.run_placement p ON p.operation_id = n.id AND p.state = 'running'"
     " LEFT JOIN hub.device g ON g.id = p.target"
 )
-"""Of the task's running operations: whether one is machine work that runs (`Inputs.machine_runs`), and since when a
-device one of them depends on is silent."""
+"""Of the task's running operations: whether one is machine work that runs (`Inputs.machine_runs`), since when a device
+one of them depends on is silent, and whether one is a test the hub was never asked to place (`Inputs.run_untold`)."""
 _SESSIONS = (
     "SELECT depth, state, wait_until, github_wait_until, retry_wait_until,"
     f" {INTERRUPTED_SQL} AS interrupted,"
@@ -271,7 +282,7 @@ _INPUTS = (
     " s.turn_runs, s.silent_since, u.machine_runs, u.silent_since,"
     " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = m.device_id),"
     " CASE WHEN t.state = 'idle' AND m.state NOT IN ('stopped', 'failed') THEN {untaken} ELSE false END,"
-    " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END"
+    " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END, u.run_untold"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -549,7 +560,8 @@ def _read(
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
     pulls_unfinished, order_waits, step_of, created_at = row[25:29]
-    turn_runs, session_silent, machine_runs, operation_silent, main_silent, prompt_waits, closes = row[29:36]
+    turn_runs, session_silent, machine_runs, operation_silent = row[29:33]
+    main_silent, prompt_waits, closes, run_untold = row[33:37]
     silent = [session_silent, operation_silent, main_silent if prompt_waits else None]
     inputs = Inputs(
         task_state=state,
@@ -586,6 +598,7 @@ def _read(
         silent_since=min((at for at in silent if at is not None), default=None),
         prompt_waits=bool(prompt_waits),
         closes=bool(closes),
+        run_untold=bool(run_untold),
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
@@ -667,14 +680,28 @@ def _stands(
     current: Stored, new: bool, derived: Attention, read: Read, now: datetime, since: datetime
 ) -> tuple[datetime | None, datetime | None]:
     """`stands_since` and `cause_since` of the record to store (module docstring, step 3)."""
-    if read.inputs.works or (derived.category, derived.reason) == (DONE, CLOSED):
+    if read.inputs.works or read.inputs.run_untold or (derived.category, derived.reason) == (DONE, CLOSED):
         return None, None
     if current.stands_since is None:
-        # where the record told no next step yet, or began with the standstill, its own beginning is the best known
-        known = new or current.hub_next is None or since != current.since
-        return (since, since) if known else (now, now)
+        was_closed = (current.category, current.reason) == (DONE, CLOSED)
+        if new or (current.hub_next is None and not was_closed):
+            began = since  # nothing tells what worked before: the record's own beginning is the best known
+        else:
+            # something worked, or the task was closed, until now, whatever older time the record names (the stop of a
+            # turn a test outlasted, the capture of a step); only a silence no pass has seen yet began before
+            silent = read.inputs.silent_since
+            began = now if silent is None or now - silent > UNSEEN_SILENCE else max(silent, current.since)
+        return began, began
     same = (current.reason in UNNAMED_REASONS) == (derived.reason in UNNAMED_REASONS)
     return current.stands_since, current.cause_since if same else now
+
+
+def _waits(current: Stored, derived: Attention, next_step: str | None) -> bool:
+    """Whether another reason begins or ends a wait that ends by itself, or one nobody knows the end of: such a wait
+    begins with its own reason, and what follows it with its end (KONZEPT E-106)."""
+    if derived.reason == current.reason:
+        return False
+    return next_step in SELF_ENDING or current.hub_next in SELF_ENDING
 
 
 def _began(
@@ -699,15 +726,18 @@ def _began(
     elif derived.category == DONE and derived.reason != current.reason:
         # `done/idle` becomes `done/closed` (or back): "Finished today" counts the close, by whoever booked it (HOT-53)
         seq, since = current.seq, now
-    elif derived.category == WORKING and current.hub_next not in (None, next_step):
+    elif derived.category == WORKING and (
+        current.hub_next not in (None, next_step) or _waits(current, derived, next_step)
+    ):
         # the wait names its own beginning, and the work after it is not counted from before it (KONZEPT E-106)
         seq, since = current.seq, _phase(current, read, now, next_step)
     elif derived.category in OCCASIONS and (
         (derived.reason, derived.ref_kind, derived.ref_id) != (current.reason, current.ref_kind, current.ref_id)
         or derived.need not in (None, current.need)
     ):
-        # a wait that ends by itself begins with itself, and so does what follows it
-        seq, since = current.seq + 1, now if own_wait or was_own_wait else current.since
+        # between two reasons a person has to act on the time stays (ADR-076: the lists keep their order)
+        own = own_wait or was_own_wait or _waits(current, derived, next_step)
+        seq, since = current.seq + 1, now if own else current.since
     else:
         seq, since = current.seq, current.since
     return seq, since

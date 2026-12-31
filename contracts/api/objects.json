@@ -1506,7 +1506,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ADR-4783.md: what the hub does next with the task (agent_hub.attention.derive.hub_next), stored with the record: works (an agent works), continues (it goes on by itself, at wait_until where the record names it), person (a person has the next step), merges (the hub merges its pull request), watches_pull (the task rests and the hub follows its open pull request), nothing (the hub starts nothing by itself), unknown (not derived yet, or the device it depends on is silent); null for a closed task; absent from an older hub"
+          "description": "contracts/changes/ADR-4783.md: what the hub does next with the task (agent_hub.attention.derive.hub_next), stored with the record: works (an agent works), continues (it goes on by itself, at wait_until where the record names it), person (a person has the next step), merges (the hub merges its pull request), watches_pull (the task rests and the hub follows its open pull request), nothing (the hub starts nothing by itself), unknown (not derived yet, the device it depends on is silent, or its runner carries out a test without a word to the hub); null for a closed task; absent from an older hub"
         },
         "stands_since": {
           "anyOf": [
@@ -1517,7 +1517,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ADR-4783.md: since when nothing of the task has worked, the beginning of the whole standstill whatever reasons the record named since, stored with the record; null while something works, for a closed task and for a record not derived yet; absent from an older hub"
+          "description": "contracts/changes/ADR-4783.md: since when nothing of the task has worked, the beginning of the whole standstill whatever reasons the record named since, stored with the record; null while something works, while nobody can tell whether a test runs, for a closed task and for a record not derived yet; absent from an older hub"
         },
         "waits_for": {
           "anyOf": [

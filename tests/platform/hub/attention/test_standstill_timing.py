@@ -37,7 +37,7 @@ TASKS = 20_000
 OPEN_EVERY = 10
 """Every tenth task is open and stands still."""
 COUNTED = 10
-"""How many of the standing tasks have open work: fewer than `standstill.BATCH`, so the search looks at all of them."""
+"""How many of the standing tasks have open work; the search looks at all of the standing ones."""
 LINKS = 300_000
 """Links of one task, half of them ended."""
 SEEDED = (
@@ -136,7 +136,7 @@ def seed(admin: psycopg.Connection[Any], now: datetime) -> None:
 def statements(connection: psycopg.Connection[Any], now: datetime) -> dict[str, tuple[str, Any]]:
     """The measured statements with their parameters."""
     before = now - standstill.STANDSTILL_AFTER
-    counting = {"before": before, "limit": standstill.BATCH}
+    counting = {"before": before}
     found = [row[0] for row in connection.execute(standstill._FOUND, counting).fetchall()]
     idle = [
         row[0]
@@ -148,8 +148,8 @@ def statements(connection: psycopg.Connection[Any], now: datetime) -> dict[str, 
     timed = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "told": list(jobs.TOLD), "now": now}
     return {
         "standstill search": (standstill._FOUND, counting),
-        "standstill confirmation": (standstill._CONFIRMED, {**counting, "tasks": found}),
-        "records without a next step": (standstill._UNDERIVED, (standstill.BATCH,)),
+        "standstill confirmation": (standstill._CONFIRMED, {**counting, "task": found[0]}),
+        "records without a next step": (standstill._UNDERIVED, None),
         "recheck search": (jobs._RECHECK, timed),
         "inputs of one idle task": store._inputs_query(idle[:1], now),
         "inputs of a batch of idle tasks": store._inputs_query(idle, now),
@@ -187,7 +187,7 @@ def test_the_statements_of_the_standstill_stay_within_their_bound(hub_pool: Pool
         connection.autocommit = True
         measured = statements(connection, standing + timedelta(seconds=1))
         assert len(_run(connection, *measured["standstill search"])) == COUNTED
-        assert len(_run(connection, *measured["standstill confirmation"])) == COUNTED
+        assert len(_run(connection, *measured["standstill confirmation"])) == 1
         for name, (query, params) in measured.items():
             plan = "\n".join(str(row[0]) for row in _run(connection, f"EXPLAIN {query}", params))
             assert not [scan for scan in SCANNED if scan in f"{plan} "], f"{name}\n{plan}"

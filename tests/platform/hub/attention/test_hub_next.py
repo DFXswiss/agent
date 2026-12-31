@@ -1,17 +1,19 @@
 """What the hub does next with a task (ADR-4783), as a pure function of the facts, the category and the state word:
 every record of every category has one, also a reason a later release adds, and it never contradicts what the
-clients show."""
+clients show; and the beginnings the record stores beside it (`agent_hub.attention.store`), without a database."""
 
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.attention import store
 from agent_hub.attention.derive import (
     CATEGORIES,
     HUB_NEXT,
@@ -146,5 +148,92 @@ def test_every_reason_also_a_later_one_has_a_next_step_the_contract_lists() -> N
                     assert found != "unknown", (category, reason)  # no device is silent
 
 
-def test_the_reasons_that_name_no_cause_are_reasons_of_a_resting_task() -> None:
-    assert set(CATEGORIES["done"][1]) > UNNAMED_REASONS
+def test_the_reasons_that_name_no_cause_say_that_a_task_rests_or_works() -> None:
+    """A wait names its cause; `working` and `subagents` hide it once nothing works (a helper that only waits)."""
+    says_work = {"working", "subagents"}
+    assert UNNAMED_REASONS & set(CATEGORIES["working"][1]) == says_work
+    assert set(CATEGORIES["done"][1]) > UNNAMED_REASONS - says_work
+
+
+STARTED = AT - timedelta(hours=2)
+STORED = store.Stored(
+    MAIN, MAIN, MAIN, "working", "working", None, None, STARTED, 3, 0, 0, hub_next="works", stands_since=None
+)
+"""A record two hours old whose task works."""
+
+
+def _store(current: store.Stored, record: Attention, *, state_at: datetime = AT, **facts: Any) -> store.Stored:
+    """The record the hub stores at `AT` in place of `current`."""
+    captured = facts.pop("captured_at", None)
+    read = store.Read(Inputs(facts.pop("task_state", "idle"), None, main_id=MAIN, **facts), 0, 0, state_at, captured)
+    return store._next(current, False, record, read, AT)
+
+
+def test_a_standstill_after_work_begins_now_whatever_older_time_the_record_names() -> None:
+    """The stop of a turn that a test outlasted, and a step captured long ago that is opened again after it was closed:
+    `since` is that older time, the standstill is not."""
+    stopped = AT - timedelta(minutes=30)
+    outlasted = _store(STORED, Attention("blocked", "model_refused"), state_at=stopped)
+    assert (outlasted.since, outlasted.stands_since, outlasted.cause_since) == (stopped, AT, AT)
+    closed = replace(STORED, category="done", reason="closed", hub_next=None)
+    captured = AT - timedelta(days=3)
+    opened = _store(closed, Attention("needs_decision", "assigned"), captured_at=captured)
+    assert (opened.since, opened.stands_since, opened.cause_since) == (captured, AT, AT)
+
+
+def test_a_record_of_an_older_release_takes_its_own_beginning() -> None:
+    older = replace(STORED, category="blocked", reason="session_failed", hub_next=None)
+    found = _store(older, Attention("blocked", "session_failed"), task_state="failed")
+    assert (found.since, found.stands_since) == (STARTED, STARTED)
+
+
+@pytest.mark.parametrize(("minutes", "began"), [(1, AT - timedelta(minutes=1)), (30, AT)])
+def test_only_a_silence_no_pass_has_seen_yet_began_before(minutes: int, began: datetime) -> None:
+    """A device silent for half an hour was seen while something else of the task still worked."""
+    silent = AT - timedelta(minutes=minutes)
+    found = _store(STORED, Attention("working", "working"), task_state="working", silent_since=silent)
+    assert (found.hub_next, found.since, found.stands_since) == ("unknown", silent, began)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "begins"),
+    [
+        # a wait that ends by itself begins with its own reason, and what follows it with its end
+        (("blocked", "quota_wait", "continues"), Attention("blocked", "urgency_hold"), True),
+        (("working", "queued", "continues"), Attention("working", "starting"), True),
+        (("blocked", "quota_wait", "continues"), Attention("blocked", "session_failed"), True),
+        (("blocked", "session_failed", "person"), Attention("blocked", "quota_wait"), True),
+        # the same wait, and two reasons a person has to act on: the task has needed somebody since then
+        (("blocked", "quota_wait", "continues"), Attention("blocked", "quota_wait"), False),
+        (("blocked", "session_failed", "person"), Attention("blocked", "guest_error"), False),
+        (("needs_decision", "question", "person"), Attention("needs_decision", "approval"), False),
+    ],
+)
+def test_a_wait_begins_with_its_own_reason(before: tuple[str, str, str], after: Attention, begins: bool) -> None:
+    """KONZEPT E-106; the standstill itself goes on."""
+    category, reason, step = before
+    current = replace(
+        STORED, category=category, reason=reason, hub_next=step, stands_since=STARTED, cause_since=STARTED
+    )
+    found = _store(current, after, task_state="starting" if after.reason == "starting" else "idle")
+    assert found.since == (AT if begins else STARTED)
+    assert (found.stands_since, found.cause_since) == (STARTED, STARTED)
+
+
+def test_a_test_the_hub_cannot_see_is_neither_work_nor_a_standstill() -> None:
+    record = Attention("working", "operation")
+    assert _next(record, "working", run_untold=True) == "unknown"
+    assert _next(record, "working", run_untold=True, turn_runs=True) == "works"
+    assert _next(Attention("working", "queued"), "scheduling", run_untold=True) == "continues"
+    assert _next(Attention("blocked", "quota_wait"), "working", run_untold=True) == "continues"
+    found = _store(STORED, record, task_state="working", run_untold=True)
+    assert (found.hub_next, found.stands_since, found.cause_since) == ("unknown", None, None)
+    waits = _store(found, record, task_state="working")
+    assert (waits.hub_next, waits.stands_since) == ("continues", AT)
+
+
+def test_a_helper_that_only_waits_begins_a_cause_without_a_name() -> None:
+    """A named wait before it is another cause: `working/subagents` says that the helper works."""
+    named = replace(STORED, reason="operation", hub_next="continues", stands_since=STARTED, cause_since=STARTED)
+    found = _store(named, Attention("working", "subagents"), task_state="working")
+    assert (found.stands_since, found.cause_since) == (STARTED, AT)

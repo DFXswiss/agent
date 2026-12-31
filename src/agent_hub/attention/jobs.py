@@ -16,7 +16,9 @@ runner restarted during the wait never reports its end, and nothing else is writ
 step a device decides (ADR-4783): one that goes on by itself or whose device is silent, one of a running operation (a
 test begins on its computer without a write to the task), and one of a working task with a session on a device that went
 offline or was retired. A task that waits for model quota or is held by the urgency rule is not among them: every change
-of those waits writes to its record.
+of those waits writes to its record. What works beside such a wait, beside a question or beside a refused operation
+changes without a write too, and with it `stands_since`: so it also looks at every record that names no work while
+something works, and at every record of a standstill whose task has a running operation or a session with a turn.
 A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
@@ -106,6 +108,15 @@ _RECHECK = (
     " OR (a.hub_next = 'works' AND EXISTS (SELECT 1 FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.task_id = a.task_id AND s.state NOT IN ('stopped', 'failed')"
     " AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL))))"
+    # something works beside what the record names (a question, a refused operation, a wait): it may have gone silent
+    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NULL"
+    " AND a.hub_next <> 'works'"
+    # and beside a record that says that nothing works a test may have begun, or a device with a turn come back
+    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
+    f" AND a.task_id IN (SELECT o.task_id FROM hub.operation o WHERE o.state IN ({store.RUNNING_LIST}))"
+    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
+    " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id AND s.state = 'working'"
+    " AND s.state NOT IN ('stopped', 'failed'))"
     " ORDER BY 1"
 )
 TOLD = (QUOTA_WAIT[1], QUOTA_CHOICE[1], URGENCY_HOLD[1])
@@ -183,5 +194,5 @@ def _reports(context: Any) -> int:
 JOBS = (
     Job("attention.backfill", INTERVAL_SECONDS, backfill, initial_delay_seconds=5.0),
     Job("attention.recheck", INTERVAL_SECONDS, recheck, initial_delay_seconds=30.0, wakeable=True),
-    Job("attention.standstill", INTERVAL_SECONDS, standstill.count, initial_delay_seconds=45.0),
+    Job(standstill.JOB, INTERVAL_SECONDS, standstill.count, initial_delay_seconds=45.0, wakeable=True),
 )

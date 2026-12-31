@@ -244,8 +244,8 @@ REASONS |= {
     ),
     "task_rests": "No agent works on the task, and the hub starts none by itself. Write to the task to continue it.",
     "task_unknown": (
-        "The hub does not know whether the task goes on: the computer it depends on does not answer, or the hub has not"
-        " derived the next step yet. Check again in a minute."
+        "The hub does not know whether the task goes on: the computer it depends on does not answer or carries out a"
+        " test the hub cannot see, or the hub has not derived the next step yet. Check again in a minute."
     ),
 }
 STANDS: dict[str, str] = {

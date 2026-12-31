@@ -642,7 +642,7 @@ Size limits from `04-crypto.md` E8.
   - Column `need` text NULL (ADR-2911 decision 5, hub migration `20261227063500_open_steps_need_and_age`): on the record of an open step what the agent on it waits for (`credit_empty`, `device_missing`, `quota_choice`), null otherwise; not served, only the notices read it.
     The migration also sets `since` of every open step to the time its task was captured; a record derived again and a step opened again after it was closed take that time as well.
   - Columns `hub_next` text NULL, `stands_since`, `cause_since` and `standstill_since` NULL (ADR-4783, hub migration `20261231121500_task_standstill`), written with the record and all null for a closed task but the last.
-    `hub_next` is what the hub does next with the task (`agent_hub.attention.derive.HUB_NEXT`), and `stands_since` since when nothing of it has worked, null while something works.
+    `hub_next` is what the hub does next with the task (`agent_hub.attention.derive.HUB_NEXT`), and `stands_since` since when nothing of it has worked, null while something works or nobody can tell whether a test runs.
     `cause_since` is since when the reason has said why it stands, or has not, and `standstill_since` the `cause_since` the job `attention.standstill` counted last; neither is served.
   - Partial index of that migration: `task_attention_standing` (`cause_since`,`task_id`) WHERE `cause_since` IS NOT NULL, the records that job searches.
   - Partial indexes of hub migration `20261231121501_task_standstill_indexes` (built concurrently): `task_attention_open` on `task_attention` (`task_id`) WHERE `reason` <> `closed`, and `pr_link_task_ended` on `pr_link` (`task_id`,`outcome_seen_at`) WHERE `session_id` IS NOT NULL AND `outcome` IS NOT NULL.

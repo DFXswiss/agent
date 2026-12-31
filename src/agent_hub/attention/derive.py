@@ -496,11 +496,14 @@ HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_N
 `continues` (the task goes on by itself, at `wait_until` where the record names it; also a resting task whose session
 gets a prompt nobody took yet, or which the hub is about to book as finished), `person` (a person has the next step),
 `merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull request),
-`nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent; also a
-record not derived since the column exists, for which nothing is stored)."""
-UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread"})
-"""The reasons that say that a task rests but not why (ADR-4783): with open work such a record is a standstill without a
-named reason. A reason a later release adds counts as named unless it stands here."""
+`nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent, or its
+runner carries out a test without asking the hub for a place, `Inputs.run_untold`; also a record not derived since the
+column exists, for which nothing is stored)."""
+UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread", WORKING, "subagents"})
+"""The reasons that do not say why a task stands still (ADR-4783): with open work such a record is a standstill without
+a named reason. `working` and `subagents` say that something works, so of a task of which nothing does they hide the
+cause (a helper that only waits for its start or for model quota). A reason a later release adds counts as named unless
+it stands here."""
 
 
 def agent_state(category: str, reason: str) -> str:
@@ -679,6 +682,9 @@ class Inputs:
     closes: bool = False
     """The task rests and nothing keeps it open any more: the hub books it as finished within its next passes
     (`agent_hub.tasks.completion.closes_sql`)."""
+    run_untold: bool = False
+    """A test of the task is `executing` and the hub never got a ticket for its place (`hub.work_start`): its runner
+    carries it out by itself, so nobody can tell whether it waits or runs."""
 
     @property
     def works(self) -> bool:
@@ -898,10 +904,10 @@ def hub_next(inputs: Inputs, record: Attention) -> str | None:
     placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
     if record.category not in (BLOCKED, DONE) or waiting or placed_later:
         # what it waits for depends on a device: of a silent one nobody knows whether it goes on
-        return HUB_CONTINUES if inputs.silent_since is None else HUB_UNKNOWN
-    if record.category == BLOCKED:
-        return HUB_PERSON  # it is stuck: whether a guard of its pull request wakes it depends on the repository
-    return _at_rest(inputs, record)
+        untold = record.category == WORKING and word != "starting" and inputs.run_untold
+        return HUB_CONTINUES if inputs.silent_since is None and not untold else HUB_UNKNOWN
+    # a blocked one is stuck: whether a guard of its pull request wakes it depends on the repository
+    return HUB_PERSON if record.category == BLOCKED else _at_rest(inputs, record)
 
 
 NEXT_OF_PULL: Mapping[str, str] = MappingProxyType({"pull_hub_merge": HUB_MERGES, "pull_person": HUB_PERSON})

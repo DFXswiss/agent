@@ -1917,8 +1917,9 @@ prompts, operation states).
 `attention_row` = `{task_id,category,reason,ref_kind,ref_id,since,seq,subagents_total,
 subagents_active,updated_at,wait_until?,hub_next,stands_since,agent_state,since_kind,overview,situation,next_action,waits_for}`.
 `hub_next` (ADR-4783) says what the hub does next with the task: `works`, `continues`, `person`, `merges`, `watches_pull`, `nothing` or `unknown`, null for a closed task.
-`stands_since` (time or null, ADR-4783) says since when nothing of the task has worked, whatever reasons the record named since; null while something works and for a closed task.
+`stands_since` (time or null, ADR-4783) says since when nothing of the task has worked, whatever reasons the record named since; null while something works, while nobody can tell whether a test runs, and for a closed task.
 Both are derived with the record and stored in it, never while a request is answered.
+`since` of a wait that ends by itself is the beginning of its own reason; between two reasons a person has to act on it stays.
 A wait for GitHub's quota (`github_wait`) or for a continuation (`model_retry`) stands in `blocked`, `agent_state` `paused`, while nothing of the task works, with `since` the beginning of that wait, and in `working` while something works meanwhile.
 The last six
 are what every client shows of the record, derived by the hub on every read from the stored record and the task's

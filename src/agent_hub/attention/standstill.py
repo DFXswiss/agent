@@ -3,9 +3,9 @@
 The job `attention.standstill` (`agent_hub.attention.jobs`) runs every minute, outside every request:
 
 1. it derives the open records without a next step of the hub (written before `hub_next` existed, migration
-   `20261231121500_task_standstill`) and those whose next step contradicts their category (`_UNDERIVED`; a hub of the
-   release before wrote the record without it, during a rolling start), `BATCH` per transaction, and sends each changed
-   one like any refresh;
+   `20261231121500_task_standstill`) and those whose next step contradicts their category or reason (`_UNDERIVED`; a
+   hub of the release before wrote the record without it, during a rolling start), and sends each changed one like any
+   refresh;
 2. it counts each task that is not closed, has open work and of which nothing has worked for `STANDSTILL_AFTER`, once
    per cause (`task_attention.standstill_since` keeps the `cause_since` it counted): the audit row `task.standstill
    {reason, named, open, stood_s}` on the task, by the hub. `named` false says that the record's reason does not say why
@@ -14,9 +14,11 @@ The job `attention.standstill` (`agent_hub.attention.jobs`) runs every minute, o
 
 A task stands still while nothing of it works, whatever its record says (`stands_since`): one that waits for a place,
 for a test machine, for GitHub's quota or for a continuation is counted too, and named; one that asks a person while a
-turn or a subagent of it works is not. `cause_since` begins again when the reason starts or stops to say why the task
-stands, never when one named reason follows another: a standstill is counted once as named and once as unnamed at most
-per such change, and an unnamed one only when it lasted `STANDSTILL_AFTER` itself.
+turn or a subagent of it works is not, nor one whose test the runner carries out without a word to the hub
+(`derive.Inputs.run_untold`: nobody knows whether it runs). A record that says that something works while nothing does
+(a helper that only waits) is counted without a reason. `cause_since` begins again when the reason starts or stops to
+say why the task stands, never when one named reason follows another: a standstill is counted once as named and once as
+unnamed at most per such change, and an unnamed one only when it lasted `STANDSTILL_AFTER` itself.
 
 Open work (`_OPEN`, the first that holds), each `STANDSTILL_AFTER` old itself: a pull request the task opened that is
 neither merged nor closed nor read as such (`pull`; not of a record that says `idle`, which the hub derives only once it
@@ -25,29 +27,38 @@ not withdrawn and that no turn took (`prompt`, `agent_hub.sessions.prompts.untak
 refused is consumed there and waits no more).
 
 The search holds no lock and reads the standing records by a partial index (`task_attention_standing`). What it found is
-read again under the audit lock, the first lock of every writer of a record, by the tasks' keys alone. Both steps wait
-only briefly for that lock (`brief_audit_lock`, ADR-4716 section 7): held longer, the step ends and the next pass does
-the rest.
+read again under the audit lock, the first lock of every writer of a record, by the task's key alone. Every task has a
+short transaction of its own, whose waits for a lock are bounded; one that met a held lock is left over, comes first in
+the next pass, and that pass follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7). A task whose step fails for
+another reason is logged and passed over, so it holds back no other task (`_alone`).
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
 from agent_hub.attention import store
 from agent_hub.attention.derive import IDLE, UNNAMED_REASONS
-from agent_hub.audit.chain import AuditHeld, AuditRow, append_audits, brief_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audits, wait_audit_lock
+from agent_hub.jobs.turns import Turns, bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import untaken_sql
 
 LOG = logging.getLogger("agent_hub.attention")
+JOB = "attention.standstill"
 AUDIT = "task.standstill"
 STANDSTILL_AFTER = timedelta(minutes=10)
-BATCH = 20
+UNDERIVED: Turns[UUID] = Turns(JOB)
+"""The records whose derivation another transaction's lock left over."""
+STANDING: Turns[UUID] = Turns(JOB)
+"""The standstills whose count another transaction's lock left over."""
 LINKS = 50
 """How many of a task's oldest open pull requests one look reads."""
 _UNDERIVED = (
@@ -55,10 +66,12 @@ _UNDERIVED = (
     " OR (category = 'working' AND hub_next NOT IN ('works', 'continues', 'unknown'))"
     " OR (category = 'needs_decision' AND hub_next NOT IN ('person', 'continues', 'unknown'))"
     " OR (category = 'blocked' AND hub_next NOT IN ('person', 'continues', 'unknown'))"
-    " OR (category = 'done' AND hub_next = 'works'))"
-    " ORDER BY task_id LIMIT %s"
+    " OR (category = 'done' AND hub_next = 'works')"
+    f" OR (category = 'done' AND reason = '{IDLE}' AND hub_next IN ('person', 'merges')))"
+    " ORDER BY task_id"
 )
-"""The open records without a next step, or with one their category never has (`derive.hub_next`)."""
+"""The open records without a next step, or with one their category - and `done/idle`, the reason a rest ends in -
+never has (`derive.hub_next`)."""
 _PULLED = (
     "(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l WHERE l.task_id = t.id"
     " AND l.session_id IS NOT NULL AND l.outcome IS NULL AND l.created_at <= %(before)s"
@@ -84,81 +97,85 @@ _STANDING = (
     " WHERE a.cause_since IS NOT NULL AND a.reason <> 'closed' AND a.cause_since <= %(before)s"
     " AND a.standstill_since IS DISTINCT FROM a.cause_since AND k.open IS NOT NULL"
 )
-_FOUND = f"{_STANDING} ORDER BY a.cause_since, a.task_id LIMIT %(limit)s"
-_CONFIRMED = f"{_STANDING} AND a.task_id = ANY(%(tasks)s::uuid[]) ORDER BY a.task_id FOR UPDATE OF a"
+_FOUND = f"{_STANDING} ORDER BY a.cause_since, a.task_id"
+_CONFIRMED = f"{_STANDING} AND a.task_id = %(task)s FOR UPDATE OF a"
 
 
-def _derive_open(context: Any) -> None:
-    """Step 1 of the module docstring; the next pass derives what is left while another writer holds the lock."""
-    while True:
-        effects = Effects()
-        try:
-            with context.pool.connection() as connection, connection.transaction():
-                found = [task_id for (task_id,) in connection.execute(_UNDERIVED, (BATCH,)).fetchall()]
-                if not found:
-                    return
-                brief_audit_lock(connection)
-                changed = store.refresh_all(connection, found, context.clock(), effects)
-        except (AuditHeld, psycopg.errors.LockNotAvailable):
-            return
-        effects.flush()
-        if len(found) < BATCH or not changed:
-            return
+@contextmanager
+def _alone(connection: psycopg.Connection[Any], what: str, task_id: UUID) -> Iterator[None]:
+    """The step of one task: its failure is logged and holds back no other task. A lost connection ends the pass."""
+    try:
+        yield
+    except Exception:
+        if connection.closed:
+            raise
+        LOG.exception("%s %s task=%s failed", JOB, what, task_id)
 
 
-def _count(context: Any) -> tuple[int, int]:
-    """Count at most `BATCH` standstills (step 2); how many the search found, and how many were counted."""
-    now = context.clock()
-    params = {"before": now - STANDSTILL_AFTER, "limit": BATCH}
+def _derive_open(context: Any) -> bool:
+    """Step 1 of the module docstring; whether every record got its turn (no lock was held too long)."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            tasks = [row[0] for row in connection.execute(_FOUND, params).fetchall()]
-        if not tasks:
-            return 0, 0
-        with connection.transaction():
-            brief_audit_lock(connection)
-            found = connection.execute(_CONFIRMED, {**params, "tasks": tasks}).fetchall()
-            if not found:  # each of them went on since the search
-                return len(tasks), 0
-            rows = [
-                AuditRow(
-                    at=now,
-                    actor_kind="hub",
-                    action=AUDIT,
-                    result="ok",
-                    org_id=org_id,
-                    wg_id=wg_id,
-                    task_id=task_id,
-                    target_kind="task",
-                    target_id=str(task_id),
-                    detail={
-                        "reason": reason,
-                        "named": reason not in UNNAMED_REASONS,
-                        "open": work,
-                        "stood_s": int((now - stands_since).total_seconds()),
-                    },
-                )
-                for task_id, org_id, wg_id, reason, stands_since, work in found
-            ]
-            append_audits(connection, rows)
-            connection.execute(
-                "UPDATE hub.task_attention SET standstill_since = cause_since WHERE task_id = ANY(%b::uuid[])",
-                ([row.task_id for row in rows],),
-            )
-    unnamed = sum(row.detail["named"] is False for row in rows)
-    LOG.info("attention.standstill counted=%d unnamed=%d", len(rows), unnamed)
-    return len(tasks), len(rows)
+            found = [task_id for (task_id,) in connection.execute(_UNDERIVED).fetchall()]
+        with UNDERIVED.round() as pass_:
+            for task_id in pass_.turns(found):
+                effects = Effects()
+                with _alone(connection, "derive", task_id), pass_.step(task_id) as wait_ms:
+                    with connection.transaction():
+                        bound(connection, wait_ms)
+                        store.refresh(connection, task_id, context.clock(), effects)
+                    effects.flush()
+    return not pass_.cut
+
+
+def _count_one(connection: psycopg.Connection[Any], task_id: UUID, now: datetime) -> bool | None:
+    """Count the standstill of a task the search found, in the caller's transaction: whether its reason names the
+    cause, None when the task went on since."""
+    wait_audit_lock(connection)
+    found = connection.execute(_CONFIRMED, {"before": now - STANDSTILL_AFTER, "task": task_id}).fetchone()
+    if found is None:
+        return None
+    _task, org_id, wg_id, reason, stands_since, work = found
+    named = reason not in UNNAMED_REASONS
+    row = AuditRow(
+        at=now,
+        actor_kind="hub",
+        action=AUDIT,
+        result="ok",
+        org_id=org_id,
+        wg_id=wg_id,
+        task_id=task_id,
+        target_kind="task",
+        target_id=str(task_id),
+        detail={
+            "reason": reason,
+            "named": named,
+            "open": work,
+            "stood_s": int((now - stands_since).total_seconds()),
+        },
+    )
+    append_audits(connection, [row])
+    connection.execute("UPDATE hub.task_attention SET standstill_since = cause_since WHERE task_id = %s", (task_id,))
+    return named
 
 
 def count(context: Any) -> int:
     """The job (module docstring); how many standstills it counted."""
-    _derive_open(context)
-    total = 0
-    try:
-        while True:
-            found, counted = _count(context)
-            total += counted
-            if found < BATCH or counted == 0:
-                return total
-    except (AuditHeld, psycopg.errors.LockNotAvailable):
-        return total  # another writer holds the lock: the next pass counts the rest
+    if not _derive_open(context):
+        return 0  # the lock is busy: the next pass follows soon
+    counted: list[bool] = []
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            params = {"before": context.clock() - STANDSTILL_AFTER}
+            found = [row[0] for row in connection.execute(_FOUND, params).fetchall()]
+        with STANDING.round() as pass_:
+            for task_id in pass_.turns(found):
+                with _alone(connection, "count", task_id), pass_.step(task_id) as wait_ms:
+                    with connection.transaction():
+                        bound(connection, wait_ms)
+                        named = _count_one(connection, task_id, context.clock())
+                    if named is not None:
+                        counted.append(named)
+    if counted:
+        LOG.info("%s counted=%d unnamed=%d", JOB, len(counted), counted.count(False))
+    return len(counted)

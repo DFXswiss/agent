@@ -35,13 +35,15 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 | `merges` | every open pull request only waits for the hub's merge | the hub merges it |
 | `watches_pull` | the task rests and has an open pull request of its own | the hub keeps reading it |
 | `nothing` | everything else | the hub starts nothing by itself |
-| `unknown` | the device it depends on is silent, or a record from before this change | nobody knows |
+| `unknown` | its device is silent, a test the hub cannot see, or a record from before this change | nobody knows |
 
 - A closed task has none.
 - Something of the task works while a turn of one of its sessions runs on a device that is not silent, or while an operation of it is machine work that runs: a test whose computer runs it, or an operation that waits for nothing itself.
 - An operation whose execution is a wait is no work: a test that waits for its machine, the start of a subagent or of a work VM, a wait for a check or a mail (`agent_hub.attention.store.WAITING_TYPES`).
 - A device is silent while it is offline or retired.
   A task that would go on says `unknown` while a device it depends on is silent, since the time the device went silent.
+- A test the hub places has a ticket (`hub.work_start`) from the moment it queues, so the hub knows whether it waits or runs.
+  An executing test without a ticket is carried out by its runner alone: the task says `unknown`, has no `stands_since` and is not counted, since nobody can tell whether it runs.
 - `needs_decision/quota_choice` says `continues`: its owner may choose DFX access, and without a choice the task goes on when the quota is back.
 - A stuck task (`blocked`) with an open pull request says `person`, not `watches_pull`: the open pull request must not hide that somebody has to act.
 - A resting task whose session holds a prompt no turn took yet says `continues`, and so does one whose pull requests all ended while nothing else keeps it open: the job `contexts.pulls_done` books it within its next passes.
@@ -53,18 +55,21 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - `github_wait` and `model_retry` stand in the category `blocked`, state word `paused`, while nothing of the task works, and in `working`, state word `working`, while something works beside them.
 - So the state word, the overview, the lists, the task state and `hub_next` say the same of them.
 - They stay quiet: no notification, no event of an orchestrator, and a task that has one is not finished (`agent_hub.attention.derive.OWN_WAITS`).
-- `since` of a wait is its own beginning, and what follows it begins with its end.
+- `since` of a wait that ends by itself is the beginning of its own reason, also after another such wait (`queued` to `starting`, `quota_wait` to `urgency_hold`), and what follows it begins with its end.
   Inside `working` `since` begins again when the next step changes, so work is not counted from before a wait; `seq` stays there.
+- Between two reasons a person has to act on `since` stays, as ADR-076 decided so that the lists keep their order: it says since when the task has needed somebody.
 
 ### 3. The beginning of the whole standstill
 
 - `stands_since` is stored with the record: since when nothing of the task has worked, whatever reasons the record named since; it is null while something works and for a closed task.
 - `cause_since` is stored beside it and not served: since when the reason has said why the task stands, or has not.
 - A record from before this change takes its own `since` as the best known beginning.
+- A standstill after work, or after the task was closed, begins when the hub sees that nothing works any more, never with an older time the record names (the stop of a turn a test outlasted, the capture of a step opened again).
+  Only the silence of a device counts from its own time, while it is at most two minutes old: an older one was seen while something else still worked.
 
 ### 4. The display
 
-- The card "Agent" shows, for an open task no agent works on, since when the present reason holds, since when nothing of the task has run where that is earlier, and what the hub does next, below the state line with the reason.
+- The card "Agent" shows, for an open task no agent works on, the record's `since` (section 2), since when nothing of the task has run where that is earlier, and what the hub does next, below the state line with the reason.
 - A reason the page has no words for reads "Reason unknown"; the page never shows a code.
 - `task show` and `task wait` name `agent_reason`, `agent_since`, `stands_since`, `wait_until` and `hub_next`; the lists carry them with the record.
 - `diagnose --task` and the window of a task answer from the same `hub_next`; only `works` is `task_running` and healthy.
@@ -73,7 +78,8 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 - The job `attention.standstill` runs every minute, outside every request.
 - It counts an open task of which nothing has worked for ten minutes and which has open work, once per cause (`cause_since`), as the audit row `task.standstill {reason, named, open, stood_s}` of the task.
-- `named` is false for the reasons that say that a task rests but not why (`UNNAMED_REASONS`: `idle`, `pull_late_silent`, `pull_undecided`, `pull_unread`); the target is that no such row is written.
+- `named` is false for the reasons that do not say why a task stands (`UNNAMED_REASONS`); the target is that no such row is written.
+  `idle`, `pull_late_silent`, `pull_undecided` and `pull_unread` say only that it rests; `working` and `subagents` say that something works while nothing does, for example of a helper that waits for its start or for model quota.
 - A cause begins again only when the reason starts or stops to say why the task stands: a second named reason after the first is the same standstill, and a rest without a reason after a named one is counted when it has lasted ten minutes itself.
 - `stood_s` is the age of the whole standstill.
 
@@ -87,13 +93,15 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - The open work must be ten minutes old itself, so new work of a task that rested for days is no standstill at once.
 - A prompt is taken by the rule of the delivery: each turn and each refusal of the agent's program takes the oldest one, so of two prompts sent during a turn the second waits until a second turn takes it.
 - A task that waits for a place, a test machine, GitHub's quota or a continuation counts as named; one that asks a person while something of it works does not count.
-- The search holds no lock and reads the standing records by a partial index; what it found is read again by its keys under the audit lock, for which the job waits only briefly.
+- The search holds no lock and reads the standing records by a partial index; what it found is read again by its key under the audit lock, each task in a short transaction of its own.
+  A task that met a held lock comes first in the next pass, which follows within seconds (`agent_hub.jobs.turns`); a task whose step fails is logged and holds back no other.
 - The rows are read with `list_audit` and the action `task.standstill`, as the counts of ADR-1517 are; the rows with `named` true show that the count runs.
 
 ### 6. Records nobody writes to
 
 - The job `attention.recheck` also derives, once a minute, the records whose next step a device decides: those that go on by themselves or whose device is silent, those of a running operation, and those of a working task with a session on a silent device.
-- The job `attention.standstill` derives an open record that has no next step, or one its category never has: it comes from before this change, or from a hub of the release before during a rolling start.
+  It also derives a record that names a question, a stop or a wait while something works beside it, and one of a standstill whose task has a running operation or a session with a turn: `stands_since` changes there without a write.
+- The job `attention.standstill` derives an open record that has no next step, or one its category or `done/idle` never has: it comes from before this change, or from a hub of the release before during a rolling start.
 
 ## Consequences
 
