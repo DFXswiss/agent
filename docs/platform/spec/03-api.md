@@ -5933,7 +5933,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Answer: `{as_of, summary, items:[{key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at}], truncated}`: the items of the operations page as their writers stored them ([08-monitoring.md](08-monitoring.md) §8, read resource `platform.operations`).
     `order` `state` (default) lists the worst first (red, yellow, grey, green), `kind` by kind and within it the worst first; default limit 500, `truncated` when more items exist.
     `summary` is `{total, green, yellow, red, grey, measured_at, stale_at}` as the writers keep it, null while there is no item or the kept numbers are older than their `stale_at`.
-    An item whose `stale_at` has passed is served grey, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
+    An item whose `stale_at` has passed is served and ordered as grey, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
     `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
     The frame `platform_operations` (§5) says when to read again; no client asks at an interval.
     An unknown `order` and a `limit` outside its bounds are `400 request_invalid`.
@@ -6450,7 +6450,7 @@ A refused client waits the
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `platform_operations`
-  - Data: `{}` – an item of the operations page appeared, left or changed (ADR-4753, §4.17), to the user channel of each person with a live platform role; the client reads `GET /v1/platform/operations` again
+  - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each person with a live platform role; the client reads `GET /v1/platform/operations` again
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 

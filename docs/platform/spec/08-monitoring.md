@@ -1508,7 +1508,7 @@ A migration, a configuration file or a test of the repository never names a real
 | `hub` | `ok` green | `version`, `commit` | 60 s |
 | `database` | `ok` green | - | 60 s |
 | `volume` | `ok` green; `warning` above 0.8 yellow; `critical` above 0.9 red; `unknown`, `not_measured` grey | `used_percent` | 60 s |
-| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s |
+| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the read of its status file |
 | `subscriptions` | `ok` green; `waiting` yellow; `unknown`, `not_measured` grey | `waiting`, the number alone | 300 s after the count |
 | `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
 
@@ -1523,16 +1523,36 @@ The page shows a kind or a state it has no word for with a neutral word, never t
 ### 8.3 Old data is never green
 
 - Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
-- The route serves a row whose `stale_at` has passed grey and leaves the summary out once it is old, so also a stopped job leaves no green behind.
+- Every reader of the table applies `stale_at`.
+  The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
 - The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
 
 Comparing a stored time with the clock is no computation of a state at request time (KONZEPT E-101): the state, its end, the order and the numbers are stored.
 
 ### 8.4 The event
 
-An item that appears, leaves or changes its name, state, colour or figures sends the frame `platform_operations` without content to every person with a live platform role, after the commit.
-A renewed measurement of a state that still held sends nothing; one of a row that had expired does, because an open page shows that row grey.
-A change the hub learns of wakes the collection after its own commit: a device that comes or goes, an operator's change of a device, an enrolment, a new state of the backup or of the waiting subscriptions.
-So it reaches an open page in under a second (KONZEPT E-105).
-The interval of 15 seconds renews the measurements and samples what announces nothing, the data volume and the capacity of a device.
-The pause of a device by a production release comes from a command outside the hub's process; the interval takes it, and the restart of the runner that follows is an event again.
+A pass that wrote anything sends the frame `platform_operations` without content to every person with a live platform role, after the commit, once per pass and person.
+It wrote something when an item appeared, left or changed its name, state, colour or figures, and when it renewed a measurement, which moves its `stale_at`.
+So new times reach an open page by the event as well, and the page never asks at an interval.
+A row that says the same as before and would hold less than ten seconds longer stays as it is, so passes that follow each other quickly send nothing.
+
+A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
+
+- a device that comes or goes or reports another capacity (the signals `device.presence` and `device.capacity`)
+- an operator's change of a device and an enrolment
+- a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction (`agent_hub.stream.bus.wake_job`)
+- a new state of the backup or of the waiting subscriptions
+
+The interval of 15 seconds only renews the measurements.
+Three sources cannot announce a change, so their state is as old as their last sample:
+
+- Log access: the log store outside the hub.
+  - Delay: up to 300 seconds, plus at most 20 seconds of the query itself
+  - Why no event: a store that is down, or refuses the login, sends nothing, and its interface answers queries only; the hub learns of the failure by asking
+  - Kept: each change is the audit row `ops.log_access` with the new and the replaced state
+- Data volume: the file system of the hub's host.
+  - Delay: up to 15 seconds
+  - Why no event: a file system reports its fill level only when it is asked
+- Backup: the status file that the backup script writes on the host.
+  - Delay: up to 15 seconds, the interval of `health.backup_state`; a new state then wakes the collection
+  - Why no event: the script runs outside the hub without a connection to it, and the directory is a read-only mount, across which a change of a file is not reliably announced

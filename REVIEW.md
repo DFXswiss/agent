@@ -233,6 +233,8 @@ Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZE
 The chart "Token use per hour" stands there too, directly below, and both charts do so whatever that switch (ADR-1189 section 11); that is no defect.
 Exception by the owner's order of 2026-12-15 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6): while the feature switch `start_device_capacity` is on, the device charts of the monitoring page also stand on that start page.
 These are the chart "Net free over time" of the devices and the hourly charts of the used device capacity, from the same components; that is no defect.
+Exception of 2026-12-31 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-4753](docs/platform/adr/4753-an-operations-page-of-stored-items.md) decision 8): the operations page shows one line of state per item, runner devices included, whose states also stand on the platform overview.
+The line of a device links to its page there and shows none of its values; that is no defect.
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 

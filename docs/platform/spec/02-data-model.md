@@ -3507,7 +3507,8 @@ The backup exports none of them: a restored hub projects its audit again.
     A CHECK refuses a green, yellow or red row without a measurement and a later end of it, so missing data is always grey.
     `kind` and `state` are bound by their form alone, so a further writer needs no migration for a new kind.
     Every writer writes through `agent_hub.ops.store.write`; the jobs `ops.collect` and `ops.log_access` write what the hub itself knows, `GET /v1/platform/operations` reads it.
-    Derived, no history, in no export; the row of an item that is gone is removed, and the jobs' next passes fill the table again.
+    Derived, in no export; the row of an item that is gone is removed, and the jobs' next passes fill the table again.
+    What the rows are derived from keeps its own history; whether the log store answers the hub stands only here, so each change of it is the audit row `ops.log_access`.
 - Table: `operator_newest`
   - Columns: (`device_id`, `label`, `read` bool) PK, `at`, `starts`, `general`, `fable` as `subscription_newest`
   - Notes: formerly the same per token file of a platform device; empty since `20261227165119_no_token_files` and used by no code (ADR-538 §5a), kept for a rollback

@@ -2,9 +2,9 @@
 
 Status: Accepted (2026-12-31), on the order of the platform's owner: the platform shows its own operation on one page, on top of the monitoring it has.
 
-- [KONZEPT](../KONZEPT.md): [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66)
+- [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: Every item of the operation is one stored row with its state, its colour and the end of its validity; one job collects what the hub knows already, one route reads the rows, one content-free frame tells an open page that something changed.
+- Summary: Every item of the operation is one stored row with its state, its colour and the end of its validity; one job collects what the hub knows already, one route reads the rows, one content-free frame tells an open page that something changed or was measured again.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -28,13 +28,26 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    Comparing the stored end with the clock is none: the route of the platform overview does the same with the age of its stored answer (`outdated`).
 4. **The numbers per colour and the order are stored.**
    The writers keep the row `summary` with the items in one transaction, under one advisory lock, and the rank of a colour is a generated column.
-5. **A change is an event.**
-   It wakes the collection after its commit, and the frame `platform_operations` goes to the people with a live platform role.
-   The interval of 15 seconds only renews measurements.
-   A renewed measurement of the same state sends no frame but moves the end of the colour, so a shown page reads once more five seconds before the first end it knows.
-6. **Two pages.**
+   An expired row takes the rank of grey when it is read, so it stands where it is shown.
+5. **A change and a renewed measurement are events; the page never asks at an interval.**
+   A change wakes the collection after its commit, and every pass that wrote anything sends the frame `platform_operations` once to each person with a live platform role.
+   A pass that would only move an end by less than ten seconds writes and sends nothing, so the interval of 15 seconds bounds what renewals cost: four frames a minute and person.
+   A production release closes and opens devices by a command outside the hub's process; its transaction carries a notification on the bus the hub processes share already, which wakes the job in each of them.
+6. **The probe of the log access is a sample, because its source cannot announce a failure.**
+   - Source: the log store outside the hub, asked with one query that reads no log line
+   - Delay: up to 300 seconds, plus at most 20 seconds of the query itself
+   - Why no event: a store that is down or refuses the login sends nothing, and its interface only answers queries
+   - Fastest way that remains: a shorter interval; 300 seconds is the bound the order of this page sets for the load on the store
+
+   Its result stands only in its overwritten row, so each change is kept as the audit row `ops.log_access` with the new and the replaced state (E-66).
+   The data volume and the status file of the backup announce nothing either and are read every 15 seconds ([08-monitoring.md](../spec/08-monitoring.md) §8.4).
+7. **Two pages.**
    The landing page shows the numbers and the ten worst items, the list page every item by kind, as the rules of the calm pages want it.
-7. **No feature switch.**
+   The list holds at most 500 items and says how many of how many it shows; paging is not built for a number of items the platform is far from.
+8. **The state of a device stands in two places, an exception to [E-61](../KONZEPT.md#e-61).**
+   The operations page shows one line of state per item, and a device missing there would make it no overview of the operation.
+   The line links to the page of the device on the platform overview, the one place of its values.
+9. **No feature switch.**
    The page is on wherever the hub runs this version.
 
 ## Consequences
@@ -42,13 +55,14 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 - Without a row the page shows its empty state; nothing in the repository fills the table.
 - A stopped hub or database stores nothing, and what it stored turns grey within a minute.
 - The rows are derived: a writer overwrites its item and removes the row of an item that is gone, no export carries the table, and the next passes fill it.
-  What the states are derived from keeps its history where it is.
-- The pause of a device by a production release is made by a command outside the hub's process and is shown up to 15 seconds later.
+  What the states are derived from keeps its history where it is; only the log access had none, and the audit keeps its changes.
+- A log store that fails is shown up to 300 seconds later.
+- An open page reads the route about four times a minute, each time because the hub said so.
 
 ## Alternatives considered
 
 - **Work the items out with the request**: E-101 forbids it, and a request would wait for the log store.
 - **Keep the stored colour without an end**: a stopped job would leave its last green for good.
 - **A row per colour count, counted by the page**: neither a request nor a client counts (E-101).
-- **Let the page ask every few seconds, as the platform overview does**: E-105 wants the event.
+- **Let the page ask every few seconds, as the platform overview does, or shortly before the first end**: E-105 wants the event.
 - **One job for everything**: a log store that answers slowly would hold up the state of the devices for up to 20 seconds.

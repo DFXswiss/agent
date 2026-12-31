@@ -5222,15 +5222,17 @@ The page shows at a glance what works and what does not: one row per item the hu
   They show a dash while the hub holds no current count, and the page never counts itself.
 - **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
   The full list stands by kind, or with the worst first (`?sort=`); both orders are the hub's.
-  The hub answers at most 500 items, and beyond them the page says that the list is cut.
+  The hub answers at most 500 items; beyond them the page says that it shows the first 500 of all items, with the hub's number of them while that is current.
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
   A colour never stands alone.
   A kind or a state the client does not know gets a neutral word, never the raw code.
 - **Old or missing data is grey, never green.**
   A shown row turns grey at its `stale_at` on the hub's clock and then says "No current data" with the last known state.
 - **Live without polling**: the page reads when it opens, on the frame `platform_operations` and after a reconnect.
-  A renewed measurement of the same state sends no frame, so a shown page reads once more five seconds before the first `stale_at` it holds; a hidden one does not.
-- **One place** (E-61): a device's name leads to its own page `/platform/fleet/:device`, where the reasons of its state stand.
+  The hub sends the frame for a change and for a renewed measurement (`08-monitoring.md` §8.4), so no timer of the page sends a request.
+  Its one timer turns a row grey at its `stale_at`.
+- **One place** (E-61): a device's name leads to its own page `/platform/fleet/:device`, where its values and the reasons of its state stand.
+  That its state stands here as well is the exception recorded at [E-61](../KONZEPT.md#e-61).
 - **Empty and refused**: without a row the page says that there is no item yet.
   Anyone but a platform admin gets the neutral "not available" page (§12.6) and the client asks for nothing; a refusal of the hub drops what the page read before.
 
