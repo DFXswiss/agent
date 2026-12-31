@@ -867,8 +867,9 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
 def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[str, Any]) -> None:
     """The limit is 600 s less the margin; the other work is 13 s for a dispatch and the merge queue (the gate's
     dispatch) and 79 s for a push (10 + 29 + 40, on develop and staging); static counts its figure where its run
-    cannot be read, 2 s measured for a dispatch, the same figure applied to the merge queue, which is off and so has no measurement of its
-    own, and its estimate of 5 s for a push. A new measurement moves them, each event kind on its own line."""
+    cannot be read, 2 s measured for a dispatch, the same figure applied to the merge queue, which is off and so has no
+    measurement of its own, and its estimate of 5 s for a push. A new measurement moves them, each event kind on its own
+    line."""
     dispatch = (other_work(("pull_request",)), static_work(("pull_request",)))
     push = (other_work(PUSHES), static_work(PUSHES))
     assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 2), (79, 5))
