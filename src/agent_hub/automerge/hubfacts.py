@@ -81,18 +81,16 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `not_started`, `checks.RUNNING`, `triage`, and the light-check rule through `judged`); a run of it that exists, or
   another or renamed job of it, decides as before. The judgement alone is no check that ran.
 - **Skipped runs of deleted workflows** (ADR-695, addendum of 2026-12-31): a branch from before its base deleted a
-  workflow still starts it. The check suite of such a run is left out like one of an ignored workflow (`_left_out`) only
-  when GitHub concluded the run `skipped`, the listing of the workflows at the tip of the base (`_base_workflows`) read
-  and does not name its file, the complete list of the changed files names the path neither as new nor as old name, and
-  the trusted lifecycle names it nowhere as one that counts (`_configured`), and only when every listed check run of
-  the suite is skipped and every other workflow run of it meets the same conditions: GitHub adds a check run a workflow
-  creates with its token to any suite of GitHub Actions on the commit. No such suite is left out while GitHub names
-  more check runs or workflow runs than it gave (`Cut`). Whatever is unknown keeps the run a check of the head, and so
-  does any other conclusion. A build that left some out reads the tip of the base again at its end and, where it moved,
-  its listing there: with one of the workflows back, or unread, the build is `Moved` (`_restored`). The workflow runs
-  are read for a head with a skipped check run whatever the
-  lifecycle names. A push to the base makes the kept facts due like every change of it ("Due"), so a held pull request
-  needs no push of its own.
+  workflow still starts it. The check suite of such a run is left out (`_left_out`) only when GitHub concluded each of
+  its workflow runs and each of its listed check runs `skipped` (GitHub adds a check run a workflow creates with its
+  token to any suite of GitHub Actions on the commit), no list of them was cut (`Cut`), and for the file of each
+  workflow run three answers at one commit, the tip of the base, hold: the listing of the workflows does not name it
+  (`_base_workflows`), the comparison with the head names it neither as new nor as old name (`_changed_at`), and the
+  trusted lifecycle, at the tip of the default branch, names it nowhere as one that counts (`_configured`). Whatever is
+  unknown keeps the run a check of the head. The end of the build reads those tips again, and where one is another
+  commit or does not read the build is `Moved` (`_still`): the head stays held until the next build, which judges the
+  new commit. The workflow runs are read for a head with a skipped check run whatever the lifecycle names. A push to
+  the base makes the kept facts due like every change of it ("Due"), so a held pull request needs no push of its own.
 - **Light checks the platform runs** (ADR-3826, amendment of 2026-12-28): a head of a repository of
   `coordinator.light.PLATFORM` needs the aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head
   itself, whatever its lifecycle requires. It counts only from the controller's account (`light.controller`) and only
@@ -133,7 +131,7 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   definition differs (`_tip_judged`); a base that moved with the same definition keeps the build, so a busy
   `develop` starves none. The facts keep the tip read last (`BASE_TIP`), and the merge executor writes no merge while
   the hub knows another head of a listed base (`at_tip`, #4601). A build that left out skipped runs of deleted
-  workflows judges the moved base once more as well, in any repository (`_restored`).
+  workflows raises `Moved` for every other tip, in any repository; one read of the base's tip serves both.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
@@ -575,20 +573,24 @@ definition or GitHub's list of the head's statuses did not read, or that list wa
 held as unread, which says nothing about it and passes with its cause, so the build is not remembered and is built once
 more like after a failure that passes (`PASSING`); before, it was remembered and renewed for up to an hour after the
 cause was gone (task of Review 2 of #3884)."""
-PASSING = frozenset({"timeout", "unreachable", "unavailable", DISAGREED, UNREAD})
+UNPROVEN = "definition_unproven"
+"""The failure of a read of one of `SETTLING` at a commit GitHub answered `404` for once, too early to be taken for a
+missing file (`AppRead._defines`)."""
+PASSING = frozenset({"timeout", "unreachable", "unavailable", DISAGREED, UNREAD, UNPROVEN})
 """The failures of a read that say nothing about the pull request and pass by themselves. Facts built over one may carry
 a failing value nobody can change (`checks` `failure`, no merge method), so they are built once more at the waits of
 `agent_hub.pulls.told.AGAIN_S` (`_build_one`) instead of standing until they aged: 0, 4, 15 and 60 seconds, then no
 more until an event or the ordinary rebuild, so a lasting cause makes no loop of builds."""
 
 
-UNPROVEN = "definition_unproven"
-"""The failure of a read of the definition of the checks at a commit GitHub answered `404` for once, too early to be
-taken for a missing file (`AppRead._defines`)."""
 DEFINITION_SETTLES_S = 30
-"""How long a first `404` of the definition at a commit is no missing file yet (`AppRead._defines`). GitHub's lag after
-a push is a matter of seconds, and the last wait of `told.AGAIN_S` ends after it, so the build that asks again comes by
-itself, without an event."""
+"""How long a first `404` of one of `SETTLING` at a commit is no missing file yet (`AppRead._defines`). GitHub's lag
+after a push is a matter of seconds, and the last wait of `told.AGAIN_S` ends after it, so the build that asks again
+comes by itself, without an event."""
+SETTLING = frozenset({gate.PATH, guard_config.CONFIG_PATH, WORKFLOWS_DIR.rstrip("/")})
+"""What the builds read at the tip of a branch that was just pushed: the definition of the checks (`_definition_file`),
+and for the skipped runs of deleted workflows the trusted configuration and the listing of the workflows
+(`_left_out`)."""
 
 
 def _fault(word: str) -> None:
@@ -678,7 +680,7 @@ def _all_given(found: list[Any], totals: list[object]) -> bool:
     """Whether the entries of all pages are as many as the highest `total_count` a page named, each counted once by
     GitHub's ID: an entry that arrives between two pages moves an older one onto the next page, which then names it
     twice and hides that the new one is missing."""
-    counts = [total for total in totals if type(total) is int]
+    counts = [total for total in totals if type(total) is int and total >= 0]
     idents = {ident for ident in (_obj(item).get("id") for item in found) if type(ident) is int}
     return len(counts) == len(totals) and len(idents) >= max(counts)
 
@@ -807,13 +809,13 @@ class AppRead:
         kept in `SETTLED`. At a commit's SHA it stays missing for good, kept only once GitHub gave that commit after
         the `404`, so no failure of the access is taken for a missing file. At a branch the listing of its directory
         says whether it is still missing (`_missing`), a conditional request that is free while the directory stays the
-        same; a listing that names it, or may be cut, asks for the file as before. The definition of the checks at a SHA
-        (`gate.PATH`) is missing only once GitHub said so twice (`_defines`)."""
+        same; a listing that names it, or may be cut, asks for the file as before. One of `SETTLING` at a SHA is
+        missing only once GitHub said so twice (`_defines`)."""
         cache, match, ref = self.settled_cache, _CONTENTS_RE.fullmatch(path), dict(query).get("ref")
         if cache is None or match is None or ref is None or len(query) != 1:
             return await ask()
         key, fixed = (f"missing:{path}", query), _SHA_IN.fullmatch(ref) is not None
-        if fixed and match.group(2) == gate.PATH:
+        if fixed and match.group(2) in SETTLING:
             return await self._defines(key, f"{match.group(1)}/commits/{ref}", ask)
         with _SETTLED_LOCK:
             known = key in cache
@@ -833,14 +835,15 @@ class AppRead:
             raise
 
     async def _defines(self, key: tuple[str, Any], commit: str, ask: Callable[[], Any]) -> Any:
-        """`ask`'s answer of the definition of the checks at a commit's SHA (`_file`, #4601). It is read at the tip of
-        the base right after a push (`_tip`), when a part of GitHub may still answer `404` for a file that is there. As
-        a missing file that answer would hold every head of the base as judged under another definition, or let one
-        judged under no definition at all pass, until the tip moves. So a first `404` proves nothing: it is `UNPROVEN`,
-        kept with its time once GitHub gave the commit, and answered without a request for `DEFINITION_SETTLES_S`;
-        then GitHub is asked once more, and a second `404` is final as for any other file. The build meanwhile holds
-        the head as unread and is built again soon (`UNREAD`). A repository that really has no definition so costs two
-        requests of the file and one of the commit for each tip, never one for each build."""
+        """`ask`'s answer of one of `SETTLING` at a commit's SHA (`_file`, #4601). It is read at the tip of a branch
+        right after a push (`_tip`), when a part of GitHub may still answer `404` for a file that is there. As a
+        missing file that answer would, until the tip moves, hold every head of the base as judged under another
+        definition or over a listing that never reads, or let one judged under no definition or configuration at all
+        pass. So a first `404` proves nothing: it is `UNPROVEN`, kept with its time once GitHub gave the commit, and
+        answered without a request for `DEFINITION_SETTLES_S`; then GitHub is asked once more, and a second `404` is
+        final as for any other file. The build meanwhile holds the head as unread and is built again soon (`PASSING`).
+        A repository that really has no such file so costs two requests of it and one of the commit for each tip, never
+        one for each build."""
         cache = cast(KeptAnswers, self.settled_cache)
         with _SETTLED_LOCK:
             kept = cache.get(key)
@@ -1433,25 +1436,16 @@ def _swallow(error: GitHubAppError) -> None:
 
 
 @dataclass(frozen=True)
-class Excluded:
-    """What a build left out skipped runs of deleted workflows on (`_left_out`): the commit of the base whose listing
-    named none of `workflows`, their paths. The last read of the build judges it again where the base moved since
-    (`_restored`)."""
-
-    tip: str
-    workflows: frozenset[str]
-
-
-@dataclass(frozen=True)
 class Checked:
     """What a link's named checks need of a build (module docstring, "Kept"): whether the check runs and statuses of
     the head and of GitHub's merge commit read, and the merge commit's SHA with its runs and statuses (None when the
     head is its own merge commit or the merge commit's did not read), kept once as `hub.core_check` rows of that SHA
-    (E-67) - the head's own are the reader's rows. `excluded` is for the last read of the same build and never kept."""
+    (E-67) - the head's own are the reader's rows. `tips` are the branches with their commits at which skipped runs of
+    deleted workflows were left out (`_left_out`), for the last read of the same build (`_still`), never kept."""
 
     read: bool
     merge: tuple[str, list[dict[str, Any]], list[dict[str, Any]]] | None = None
-    excluded: Excluded | None = None
+    tips: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1479,7 +1473,7 @@ async def changed_files(read: Any, repo: str, number: int, changed: object) -> l
         _swallow(error)
         return None
     # a type change is one file of `changed_files` (`_file_count`), so its second entry never hides a missing file
-    if len(files) >= MAX_FILES or not isinstance(changed, int) or _file_count(files) < changed:
+    if type(changed) is not int or changed < 0 or len(files) >= MAX_FILES or _file_count(files) < changed:
         return None
     return [_obj(raw) for raw in files]
 
@@ -1761,16 +1755,14 @@ def _ignored_suites(
     )
 
 
-async def _base_workflows(read: Any, repo: str, tip: str | None) -> frozenset[str] | None:
+async def _base_workflows(read: Any, repo: str, tip: str) -> frozenset[str] | None:
     """The paths of the workflow files the base has at `tip`, the commit its branch points to; None where they are not
-    known: no tip, a listing that does not read (a `404` too: it does not tell a base without workflows from a commit
+    known: a listing that does not read (a `404` too: it does not tell a base without workflows from a commit
     GitHub does not serve yet), is empty, may be cut (`LISTING_MAX`) or is out of form: each entry names one file of
     its own by its bare name and by the path of exactly that name, as GitHub does, since any other name could make a
     workflow the base has look deleted.
     Read at the SHA, never by the base's name, as `_definition_file` says; kept in `SETTLED`, so all pull requests of
     the base share one request per commit of it."""
-    if tip is None:
-        return None
     try:
         listing = await read.get(f"/repos/{repo}/contents/{WORKFLOWS_DIR.rstrip('/')}", {"ref": tip})
     except GitHubAppError as error:
@@ -1785,6 +1777,33 @@ async def _base_workflows(read: Any, repo: str, tip: str | None) -> frozenset[st
             return None
         found.add(path)
     return frozenset(found)
+
+
+async def _changed_at(read: Any, repo: str, tip: str, head: str) -> list[str] | None:
+    """Every path the pull request changes against the base at `tip`, the old one of a rename too, from the comparison
+    of the two commits, which GitHub makes from their merge base; None where it does not read, may be cut
+    (`COMPARE_FILES`, so a pull request with that many files proves nothing) or is out of form (`_formed_files`).
+    GitHub's list of the pull request names no commit of the base, so a base that moved can give it another merge base
+    with the same figures. Kept in `SETTLED`: one request for each head and commit of the base."""
+    try:
+        files = _obj(await read.get(f"/repos/{repo}/compare/{tip}...{head}")).get("files")
+    except GitHubAppError as error:
+        _swallow(error)
+        return None
+    if not isinstance(files, list) or len(files) >= COMPARE_FILES or not _formed_files(files):
+        return None
+    return paths_of(files)
+
+
+async def _configured_at(trusted: Callable[[str], Awaitable[Mapping[str, Any]]], tip: str) -> set[str] | None:
+    """`_configured` of the trusted configuration at the commit `tip`; None where it does not read or is refused."""
+    try:
+        return _configured(await trusted(tip))
+    except GitHubAppError as error:
+        _swallow(error)
+        return None
+    except ValueError:
+        return None
 
 
 def _configured(config: Mapping[str, Any]) -> set[str]:
@@ -1808,54 +1827,53 @@ def _skips(check_runs: list[dict[str, Any]]) -> bool:
 async def _left_out(
     read: Any,
     repo: str,
-    base_ref: str,
-    tip: str | None,
+    head: str,
     *,
+    base_ref: str,
+    default: str,
+    tip: str | None,
     config: Mapping[str, Any],
-    ignored_names: set[str],
-    files: list[dict[str, Any]] | None,
-    runs: list[dict[str, Any]] | None,
-    others: list[dict[str, Any]],
+    trusted: Callable[[str], Awaitable[Mapping[str, Any]]],
+    ignored: frozenset[int],
+    runs: list[dict[str, Any]],
     check_runs: list[dict[str, Any]],
-    whole: bool,
-) -> tuple[frozenset[int] | None, Excluded | None]:
-    """The check suites that are no check of the head: those of the ignored workflows (`_ignored_suites`), and those of
-    the skipped runs of workflows the base deleted (module docstring, "Skipped runs of deleted workflows"); None when
-    the workflow runs did not read. Beside them what the latter were judged on, for the last read of the build
-    (`_restored`), None without one. `check_runs` are the listed ones of the head and the merge commit: such a suite is
-    left out only when it has some and each is skipped, since GitHub adds a check run a workflow creates with its token
-    to any suite of GitHub Actions on the commit (ADR-2111), and only when each workflow run of it may be left out.
-    `whole`: none of the lists of the check runs and workflow runs was cut (`Cut`); a cut one may lack a failed run of
-    the suite, so no such suite is left out. `tip` is the base's tip where the build read it already (`_at_tip`).
-    Without a suite that may be left out nothing is asked of GitHub."""
-    ignored = _ignored_suites(ignored_names, runs, others)
-    changed = paths_of(_judged_files(files))
-    if ignored is None or runs is None or changed is None or not whole:
-        return ignored, None
-    counted = {*ignored_names, *_configured(config), *changed}
+) -> tuple[frozenset[int], dict[str, str]]:
+    """The check suites of the skipped runs of workflows the base deleted (module docstring, "Skipped runs of deleted
+    workflows"), with the branches and their commits this was judged at, which the last read of the build must find
+    again (`_still`); both empty without one. `runs` are all workflow runs of the head and the merge commit,
+    `check_runs` their check runs, none of these lists cut; `ignored` are the suites left out already, `config` the
+    trusted configuration the build read by the name of the `default` branch, `trusted` reads it at a commit, `tip` is
+    the base's tip where the build read it (`_at_tip`). Each answer is asked only while a suite may still be left out,
+    so without a candidate nothing is asked."""
+    configured = _configured(config)
 
     def may_go(run: Mapping[str, Any]) -> bool:
         path = run["path"]
         named = isinstance(path, str) and guard_config.WORKFLOW_PATH_RE.fullmatch(path) is not None
-        return named and path not in counted and checks.skipped(run)
+        return named and path not in configured and checks.skipped(run)
 
-    listed = {run["suite"] for run in check_runs if run["suite"] is not None}
-    held = {run["suite"] for run in check_runs if not checks.skipped(run)}
-    held |= {run["suite"] for run in (*runs, *others) if not may_go(run)}
-    skips: dict[int, set[str]] = {}
-    for run in (*runs, *others):
-        if run["suite"] in listed - held:
-            skips.setdefault(run["suite"], set()).add(run["path"])
-    if not skips:
-        return ignored, None
-    at = tip or await _tip(read, repo, base_ref)
-    present = await _base_workflows(read, repo, at)
+    held = {*ignored, *(run["suite"] for run in runs if not may_go(run))}
+    held |= {run["suite"] for run in check_runs if not checks.skipped(run)}
+    left = {run["suite"] for run in check_runs if run["suite"] is not None} - held
+    gone: dict[int, set[str]] = {}
+    for run in runs:
+        if run["suite"] in left:
+            gone.setdefault(run["suite"], set()).add(run["path"])
+    at = (tip or await _tip(read, repo, base_ref)) if gone else None
+    present = None if at is None else await _base_workflows(read, repo, at)
     if at is None or present is None:
-        return ignored, None
-    gone = {suite: found for suite, found in skips.items() if not found & present}
-    if not gone:
-        return ignored, None
-    return ignored | frozenset(gone), Excluded(at, frozenset(path for found in gone.values() for path in found))
+        return frozenset(), {}
+    gone = {suite: found for suite, found in gone.items() if found.isdisjoint(present)}
+    changed = await _changed_at(read, repo, at, head) if gone else None
+    if changed is None:
+        return frozenset(), {}
+    trusted_at = at if default == base_ref else await _tip(read, repo, default)
+    counted = None if trusted_at is None else await _configured_at(trusted, trusted_at)
+    if trusted_at is None or counted is None:
+        return frozenset(), {}
+    counted.update(changed)
+    suites = frozenset(suite for suite, found in gone.items() if found.isdisjoint(counted))
+    return suites, {base_ref: at, default: trusted_at} if suites else {}
 
 
 def _stands_in(
@@ -2379,14 +2397,15 @@ async def _runs_of(
 
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
-    config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
+    config: Mapping[str, Any], head: str, base_ref: str, default: str, verdicts: frozenset[str], triage: bool = False,
     files: list[dict[str, Any]] | None, notice: database_notice.Judged | None = None, tip: str | None = None,
     definition: str | None = None, verified_rows: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations` (the hub's own judgement of
     the changed `files`, `rules.migrations.state`), what the lifecycle still waits for by name
-    (`checks.LIFECYCLE_OPEN`, only when something is open), the checks that are left out (`_left_out`: `checks.IGNORED`,
-    only when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
+    (`checks.LIFECYCLE_OPEN`, only when something is open), the checks that are left out (`_ignored_suites`,
+    `_left_out`: `checks.IGNORED`, only when there are some, for the governed release alone) and what the link's named
+    checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
     name), and `LIGHT_UNREAD`, `MIGRATIONS_UNREAD` and `MERGEABLE_UNREAD` where they did not read; `checks.ROWS`, the
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
@@ -2428,8 +2447,10 @@ async def _check_facts(
     # without the lists nobody knows the verdict on the rows either
     owes = heavyrows.owes(repo, pull, asked=verified_rows)
     alone = checks.light_unseen() if owes else {}
-    ignored: frozenset[int] | None = frozenset()
-    excluded: Excluded | None = None
+    named: frozenset[int] | None = frozenset()  # the suites of the workflows the lifecycle ignores; None: unread
+    deleted: frozenset[int] = frozenset()  # those of the skipped runs of workflows the base deleted, judged at `tips`
+    ignored: frozenset[int] | None = frozenset()  # both together
+    tips: dict[str, str] = {}
     rows = heavyrows.UNJUDGED  # the state of the check of the rows of the heavy runs (`heavyrows`)
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
@@ -2455,10 +2476,14 @@ async def _check_facts(
         unread = bool(workflows) and runs is None
         light_missing = runs is not None and bool(checks.not_run(workflows, runs))
         required, required_workflows = _required(workflows, names, runs, *both)
-        ignored, excluded = await _left_out(
-            read, repo, base_ref, tip, config=config, ignored_names=ignored_names, files=files, runs=runs,
-            others=others, check_runs=both[0], whole=not cut,
-        )  # fmt: skip
+        named = _ignored_suites(ignored_names, runs, others)
+        if named is not None and runs is not None and not cut:  # a cut list may lack a failed run of the suite
+            deleted, tips = await _left_out(
+                read, repo, head, base_ref=base_ref, default=default, tip=tip, config=config,
+                trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
+                check_runs=both[0],
+            )  # fmt: skip
+        ignored = None if named is None else named | deleted
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
@@ -2490,7 +2515,7 @@ async def _check_facts(
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
         **alone,
         **(
-            checks.ignored_checks(ignored, runs=both[0], statuses=both[1], verdicts=verdicts)
+            checks.ignored_checks(named, deleted, runs=both[0], statuses=both[1], verdicts=verdicts)
             if both is not None and _github_merge(repo, base_ref, pull)
             else {}
         ),
@@ -2507,7 +2532,7 @@ async def _check_facts(
     return _with_platform(facts, None if both is None else aggregate, notice), Checked(
         both is not None,
         None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1]),
-        excluded,
+        tips,
     )
 
 
@@ -2993,19 +3018,6 @@ async def _tip_judged(
     return now != tip and await _definition(read, repo, now) != definition, now
 
 
-async def _restored(read: Any, repo: str, now: str | None, excluded: Excluded | None) -> bool:
-    """Whether the base of a build that left out skipped runs of deleted workflows (`excluded`, None for every other
-    build) may have one of them again at `now`, its tip read at the end of the build (`_tip`). A base that did not move
-    needs nothing more. One that moved is judged once more, at exactly that tip and by its one listing
-    (`_base_workflows`, kept per commit): still without them it keeps the build, so a busy base starves none; with one
-    of them, or where the tip or the listing does not read, the build is moved, and the head is held until the next
-    build judges it anew."""
-    if excluded is None or now == excluded.tip:
-        return False
-    present = await _base_workflows(read, repo, now)
-    return present is None or not excluded.workflows.isdisjoint(present)
-
-
 NOTICED_FILE = ("filename", "previous_filename", "status")
 """What the judgement of the notice reads of a changed file (`database_notice.evaluate`): its names and its state."""
 
@@ -3226,8 +3238,8 @@ async def build(
     tip, definition = await _at_tip(read, repo, base_ref)
     judged_files = _judged_files(files)  # a list out of form is judged as cut (Reviews 2 of #4212 and #4245)
     found, checked = await _check_facts(
-        read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
-        triage=triage, files=files, tip=tip, definition=definition, verified_rows=verified_rows,
+        read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, default=default,
+        verdicts=verdicts, triage=triage, files=files, tip=tip, definition=definition, verified_rows=verified_rows,
         # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
         notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=judged_files),
     )  # fmt: skip
@@ -3271,7 +3283,7 @@ async def build(
     facts.update(
         await _still(
             read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, tip=tip, definition=definition,
-            files=judged_files, excluded=checked.excluded,
+            files=judged_files, tips=checked.tips,
         )
     )  # fmt: skip
     return Built(head.lower(), base_ref, facts, checked)
@@ -3280,26 +3292,29 @@ async def build(
 async def _still(
     read: Any, repo: str, number: int, pull: Mapping[str, Any], *, head: str, base_ref: str,
     noticing: Collection[str], tip: str | None, definition: str | None, files: list[dict[str, Any]] | None = None,
-    excluded: Excluded | None = None,
+    tips: Mapping[str, str],
 ) -> dict[str, Any]:  # fmt: skip
     """The last read of a build (module docstring, "The last read"): `Moved` where it shows another head, text, base or
     number of changed files than the build began with (`_moved`), and for a build that judged the notice (`noticing`)
     or the aggregate (`light.platform_runs`) also other figures of the files (`_judged_moved`) or a base whose
     definition changed (`_tip_judged`); such a build reads it at GitHub whatever the deliveries prove
-    (`_last_read`). A build that left out runs of deleted workflows (`excluded`) is moved where the base has one of
-    them again (`_restored`), judged at the same read of the tip. A build whose base the notice's rule selects is also
-    moved where its base moved to a merge base with other files than it judged (`_files_moved`). The answer is the fact
-    `BASE_TIP`, the tip of the base the aggregate was judged at; no fact where the platform runs no light checks."""
+    (`_last_read`). A build that left out runs of deleted workflows is moved where one of the branches it judged them
+    at (`tips`, `_left_out`) stands at another commit now or does not read; the base's tip is read once for both. A
+    build whose base the notice's rule selects is also moved where its base moved to a merge base with other files than
+    it judged (`_files_moved`). The answer is the fact `BASE_TIP`, the tip of the base the aggregate was judged at; no
+    fact where the platform runs no light checks."""
     platform = platform_light.platform_runs(repo)
     judged = platform or bool(noticing)
     again = await _last_read(read, f"/repos/{repo}/pulls/{number}", whole=judged)
     if _moved(pull, again, head=head, base_ref=base_ref) or (judged and _judged_moved(pull, again)):
         raise Moved
-    asked = (platform and definition is not None) or excluded is not None
-    now = await _tip(read, repo, base_ref) if asked else None
+    now = await _tip(read, repo, base_ref) if tips or (platform and definition is not None) else None
     moved, judged_at = await _tip_judged(read, repo, now, tip, definition) if platform else (False, None)
-    if moved or await _restored(read, repo, now, excluded):
+    if moved:
         raise Moved
+    for branch, at in tips.items():
+        if at != (now if branch == base_ref else await _tip(read, repo, branch)):
+            raise Moved
     if base_ref in noticing and await _files_moved(read, repo, files, pull, again):
         raise Moved
     return {BASE_TIP: judged_at} if platform else {}

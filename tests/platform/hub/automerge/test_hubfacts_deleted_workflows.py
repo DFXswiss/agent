@@ -12,14 +12,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from agent_hub.automerge import hubfacts
-from agent_hub.automerge.rules import checks
+from agent_hub.automerge.rules import checks, guard_config
 from agent_hub.pulls import handoff
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.queue import Key
@@ -70,18 +71,19 @@ class Noted(built.Answers):
     """The answers of a build with every read it asked."""
 
     asked: list[tuple[str, Any]] = field(default_factory=list)
-    tips: list[str | GitHubAppError] = field(default_factory=list)
-    """The tips of a base that moves, one read after the other; empty: it stands at `TIP`."""
+    tips: dict[str, list[str | GitHubAppError]] = field(default_factory=dict)
+    """The tips of a branch that moves, one read after the other; none left: it stands where `answers` says."""
     trees: dict[str, Any] = field(default_factory=dict)
     """The listing of the workflows at a commit; at any other one it is the answer of `listing_at`."""
 
     async def get(self, path: str, params: Any = None) -> Any:
         self.asked.append((path, params))
-        if path == tip_at() and self.tips:
-            tip = self.tips.pop(0)
-            if isinstance(tip, GitHubAppError):
-                raise tip
-            return {"object": {"sha": tip}}
+        for branch, tips in self.tips.items():
+            if path == tip_at(branch) and tips:
+                tip = tips.pop(0)
+                if isinstance(tip, GitHubAppError):
+                    raise tip
+                return {"object": {"sha": tip}}
         if path == listing_at() and params["ref"] in self.trees:
             tree = self.trees[params["ref"]]
             if isinstance(tree, GitHubAppError):
@@ -94,12 +96,18 @@ class Noted(built.Answers):
         return await super().items(path, key=key, params=params, max_pages=max_pages)
 
     def of_base(self) -> list[tuple[str, Any]]:
-        """The reads this rule may add: the tip of the base and the listing of its workflows."""
-        return [ask for ask in self.asked if ask[0] in (tip_at(), listing_at())]
+        """The reads this rule may add: the tips of the base and of the default branch, the listing of the workflows and
+        the comparison with the head (the configuration is read through the stand-in of its rule, `configured`)."""
+        forms = ("/git/ref/heads/", "/contents/.github/workflows", "/compare/")
+        return [ask for ask in self.asked if any(form in ask[0] for form in forms)]
 
 
 def tip_at(base: str = "develop") -> str:
     return f"/repos/{built.REPO}/git/ref/heads/{base}"
+
+
+def compare_at(tip: str = TIP) -> str:
+    return f"/repos/{built.REPO}/compare/{tip}...{HEAD}"
 
 
 def listing_at() -> str:
@@ -135,6 +143,8 @@ def head(*paths: str, conclusion: str | None = "skipped", number: int = NUMBER) 
     read.answers.update({f"{base}/check-runs/{run['id']}/annotations": [] for run in runs})
     read.answers[tip_at()] = {"object": {"sha": TIP}}
     read.answers[listing_at()] = [entry(name) for name in PRESENT]
+    for tip in (TIP, MOVED):
+        read.answers[compare_at(tip)] = {"files": [dict(item) for item in FILES]}
     return read
 
 
@@ -142,6 +152,31 @@ def head(*paths: str, conclusion: str | None = "skipped", number: int = NUMBER) 
 def app(rules: Rules) -> Rules:
     rules.config = {**built.CONFIG, "lifecycle": LIFECYCLE}
     return rules
+
+
+def lifecycle(**change: Any) -> dict[str, Any]:
+    """The trusted configuration with another lifecycle."""
+    return {**built.CONFIG, "lifecycle": {**LIFECYCLE, **change}}
+
+
+CONDITIONAL = {"conditional_workflows": [{"workflow": GONE, "base_branches": ["develop"], "labels_any": []}]}
+
+
+def configured(monkeypatch: pytest.MonkeyPatch, app: Rules, at: dict[str, Any]) -> list[str]:
+    """The trusted configuration by the ref that asks for it: `at` names a commit's, any other ref has the one of `app`.
+    The answer lists the refs asked."""
+    asked: list[str] = []
+
+    async def trusted(read: Any, repo: str, ref: str) -> Any:
+        asked.append(ref)
+        found = at.get(ref, app.config)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    modules = {**app.modules(), "guard_config": SimpleNamespace(trusted=trusted)}
+    monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
+    return asked
 
 
 @pytest.mark.parametrize("paths", [CANCELLERS, (GONE,)], ids=["#2700", "#2716 and #2720"])
@@ -153,8 +188,9 @@ def test_a_finished_head_is_not_held_by_the_deleted_cancellers(app: Rules, paths
     assert (facts["checks"], facts["red_checks"], facts["light_missing"]) == ("success", False, False)
     assert facts["check_details"] == {"not_started": [], "helpers": ["cancel older run"], "time_limit": []}
     assert checks.RUNNING not in facts
-    # one listing for all of them, at the commit the base points to, which the end of the build reads once more
-    assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": TIP}), (tip_at(), None)]
+    # one listing and one comparison for all of them, at the commit the base points to, read again at the end
+    judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (compare_at(), None)]
+    assert read.of_base() == [*judged, (tip_at(), None)]
 
 
 def test_a_head_without_such_a_run_asks_nothing_more(app: Rules) -> None:
@@ -225,61 +261,58 @@ def fails(path: Callable[[], str], code: str, status: int) -> Change:
 
 
 def touches(**item: Any) -> Change:
-    """The pull request's own change names one file more."""
+    """The comparison of the base's tip with the head names one file more than GitHub's list of the pull request, which
+    may be of another merge base: the comparison decides."""
+    return lambda read: read.answers[compare_at()]["files"].append(item)
 
-    def change(read: Noted) -> None:
-        read.answers[f"/repos/{built.REPO}/pulls/{NUMBER}/files"].append(item)
-        read.pulls = [pull(changed_files=len(FILES) + 1)]
 
-    return change
+def compares(answer: Any) -> Change:
+    return lambda read: read.answers.update({compare_at(): answer})
 
 
 NAMES = [entry(name) for name in PRESENT]
 FILE = GONE.removeprefix(DIRECTORY)
-STAYS: dict[str, tuple[Change, bool]] = {
-    # what is different, and whether the base is asked at all
-    "the base still has it": (lists(*NAMES, entry(FILE)), True),
+STAYS: dict[str, Change] = {
+    "the base still has it": lists(*NAMES, entry(FILE)),
     # a listing out of GitHub's form: the first three name the workflow the base still has
-    "an entry named by its path": (lists(*NAMES, {"name": GONE, "path": GONE}), True),
-    "an entry with another name than its path": (lists(*NAMES, {"name": "x.yml", "path": GONE}), True),
-    "an entry with another path than its name": (lists(*NAMES, {"name": FILE, "path": "x.yml"}), True),
-    "an entry without a path": (lists(*NAMES, {"name": "x.yml"}), True),
-    "an entry of a directory below": (lists(*NAMES, entry(f"sub/{FILE}")), True),
-    "an entry named twice": (lists(*NAMES, NAMES[0]), True),
-    "the tree does not read": (fails(listing_at, "unavailable", 502), True),
-    "the tree is not found": (fails(listing_at, "not_found", 404), True),
-    "the tip does not read": (fails(tip_at, "unavailable", 502), True),
-    "the tree is empty": (lists(), True),
-    "the tree is no list": (lambda read: read.answers.update({listing_at(): {"name": "pr.yml"}}), True),
-    "an entry without a name": (lists(*NAMES, {"path": "x"}), True),
-    "an entry with an empty name": (lists(*NAMES, entry("")), True),
-    "the tree may be cut": (lists(*[entry(f"{at}.yml") for at in range(hubfacts.LISTING_MAX)]), True),
-    "the pull request adds it": (touches(filename=GONE, status="added"), False),
-    "the pull request changes it": (touches(filename=GONE, status="modified"), False),
-    "the pull request deletes it": (touches(filename=GONE, status="removed"), False),
-    "the pull request renames it": (
-        touches(filename=f"{DIRECTORY}new.yml", status="renamed", previous_filename=GONE),
-        False,
+    "an entry named by its path": lists(*NAMES, {"name": GONE, "path": GONE}),
+    "an entry with another name than its path": lists(*NAMES, {"name": "x.yml", "path": GONE}),
+    "an entry with another path than its name": lists(*NAMES, {"name": FILE, "path": "x.yml"}),
+    "an entry without a path": lists(*NAMES, {"name": "x.yml"}),
+    "an entry of a directory below": lists(*NAMES, entry(f"sub/{FILE}")),
+    "an entry named twice": lists(*NAMES, NAMES[0]),
+    "the tree does not read": fails(listing_at, "unavailable", 502),
+    "the tree is not found": fails(listing_at, "not_found", 404),
+    "the tip does not read": fails(tip_at, "unavailable", 502),
+    "the tree is empty": lists(),
+    "the tree is no list": lambda read: read.answers.update({listing_at(): {"name": "pr.yml"}}),
+    "an entry without a name": lists(*NAMES, {"path": "x"}),
+    "an entry with an empty name": lists(*NAMES, entry("")),
+    "the tree may be cut": lists(*[entry(f"{at}.yml") for at in range(hubfacts.LISTING_MAX)]),
+    "the pull request adds it": touches(filename=GONE, status="added"),
+    "the pull request changes it": touches(filename=GONE, status="modified"),
+    "the pull request deletes it": touches(filename=GONE, status="removed"),
+    "the pull request renames it": touches(filename=f"{DIRECTORY}x.yml", status="renamed", previous_filename=GONE),
+    "an entry of the files out of form": touches(filename="d.md", status="renamed"),
+    "a file named twice": touches(**FILES[0]),
+    "the comparison does not read": fails(compare_at, "unavailable", 502),
+    "the comparison is not found": fails(compare_at, "not_found", 404),
+    "the comparison names no files": compares({"status": "ahead"}),
+    "the comparison is no object": compares([]),
+    "the comparison may be cut": compares(
+        {"files": [{"filename": f"{at}.md", "status": "added"} for at in range(hubfacts.COMPARE_FILES)]}
     ),
-    "a file is missing in the list": (lambda read: setattr(read, "pulls", [pull(changed_files=3)]), False),
-    "the files do not read": (
-        fails(lambda: f"/repos/{built.REPO}/pulls/{NUMBER}/files", "unavailable", 502),
-        False,
-    ),
-    "an entry of the files out of form": (touches(filename="d.md", status="renamed"), False),
 }
 
 
 @pytest.mark.parametrize("name", STAYS)
 def test_what_is_not_proven_keeps_the_run_a_check_of_the_head(app: Rules, name: str) -> None:
-    change, asks = STAYS[name]
     read = head(GONE)
-    change(read)
+    STAYS[name](read)
     facts = built.build(read).facts
     assert facts["checks"] == "failure"
     assert facts["check_details"]["helpers"] == []
-    assert bool(read.of_base()) is asks
-    assert read.of_base().count((tip_at(), None)) == asks  # nothing was left out, so the end of the build asks nothing
+    assert read.of_base().count((tip_at(), None)) == 1  # nothing was left out, so the end of the build asks nothing
 
 
 # ------------------------------------------------------------------------- a list GitHub names more entries of
@@ -331,6 +364,11 @@ def test_a_list_that_lacks_an_entry_leaves_nothing_out(app: Rules, at: str, more
         ([([1, 2], None)], False),
         ([([1, 2], True)], False),
         ([([1, 2], "2")], False),
+        # no number of entries: red before for the negative ones, which no list falls short of
+        ([([1, 2], -1)], False),
+        ([([], -1)], False),
+        ([([], False)], False),
+        ([([1, 2], 3), ([3], -1)], False),
         ([([1, None], 2)], False),
         ([([1, 2], 3), ([3], 3)], True),
         ([([1, 2], 3), ([3], 4)], False),
@@ -355,67 +393,196 @@ def test_a_list_is_whole_only_when_it_names_as_many_as_github_counts(
         assert isinstance(found, hubfacts.Cut) is not whole
 
 
+@pytest.mark.parametrize("changed", [2, 0, -1, True, False, None, "2", 2.0])
+def test_a_number_of_changed_files_out_of_form_proves_no_list(changed: Any) -> None:
+    """Red before for -1, True and False, which every list of files satisfies."""
+    found = asyncio.run(hubfacts.changed_files(head(), built.REPO, NUMBER, changed))
+    assert found == (FILES if type(changed) is int and changed >= 0 else None)
+
+
 # ------------------------------------------------------------------------------ a base that moves during the build
 
 
-def test_a_workflow_restored_during_the_build_is_never_left_out(app: Rules) -> None:
-    """Red before: the build kept `success` from the listing at its first tip. The next build judges the new base."""
-    read = head(GONE)
-    read.tips, read.trees = [TIP, MOVED], {MOVED: [*NAMES, entry(FILE)]}
+def brings_it_back(read: Noted, _at: dict[str, Any]) -> None:
+    read.trees[MOVED] = [*NAMES, entry(FILE)]
+
+
+def configures_it(_read: Noted, at: dict[str, Any]) -> None:
+    """A push of the configuration alone; the answer by the branch's name is still the one from before it."""
+    at[MOVED] = lifecycle(**CONDITIONAL)
+
+
+def moves_the_merge_base(read: Noted, _at: dict[str, Any]) -> None:
+    """The same figures and the same list of the pull request, and against the new base the head adds the workflow."""
+    read.answers[compare_at(MOVED)] = {"files": [FILES[0], {"filename": GONE, "status": "added"}]}
+
+
+def pushes_something_else(read: Noted, _at: dict[str, Any]) -> None:
+    read.trees[MOVED] = [*NAMES, entry("new.yml")]
+
+
+@pytest.mark.parametrize(
+    ("push", "expected"),
+    [
+        (brings_it_back, "failure"),
+        (configures_it, "failure"),
+        (moves_the_merge_base, "failure"),
+        (pushes_something_else, "success"),
+    ],
+)
+def test_a_push_to_the_base_during_the_build_leaves_the_decision_to_the_next_build(
+    app: Rules, monkeypatch: pytest.MonkeyPatch, push: Callable[[Noted, dict[str, Any]], None], expected: str
+) -> None:
+    """Red before for the second and the third: the build judged the moved base by its listing alone and kept
+    `success`. Now no build that left a run out stands on another tip than its own, and the next one judges the new
+    base as a whole."""
+    read, at = head(GONE), dict[str, Any]()
+    push(read, at)
+    refs = configured(monkeypatch, app, at)
+    read.tips["develop"] = [TIP, MOVED]
     with pytest.raises(hubfacts.Moved):
         built.build(read)
-    read.tips = [MOVED]
-    assert built.build(read).facts["checks"] == "failure"
-
-
-def test_a_base_that_moves_without_the_workflow_keeps_the_build(app: Rules) -> None:
-    """One new judgement, whatever happens to the base after it: a base that moves often starves no build."""
-    read = head(GONE)
-    read.tips, read.trees = [TIP, MOVED, "9" * 40], {MOVED: [*NAMES, entry("new.yml")]}
-    assert built.build(read).facts["checks"] == "success"
-    judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (tip_at(), None), (listing_at(), {"ref": MOVED})]
-    assert read.of_base() == judged
+    assert read.tips["develop"] == []
+    judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (compare_at(), None)]
+    assert read.of_base() == [*judged, (tip_at(), None)]  # nothing is judged a second time in the same build
+    assert refs == ["develop", TIP]
+    read.answers[tip_at()] = {"object": {"sha": MOVED}}
+    assert built.build(read).facts["checks"] == expected
 
 
 UNREADABLE = GitHubAppError("unavailable", 502)
 
 
-@pytest.mark.parametrize(
-    ("last", "tree"),
-    [(UNREADABLE, NAMES), (MOVED, UNREADABLE), (MOVED, []), (MOVED, [{"name": GONE, "path": GONE}])],
-    ids=["the tip", "the listing", "an empty listing", "a listing out of form"],
-)
-def test_a_moved_base_that_does_not_read_holds_the_head(app: Rules, last: str | GitHubAppError, tree: Any) -> None:
+def test_a_tip_that_does_not_read_at_the_end_holds_the_head(app: Rules) -> None:
     read = head(GONE)
-    read.tips, read.trees = [TIP, last], {MOVED: tree}
+    read.tips["develop"] = [TIP, UNREADABLE]
     with pytest.raises(hubfacts.Moved):
         built.build(read)
-    assert not read.tips
 
 
-@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize("judged", [MOVED, TIP])
 def test_where_the_platform_runs_the_checks_one_read_of_the_tip_serves_both(
-    monkeypatch: pytest.MonkeyPatch, restored: bool
+    monkeypatch: pytest.MonkeyPatch, judged: str
 ) -> None:
+    """The base moved with the same definition, so the aggregate still holds and names the new tip (`BASE_TIP`); the
+    runs left out hold only at the tip they were judged at."""
     monkeypatch.setattr("agent_hub.coordinator.light.platform_runs", lambda _repo: True)
     read = head(GONE)
-    read.tips, read.trees = [MOVED], {MOVED: [*NAMES, *([entry(FILE)] if restored else [])]}
+    read.tips["develop"] = [MOVED]
 
-    async def end() -> None:
+    async def end() -> dict[str, Any]:
         definition = await hubfacts._definition(read, built.REPO, TIP)
         assert definition is not None
-        found = await hubfacts._still(
+        return await hubfacts._still(
             read, built.REPO, NUMBER, pull(), head=HEAD, base_ref="develop", noticing=(), tip=TIP,
-            definition=definition, excluded=hubfacts.Excluded(TIP, frozenset({GONE})),
+            definition=definition, tips={"develop": judged},
         )  # fmt: skip
-        assert found == {hubfacts.BASE_TIP: MOVED}
 
-    if restored:
+    if judged == MOVED:
+        assert asyncio.run(end()) == {hubfacts.BASE_TIP: MOVED}
+    else:
         with pytest.raises(hubfacts.Moved):
             asyncio.run(end())
+    assert read.of_base() == [(tip_at(), None)]
+
+
+# ------------------------------------------------------------------- the trusted configuration at its own commit
+
+
+@pytest.mark.parametrize(
+    "found",
+    [lifecycle(**CONDITIONAL), ValueError("refused by the guard's schema"), UNREADABLE],
+    ids=["names it", "refused", "unread"],
+)
+def test_the_configuration_at_the_tip_decides_not_the_one_by_the_branch_s_name(
+    app: Rules, monkeypatch: pytest.MonkeyPatch, found: Any
+) -> None:
+    """The answer by the name may be up to 30 seconds old (`MEMO_S`)."""
+    read = head(GONE)
+    refs = configured(monkeypatch, app, {TIP: found})
+    assert built.build(read).facts["checks"] == "failure"
+    assert refs == ["develop", TIP]
+
+
+OTHER = "6" * 40
+"""The tip of a default branch that is not the base."""
+
+
+def beside_main() -> Noted:
+    """The head of `head(GONE)` in a repository whose default branch is `main`, at `OTHER`."""
+    read = head(GONE)
+    read.pulls = [pull(base={"ref": "develop", "repo": {"default_branch": "main"}})]
+    read.answers[tip_at("main")] = {"object": {"sha": OTHER}}
+    return read
+
+
+def test_the_configuration_of_another_default_branch_is_judged_at_that_branch_s_tip(
+    app: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read, refs = beside_main(), configured(monkeypatch, app, {TIP: lifecycle(**CONDITIONAL)})
+    assert built.build(read).facts["checks"] == "success"
+    assert refs == ["main", OTHER]
+    judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (compare_at(), None), (tip_at("main"), None)]
+    assert read.of_base() == [*judged, (tip_at(), None), (tip_at("main"), None)]
+
+
+@pytest.mark.parametrize("last", [MOVED, UNREADABLE], ids=["moved", "unread"])
+def test_a_default_branch_that_moves_during_the_build_moves_it_as_well(app: Rules, last: str | GitHubAppError) -> None:
+    read = beside_main()
+    read.tips["main"] = [OTHER, last]
+    with pytest.raises(hubfacts.Moved):
+        built.build(read)
+    assert built.build(read).facts["checks"] == "success"
+
+
+def test_a_default_branch_whose_tip_does_not_read_leaves_nothing_out(app: Rules) -> None:
+    read = beside_main()
+    read.tips["main"] = [UNREADABLE]
+    assert built.build(read).facts["checks"] == "failure"
+
+
+# ------------------------------------------------------------------------- a `404` at a commit just pushed
+
+
+@pytest.mark.parametrize("name", [".github/workflows", guard_config.CONFIG_PATH])
+def test_a_lagging_404_at_a_fresh_tip_heals_without_a_move_of_it(name: str) -> None:
+    """Red before for the listing: its first `404` was kept for good once the commit read, so a finished head stayed
+    held until the base moved again. The second one, `DEFINITION_SETTLES_S` later, is final."""
+    path, commit = f"/repos/o/r/contents/{name}", f"/repos/o/r/commits/{TIP}"
+    answers: dict[str, Any] = {commit: {"sha": TIP}}
+    asked: list[str] = []
+    clock, kept = [NOW], KeptAnswers()
+
+    async def rest(at: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        asked.append(at)
+        if at not in answers:
+            raise GitHubAppError("not_found", 404)
+        return RestAnswer(answers[at], "")
+
+    def found() -> tuple[Any, list[str]]:
+        read = hubfacts.AppRead(cast(Any, SimpleNamespace(rest=rest)), lambda: clock[0], settled=kept)
+        faults: list[str] = []
+        token = hubfacts.FAULTS.set(faults)
+        try:
+            if name == guard_config.CONFIG_PATH:
+                return asyncio.run(hubfacts._configured_at(partial(guard_config.trusted, read, "o/r"), TIP)), faults
+            return asyncio.run(hubfacts._base_workflows(read, "o/r", TIP)), faults
+        finally:
+            hubfacts.FAULTS.reset(token)
+
+    assert found() == (None, [hubfacts.UNPROVEN])  # not remembered, built again at the waits of `told.AGAIN_S`
+    assert hubfacts.UNPROVEN in hubfacts.PASSING
+    assert found() == (None, [hubfacts.UNPROVEN])
+    assert asked == [path, commit]  # no request while the answer settles
+    clock[0] += timedelta(seconds=hubfacts.DEFINITION_SETTLES_S)
+    if name == guard_config.CONFIG_PATH:
+        for _ in range(2):
+            assert found() == (set(), [])  # said twice: the repository has none
     else:
-        asyncio.run(end())
-    assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": MOVED})]
+        answers[path] = NAMES
+        for _ in range(2):
+            assert found() == (frozenset(f"{DIRECTORY}{one}" for one in PRESENT), [])
+    assert asked == [path, commit, path]
 
 
 @pytest.mark.parametrize(
@@ -441,7 +608,7 @@ def test_any_other_run_of_a_deleted_workflow_counts(app: Rules, conclusion: str 
     "named",
     [
         {"required_workflows": [PR_YML, GONE]},
-        {"conditional_workflows": [{"workflow": GONE, "base_branches": ["develop"], "labels_any": []}]},
+        CONDITIONAL,
         # the condition does not hold for this pull request
         {"conditional_workflows": [{"workflow": GONE, "base_branches": ["main"], "labels_any": ["other"]}]},
         {"light_workflows": [PR_YML, GONE]},
@@ -450,7 +617,7 @@ def test_any_other_run_of_a_deleted_workflow_counts(app: Rules, conclusion: str 
     ids=["required", "conditional", "conditional elsewhere", "light", "with required checks"],
 )
 def test_a_workflow_the_trusted_configuration_names_always_counts(app: Rules, named: dict[str, Any]) -> None:
-    app.config = {**built.CONFIG, "lifecycle": {**LIFECYCLE, **named}}
+    app.config = lifecycle(**named)
     read = head(GONE)
     assert built.build(read).facts["checks"] == "failure"
     assert read.of_base() == []
@@ -497,25 +664,26 @@ def test_a_budget_that_holds_the_reader_holds_the_build(app: Rules) -> None:
         built.build(read)
 
 
-def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[int] | None:
+def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[int]:
     """`_left_out` of these workflow runs as the build reads them, each suite with one skipped check run."""
     read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": list(flows)}
 
-    async def run() -> frozenset[int] | None:
+    async def trusted(_ref: str) -> dict[str, Any]:
+        return {"lifecycle": LIFECYCLE}
+
+    async def run() -> frozenset[int]:
         runs, others = await hubfacts._commit_runs(read, built.REPO, HEAD, NUMBER)
         named: dict[str, Any] = {
-            "config": {"lifecycle": LIFECYCLE},
-            "ignored_names": set(LIFECYCLE["ignored_workflows"]),
-            "files": FILES,
-            "runs": runs,
-            "others": others,
+            "tip": None,
+            "ignored": frozenset(),
             "check_runs": hubfacts._runs_in(run_("job", "skipped", one["check_suite_id"]) for one in flows),
-            "whole": True,
+            **change,
         }
-        tip = change.pop("tip", None)
-        suites, excluded = await hubfacts._left_out(read, built.REPO, "develop", tip, **{**named, **change})
-        ignored = hubfacts._ignored_suites({**named, **change}["ignored_names"], runs, others)
-        assert (excluded is None) is (suites is None or suites == ignored)  # named only for a deleted workflow
+        suites, tips = await hubfacts._left_out(
+            read, built.REPO, HEAD, base_ref="develop", default="develop", config={"lifecycle": LIFECYCLE},
+            trusted=trusted, runs=[*runs, *others], **named,
+        )  # fmt: skip
+        assert tips == ({"develop": TIP} if suites else {})  # named only for a deleted workflow
         return suites
 
     return asyncio.run(run())
@@ -533,16 +701,17 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
 )
 def test_a_run_that_names_no_workflow_file_or_suite_counts(run: dict[str, Any]) -> None:
     read = head()
-    ignored = workflow(LIFECYCLE["ignored_workflows"][0], 5)
-    assert left_out(read, ignored, run) == frozenset({5})
+    assert left_out(read, run) == frozenset()
     assert read.of_base() == []
 
 
-def test_the_ignored_workflows_stay_left_out_beside_a_deleted_one() -> None:
-    read = head()
-    flows = [workflow(LIFECYCLE["ignored_workflows"][0], 5, "failure"), workflow(GONE, 6), workflow(PR_YML, 7)]
-    assert left_out(read, *flows, tip=TIP) == frozenset({5, 6})
-    assert read.of_base() == [(listing_at(), {"ref": TIP})]  # the build knew the tip already
+def test_the_ignored_workflows_are_not_judged_beside_a_deleted_one() -> None:
+    read, ignored = head(), LIFECYCLE["ignored_workflows"][0]
+    assert left_out(read, workflow(ignored, 5), ignored=frozenset({5})) == frozenset()
+    assert read.of_base() == []  # they are left out already, so nothing is asked for them
+    flows = [workflow(ignored, 5, "failure"), workflow(GONE, 6), workflow(PR_YML, 7)]
+    assert left_out(read, *flows, ignored=frozenset({5}), tip=TIP) == frozenset({6})
+    assert read.of_base() == [(listing_at(), {"ref": TIP}), (compare_at(), None)]  # the build knew the tip already
 
 
 @pytest.mark.parametrize(
@@ -562,20 +731,13 @@ def test_the_ignored_workflows_stay_left_out_beside_a_deleted_one() -> None:
 def test_every_workflow_run_of_the_suite_meets_the_conditions(other: dict[str, Any], left: bool) -> None:
     read = head()
     read.answers[listing_at()].append(entry("heavy.yml"))
-    found = left_out(read, workflow(GONE, 6), other, ignored_names=set())
+    found = left_out(read, workflow(GONE, 6), other)
     assert found == (frozenset({6}) if left else frozenset())
 
 
 def test_a_suite_without_a_listed_check_run_counts() -> None:
     read = head()
     assert left_out(read, workflow(GONE, 6), check_runs=[]) == frozenset()
-    assert read.of_base() == []
-
-
-def test_workflow_runs_that_did_not_read_leave_nothing_out() -> None:
-    read = head()
-    assert left_out(read, runs=None) is None
-    assert left_out(read, runs=None, ignored_names=set()) == frozenset()
     assert read.of_base() == []
 
 
@@ -597,12 +759,17 @@ def test_the_checks_beside_open_rows_and_the_triage_leave_out_the_same_runs(app:
     assert (facts["triage"]["red"], facts["triage"]["checks"]) == (False, "success")
 
 
-def test_the_release_page_names_the_left_out_runs(app: Rules, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_release_gets_the_skipped_runs_apart_from_the_ignored_ones(
+    app: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the run and its suite stood among those of the ignored workflows, which the release leaves out
+    whatever its own rows say (`release.exception._dropped`)."""
     monkeypatch.setattr(built, "REPO", "dfxswiss/agent")
-    read = head(GONE)
+    read = head(LIFECYCLE["ignored_workflows"][0], GONE)
     as_release(read)
     facts = built.build(read).facts
-    assert facts[checks.IGNORED] == {"runs": [100], "suites": [100], "red_checks": False}
+    assert facts["checks"] == "success"
+    assert facts[checks.IGNORED] == {"runs": [100], "suites": [100], "red_checks": False, "skipped": [101]}
 
 
 # ------------------------------------------------------------------------------------------------ what a build costs
@@ -617,7 +784,15 @@ def test_all_pull_requests_of_a_base_share_one_listing_per_commit() -> None:
         read = requests.reader(github, cache)
         assert asyncio.run(hubfacts._base_workflows(read, requests.STORED, tip)) == expected
     assert github.asked == 2  # one for each of the two commits
-    assert asyncio.run(hubfacts._base_workflows(requests.reader(github, cache), requests.STORED, None)) is None
+
+
+def test_a_head_costs_one_comparison_for_each_commit_of_the_base() -> None:
+    github, cache = GitHub(requests.world()), KeptAnswers()
+    for base in (requests.BASE, requests.BASE, NEXT):
+        github.world.answers[f"/repos/{requests.REPO}/compare/{base}...{requests.HEAD}"] = {"files": FILES}
+        read = requests.reader(github, cache)
+        found = asyncio.run(hubfacts._changed_at(read, requests.STORED, base, requests.HEAD))
+        assert found == ["src/a.py", "b.md", "c.md"]
     assert github.asked == 2
 
 
@@ -655,9 +830,14 @@ CLEAN = {
 
 
 def base_has(lane: Lane, tip: str, *names: str) -> None:
-    answers = lane.github.world.answers
-    answers[f"/repos/{requests.REPO}/git/ref/heads/develop"] = {"object": {"sha": tip}}
-    answers[f"{requests.ROOT}/.github/workflows"] = [entry(name) for name in names]
+    """The base stands at `tip` with these workflows; the default branch, `main`, keeps its tip and configuration."""
+    world, root = lane.github.world, f"/repos/{requests.REPO}"
+    world.answers[f"{root}/git/ref/heads/develop"] = {"object": {"sha": tip}}
+    world.answers[f"{root}/git/ref/heads/main"] = {"object": {"sha": requests.BASE}}
+    world.answers[f"{requests.ROOT}/.github/workflows"] = [entry(name) for name in names]
+    world.answers[f"{root}/compare/{tip}...{requests.HEAD}"] = world.answers[requests.COMPARE]
+    config = guard_config.CONFIG_PATH
+    world.files[(config, requests.BASE)] = world.files[(config, "main")]
 
 
 def held_lane(stored: Desk, monkeypatch: pytest.MonkeyPatch, *, current: bool) -> Lane:

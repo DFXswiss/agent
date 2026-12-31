@@ -346,20 +346,27 @@ is left out."""
 
 def ignored_checks(
     ignored: frozenset[int] | None,
+    deleted: frozenset[int] = frozenset(),
     *,
     runs: list[dict[str, Any]],
     statuses: list[dict[str, Any]],
     verdicts: frozenset[str],
 ) -> dict[str, Any]:
-    """The fact `IGNORED`: what `ran_state` leaves out of the runs because their check suite is in `ignored`, by
-    GitHub's IDs (ADR-1821 section 12; the hub's own, no copy): `runs` - the check runs -, `suites` - the check
-    suites, also one without a run -, and `red_checks` without them, since the fact of that name counts them. Empty
-    when nothing is ignored or the workflow runs did not read."""
-    if not ignored:
+    """The fact `IGNORED`: what `ran_state` leaves out of the runs because of their check suite, by GitHub's IDs
+    (ADR-1821 section 12; the hub's own, no copy). Of the workflows the lifecycle ignores (`ignored`): `runs` - the
+    check runs - and `suites` - the check suites, also one without a run. Of the skipped runs of workflows the base
+    deleted (`deleted`), only where there are some: `skipped` - the check runs, which the release leaves out only while
+    its own row says skipped too; it names no suite, so a failed one stays. `red_checks` is without all of them, since
+    the fact of that name counts them. Empty when nothing is left out or the workflow runs did not read."""
+
+    def idents(suites: frozenset[int]) -> list[int]:
+        return sorted({run["id"] for run in runs if run["suite"] in suites and run["id"] is not None})
+
+    if ignored is None or not ignored | deleted:
         return {}
-    left = [run for run in runs if run["suite"] not in ignored]
-    dropped = sorted({run["id"] for run in runs if run["suite"] in ignored and run["id"] is not None})
-    return {IGNORED: {"runs": dropped, "suites": sorted(ignored), "red_checks": red_checks(left, statuses, verdicts)}}
+    left = [run for run in runs if run["suite"] not in ignored | deleted]
+    kept = {"runs": idents(ignored), "suites": sorted(ignored), "red_checks": red_checks(left, statuses, verdicts)}
+    return {IGNORED: {**kept, "skipped": idents(deleted)} if deleted else kept}
 
 
 def lifecycle_open(
