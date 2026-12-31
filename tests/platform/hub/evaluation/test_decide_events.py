@@ -1,5 +1,5 @@
-"""U-HUB-evaluation, KONZEPT E-105: the whole way from an event to the live frame `pulls`, on PostgreSQL with the running
-loop of the job `evaluation.decide`. The writer commits and names the pull request, the job decides it and stores its
+"""U-HUB-evaluation, KONZEPT E-105: the whole way from an event to the live frame `pulls`, on PostgreSQL with the
+running loop of the job `evaluation.decide`. The writer commits and names the pull request, the job decides it and stores its
 view, and the frame that makes an open page read it goes out - each within one second, measured with `time.perf_counter`
 from before the event's commit to the first frame at which the stored row already says it. No interval helps: the batch
 of the job is due once a minute.

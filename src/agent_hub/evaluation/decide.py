@@ -612,7 +612,7 @@ def shown_of(
 
 
 Kept = Sequence[Any]
-"""A row of `_KEPT_VIEW`: the base of the kept facts, the stored view, the time of its facts, then what `_said` reads."""
+"""A row of `_KEPT_VIEW`: the base of the kept facts, the stored view, its facts' time, then what `_said` reads."""
 View = tuple[dict[str, Any] | None, datetime | None]
 """A view of the page and the time of the facts behind it (`view_of`)."""
 _UNSEEN = ("reviews_at", tree.BEFORE, tree.BEFORE_FORMER)
@@ -947,7 +947,7 @@ def _expires_in(pool: Any, now: datetime) -> float | None:
 
 def end(connection: Any, now: datetime, orgs: set[UUID] | None = None) -> int:
     """Step 4 in `connection`'s transaction; the number of decisions it ended, whose organizations it adds to `orgs`, to
-    be told after the commit. A view that says its facts are current is stored as being read again (`tree.refreshed`), so
+    be told after the commit. A view that says its facts are current is stored as being read again (`tree.refreshed`):
     a pull request opened again at the same head never shows old outcomes as current before its next decision; one that
     is not open shows the form from before (`tree.BEFORE`). A view that cannot be marked is dropped."""
     ended = connection.execute(_END, (now, ENDED_BATCH)).fetchall()
@@ -1083,7 +1083,7 @@ class _Pass:
             self.tell()
 
     def events(self) -> None:
-        """What happened since the pass began, before its next pull request: the ones named meanwhile are decided now, and
+        """What happened since the pass began, before its next pull request: those named meanwhile are decided now, and
         after `outdated` every view is looked at once more (`_asked`). One call takes what is there and no more, so a
         stream of events never keeps the pass."""
         named, look = _asked(begins=False)
@@ -1104,8 +1104,8 @@ class _Pass:
 def sweep(context: Any, *, batch: bool = True) -> dict[str, int]:
     """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. It ages
     the stored views first (`age`), whose failure never stops the decisions. Every pull request is decided through
-    `decide_switched`, those an event named first (`again`), then those whose view aged beside newer facts or whose facts
-    can decide again, then the batch; what an event names meanwhile goes before the next one (`_Pass.events`). Without
+    `decide_switched`, those an event named first (`again`), then those whose view aged beside newer facts or whose
+    facts can decide again, then the batch; what an event names meanwhile goes before the next one (`_Pass.events`). Without
     `batch` neither the batch follows nor, unless an event named an ended pull request, the end of the ended ones."""
     named, look = _asked()
     if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):

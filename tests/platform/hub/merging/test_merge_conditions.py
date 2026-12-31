@@ -470,7 +470,8 @@ def test_fresh_facts_of_the_old_base_judge_no_constraint_of_the_workgroup(checkp
     desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", given, repo)
     decided(checkpoints, rules())
     store = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
-    desk.execute(store, Jsonb(tree.view({**rules(), "approvals": 1}, "develop")), checkpoints.outbox.hub.clock(), NUMBER)
+    view = tree.view({**rules(), "approvals": 1}, "develop")
+    desk.execute(store, Jsonb(view), checkpoints.outbox.hub.clock(), NUMBER)
     assert entry(read(checkpoints), "github_approvals")["state"] == "met"
     set_pull(checkpoints, NUMBER, base="staging")
     decided(checkpoints, {**rules(), "base": "staging"})

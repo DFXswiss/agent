@@ -281,6 +281,25 @@ def _reviews_of_an_ended_one(writer: psycopg.Connection[Any], repo: UUID) -> Non
     _each_call("reviews of an ended one", read)
 
 
+def _readable_again(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, keys: dict[str, Any]
+) -> None:
+    """`decide._READABLE` over marked views alone, whose decisions read the first revision of the repository."""
+
+    def readable() -> list[tuple[Any, ...]]:
+        with writer.transaction():
+            return writer.execute(decide._READABLE, keys).fetchall()
+
+    assert readable() == []  # no change of the repository since: nothing to decide again
+    _each_call("readable, none", readable)
+    owner.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s", (repo,))
+    assert readable() == []  # every one walked, none can decide
+    _each_call("readable, all walked", readable)
+    owner.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", (repo,))
+    assert [row[1] for row in readable()] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
+    _each_call("readable, a batch", readable)
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_ageing_step_stays_within_100_ms(
     writer: psycopg.Connection[Any],
@@ -338,21 +357,9 @@ def test_every_statement_of_the_ageing_step_stays_within_100_ms(
     _each_call("aged, all marked", lambda: aged(late, 0))
     assert next_built() == (None,)
     _each_call("next expiry, all marked", next_built)
-
-    def readable() -> list[tuple[Any, ...]]:
-        with writer.transaction():
-            return writer.execute(decide._READABLE, keys(now)).fetchall()
-
     owner.execute("UPDATE hub.core_pull_decision SET repo_revision = 1")
     quiet(migrated_db, *SEEDED)
-    assert readable() == []  # no change of the repository since: nothing to decide again
-    _each_call("readable, none", readable)
-    owner.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s", (repo,))
-    assert readable() == []  # every one walked, none can decide
-    _each_call("readable, all walked", readable)
-    owner.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", (repo,))
-    assert [row[1] for row in readable()] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
-    _each_call("readable, a batch", readable)
+    _readable_again(writer, owner, repo, keys(now))
     owner.execute(everything, (unmarked, clock()))
     assert decide.age(hub_pool, late) == (OPEN + ENDED_LIVE, [])
     assert decide.age(hub_pool, late) == (0, [])

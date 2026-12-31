@@ -525,8 +525,8 @@ def test_a_new_decision_on_the_facts_of_the_old_base_shows_nothing_of_them(stage
     for the old one, so its rules, its stage and their time showed as those of the new base. The background says so with
     a view that has no time (`evaluation.decide.view_of`)."""
     rules = {**rules_of(stage), "base": base}
-    given = source(stage, base=base, rules=rules, shown_rules=tree.view(tree.of_branches((), HEAD), base), shown_at=None)
-    found = answer(given)
+    nothing = tree.view(tree.of_branches((), HEAD), base)
+    found = answer(source(stage, base=base, rules=rules, shown_rules=nothing, shown_at=None))
     assert_shape(found)
     assert (found["stage"], found["facts_built_at"]) == (tree.guessed(base), None)
     hidden = set(tree.STAGE_RULES[tree.guessed(base)]) - {*OF_THE_ROW, *OF_THE_LINK, "merge_blockers", "merge_criteria"}
