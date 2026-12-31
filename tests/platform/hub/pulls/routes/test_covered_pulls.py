@@ -24,6 +24,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import every, frames, history, shown, states
 from agent_hub.pulls.covered import created
+from agent_hub.stream.bus import RELAY_JOB
 from agent_hub.webhooks import relay
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -453,11 +454,24 @@ def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browse
     assert relay.drain(context) == 2
     assert sent == []
     assert woken == ["pulls.covered_created"] * 2  # the two that changed a state, and no other
-    # Review 2 of #4657 at `da769804`: a name is not the repository. A late delivery of the repository that had this
-    # name before, with another GitHub ID, archives neither the one that has the name now nor tells anybody
+
+
+def test_a_late_delivery_of_the_repository_that_had_the_name_before_tells_nobody(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `da769804`: a name is not the repository. A late delivery of the repository that had this
+    name before, with another GitHub ID, archives neither the one that has the name now nor tells anybody."""
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    sent: list[Any] = []
+    monkeypatch.setattr(frames, "publish", lambda _audience, frame, body: sent.append((frame, body)))
     other = github_id_of(desk, "example-org/tool") + 5000
-    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=5, github_id=other)
-    assert relay.drain(context) == 1
+    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1, github_id=other)
+    assert relay.drain(desk.hub.app.state.hub) == 1
     assert sent == []
     state = "SELECT state, archived FROM hub.covered_repo WHERE full_name = 'example-org/tool'"
     assert desk.fleet.rows(state) == [("covered", False)]
@@ -492,17 +506,17 @@ def test_figures_another_settlement_held_are_settled_by_the_relay_s_next_pass(
     repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
     with context.pool.connection() as other, shown.held(other, [org]):  # another settlement holds the figures
         relay.run_job(context)
-        assert relay.BEHIND == {org: None}
-        assert woken == [relay.RELAY_JOB]  # the next pass is begun, without a timer
+        assert dict(relay.BEHIND) == {org: None}
+        assert woken == [RELAY_JOB]  # the next pass is begun, without a timer
         assert sent == told  # the repository's state and the row of those outside the figures changed all the same
         assert get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable_total"] == 1
         relay.run_job(context)  # held still: kept again
-        assert (relay.BEHIND, woken, sent) == ({org: None}, [relay.RELAY_JOB] * 2, told * 2)
+        assert (relay.BEHIND, woken, sent) == ({org: None}, [RELAY_JOB] * 2, told * 2)
     # Review 1 at `e50980e8`: a settlement that fails, as with a lost connection, keeps the organization too
     settle = nextstore.settle_between
     monkeypatch.setattr(nextstore, "settle_between", lambda _context, _orgs: 1 / 0)
     relay.run_job(context)
-    assert (relay.BEHIND, woken, sent) == ({org: None}, [relay.RELAY_JOB] * 3, told * 3)
+    assert (relay.BEHIND, woken, sent) == ({org: None}, [RELAY_JOB] * 3, told * 3)
     monkeypatch.setattr(nextstore, "settle_between", settle)
     woken.clear()
     sent.clear()
