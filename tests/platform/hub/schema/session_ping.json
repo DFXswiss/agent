@@ -10,7 +10,8 @@
     ["attempts", "integer"],
     ["next_at", "timestamp with time zone"],
     ["gave_up_at", "timestamp with time zone"],
-    ["gave_up_reason", "text"]
+    ["gave_up_reason", "text"],
+    ["step_ended_at", "timestamp with time zone"]
   ],
   "closed": [
     ["kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]],

@@ -326,7 +326,10 @@ TABLES = {
     "metric_pending": ["id", "taken_at", "samples"],
     # 0008 (RUN-14): content-free session pings handed to guests
     # 20261210102738_wait_wake: `wake` false for a ping that never wakes an idle session
-    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake"],
+    # hub_id, via: 20261231233501_ping_hub_id
+    "ping": [
+        *("id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake", "hub_id", "via"),
+    ],
     # 20261211125621_auto_merge_attempt (ADR-695 section 10): the auto-merge attempts the watching device carried out
     "auto_merge_attempt": [
         "id",
