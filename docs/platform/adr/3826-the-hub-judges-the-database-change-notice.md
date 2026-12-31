@@ -317,6 +317,7 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
    A read held its pull request and then asked, through the trigger of a changed check, for a lower number with the same head, while the hub's merge held that one and asked for the first.
    The triggers of a task (closed, opened again or created) and of a repository's `coordinated`, and the count of the release pull requests, updated their rows in the order of the plan.
    A read now locks its own row and those of the same head together before it writes, and hub migration `20261231205001_core_pull_lock_order` lets the trigger functions lock the rows they write in the order of repository and number.
+   The trigger of a check locks the pull requests of its head, but updates them only when one of them is due, so the many checks of one read cost one update.
    A delivery that gives a pull request a head takes the lock of that commit first, so none joins the pull requests of a head whose checks another writer writes.
    `tests/platform/hub/pulls/test_lock_order.py` proves it with transactions that wait for each other on a real PostgreSQL, the locks of the triggers included.
 3. **The rows of several repositories are locked in the order of their IDs (new).**
