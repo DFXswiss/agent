@@ -12,9 +12,10 @@ device with a load measurement and `NAMED_SESSIONS` sessions (`presence.heartbea
 what the frame names of the sessions, the history row with the free figure and its copy in one transaction), its
 `record_load` alone and the read of the reservations it adds
 (`diskroom.reservations` of one device), what the watchdog reads of a waiting session beside the heartbeats
-(`_watchdog`), the first heartbeat on columns a hub without their bound filled (`_first_trim`), and the five device lists that serve the figure at the hub: `GET
-/v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and `GET /v1/workgroups/{wg}/device-candidates`
-(`agent_hub.workgroups.read`), `GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
+(`_watchdog`), the first heartbeat on columns a hub without their bound filled (`_first_trim`), and the five
+device lists that serve the figure at the hub: `GET /v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and
+`GET /v1/workgroups/{wg}/device-candidates` (`agent_hub.workgroups.read`),
+`GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
 `GET /v1/monitoring/overview`. Every one is held to the bound, the overview too, which stays over it until its
 violation V57 is repaired.
 

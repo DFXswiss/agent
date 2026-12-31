@@ -242,8 +242,8 @@ def _daemon(  # noqa: PLR0917 - what a daemon has of its own
 
 
 def _workvms(context: Any, orders: Orders, db: Any) -> WorkVms:
-    """The device's work VMs as `service.workvms_for` wires the placed ones: the start at the hub, the placed side, the
-    question whether the connection announced `work.placed`, and the shell and the processes of a VM on another device.
+    """The device's work VMs as `service.workvms_for` wires the placed ones: the start at the hub with its scope, the
+    placed side, the question whether the connection announced `work.placed`, and the shell and the processes of a VM on another device.
     The rest - Lima, the VMs of this device, its clock and its measured figures - is the fake machine's."""
     machine = orders.machine
     built = service.workvms_for(context)
@@ -269,6 +269,7 @@ def _workvms(context: Any, orders: Orders, db: Any) -> WorkVms:
 
     deps.shell_for, deps.spawn, deps.audit, deps.sleep = shell_for, spawn, audit, _short
     deps.start_request, deps.placed, deps.asks_elsewhere = wired.start_request, placed, wired.asks_elsewhere
+    deps.names_scope = wired.names_scope
     vms = service.install(context, WorkVms(deps))  # where `placed_target_for` finds them
     vms.ssh_agents.link.allowed = allowed
     orders.vms, orders.placed, orders.browsers = vms, placed, Browsers(workvms=vms)
