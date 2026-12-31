@@ -53,6 +53,17 @@ It amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (addendum of
 - A test VM or work VM may be placed on a device that really is broken once the others are full; the device's refusal or silence holds that device back for the ticket for a minute, as before.
 - The device state reads whether sessions wait in the statement of the decisions, by the partial indexes of the waiting sessions.
 
+## Amendment of 2026-12-31: a shorter idle time restarts no runner
+
+- With the first release of this decision every runner restarted itself up to three times an hour.
+  Its step `decisions` restarted the daemon for any changed value, and the two idle times changed whenever sessions began or ceased to wait.
+  Each restart ended the sessions that were starting on the device, although no decision had changed.
+- The runner takes a new `idle.session_s` or `idle.vm_s` without a restart (`agent_runner.decisions.READ_AT_USE`) and announces `idle.live`.
+  Any other changed value restarts it as before, because the areas read it when they start.
+- The hub names the shorter times only to a device that announced `idle.live` ([IDLE-LIVE](../../../contracts/changes/IDLE-LIVE.md)).
+  An older runner gets the stored times until it is updated, so point 1 begins there with the new runner.
+  This replaces what the consequences say about an older runner.
+
 ## Rejected
 
 - A shorter idle time for good: a person who answers after ten minutes would wait for a resume also while the devices are empty.
