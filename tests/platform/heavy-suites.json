@@ -2533,6 +2533,23 @@
     "src/agent_gitmirror/": [
       "tests/platform/gitmirror/"
     ],
+    "src/agent_gitmirror/apptoken.py": [
+      "tests/platform/gitmirror/test_apptoken.py"
+    ],
+    "src/agent_gitmirror/settings.py": [
+      "tests/platform/gitmirror/test_settings.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/ticket.py": [
+      "tests/platform/gitmirror/test_ticket.py",
+      "tests/platform/hub/gitmirror/test_settings_and_ticket.py",
+      "tests/platform/hub/monitoring/test_git_mirror_signal.py",
+      "tests/platform/hub/operations/test_git_mirror.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/wire.py": [
+      "tests/platform/gitmirror/test_wire.py"
+    ],
     "src/agent_guest/": [
       "tests/platform/guest/"
     ],
