@@ -588,10 +588,17 @@ LISTED: LiteralString = (
     " default_branch = coalesce(%(default_branch)s, c.default_branch), state = 'covered', read_at = %(now)s,"
     " read_error = NULL, read_failure = NULL,"
     " archive_told_at = CASE WHEN c.github_id <> %(github_id)s THEN NULL ELSE c.archive_told_at END"
-    " FROM old WHERE c.id = %(id)s AND c.state IN ('covered', 'forbidden') RETURNING old.github_id"
+    " FROM old WHERE c.id = %(id)s AND c.state IN ('covered', 'forbidden')"
+    " AND (c.github_id IS NULL OR c.github_id = %(github_id)s OR c.github_id = %(was)s::bigint)"
+    " RETURNING old.github_id"
 )
 """The facts of the repository GitHub answered, and GitHub's ID the row kept before. With another ID the word of a
-`repository` delivery of the repository that had the name before is no word of this one."""
+`repository` delivery of the repository that had the name before is no word of this one.
+
+Nothing is written where the row keeps an ID that is neither the answer's nor the one the reader's pass read with the
+row (`was`, `Repo.github_id`): the job `pulls.covered_repos` wrote it since, from a list of the installations that may
+be newer than this answer, which GitHub was asked for before. An answer of the repository that had the name before
+would otherwise take the newer ID back and end the pull requests of the one that has it now."""
 OTHER: LiteralString = (
     "UPDATE hub.covered_pull p SET state = CASE WHEN p.state = 'open' THEN 'closed' ELSE p.state END,"
     " closed_at = coalesce(p.closed_at, %(now)s), updated_at = 'epoch'::timestamptz, generation = 0, due_at = NULL,"
@@ -641,13 +648,18 @@ PAUSED: LiteralString = (
 
 def write_listed(
     connection: Any, repo: Repo, *, github_id: int, private: bool, default_branch: str | None, now: datetime
-) -> bool:
+) -> bool | None:
     """GitHub answered the first page of the repository's open pull requests, with these facts of it. Where the row
     kept another GitHub ID, another repository took the name: the pull requests held under it are ended (`OTHER`),
-    and the answer is true. The hub then holds no pull request of the repository that has the name now."""
+    and the answer is true. The hub then holds no pull request of the repository that has the name now.
+
+    None where nothing was written: the row is read no more, or it keeps an ID another writer gave it since the pass
+    read it (`LISTED`). The caller then stores nothing of this answer, and the repository stays due."""
     values = {"id": repo.id, "github_id": github_id, "private": private, "default_branch": default_branch, "now": now}
-    row = connection.execute(LISTED, values).fetchone()
-    other = row is not None and row[0] is not None and int(row[0]) != github_id
+    row = connection.execute(LISTED, {**values, "was": repo.github_id}).fetchone()
+    if row is None:
+        return None
+    other = row[0] is not None and int(row[0]) != github_id
     if other:
         write_other(connection, repo.org_id, [repo.full_name], now)
     return other

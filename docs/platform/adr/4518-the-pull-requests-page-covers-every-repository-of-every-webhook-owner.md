@@ -85,6 +85,9 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   A reconciliation that learns the new ID with its own answer, or whose pass read the row with another ID, takes every pull request GitHub lists as one the hub lacks and reads each in full (`reconcile` in `src/agent_hub/pulls/covered/reader.py`).
   The job looks at the row's ID again under the row's lock before it ends them (`_others` in `src/agent_hub/pulls/covered/repos.py`), so what the reader ended already is not ended a second time.
   A row that keeps a third ID by then was written by the reader after the pass read it: the pass leaves it, and the next one decides.
+  The other way round, an answer of the reader is not stored where the row keeps an ID that is neither the answer's nor the one the reader's pass read with the row: the job wrote it since, and the answer may be of the repository before (`LISTED` in `src/agent_hub/pulls/covered/store.py`).
+  The repository stays due then, and the pass that reads the row anew decides.
+  A row whose ID the job replaces starts anew, due at once and without a reconciliation, since what was read of the repository before says nothing of this one (`KEEP` in `src/agent_hub/pulls/covered/repos.py`).
   The list of the installations is no word of the ID when GitHub was heard of the repository since that list was asked for, or when nobody kept the time of the ask (`_with`): the reader's own answer is the newer one, and the job never writes the former ID back.
 - The stored row of the repositories outside the figures has three writers: the job `pulls.covered_repos`, the reader of the covered repositories and the relay with such a delivery.
   Each takes the organization's turn before it reads, a lock of its transaction (`OUTSIDE_TURN` in `src/agent_hub/pulls/shown.py`), so none stores what it counted before another one committed.

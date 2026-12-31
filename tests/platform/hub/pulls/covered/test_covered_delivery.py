@@ -420,6 +420,38 @@ def test_an_older_list_of_the_installations_never_takes_back_the_repository_the_
     assert covered.one(held) == (74, "closed", False)
 
 
+def test_a_late_answer_of_the_reader_never_takes_back_the_repository_the_job_learned(covered: World) -> None:
+    """Review 2 of #4657 at `cbe34e4d`, the other order: the reader's pass read the row, asked GitHub for the list of
+    the repository that had the name, and the job wrote the ID of the one that has it now before that answer was
+    stored. The late answer wrote the former ID back and ended the new repository's pull requests. It stores nothing
+    now, and a pass that reads the row anew decides. The job's write also starts the repository anew: what was read
+    of the one before is no reconciliation of this one (to-do of the same record). Red before: 71 and `closed`."""
+    held = "SELECT c.github_id, p.state, p.updated_at > 'epoch' FROM hub.covered_repo c, hub.covered_pull p"
+    lane = "SELECT reconciled_at, incomplete_since, due_at <= %s FROM hub.covered_repo"
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    read = covered.repo(NAME)  # the reader's pass reads the row and asks GitHub
+    at = covered.clock()
+    covered.writer.execute("UPDATE hub.covered_repo SET reconciled_at = %s, due_at = 'infinity'", (at,))
+    covered.facts = {NAME: fact(github_id=72)}
+    covered.reach(HOME, NAME)
+    covered.pass_(60)
+    assert covered.one(lane, covered.clock()) == (None, None, True)
+    other = Repo("Invented-Org", "Tool", 72, 70, "Organization", True, "main", None, 0)
+    other.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    hand(covered, "pull_request", gh.pull_request(other, pull(), "opened", 2000))
+    with covered.writer.transaction():
+        late = store.write_listed(covered.writer, read, github_id=71, private=True, default_branch="main", now=at)
+    assert late is None
+    assert covered.one(held) == (72, "open", True)
+    with covered.writer.transaction():  # the same repository, read with the row as it is: written as ever
+        now, kept = covered.clock(), covered.repo(NAME)
+        same = store.write_listed(covered.writer, kept, github_id=72, private=True, default_branch="main", now=now)
+    assert same is False
+    assert covered.one(held) == (72, "open", True)
+
+
 def test_a_writer_that_counted_before_a_delivery_never_stores_its_older_answer_after_it(
     covered: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

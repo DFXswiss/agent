@@ -327,6 +327,11 @@ ROWS: LiteralString = (
 TOLD_SECONDS = 60
 """How much later than a `repository` delivery GitHub must have been asked for the list of an installation before that
 list says again whether the repository is archived: its answer is not built at the instant of the request."""
+_SAME: LiteralString = (
+    "(c.state = EXCLUDED.state"
+    " AND (c.github_id IS NULL OR EXCLUDED.github_id IS NULL OR c.github_id = EXCLUDED.github_id))"
+)
+"""The stored row and the written one are of the same repository in the same state (`KEEP`)."""
 KEEP: LiteralString = (
     "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, private, archived, default_branch, state,"
     " due_at, first_seen_at, archive_told_at) SELECT v.id, %(org)s, v.full_name, v.github_id, v.private, v.archived,"
@@ -337,15 +342,17 @@ KEEP: LiteralString = (
     " private = EXCLUDED.private, archived = EXCLUDED.archived, default_branch = EXCLUDED.default_branch,"
     " state = EXCLUDED.state,"
     " archive_told_at = CASE WHEN c.github_id <> EXCLUDED.github_id THEN NULL ELSE c.archive_told_at END,"
-    " due_at = CASE WHEN c.state = EXCLUDED.state THEN c.due_at ELSE EXCLUDED.due_at END,"
-    " reconciled_at = CASE WHEN c.state = EXCLUDED.state THEN c.reconciled_at END,"
-    " incomplete_since = CASE WHEN c.state = EXCLUDED.state THEN c.incomplete_since END,"
-    " read_error = CASE WHEN c.state = EXCLUDED.state THEN c.read_error END,"
-    " read_failure = CASE WHEN c.state = EXCLUDED.state THEN c.read_failure END"
+    " due_at = CASE WHEN " + _SAME + " THEN c.due_at ELSE EXCLUDED.due_at END,"
+    " reconciled_at = CASE WHEN " + _SAME + " THEN c.reconciled_at END,"
+    " incomplete_since = CASE WHEN " + _SAME + " THEN c.incomplete_since END,"
+    " read_error = CASE WHEN " + _SAME + " THEN c.read_error END,"
+    " read_failure = CASE WHEN " + _SAME + " THEN c.read_failure END"
     " WHERE c.archive_told_at IS NOT DISTINCT FROM EXCLUDED.archive_told_at RETURNING c.full_name"
 )
 """Write the rows that changed; the names of those it wrote. One that enters another state starts anew: due at once, and
-counted only after its next complete reconciliation. A row a `repository` delivery wrote since the pass read it
+counted only after its next complete reconciliation. So does one whose name another repository took, by GitHub's ID
+(`_SAME`): what was read of the repository before says nothing of this one, which is not read yet. A row a
+`repository` delivery wrote since the pass read it
 (`archive_told_at` is no longer what the pass saw, `v.told_at`) is left as that delivery wrote it and is not among the
 names: the next pass decides with its word. Where GitHub's ID of the name changes, another repository took it, and
 the word of a delivery of the one before is forgotten with it."""

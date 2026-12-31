@@ -374,7 +374,9 @@ class Reader:
                 default_branch=facts.default_branch,
                 now=context.clock(),
             )
-            if other or repo.github_id not in (None, facts.github_id):
+            if other is None:
+                return  # the row is another writer's now: nothing of this answer is stored, and it stays due
+            if other or (facts.github_id is not None and repo.github_id not in (None, facts.github_id)):
                 # another repository took the name, as this write or the job `pulls.covered_repos` found since the
                 # pass read the row: what was stored was of the one before and is ended, so every listed pull request
                 # is one the hub lacks, also one with the number of an open one of before
