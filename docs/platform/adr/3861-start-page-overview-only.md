@@ -3,11 +3,12 @@
 Status: Accepted (2026-12-28), a decision of that day.
 It amends [ADR-1189](1189-start-page-net-free.md) sections 1 and 11 (the parts of the page and the range switch of its charts), [ADR-1291](1291-device-capacity-on-the-start-page.md) sections 1 and 3 (the range of the device charts there), and [ADR-796](796-calm-pages.md) section 9 (what the start page opens with).
 It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 7 (where the start page shows the open deploy requests) and [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 7 (the list of the open steps stands on its page, the start page counts them).
+Amended 2026-12-31 by [ADR-4707](4707-period-of-the-start-page-in-the-header.md) (decisions 2, 4 and 5): the one period stands in the header after the organization switcher, and the page has no filter line under its head any more.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
 - Summary: The start page `/o/:org` shows counts, tiles and charts and no single task, step or deploy request; every count is the link to the page whose rows are what it counts, for a count of one organization narrowed to it (`?org=`).
-  One period filter directly under the head sets every chart of the page, and the first tile counts the production deploys that wait for the reader's approval.
+  One period filter sets every chart of the page, and the first tile counts the production deploys that wait for the reader's approval.
   There is no feature switch.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -32,7 +33,7 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    "Tasks assigned to you" counts every organization, so it keeps its number then, unless the page first has to load the new organization.
    A number that is not known is a dash, never 0, and a failed read says so below its tiles: of the deploy requests, of the organization card, of the open steps and of the reader's own tasks.
 2. **The order of the page.**
-   Head, filter line, the tile of the deploy requests, the composer (with `start_net_free` off, while it is open), the organization card with the five task states, the reader's own numbers, "Model availability", the quiet links, and last the devices' part of ADR-1291.
+   Head, the tile of the deploy requests, the composer (with `start_net_free` off, while it is open), the organization card with the five task states, the reader's own numbers, "Model availability", the quiet links, and last the devices' part of ADR-1291.
    The first tile and the five states are the page's summary, six figures (C14).
 3. **Where each tile leads.**
    - Deploy requests: `/o/:org/deploys`.
@@ -47,12 +48,12 @@ It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md
    - The deploy requests and the open steps have no such counters.
    The list pages stay as they are.
 4. **One period for the whole page.**
-   The filter line stands directly under the head and always in sight, with the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d.
+   The period filter stands in the header directly after the organization switcher (ADR-4707), with the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d.
    The choice is in the address as `?range=`; without it, and with a range the page does not know, it is 24 h.
    Every chart and every other figure of the page that depends on a period follows it, and none has a range switch of its own there; `capacity_range` and `hours_range` have no effect on the start page.
 5. **The workgroup selector stays in the composer.**
    It is no filter of the page: it chooses where a new task goes and changes no figure, so it would mislead beside a filter that does.
-   The composer can be closed, so the filter line cannot stand in its context line.
+   The composer can be closed, so the period filter cannot stand in its context line.
 6. **The other pages keep their switches.**
    "My subscriptions" and the monitoring page use the same chart components, the platform overview charts of its own, each with a range switch of its own.
    "My subscriptions" holds the choice in the page alone; the monitoring page (`capacity_range`, `runners_range`, `hours_range`) and the platform overview (`fleet_range`) hold it in the address.

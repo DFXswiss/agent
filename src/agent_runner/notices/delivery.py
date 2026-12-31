@@ -153,9 +153,12 @@ class Memory:
     also while a bound continuation is on no page `bound` read (`run_once`), so each entry lives at most its
     `Retry-After`. For a bound continuation the time is also kept in the runner's store (`notice_not_before`, `_WAIT`),
     and a daemon after a restart takes it from there when `bound` reads it (Review 2 of #2335 at 80407f6, finding 7)."""
-    waits: dict[Key, float] = field(default_factory=dict)
-    """Notice and session -> the time of the daemon's loop since which a listed notice waits, while its session rests,
-    for a prompt the guest may still hold (`pending`); only of the notices the hub lists."""
+    waits: dict[str, float] = field(default_factory=dict)
+    """The ID of a prompt the guest may still hold -> the time of the daemon's loop since which a listed notice waits
+    for it while its session rests (`pending`); only of the prompts this fetch waits for."""
+    waited: dict[str, float] = field(default_factory=dict)
+    """`waits` of the fetch before (`run_once`), so the time goes on from fetch to fetch; it ends with a fetch that no
+    longer waits for the prompt, or that finds its session at work."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
 
@@ -496,11 +499,11 @@ _TAKEN = (
 """The prompts the session's guest accepted that are the notice's own (the primary key), or hold one of `covers` (the
 partial index `platform_prompt_covers`), each with what it holds where that was kept (`taken`)."""
 _PENDING = (
-    "SELECT 1 FROM runner.platform_prompt WHERE session_id = %(session)s AND notice_covers IS NOT NULL"
+    "SELECT prompt_id::text FROM runner.platform_prompt WHERE session_id = %(session)s AND notice_covers IS NOT NULL"
     " AND notice_covers && %(covers)s::uuid[] AND prompt_id <> %(prompt)s AND accepted_at IS NULL"
-    " AND refused_at IS NULL LIMIT 1"
+    " AND refused_at IS NULL"
 )
-"""Whether another prompt of the session holds one of `covers` and was neither accepted nor refused (`pending`; the
+"""The other prompts of the session that hold one of `covers` and were neither accepted nor refused (`pending`; the
 partial index `platform_prompt_covers`)."""
 _DECIDED = (
     "SELECT p.accepted_at IS NOT NULL, p.refused_at IS NOT NULL, t.turn FROM (SELECT 1) AS one"
@@ -619,19 +622,21 @@ async def pending(context: Any, notice: Notice) -> bool:
     session would do a job twice. The notice's own prompt holds nothing up: the guest takes one prompt ID once.
 
     It waits as long as the session works, since a prompt waits at the guest for the end of the turn without limit, and
-    at most `PENDING_S` while the session rests (`Memory.waits`). A daemon that restarts begins that time anew."""
-    deliverer = deliverer_for(context)
-    if deliverer is None or notice.kind not in COVERS_KEPT:
+    at most `PENDING_S` while the session rests (`Memory.waits`). That time belongs to the prompt waited for, not to the
+    notice: once the oldest job of the notice ends the hub lists the others under another ID, and the wait goes on. A
+    daemon that restarts begins it anew."""
+    deliverer = deliverer_for(context) if notice.kind in COVERS_KEPT else None
+    if deliverer is None:
         return False
     values = {"prompt": notice.prompt_id, "session": notice.session_id, "covers": list(notice.covers)}
     async with deliverer.env.transaction() as conn:
-        held = await (await conn.execute(_PENDING, values)).fetchone() is not None
-        session = await records.get(conn, notice.session_id) if held else None
-    waits = memory(context).waits
+        prompts = [str(row[0]) for row in await (await conn.execute(_PENDING, values)).fetchall()]
+        session = await records.get(conn, notice.session_id) if prompts else None
     if session is None or session.state not in RESTING:
-        waits.pop(notice.key, None)
-        return held
-    return _now() - waits.setdefault(notice.key, _now()) < PENDING_S
+        return bool(prompts)
+    kept, now = memory(context), _now()
+    begun = [kept.waits.setdefault(prompt, kept.waited.get(prompt, now)) for prompt in prompts]
+    return now - max(begun) < PENDING_S
 
 
 def _now() -> float:
@@ -694,7 +699,7 @@ async def run_once(context: Any) -> int:
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
     kept.delivered = {key: handed for key, handed in kept.delivered.items() if key in keep}
-    kept.waits = {key: since for key, since in kept.waits.items() if key in listed}
+    kept.waited, kept.waits = kept.waits, {}
     now = _now()  # a refusal's time is kept whatever page its binding is on, until it passed
     for gone in [key for key, until in kept.not_before.items() if key not in keep and until <= now]:
         del kept.not_before[gone]

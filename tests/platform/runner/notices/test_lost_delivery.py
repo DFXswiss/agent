@@ -359,6 +359,34 @@ def test_a_job_of_a_lost_prompt_is_handed_again_once_its_session_rested(
     _run(store_dsn, body)
 
 
+def test_the_wait_for_a_lost_prompt_goes_on_when_the_hub_names_the_jobs_anew(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second job ends as well while the third one waits, so the hub lists that one under a further ID: the time
+    already waited for the lost prompt counts, and it is handed at the end of the one wait."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        clock = [1000.0]
+        monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+        both, last = _jobs(LATE, THIRD, prompt=LATE), _jobs(THIRD, prompt=THIRD)
+        found = hub([_jobs(KEY, LATE, THIRD), both, last, last], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        clock[0] += delivery.PENDING_S - 1
+        assert await delivery.run_once(ctx) == 1
+        assert len(env.prompts) == 1
+        clock[0] += 1
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, THIRD]
+        assert _reported(found)[1:] == [("delivered", [THIRD])]
+
+    _run(store_dsn, body)
+
+
 @pytest.mark.parametrize("query", ["_TAKEN", "_PENDING"])
 def test_the_prompts_of_a_job_are_read_by_an_index(store_dsn: str, query: str) -> None:
     async def body(pool: AsyncConnectionPool[Any]) -> None:
@@ -414,3 +442,4 @@ def test_without_a_deliverer_no_prompt_was_accepted(monkeypatch: pytest.MonkeyPa
     notice = delivery.notice_of(_listed("coordinator")[0])
     assert notice is not None
     assert asyncio.run(delivery.taken(_context(), notice)) == ()
+    assert asyncio.run(delivery.pending(_context(), notice)) is False

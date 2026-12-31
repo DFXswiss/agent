@@ -408,6 +408,9 @@
     "agent_runner.model.ordered": {
       "POLL_S": "transport"
     },
+    "agent_runner.notices.delivery": {
+      "PENDING_S": "transport"
+    },
     "agent_runner.operations.pipeline": {
       "PERIOD_S": "transport",
       "STORE_ATTEMPTS": "transport"
@@ -647,14 +650,17 @@
       "BROWSE_RESERVE": "transport",
       "CALL_MARGIN": "transport",
       "CRYPT_TIMEOUT": "physics",
+      "DEVICE_SECONDS": "transport",
       "GUEST_MARGIN": "transport",
       "LINK_PHASE_SECONDS": "transport",
+      "LIST_SECONDS": "transport",
       "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SILENT_HUB_S": "transport",
       "START_TIMEOUT": "transport",
       "SYNC_TIMEOUT": "transport",
+      "VOLUME_GRACE": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
@@ -665,6 +671,9 @@
     "agent_runner.workvm.placed_source": {
       "RESUME_SECONDS": "transport",
       "TRAVEL_SECONDS": "transport"
+    },
+    "agent_runner.workvm.placed_target": {
+      "REOPEN_SECONDS": "transport"
     },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",

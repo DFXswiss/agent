@@ -117,12 +117,16 @@ every hub process) ends a session that stays longer:
   prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its limit back as long
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
-  holds until a later frame names it again, 45 s at most (`agent_hub.stream.presence.NAMED_KEPT_SECONDS`), because a
-  heartbeat may be split into several frames. A session no frame named since its device connected is not judged for
-  the first `HEARD_SECONDS` of the connection; otherwise the rules above alone count. What the heartbeat says is read
-  again with the
-  locked row (`Watched.heard`), and a session of which it says something else by then is left to the next pass. A prompt
-  that came to a session at its terminal gets the later limit from its own arrival (`Judged.delivering`).
+  holds until a later frame names it again, `HEARD_SECONDS` at most, because a heartbeat may be split into several
+  frames; while the device is silent, its last frame is its word up to `HELD_SECONDS`. While a connected device sends no
+  frame for `agent_hub.stream.presence.SILENT_SECONDS`, nothing is judged, and a session no frame names is not judged
+  within `HEARD_SECONDS` after the first frame that follows such a silence; both end once the device's contact was
+  unsteady for `HELD_SECONDS` without a break (`agent_hub.stream.presence.UNSTEADY`), so a device that connects again
+  and again hides no lost session for good. One last named over an earlier connection is not judged until the present
+  one names it or that word is too old; otherwise the rules above alone count (`Heard.works`).
+  What the heartbeat says is read again with the locked row (`Watched.heard`), and a session of which it says something
+  else by then is left to the next pass. A prompt that came to a session at its terminal gets the later limit from its
+  own arrival (`Judged.delivering`).
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -155,6 +159,7 @@ from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
+from agent_hub.stream.presence import BACK, BEFORE, SILENT_SECONDS, UNSTEADY, last_frame
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -366,17 +371,22 @@ NEWEST_SQL = (
 of the statement that locks the session row (`_locked`), so an operation registered until then is seen."""
 WORKING = "working"
 HEARD_SECONDS = 45
-"""How long a session its device does not name counts as working after a frame named it `working` or after the device
-connected: three heartbeats. A new connection names nothing before its first heartbeat, and the first frame of a split
-one names only a part of the sessions."""
+"""How long the word of a frame on a session holds (`presence.NAMED_KEPT_SECONDS`), and how long a session its device
+does not name counts as working after a frame named it `working` or after the first frame that followed a silence:
+three heartbeats. The first frame of a split heartbeat names only a part of the sessions."""
 
 
 def _heard_sql(session: str, device: str) -> str:
     """SQL: what the heartbeats of the device's connection say of a session (`Heard.of`), by the primary key of the
-    row; NULL for a device without a connection."""
+    row; NULL for a device without a connection. A row a hub process of the release before wrote (`UNSTEADY`) says
+    nothing of silences: its connect counts as `BACK`, as that release itself judges it."""
     return (
-        f"(SELECT jsonb_build_array(p.reported_states -> {session}, p.worked_at -> {session},"
-        " extract(epoch FROM p.connected_at)) FROM hub.device_presence p"
+        f"(SELECT jsonb_build_array(COALESCE(p.reported_states -> {session},"
+        f" p.reported_states -> '{BEFORE}' -> {session}), p.worked_at -> {session},"
+        f" (p.reported_states -> {session}) IS NULL, {last_frame('p.')},"
+        f" CASE WHEN p.reported_states ? '{UNSTEADY}' THEN p.reported_states -> '{BACK}'"
+        " ELSE to_jsonb(extract(epoch FROM p.connected_at)) END,"
+        f" p.reported_states -> '{UNSTEADY}') FROM hub.device_presence p"
         f" WHERE p.device_id = {device} AND p.disconnected_at IS NULL)"
     )
 
@@ -390,39 +400,66 @@ committed until then is seen."""
 @dataclass(frozen=True)
 class Heard:
     """What the heartbeats of a device say of a session (module docstring, "What the device's heartbeat names"): the
-    state the last frame that named it gave (None: no frame of the connection did so lately,
-    `agent_hub.stream.presence.NAMED_KEPT_SECONDS`), when a frame last named it `working` (None: not lately,
-    `WORKED_KEPT_SECONDS` there), and when the device connected."""
+    state the last frame that named it gave (None: none did so within `HEARD_SECONDS`, or, while the device is silent,
+    within that time before its newest frame), whether that frame came over an earlier connection than the device's
+    present one (`before`), when a frame last named it `working` (None: not lately,
+    `agent_hub.stream.presence.WORKED_KEPT_SECONDS`), when the device's first frame after a silence came (`back`,
+    `agent_hub.stream.presence.BACK`), and whether it is silent now (`silent`): connected, but without a frame for
+    `agent_hub.stream.presence.SILENT_SECONDS`. `back` is None and `silent` False once its contact was unsteady for
+    `HELD_SECONDS`."""
 
     named: str | None = None
+    before: bool = False
     worked: datetime | None = None
-    connected: datetime | None = None
+    back: datetime | None = None
+    silent: bool = False
 
     @classmethod
-    def of(cls, found: Any) -> Heard:
+    def of(cls, found: Any, now: datetime) -> Heard:
+        """`found`: the answer of `_heard_sql`. The row keeps a word until the next heartbeat writes it, so its age is
+        judged here: by `now`, or by the newest frame while the device is silent, since only a frame that leaves the
+        session out says that the device has it no more. What the silence itself protects ends `HELD_SECONDS` after the
+        device's contact became unsteady, so it hides a session it lost no longer than late reports do."""
         if found is None:
             return cls()
-        named, worked, connected = found
+        # `before` by the key the word stands under, not by its time: a connect takes its time before the row's lock, so
+        # a frame of the connection before it may be stored with a later one
+        said, worked, before, frame, back, unsteady = found
+        at = now.timestamp()
+        quiet = frame is None or frame <= at - SILENT_SECONDS
+        judged_at = frame if quiet and frame is not None and frame > at - HELD_SECONDS else at
+        named, named_at = said if isinstance(said, list) else (None, 0.0)  # a state without a time says nothing
+        if named_at <= judged_at - HEARD_SECONDS:
+            named = None
+        bounded = unsteady is None or unsteady > at - HELD_SECONDS
         return cls(
-            named[0] if isinstance(named, list) else named,  # a hub process of the release before keeps the state alone
+            named,
+            named is not None and before,
             None if worked is None else datetime.fromtimestamp(worked, UTC),
-            datetime.fromtimestamp(connected, UTC),
+            None if back is None or not bounded else datetime.fromtimestamp(back, UTC),
+            quiet and bounded,
         )
 
     def works(self, now: datetime) -> bool:
-        """The session is not to be ended for what the hub reads of it: the last frame that named it says `working`; or
-        none names it, and one said so within `HEARD_SECONDS` or its device connected within that time, so the frame
-        that names it may still come."""
+        """The session is not to be ended for what the hub reads of it: its device is silent, so nothing says whether it
+        still has the session; the last frame that named it says `working`, or the device connected again since that
+        frame, so its state may have changed unheard; or none names it, and one said `working` within `HEARD_SECONDS` or
+        the device's first frame after a silence came within that time, so the frame that names it may still come. A
+        device whose heartbeats arrive without a silence and leave the session out ends each of them within
+        `HEARD_SECONDS`. One whose contact stays unsteady ends them within `HELD_SECONDS`, or within that time after
+        the last frame that named the session, however often it connects."""
+        if self.silent:
+            return True
         if self.named is not None:
-            return self.named == WORKING
+            return self.before or self.named == WORKING
         since = now - timedelta(seconds=HEARD_SECONDS)
-        return any(moment is not None and moment > since for moment in (self.worked, self.connected))
+        return any(moment is not None and moment > since for moment in (self.worked, self.back))
 
 
-def heard(connection: Connection, device_id: UUID, session_id: UUID) -> Heard:
+def heard(connection: Connection, device_id: UUID, session_id: UUID, now: datetime) -> Heard:
     """What the heartbeats of the device's connection say of the session."""
-    found = connection.execute(HEARD_SQL, (str(session_id), str(session_id), device_id)).fetchone()
-    return Heard.of(None if found is None else found[0])
+    found = connection.execute(HEARD_SQL, (*[str(session_id)] * 4, device_id)).fetchone()
+    return Heard.of(None if found is None else found[0], now)
 
 
 ENDED_SQL = "SELECT t.at FROM hub.session_transition t WHERE t.session_id = %s ORDER BY t.seq DESC LIMIT 1"
@@ -490,7 +527,7 @@ def judged(
     `lags` keeps the delay of each device for the pass. Any other state, and `stopping`, counts from `since`."""
     if state == STOPPING or (state not in MAX_SECONDS and state not in WAITING):
         return Judged(since)
-    said = heard(connection, device_id, session_id)
+    said = heard(connection, device_id, session_id, now)
     if said.works(now):
         return Judged(since, works=True, named=said.named)
     lags = {} if lags is None else lags
@@ -520,8 +557,9 @@ def _evidence(
     return (device, state, since), judged(connection, session_id, device, state, since, now=now)
 
 
-def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
-    """The task and the session, both locked `SKIP LOCKED`; None when another writer holds one of them."""
+def _locked(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> tuple[TaskRow, Watched] | None:
+    """The task and the session, both locked `SKIP LOCKED`; None when another writer holds one of them. `now`: the time
+    what the heartbeats said is judged by."""
     task = connection.execute(
         "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
         " FOR NO KEY UPDATE SKIP LOCKED",
@@ -538,7 +576,7 @@ def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[Ta
     if found is None:
         return None
     row = cast(tuple[UUID, UUID, str, datetime, int, bool, bool, datetime | None], found[:-1])
-    return TaskRow(*task), Watched(*row, heard=Heard.of(found[-1]))
+    return TaskRow(*task), Watched(*row, heard=Heard.of(found[-1], now))
 
 
 def at_terminal(state: str, depth: int, waited: datetime | None) -> bool:
@@ -747,7 +785,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     full = _full(connection, task_id, session_id, now)
     planned = prompts.move_plan(connection, session_id, now)
     brief_audit_lock(connection)
-    locked = _locked(connection, task_id, session_id)
+    locked = _locked(connection, task_id, session_id, now)
     if locked is None:
         return False
     task, found = locked
