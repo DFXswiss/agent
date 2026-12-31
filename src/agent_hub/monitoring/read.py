@@ -1015,7 +1015,7 @@ _PART_KEYS: Mapping[str, Callable[[str], str | UUID]] = {
 """What the cursor of each part names: the ID of its last entry."""
 
 
-def _after(alias: str, order: str, at: datetime | None, key: Any, params: dict[str, Any], way: str) -> str:
+def _after(alias: str, order: str, at: datetime | None, key: Any, params: dict[str, Any], *, way: str) -> str:
     """SQL: the row `{alias}` follows the cursor `(at, key)` in the order of `order` and the ID, both in the
     direction `way`, every row without."""
     if at is None:
@@ -1040,14 +1040,14 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, par
         params: dict[str, Any] = {"org": org, "wgs": wgs, "grace": now - SESSION_GRACE}
         # a cursor of a session stands behind every VM: then only the number of the VMs is read
         values = {**params, "limit": 0 if of_session else page.limit + 1}
-        after = "true" if of_session else _after("l", "created_at", at, key, values, way)
+        after = "true" if of_session else _after("l", "created_at", at, key, values, way=way)
         found = connection.execute(_LOOSE_VMS_SQL.format(after=after, way=way), values).fetchall()
         total = int(found[0][0])
         found = [row for row in found if row[1] is not None]
         entries = [(row[5], str(row[1])) for row in found]
         vms = [(str(row[1]), str(row[2]), str(row[3]), str(row[4])) for row in found[: page.limit]]
         values = {**params, "limit": page.limit + 1 - len(entries)}
-        after = _after("s", "active_at", at, key, values, way) if of_session else "true"
+        after = _after("s", "active_at", at, key, values, way=way) if of_session else "true"
         rows = connection.execute(_LOOSE_SESSIONS_SQL.format(after=after, way=way), values).fetchall()
         total += int(rows[0][6])
         rows = [row for row in rows if row[0] is not None]
@@ -1141,7 +1141,7 @@ def of_device(
         )
         if not listed["devices"]:
             raise HubError("not_found")
-        after = _after("l", "created_at", at, key, params, part.way)
+        after = _after("l", "created_at", at, key, params, way=part.way)
         found = connection.execute(_VMS_SQL.format(after=after, way=part.way), params).fetchall()
         rows, more = paging.cut([row[1:] for row in found if row[1] is not None], part.page.limit)
         vms = [(str(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in rows]
@@ -1175,7 +1175,7 @@ def of_vm(connection: Connection, org: UUID, user: UUID, now: datetime, part: Pa
         listed = connection.execute(f"SELECT {_LISTED_VM.format(vm='%(of)s')}", params).fetchone()
         if listed is None or not listed[0]:
             raise HubError("not_found")
-        after = _after("s", "active_at", at, key, params, part.way)
+        after = _after("s", "active_at", at, key, params, way=part.way)
         found = connection.execute(_ON_VM_SQL.format(after=after, way=part.way), params).fetchall()
         rows, more = paging.cut([row for row in found if row[0] is not None], part.page.limit)
         sessions = [_session_row(row) for row in rows]
