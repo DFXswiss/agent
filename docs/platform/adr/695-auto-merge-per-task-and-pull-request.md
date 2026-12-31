@@ -1200,11 +1200,20 @@ The new pull request then counted as created by the old task, and the exemption 
   The creation is proven only if the hub received the end of its operation (`hub.core_pull_task.at`, which is `hub.operation.finished_at`, the hub's receive time) no earlier than GitHub created the present pull request of the number (`hub.core_pull.created_at`), allowing 60 seconds for the clocks (`CREATION_SKEW`), since no operation creates a pull request that does not exist yet.
   It is not proven either when the mirror holds a pull request of the creation's ID that GitHub created at another time.
   Without the reader's row of the pull request it is not proven: in doubt it is nobody's.
-- Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and the ID stays with the row, so a replacement inherits nothing by it, apart from the gap below.
-- What is left open, no worse than before this addendum, when every such row counted: a creation decided by the times alone - without an ID, or with one the mirror never held - is proven for a replacement whose pull request GitHub created before the hub received the end, plus 60 seconds.
+- **The author's account** of a pull request without a proven creation (`agent_hub.automerge.owners`, way (b)) is read from the same mirror's row, and only when GitHub's creation time in it is the reader's.
+  Until the next read of a replaced repository the mirror's row of the number is the old pull request, whose author says nothing about the new one, so the author is unknown and gives no exemption until that read.
+- Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and the ID stays with the row, so a replacement inherits nothing by it, apart from the gaps below.
+- What is left open are two gaps, each no worse than before this addendum, when every such row and the author of the mirror's row of the number counted.
+- **A creation decided by the times alone** - without an ID, or with one the mirror never held - is proven for a replacement whose pull request GitHub created before the hub received the end, plus 60 seconds.
   `at` is the time the hub received the end of the operation, not the time the operation ended, so the gap lasts as long as the report is delayed.
   For example, an older device creates r#1 and goes offline before it reports the end; the repository is replaced and somebody else opens the new r#1; the report arrives two hours later, its `at` is later than the new `created_at`, and the creation counts.
-  A creation of somebody else is never part of this gap: it always counts against the exemption.
+- **Two pull requests of the same number created in the same second**: GitHub's creation time has whole seconds, so when the old repository and its replacement opened the number in the same second, the old mirror's row passes the comparison of the times while `hub.core_repo.github_id` is stale.
+  Then the old pull request's ID proves the old creation for the new pull request, and the old pull request's author counts as the new one's.
+  It ends with the next successful read of the repository, which moves its GitHub ID.
+  The reader keeps no immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared with: `hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep, and the reader's row does not keep the repository's GitHub ID it was read under.
+  Closing the gap needs such a column and a change of the reader, so it is left open.
+- A creation of somebody else is never part of either gap: it always counts against the exemption, and so does every writing row of anybody else.
+  `HEAD_OWN` still asks that a recorded push of such a person's task published the present head.
 
 Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
 Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
