@@ -47,9 +47,9 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from operator import itemgetter
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -264,11 +264,13 @@ def _write_checks(
     is a display of the hub - the hub posted it, or its end proves it - gets none and does not count: the answer names
     the App's ID alone, so `parse_checks` cannot tell.
 
-    The CI is that of `checks` (`_ci`), and beside them count the rows of three kinds of runs the answer leaves out
-    (`rollup`): one that stands apart, such a newer run, which supersedes the older ones of the answer, and one whose
-    place in GitHub's list - it holds one run of a name and workflow - such a display or a run that stands apart has
-    taken (`_displaced`). A row of an earlier read that the answer leaves out for no such reason counts no more. For the
-    pull request `number` what a heavy check left does not count (`_heavy`)."""
+    The CI is that of `checks` (`_ci`), and beside them count the rows of four kinds of runs the answer leaves out
+    (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
+    this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
+    of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
+    one that has another name since. The last two supersede none that GitHub names. A row of an earlier
+    read that the answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check
+    left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
@@ -286,6 +288,7 @@ def _write_checks(
     displays = {run for run in opened if run in ends and ends[run].shown}
     displays |= own_displays(connection, repo.id, head_sha, opened)
     aside = apart | displays
+    names = {check.github_id: check.name for check in answered}
     times: dict[int, tuple[datetime | None, datetime]] = {}
     found: list[Check] = []
     for check in checks:
@@ -297,34 +300,62 @@ def _write_checks(
             continue
         again = ends[ident].again if ident in ends else None
         newest, at, seen = _newest(check, [row for row in ran if row[6] == ident], now, again)
-        times[ident] = (at, seen)
+        times[ident], names[ident] = (at, seen), newest.name
         found.append(replace(newest, workflow=derive.apart(ident)) if ident in apart else newest)
     checks = found
     keys = {check.github_id: (check.workflow, check.name) for check in checks if check.kind == "check_run"}
     gone = [(row[0], row[6]) for row in ran if keys.get(row[6], (row[2], row[3])) != (row[2], row[3])]
-    # the proven runs with a row that the answer leaves out, each with the runs of the answer in its place
+    # a delivery may have given a run the name of another one of the answer: the newest run has their row
+    newest_of = {key: run for run, key in sorted(keys.items())}
+    # the proven runs with a row that the answer leaves out and no newer proven run of the name supersedes, each with
+    # the runs of the answer that had a place in GitHub's list where it may stand
     unnamed = [
         (row, [check for check in answered if check.name == row[3] and _compete(check.workflow, row[2])])
         for row in ran
-        if row[6] not in keys and row[6] not in apart
+        if row[6] not in keys
+        and row[6] not in apart
+        and not any(
+            check.github_id > row[6] and names[check.github_id] == row[3] and _compete(check.workflow, row[2])
+            for check in answered
+            if check.github_id not in aside
+        )
     ]
     # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
     # row gets one beside it, which nothing would end once the later run loses its proof
-    later = {
-        row[6]: (row[2], row[3])
+    later = {row[6] for row, _ in unnamed if row[10] > now}
+    past = {
+        check.github_id
         for row, places in unnamed
-        if row[10] > now and not any(check.github_id > row[6] for check in places if check.github_id not in aside)
+        if row[6] in later
+        for check in places
+        if check.github_id < row[6] and check.github_id in rowless
     }
-    past = {check.github_id for row, places in unnamed if row[6] in later for check in places} & rowless
-    if gone:
-        connection.execute(
-            "DELETE FROM hub.core_check c USING unnest(%s::uuid[], %s::bigint[]) g(id, run)"
-            " WHERE c.id = g.id AND c.github_id = g.run",
-            ([row_id for row_id, _ in gone], [run for _, run in gone]),
+    # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone. What
+    # a delivery wrote after GitHub was asked may have another name than the run had in GitHub's list
+    skipped = [(row[6], row[3], row[10] > now) for row in ran if row[6] in apart and row[6] not in keys]
+    displaced = {
+        row[6]
+        for row, places in unnamed
+        if ended.get(row[6])
+        or any(run > row[6] and (renamed or name == row[3]) for run, name, renamed in skipped)
+        or any(
+            check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
+            for check in places
         )
-    changed, taken = ended or bool(gone), set(later.values())
+    }
+    _take_out(connection, gone)
+    # nor does an older run of the answer take the row of a displaced one that did not pass
+    changed, taken = (
+        bool(ended or gone),
+        {
+            (row[2], row[3])
+            for row, _ in unnamed
+            if row[6] in later or (row[6] in displaced and row[5] not in derive.SUCCESS)
+        },
+    )
     for check in checks:
-        if check.kind == "check_run" and (check.github_id in past or (check.workflow, check.name) in taken):
+        key = (check.workflow, check.name)
+        if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
             continue
         updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
         connection.execute(
@@ -353,34 +384,29 @@ def _write_checks(
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone
-    skipped = [(row[6], row[3]) for row in ran if row[6] in apart and row[6] not in keys]
-    displaced = {
-        row[6]
-        for row, places in unnamed
-        if _displaced(row[6], places, aside, [run for run, name in skipped if name == row[3]])
-    }
-    beside = {*apart, *later, *displaced} - keys.keys()
-    if not beside:
+    beside, left = (apart | later) - keys.keys(), displaced - later
+    if not beside and not left:
         return changed, *_ci(checks, heavy)
-    found_rows = head_rows(connection, repo.id, head_sha)
-    kept = [row for row in found_rows if row.kind == "check_run" and row.github_id in beside]
+    runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
     named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
-    return changed, *rollup(kept, heavy, named)
+    # the displaced runs count like checks of the answer, so they supersede none that GitHub names
+    named += derive.newest(row for row in runs if row.github_id in left)
+    return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
+
+
+def _take_out(connection: Any, gone: Sequence[tuple[UUID, int]]) -> None:
+    """Delete the rows `gone`, each named by its id and its run, so that a row another run has taken stays."""
+    if gone:
+        connection.execute(
+            "DELETE FROM hub.core_check c USING unnest(%s::uuid[], %s::bigint[]) g(id, run)"
+            " WHERE c.id = g.id AND c.github_id = g.run",
+            ([row_id for row_id, _ in gone], [run for _, run in gone]),
+        )
 
 
 def _compete(one: str, other: str) -> bool:
     """Whether two runs of one name may stand in one place of GitHub's list, by their workflows ('': not known)."""
     return one == other or "" in (one, other)
-
-
-def _displaced(ident: int, places: Sequence[Check], aside: Collection[int], skipped: Sequence[int]) -> bool:
-    """Whether GitHub's list leaves out the run `ident` for a newer one that takes no run's place (`aside`: it stands
-    apart or is a display): nothing but such runs of the answer is in its `places`, or none and a newer run apart of
-    the name is one the answer `skipped`. The newer one proves nothing, so the older one counts beside it."""
-    if not places:
-        return any(run > ident for run in skipped)
-    return all(check.github_id in aside and check.github_id > ident for check in places)
 
 
 def _heavy(
@@ -401,18 +427,19 @@ def _newest(
     where that one is newer (`_overtakes`), which then names the run as well. The times alone say nothing about an
     earlier row: GitHub may name an end before the start, or open a run again. Where the answer names a run unfinished
     that had ended before GitHub was asked - by a row, or by the mirror (`again`, `sync.Ended`) -, its time lies just
-    after that end, so the old end is no news any more. `read_at` never goes back, so another read that asked before
-    the delivery takes nothing back either."""
+    after that end, and after its start where that is later, so the old end is no news any more. `read_at` never goes
+    back, so another read that asked before the delivery takes nothing back either."""
     at, open_again = check.completed_at or check.started_at, check.status != "completed"
     if again is not None:
-        at = again if at is None else max(at, again)
+        at = again if at is None else max(at + TICK, again)
     seen = max([now, *(row[10] for row in rows)])
     for _, _, _, name, status, conclusion, _, updated, started, completed, written in sorted(rows, key=itemgetter(10)):
         kept = updated or completed or started
         if kept is None:
             continue
         if written <= now:
-            kept += TICK if open_again and status == "completed" else timedelta()
+            if open_again and status == "completed":
+                kept = max(kept, started or kept) + TICK
         elif _overtakes(check, at, status, started, kept):
             state = {"status": status, "conclusion": conclusion, "started_at": started, "completed_at": completed}
             check = replace(check, name=name, **state)

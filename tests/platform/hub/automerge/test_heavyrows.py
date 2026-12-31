@@ -495,6 +495,9 @@ def test_a_suite_nobody_can_tell_holds_the_verdict() -> None:
 
     assert rows(beside(77)) == "pending"  # an empty answer: the list of the runs may be behind
     assert rows(beside(None)) == "pending"
+    odd = beside(0)  # an ID out of form: an answer for it, here a run of another workflow, proves nothing
+    odd.answers["unlisted"] = [{"path": ".github/workflows/other.yml", "pull_requests": [], "check_suite_id": 0}]
+    assert rows(odd) == "pending"
     assert rows(beside(*range(70, 71 + coordinator_checks.READS))) == "pending"  # more than one build reads
     unread = beside(77)
     items = unread.items

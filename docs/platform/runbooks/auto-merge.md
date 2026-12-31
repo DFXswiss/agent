@@ -252,7 +252,7 @@ The hub's answer tells the device what to tell the task's live session, and the 
   a newer, unreviewed head ready and the hub set it back to draft (ADR-1939 section 2);
   the device's own notices of a call that failed: the repository has no CI gate (`no_workflow`), or the start of the light checks failed otherwise (`dispatch_failed`); a runner before WP-29b still adds its own `not_ready` and `ready_refused` for a `ready` order it carried out.
 
-Each is told once per head and reason, like its audit row `pr.auto_merge`; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
+Each is told once per head and reason; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
 Notices that wait are handed in the order the hub told them, and a newer one never replaces one that waits.
 An outcome names the head of its attempt, also when the report that carried it already read a newer head, and it is handed also when the device did not read that head (the notice then says so).
 Nothing is told while a required light workflow has no run on the head and no check failed ("Missing light checks"): the red checks or the red guard are then only the missing runs.
@@ -342,7 +342,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: the task's session fixes it with `github.update_pull_request`
 - Shown: `merge_method`
   - Meaning: GitHub allows neither a merge commit nor a squash on the base, or the methods could not be read
-  - Remedy: allow a squash or a merge commit in the base's ruleset
+  - Remedy: a person allows a squash or a merge commit in the base's ruleset; when the methods could not be read, the hub reads them again with the next build of the facts
 - Told: the hub stopped asking for the Ready of the head (`not_ready` with `stopped`) or has no writer for the
   organization (`not_ready` with `ready_writer_unavailable`)
   - Meaning: three hub Ready intents of the head ended without the write, those that failed for a reason that passes by
@@ -399,7 +399,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: the head changes no file against its base, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-29)
   - Remedy: the task's session pushes the change, and the new head is reviewed; a pull request that needs none is closed
 - Shown: `heavy_rows`
-  - Meaning: the rows of the heavy runs are the first hold of the draft the hub names: one is open or red, or the check `heavy test rows` has no result yet (ADR-3478); others may follow, such as a missing Review 2, requested changes, the text, a summary, a protected path or the merge method
+  - Meaning: the rows of the heavy runs are the first hold of the draft the hub names: one is open or red (ADR-3478); others may follow, such as a missing Review 2, requested changes, the text, a summary, a protected path or the merge method
   - Remedy: the task runs the heavy runs its change needs and enters their results; the hub then judges what remains, names the next hold and marks the draft ready once there is none
 - Shown: `summary_missing`
   - Meaning: the text of the draft lacks a summary block its repository requires
@@ -414,8 +414,8 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: nothing else holds the draft, but the hub's three tries to mark this head ready ended without the write (`not_ready` with `stopped`)
   - Remedy: a person marks it ready; a new head starts anew
 - Shown: `ready_unread`
-  - Meaning: nothing else holds the draft, but the hub could not read the timeline that names a person's hold, or its approval policy did not load, so its Ready rule refuses (`facts_unavailable`, `review_unreadable`)
-  - Remedy: nothing to do, the hub reads both again with the next build of the facts; when it stays, a person marks it ready, and an operator reads why the approval policy does not load
+  - Meaning: nothing else holds the draft, but the hub could not read the timeline that names a person's hold, its approval policy did not load, or the check `heavy test rows` has no result it could read (ADR-3478), so its Ready rule refuses
+  - Remedy: nothing to do, the hub reads them again with the next build of the facts; when it stays, a person marks it ready, and an operator reads why the approval policy does not load or the check has no result
 - Shown: `draft`
   - Meaning: the hub knows of nothing that holds the draft: it can mark it ready, or it has no facts of a new head yet (ADR-695, addendum of 2026-12-31)
   - Remedy: nothing to do, the hub marks it ready once nothing else holds it, or names the hold once it has the facts; when it stays, read the log line `ready not recorded` or `ready dropped` above

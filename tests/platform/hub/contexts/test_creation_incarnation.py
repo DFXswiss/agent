@@ -337,9 +337,7 @@ def test_the_times_prove_no_creation_of_an_old_pull_request_of_another_author(
     created = done(ops, session, "github.create_pull_request")
     assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
     incarnation(ops, repo_id, NEW_REPO, None, opened)
-    ops.desk.execute(
-        "UPDATE hub.core_pull SET author = %s WHERE repo_id = %s AND number = %s", author, repo_id, NUMBER
-    )
+    ops.desk.execute("UPDATE hub.core_pull SET author = %s WHERE repo_id = %s AND number = %s", author, repo_id, NUMBER)
     assert ops.desk.rows("SELECT count(*) FROM hub.gh_pull WHERE repository_id = %s", NEW_REPO) == [(0,)]
     assert exempt(checkpoints, repo_id, owner) == expected
 
