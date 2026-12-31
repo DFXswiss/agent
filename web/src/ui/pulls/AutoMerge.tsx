@@ -21,6 +21,7 @@ import {
   type AutoMergeSetting,
   type ConditionsInput,
   conditionsOf,
+  hasNextStep,
   inputOf,
   setAutoMerge,
 } from '../../core/pulls/autoMerge';
@@ -50,7 +51,8 @@ export const shownLine = (autoMerge: AutoMerge): boolean =>
   autoMerge.setting !== 'inherit' || autoMerge.effective || autoMerge.state !== null;
 
 /** The words of the line: the state alone ("Auto-merge: waiting") and the whole line with its reason, when the hub
- *  names one the row does not say already (`said`; null: none). */
+ *  names one the row does not say already (`said`; null: none), and what comes next where the reason has a next step
+ *  (`hasNextStep`). */
 function useLineWords(
   autoMerge: AutoMerge,
   said: string | null,
@@ -66,13 +68,12 @@ function useLineWords(
       : t('pulls.auto-merge.reason.not_eligible.why', {
           why: t(`pulls.auto-merge.class-reason.${autoMerge.classReason}`),
         });
-  return {
-    short: t('pulls.auto-merge.line', { state }),
-    full:
-      autoMerge.reason === null || autoMerge.reason === said
-        ? null
-        : t('pulls.auto-merge.line.reason', { state, reason }),
-  };
+  const short = t('pulls.auto-merge.line', { state });
+  if (autoMerge.reason === null || autoMerge.reason === said) return { short, full: null };
+  const line = t('pulls.auto-merge.line.reason', { state, reason });
+  if (!hasNextStep(autoMerge)) return { short, full: line };
+  const next = t(`pulls.auto-merge.next.${autoMerge.reason}`);
+  return { short, full: t('pulls.auto-merge.line.next', { line, next }) };
 }
 
 function AutoMergeLine({ autoMerge, said }: { readonly autoMerge: AutoMerge; readonly said: string | null }) {

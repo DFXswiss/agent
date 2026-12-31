@@ -124,6 +124,7 @@ def test_every_hold_outside_the_core_repositories_with_words_of_its_own_has_them
     own text here, and a hold of a rule of the assessment is said in the words of the lists above."""
     prefix, holds = "hold.reason.", _listed("OUTSIDE_HOLDS")
     assert set(holds) >= {"not_admin", "person", outside_merge.ASKED_BEFORE, outside_merge.NO_CHECKS}
+    assert outside_merge.OPT_OUT in holds
     assert outside_read.OUT_OF_SCOPE in holds
     assert not set(holds) & {*_listed("AUTO_MERGE_BLOCKERS"), *_listed("DECISION_BLOCKERS")}
     for language in LANGUAGES:
