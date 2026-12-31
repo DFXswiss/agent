@@ -12,6 +12,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     _ended,
@@ -66,25 +67,30 @@ def _operation(ops: Ops, session: str, kind: str, state: str, at: datetime, erro
     )
 
 
-def _fix_in_a_turn(ops: Ops) -> tuple[str, str, datetime]:
+def _in_a_turn(ops: Ops, *, conflict: bool = False) -> tuple[str, str, datetime]:
     """A task whose head has a Review 1 with defects while the turn of its session, begun at the returned time, runs:
-    the fix job waits for the end of that turn."""
+    the fix is not ordered before the end of that turn, and the job of a `conflict` waits for it."""
     task, session = _on(ops)
-    repo, now = _pull(ops, task), _now(ops)
+    repo, now = _pull(ops, task, **({"mergeable": "conflict"} if conflict else {})), _now(ops)
     ops.desk.execute("UPDATE hub.core_pull_task SET at = %s WHERE task_id = %s", now, task)
     _review(ops, repo, 1, "defects", comment=None, at=now, record=(task, session))
     _ended(ops, session, "working", now)
     _online(ops, now)
     _sweep(ops, now)
-    order = _order(ops, task)
-    assert (order.kind, order.parked) == (machine.FIX_REVIEW, True)
+    order = _state(ops, task).order
+    if conflict:
+        assert order is not None
+        assert (order.kind, order.parked) == (machine.CONFLICT, True)
+    else:
+        assert (order, _state(ops, task).wait_reason) == (None, machine.TURN_OPEN)
     return task, session, now
 
 
-def test_a_session_whose_turn_hangs_is_replaced(ops: Ops) -> None:
-    """Red on the old state: nothing ended the turn, so the fix job stayed parked without an end."""
-    task, session, now = _fix_in_a_turn(ops)
-    job = _order(ops, task)
+@pytest.mark.parametrize("conflict", [False, True], ids=["the fix comes after the turn", "a parked job"])
+def test_a_session_whose_turn_hangs_is_replaced(ops: Ops, conflict: bool) -> None:
+    """Red on the old state: nothing ended the turn, so the fix was never ordered and the parked job never handed."""
+    task, session, now = _in_a_turn(ops, conflict=conflict)
+    before = _state(ops, task).order
     _online(ops, now + machine.FIX_WAIT - MINUTE)
     _sweep(ops, now + machine.FIX_WAIT - MINUTE)
     assert _main_sessions(ops, task) == [(session, "working", None)]
@@ -93,7 +99,12 @@ def test_a_session_whose_turn_hangs_is_replaced(ops: Ops) -> None:
     old, new = _main_sessions(ops, task)
     assert (old[:2], new[1:]) == ((session, "stopped"), ("requested", "platform_open_pull"))
     order = _order(ops, task)
-    assert (order.id, order.parked, str(order.woken)) == (job.id, False, new[0])
+    assert (order.kind, order.parked, str(order.woken)) == (
+        machine.CONFLICT if conflict else machine.FIX_REVIEW,
+        False,
+        new[0],
+    )
+    assert before is None or before.id == order.id
     assert _reasons(ops)[-1] == machine.TURN_HUNG
     # the new session starts with its own time: the next passes replace nothing
     _online(ops, now + HUNG + MINUTE)
@@ -105,7 +116,7 @@ def test_a_session_whose_turn_hangs_is_replaced(ops: Ops) -> None:
     "sign", ["test run", "subagent", "waiting subagent", "ended operation", "model request", "push", "quota", "offline"]
 )
 def test_a_turn_with_a_sign_of_work_or_a_reason_to_wait_never_hangs(ops: Ops, sign: str) -> None:
-    task, session, now = _fix_in_a_turn(ops)
+    task, session, now = _in_a_turn(ops, conflict=True)
     recent, later = now + timedelta(minutes=30), now + HUNG
     _online(ops, later)
     if sign == "test run":
@@ -133,8 +144,8 @@ def test_a_turn_with_a_sign_of_work_or_a_reason_to_wait_never_hangs(ops: Ops, si
 
 
 def test_a_workgroup_the_hub_does_not_lead_keeps_a_turn_that_hangs(ops: Ops) -> None:
-    task, session, now = _fix_in_a_turn(ops)
-    ops.desk.execute("DELETE FROM hub.wg_hub_leads")
+    task, session, now = _in_a_turn(ops)
+    lead(ops.desk, enabled=False)
     _online(ops, now + HUNG)
     _sweep(ops, now + HUNG)
     assert _main_sessions(ops, task) == [(session, "working", None)]
@@ -143,7 +154,7 @@ def test_a_workgroup_the_hub_does_not_lead_keeps_a_turn_that_hangs(ops: Ops) -> 
 def test_a_parked_job_is_named_so_and_never_overdue(ops: Ops, published: MemoryPublisher) -> None:
     """Red on the old state: it was audited `undelivered` after 15 minutes, though nobody could hand it over yet. Its
     device is told once the turn ended, and the time of its delivery begins then."""
-    task, session, now = _fix_in_a_turn(ops)
+    task, session, now = _in_a_turn(ops, conflict=True)
     for minutes in (16, 46):
         published.clear()
         _sweep(ops, now + timedelta(minutes=minutes))
@@ -240,4 +251,4 @@ def test_a_review_that_gave_its_verdict_is_ended(ops: Ops, case: str) -> None:
     _sweep(ops, later)
     [(state,)] = ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", helper)
     assert state == ("stopping" if case == "finished" else "working" if case == "works" else "idle")
-    assert HEAD == _state(ops, task).head
+    assert _state(ops, task).head == HEAD
