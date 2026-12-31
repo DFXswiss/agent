@@ -1,8 +1,8 @@
 """The tickets of the Git mirror, signed by the hub (ADR-4717; the service verifies them, `agent_gitmirror.ticket`).
 
 A ticket is `<payload>.<signature>`, both base64url without padding. The payload is compact UTF-8 JSON with sorted
-keys; the signature is Ed25519 with the hub's signing key over `LABEL`, a zero byte and the bytes of that JSON. The label
-keeps a signature of the hub for anything else from ever verifying as a ticket here, and the reverse.
+keys; the signature is Ed25519 with the hub's signing key over `LABEL`, a zero byte and the bytes of that JSON. The
+label keeps a signature of the hub for anything else from ever verifying as a ticket here, and the reverse.
 
 | `use` | Fields | Lives |
 |---|---|---|

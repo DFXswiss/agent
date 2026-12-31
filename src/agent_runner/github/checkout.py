@@ -24,7 +24,8 @@ Result `{repo, commit_sha, dir, files, bytes, source, mirror_fallback?}` (the gu
 the commit came from the Git mirror or from GitHub, `gitmirror.Reads.result`, ADR-4717). The base SHA per (session,
 repository) that `github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it
 survives restarts without a table of its own; so is whether the directory holds git's modes (`modes_kept`, HOT-62): the
-`modes` of the latest succeeded `github.checkout` or `github.merge_base` (with an import) of the repository in the session.
+`modes` of the latest succeeded `github.checkout` or `github.merge_base` (with an import) of the repository in the
+session.
 """
 
 from __future__ import annotations

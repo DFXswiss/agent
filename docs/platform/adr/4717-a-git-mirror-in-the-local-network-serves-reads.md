@@ -47,7 +47,9 @@ This decision is about speed and about work that goes on while GitHub is slow or
 A ticket is `<payload>.<signature>`, both base64url without padding.
 The payload is compact JSON: version, use (`git.fetch` or `git.sync`), repository in lower case, expiry, and for a read the device and the operation.
 The signature is Ed25519 with the hub's signing key over the label `agent-git-mirror-ticket-v1`, a zero byte and the bytes of the JSON.
-The mirror knows the public key alone, and the label keeps a ticket of another service from verifying here.
+This is the form of the relay's tickets ([ADR-4674](4674-data-between-two-devices-passes-a-process-of-its-own.md)) with a label of its own, which keeps a ticket of one service from verifying at the other.
+The mirror knows the public key alone.
+The service has its own verifier and imports nothing of the hub; one test holds the two ends together.
 
 - A read ticket lives 300 s, a signal ticket 60 s.
 - The runner names the repository in plaintext in the registration, because the hub never sees the parameters.
