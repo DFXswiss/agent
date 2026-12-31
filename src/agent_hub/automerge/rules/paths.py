@@ -49,6 +49,29 @@ def matches(paths: Iterable[str], patterns: Iterable[str]) -> bool:
     return any(found.fullmatch(path) for path in paths for found in compiled)
 
 
+RULES_DIR = "rules/"
+RULES_FILES = frozenset({"CONTRIBUTING.md", "REVIEW.md", "AGENTS.md"})
+"""The rules documents of every repository (ADR-4767): every file below the top-level directory `RULES_DIR` and exactly
+these files of the root. A definition of the method, no setting: no repository and no organization changes it."""
+RULES_NONE, RULES_ONLY, RULES_MIXED = "none", "only", "mixed"
+
+
+def rules_document(path: str) -> bool:
+    """`path` is a rules document (`RULES_FILES`), compared letter by letter as git names files."""
+    return path in RULES_FILES or path.startswith(RULES_DIR)
+
+
+def rules_files(paths: Iterable[str] | None) -> str | None:
+    """What the changed `paths` - with the old one of a rename - are of rules documents: `RULES_NONE`, `RULES_ONLY` or
+    `RULES_MIXED` with other files; None (not known) for a list that may be cut or does not read."""
+    if paths is None:
+        return None
+    kinds = {rules_document(path) for path in paths}
+    if True not in kinds:
+        return RULES_NONE
+    return RULES_MIXED if False in kinds else RULES_ONLY
+
+
 @dataclass(frozen=True)
 class ChangeClass:
     """One class of `.github/auto-merge.json`: the globs a path must match and those it must not."""

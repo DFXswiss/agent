@@ -1,6 +1,6 @@
 // U-WEB-session (KONZEPT E-73, ADR-818 section 8): the session detail says why the session runs on its model access -
 // the chosen subscription with the figure "net free" the hub decided with, written as "My subscriptions" writes it;
-// "the most" only when the hub says so; a kept subscription, the owner's own access, DFX access, a wait and a session
+// the sessions it counted, and which of the two decided, by the hub's word alone; a kept subscription, the owner's own access, DFX access, a wait and a session
 // without an access with their own sentences; the other candidates only counted, with a link to "My subscriptions".
 // An older hub and a malformed decision show nothing while the rest of the detail stays.
 import { screen, waitFor } from '@testing-library/react';
@@ -90,8 +90,10 @@ describe('why a session runs on its subscription', () => {
         candidates: others,
       }),
     );
-    // the figure as the hub sent it, written as "My subscriptions" writes it; "the most" is the hub's statement
-    expect(found).toHaveTextContent('Runs on max-01 – 72.5% free, the most of the subscriptions it may use.');
+    // the figures as the hub sent them, the quota written as "My subscriptions" writes it; what decided is its statement
+    expect(found).toHaveTextContent(
+      'Runs on max-01 – 72.5% free, other sessions counted: 1. No other subscription it may use had more free quota.',
+    );
     expect(found).toHaveTextContent('Other subscriptions it may use: 2 usable, 1 not usable right now.');
     expect(found).toHaveTextContent('Chosen ');
     expect(found).toHaveAttribute('data-most-free', 'true');
@@ -112,7 +114,9 @@ describe('why a session runs on its subscription', () => {
     const kept = decision(candidate(12, { subscription_id: SUB }), { most_free: false, applied: false });
     const found = await line(kept, () => new Promise(() => undefined));
     // while the list of "My subscriptions" is read the chosen one is named by its ID, never by a name
-    expect(found).toHaveTextContent(`Runs on ${SUB} – 12% free. It keeps the subscription it runs on while that stays`);
+    expect(found).toHaveTextContent(
+      `Runs on ${SUB} – 12% free, other sessions counted: 0. It keeps the subscription it runs on while that stays`,
+    );
     expect(found).toHaveAttribute('data-most-free', 'false');
     expect(found).toHaveTextContent("The device of this session does not carry out the hub's choice yet.");
     expect(found).not.toHaveTextContent('Other subscriptions');
@@ -135,7 +139,7 @@ describe('why a session runs on its subscription', () => {
     [
       'one the reader may not see by name',
       decision(candidate(55)),
-      'Runs on a subscription of the organization – 55% free, the most of the subscriptions it may use.',
+      'Runs on a subscription of the organization – 55% free, other sessions counted: 0. No other subscription it may',
     ],
     ['DFX access', decision(null, { kind: 'platform' }), 'Runs on DFX platform access.'],
     ['an own API key', decision(null, { kind: 'api_key', source: 'own' }), "Runs on the owner's own API key."],
@@ -189,17 +193,16 @@ describe('why a session runs on its subscription', () => {
     expect(found).toHaveAttribute('data-most-free', 'false');
   });
 
-  it('says that the starts in flight decided when the hub says so', async () => {
-    // the scenario of `test_explain.py`: 75 % free chosen, 80 % free with one placement since its reading behind it
-    const behind = candidate(80, { subscription_id: SUB, placements: 1, rank: 70 });
+  it('says that the counted sessions decided when the hub says so', async () => {
+    const behind = candidate(80, { subscription_id: SUB, placements: 1, rank: 40 });
     const chosen = candidate(75, { source: 'file', label: 'max-01' });
-    const found = await line(decision(chosen, { in_flight: true, candidates: [behind] }));
+    const found = await line(decision(chosen, { most_free: false, in_flight: true, candidates: [behind] }));
     expect(found).toHaveTextContent(
-      'Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions started on' +
-        ' that one since its reading were counted against it.',
+      'Runs on max-01 – 75% free, other sessions counted: 0. Another subscription it may use had no less free quota,' +
+        ' but more sessions.',
     );
-    expect(found).not.toHaveTextContent('the most of the subscriptions');
-    // nothing is compared here: without the hub's statement the same figures read "the most"
+    expect(found).not.toHaveTextContent('No other subscription');
+    // nothing is compared here: what decided is the hub's statement alone, whatever the figures
     const plain = accessDecision(decision(chosen, { candidates: [behind] }))!;
     expect(plain.inFlight).toBe(false);
   });
@@ -293,7 +296,7 @@ describe('a record of the reader', () => {
     mount(t, [{ path: '/', element: <SessionAccess session={MAIN} /> }], '/');
     await waitFor(() =>
       expect(screen.getByTestId('session.access')).toHaveTextContent(
-        `Runs on ${name} – 40% free, the most of the subscriptions it may use.`,
+        `Runs on ${name} – 40% free, other sessions counted: 0. No other subscription it may use had more free quota.`,
       ),
     );
   });

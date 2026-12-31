@@ -1012,6 +1012,15 @@ RETRY_AT = "2026-12-31T12:10:00.000Z"
             "model_access_unavailable",
             "No model access serves",
         ),
+        # its computer is silent: unknown whether the turn goes on, so no person is asked to continue it
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "pulls_unheard"},
+            "pulls_unheard",
+            None,
+            "Unknown whether",
+        ),
         # an idle task that no refusal ended, and a record of another task, change nothing
         (None, None, {"category": "done", "reason": "idle"}, "task_running", None, "nothing to do"),
         (None, None, {"task_id": "other", "reason": "model_refused"}, "task_running", None, "nothing to do"),
@@ -1360,6 +1369,34 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
     answer = {"task_id": task_id, "withdrawals": [], **_resolved({"prompts": [_queued("waiting", _at(240))]})}
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
     assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("record", "prompts", "reason"),
+    [
+        # ADR-1517 section 10: a silent computer is unknown and used-up wakes are a standstill, never `task_running`
+        ("pulls_unheard", [], "pulls_unheard"),
+        ("pulls_unfinished", [], "pulls_unfinished"),
+        # a prompt that does not arrive says more
+        ("pulls_unheard", [_queued("waiting", _at(240))], "prompt_undelivered"),
+        # any other reason, one of a malformed record included, is no finding of its own
+        ("idle", [], "task_running"),
+        (7, [], "task_running"),
+    ],
+)
+def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, record: Any, prompts: list[dict[str, Any]], reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    sessions = [{"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}}]
+    attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE}
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": attention}
+    answer = {"task_id": task_id, "withdrawals": [], **_resolved({"prompts": prompts})}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    if reason != "task_running":
+        assert document["healthy"] is False
 
 
 @pytest.mark.usefixtures("account")

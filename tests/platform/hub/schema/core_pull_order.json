@@ -12,12 +12,16 @@
     ["delivered_at", "timestamp with time zone"],
     ["delivered_by", "uuid"],
     ["review2_model", "text"],
-    ["refused", "ARRAY"]
+    ["refused", "ARRAY"],
+    ["next_step", "text"],
+    ["silent_since", "timestamp with time zone"]
   ],
   "indexes": [
     "(repo_id, number, head_sha, kind) WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
     "(repo_id, number, head_sha, kind, ordered_at DESC)",
-    "(session_id, ordered_at) WHERE (delivered_at IS NULL)"
+    "(session_id, ordered_at) WHERE (delivered_at IS NULL)",
+    "(task_id, ordered_at DESC) WHERE (kind = 'limit'::text)",
+    "(task_id, ordered_at DESC) WHERE (kind = 'unheard'::text)"
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -29,14 +33,17 @@
       "the model a notice names for a new Review 2 (ADR-1882 decision 8, migration",
       "20261221221500_core_pull_order_review2): a model number, no personal data",
       "the marks of the refused rows the head had (ADR-1517 section 9, migration",
-      "20261228154800_core_pull_order_refused): parts of hashes, no name and no personal data"
+      "20261228154800_core_pull_order_refused): parts of hashes, no name and no personal data",
+      "one word for the step that was open, and since when a device takes no notice (ADR-1517 section 10, migration",
+      "20261231071500_core_pull_order_limit)"
     ],
     "plaintext_allowed": [
       "the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the",
       "repository's row ID, never a name"
     ],
     "indexes": [
-      "ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts"
+      "ADR-1517, migrations 20261217203000_core_pull_orders, 20261219185000_open_pull_counts and",
+      "20261231071500_core_pull_order_limit"
     ],
     "writer": [
       "never deleted (E-66, migration 20261217203000_core_pull_orders)"

@@ -217,6 +217,21 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "question", "operation", OP),
         ),
         (_inputs("working", main_state="working", pulls_unfinished=True), Attention("working", "working")),
+        # ADR-1517 section 10: a device that takes no notice says nothing about the agent, so it has a record of its
+        # own, after everything the hub knows of the pull requests
+        (
+            _inputs("idle", main_state="idle", pull="pull_review_missing", pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "pulls_unheard", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", pulls_unfinished=True, pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "pulls_unfinished", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", conflict_untold=True, pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "conflict_untold", "session", MAIN),
+        ),
+        (_inputs("working", main_state="working", pulls_unheard=WAIT_UNTIL), Attention("working", "working")),
         # ... and never a closed task
         (
             _inputs("closed", main_state="stopped", asked=_op("human.question", "succeeded")),
@@ -601,6 +616,23 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     asked = _inputs("idle", main_state="idle", task_reason="model_overloaded", asked=_op("human.question", "succeeded"))
     assert derive.derive(asked) == Attention("needs_decision", "question", "operation", OP)
     assert derive.derive(_inputs("idle", main_state="idle")) == Attention("done", "idle")
+
+
+def test_a_refused_turn_on_a_silent_device_is_unknown_and_no_wait_for_a_person() -> None:
+    """ADR-4686 with ADR-1517 section 10 (KONZEPT E-106): the runner continues a rate limit, an overload and a server
+    error by itself, so once its device is known to be silent nobody knows whether the turn goes on. A refused login
+    waits for a person in any case, a known time of the next try comes first, and an agent that was woken is not
+    silent."""
+    silent = {"main_state": "idle", "pulls_unheard": datetime(2026, 12, 31, 9, 0, tzinfo=UTC)}
+    refused = Attention("needs_decision", "model_refused", "session", MAIN)
+    for reason in sorted(MODEL_STOP_REASONS):
+        unknown = Attention("blocked", "pulls_unheard", "session", MAIN)
+        expected = unknown if reason in derive.CONTINUED_STOPS else refused
+        assert derive.derive(_inputs("idle", **silent, task_reason=reason)) == expected
+    limited = _inputs("idle", **silent, task_reason="model_rate_limit", retry_until=WAIT_UNTIL)
+    assert derive.derive(limited) == Attention("blocked", "model_retry", None, None, WAIT_UNTIL)
+    woken = _inputs("idle", **silent, task_reason="model_rate_limit", pulls_unfinished=True)
+    assert derive.derive(woken) == refused
 
 
 def test_a_subagent_that_stands_still_without_an_access_is_a_wait_with_its_cause() -> None:

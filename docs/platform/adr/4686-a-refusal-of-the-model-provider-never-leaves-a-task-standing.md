@@ -108,7 +108,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A due continuation that is held behind the answer of another session or behind a limit names a new time: the runner reports the end of its hold, and the hub writes the known end of the limit or its next look, for at most 15 minutes past the due time.
 - For 60 seconds after its time a continuation counts as starting, and the hand-over and the end of an access wait keep that time, so the record does not turn into a wait for a person between the time and the turn.
 - After these bounds nothing says that the turn goes on, for example because the device is silent, and nothing prolongs the time.
-  The record is then `needs_decision/model_refused`, because no record for an unknown state exists yet; its text says that no continuation is known, not that there is none.
+  When the hub knows that the device of the main session is silent, the record is `blocked/pulls_unheard` with the state word `unknown` and the beginning of the silence ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 10): after a rate limit, an overload or a server error its runner may be continuing the turn.
+  The hub knows that only for a task with an open pull request whose notice the device did not take.
+  Otherwise the record is `needs_decision/model_refused`; its text says that no continuation is known, not that there is none.
 - A task in which another session or a machine works shows that work: one part in real work is enough.
 - Once nothing continues the turn, the record is `needs_decision/model_refused`: state word `question`, situation `decision`, a wait for a person.
 - When every pull request of a task ended, the hub does not book the task as completed while its record is `blocked/model_retry` or `needs_decision/model_refused`: the refused turn is not finished (`agent_hub.tasks.completion`).
@@ -159,6 +161,6 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A turn on another device whose end arrived counts as running until its last outputs settled, at most 30 seconds.
 - The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.
   The storage of waits in `task.state` and the record `working/github_wait` belong to the code pull request of E-106.
-- The record for a device nobody hears from (unknown instead of waiting for a person) belongs to the same code pull request.
+- The record for a silent device of a task without an open pull request (unknown instead of waiting for a person) belongs to the same code pull request.
 - A runner shares an answer only among its own sessions, so each device asks for itself.
 - An access without a key, such as an API key, shares no answer.

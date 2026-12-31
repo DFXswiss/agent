@@ -83,12 +83,13 @@ LOOKUPS = [
     "github.list_pull_requests",
     "github.list_repositories",
     "github.list_reviews",
+    "github.release_rules",
     "github.update_issue",
     "github.update_pull_request",
     "pull.note",
     "pull.note_list",
 ]
-"""The built-in snapshot's types since ADR-2925 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
+"""The built-in snapshot's types since ADR-4767 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
 
 
 def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookups() -> None:

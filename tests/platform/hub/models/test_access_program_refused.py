@@ -62,7 +62,8 @@ def test_each_of_several_refused_subscriptions_is_logged_once_with_the_values_of
     assert _current(keys, session)[1] is None
 
     read = dict(keys.rows("SELECT credential_id::text, fetched_at FROM hub.subscription_quota"))
-    ranking = {first: (40.0, 0), second: (90.0, 1), third: (None, 0)}
+    # the figure, the placements and the rank
+    ranking = {first: (40.0, 0, 40.0), second: (90.0, 1, 45.0), third: (None, 0, None)}
     assert _log(keys, session)[-1][8] == [
         {
             "key": record,
@@ -72,7 +73,7 @@ def test_each_of_several_refused_subscriptions_is_logged_once_with_the_values_of
             "free": ranking[record][0],
             "measured_at": format_time(read[record]) if record in read else None,
             "placements": ranking[record][1],
-            "rank": ranking[record][0],
+            "rank": ranking[record][2],
             "until": None,  # a refusal of the runner names no release
         }
         for record in sorted(refused)
