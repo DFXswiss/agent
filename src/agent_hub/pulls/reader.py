@@ -81,6 +81,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import github_access
+from agent_hub.automerge import asked
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
 from agent_hub.pulls import core_repos, derive, etag_figures, frames, lists, metrics, rules, store, told
@@ -225,9 +226,10 @@ class Reader:
             if self.scope is not None:
                 self.scope.refresh(connection)
             # before any hold: reads that fail, confirm nothing or do not run hold the proofs after a bounded time
-            heads.expire(connection, now)
+            expired = heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        asked.repos(expired)  # after the commit: what the pages show of them is stored anew
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
@@ -618,6 +620,7 @@ class Reader:
             )
         if began and decide:
             heads.decide_again(repo.id)
+        asked.repos([repo.id])  # a confirmed chain gives proofs, a broken one takes them
         return began
 
     def _partial(
@@ -689,6 +692,8 @@ class Reader:
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
         if began:  # GitHub named heads contained in the default branch: proofs measured against them count
             heads.decide_again(repo.id)
+        if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
+            asked.repos([repo.id])
         for file in files:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
@@ -830,6 +835,7 @@ class Reader:
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
+            asked.pulls([(repo.id, number)])
         return written.changed
 
     def _retry_mergeable(self, key: Key, pending: bool) -> None:

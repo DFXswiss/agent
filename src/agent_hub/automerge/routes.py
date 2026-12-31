@@ -12,15 +12,19 @@
   by the hub (ADR-1433, `orders`).
 - `GET /v1/orgs/{org}/merge-rules` (`org:member`) and `PUT /v1/orgs/{org}/merge-rules` (`org:admin`, never a session:
   `403 mode_needs_instruction`; the user's hosted orchestrator for its user): when the hub merges, per repository and
-  base (ADR-1153, amendment of 2026-12-26, `mergerules`). A change sends the frame `pulls` after its commit.
+  base (ADR-1153, amendment of 2026-12-26, `mergerules`).
 - `GET /v1/orgs/{org}/merge-owners` (`org:member`) and `PUT /v1/orgs/{org}/merge-owners` (`org:admin`, never a session:
   `403 mode_needs_instruction`; the user's hosted orchestrator for its user): whose finished pull requests the hub
-  merges at once (ADR-695, addendum of 2026-12-28, `owners`). A change sends the frame `pulls` after its commit.
+  merges at once (ADR-695, addendum of 2026-12-28, `owners`).
 - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` (`org:member`) and `PUT` of it (`org:admin`), and
   `GET /v1/tasks/{task}/merge-release` (`task:read`) and `PUT` of it (`org:admin`), never a session:
   `403 mode_needs_instruction`; the user's hosted orchestrator for its user: whether one pull request, or every pull
-  request of one task, merges after a clean Review 1 (ADR-1153, amendment of 2026-12-30, `mergereleases`). A change
-  sends the frame `pulls` after its commit.
+  request of one task, merges after a clean Review 1 (ADR-1153, amendment of 2026-12-30, `mergereleases`).
+
+A changed rule, person or release of a task concerns many pull requests, whose pages read a stored answer (KONZEPT
+E-101). The request writes the setting and its audit row alone; after its commit the job `automerge.merge_after` stores
+the answers at once and then sends the frame `pulls` (`asked`, `mergestore`), so a page that reads again finds the new
+one. The release of one pull request stores its one answer itself and sends the frame after its commit.
 
 After the commit of a setting, the switch, a merge order, a rule or a person whose pull requests the hub merges at once
 the hub decides the waiting links and pull requests again at once (`hubdecide.again`), without waiting for a new build
@@ -38,7 +42,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.auth.keys import Principal
-from agent_hub.automerge import hubdecide, mergereleases, mergerules, orders, owners, store
+from agent_hub.automerge import asked, hubdecide, mergereleases, mergerules, orders, owners, store
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.models import (
     LinkRequest,
@@ -233,7 +237,8 @@ async def put_merge_rule(
     org_id = path_id(org)
     answer, changed = await asyncio.to_thread(_put_rule, context, principal, org_id, body)
     if changed:
-        frames.send([org_id])  # after the commit: what the pull request pages say of a waiting merge changed
+        # after the commit: what the pull request pages say of a waiting merge is stored anew, then they are told
+        asked.org(org_id, tell=True)
         hubdecide.again(every=True)  # and a link the rule held is decided again at once
     return answer
 
@@ -274,7 +279,8 @@ async def put_merge_owner(
     org_id = path_id(org)
     answer, changed = await asyncio.to_thread(_put_owner, context, principal, org_id, body)
     if changed:
-        frames.send([org_id])  # after the commit: what the pull request pages say of a waiting merge changed
+        # after the commit: what the pull request pages say of a waiting merge is stored anew, then they are told
+        asked.org(org_id, tell=True)
         hubdecide.again(every=True)  # and what waited for the person's setting is decided again at once
     return answer
 
@@ -288,10 +294,9 @@ def _pull_ref(owner: str, name: str, number: str) -> tuple[str, int]:
     return f"{owner}/{name}".lower(), int(number)
 
 
-def _released(org: UUID) -> None:
-    """After the commit of a changed release: what the pages say of a waiting merge changed, what waited for Review 2 is
-    decided again at once, and so are the stored decisions, which name the release (`agent_hub.evaluation.decide`)."""
-    frames.send([org])
+def _released() -> None:
+    """After the commit of a changed release: what waited for Review 2 is decided again at once, and so are the stored
+    decisions, which name the release (`agent_hub.evaluation.decide`)."""
     hubdecide.again(every=True)
     wake(decide.JOB)
 
@@ -326,7 +331,9 @@ def _put_pull_release(
         changed = mergereleases.put_pull(connection, org, user, ref, wanted, context.clock())
         answer = mergereleases.pull(connection, org, user, ref)
     if changed:
-        _released(org)
+        frames.send([org])  # the save stored the answer of its pull request
+        asked.linked(*ref)  # a pass that read before this commit never has the last word
+        _released()
     return answer
 
 
@@ -367,7 +374,8 @@ def _put_task_release(context: HubContext, principal: Principal, task: UUID, wan
         changed = mergereleases.put_task(connection, (org, wg), user, task, wanted, context.clock())
         answer = mergereleases.task_answer(connection, task)
     if changed:
-        _released(org)
+        asked.task(task, org)  # the answers of its pull requests, however many, then the frame
+        _released()
     return answer
 
 

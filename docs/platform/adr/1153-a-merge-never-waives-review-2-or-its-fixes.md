@@ -337,7 +337,11 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   The two pages, `pr show` and the tree of the merge conditions name the level, the person and the time.
   Both cards follow a change live, by the frame `pulls` of the organization and again after a reconnect.
   No request works out what they show ([KONZEPT E-101](../KONZEPT.md#e-101)).
-  The page of the pull request reads the level from `hub.core_pull_merge_after` (migration `20261231101500_merge_after_stored`): a save writes it for the pull requests of its release, and the job `coordinator.next_steps` for every open one within seconds of any other change.
+  The page of the pull request reads the level from `hub.core_pull_merge_after` (migration `20261231101500_merge_after_stored`).
+  The save of a pull request's own release writes it in its transaction.
+  Every other event that may change it - a task's release, the setting, a person of the merge owners, a new, reopened or retargeted pull request, a task's new link, a change of the core repositories or of whose work the head is - wakes the job `automerge.merge_after` after its commit (`automerge.asked` names each one).
+  The job stores the pull requests concerned at once, in bounded pages outside the request, and only then sends the frame `pulls`, so a page that reads on the frame finds the new level ([KONZEPT E-105](../KONZEPT.md#e-105)).
+  The job `coordinator.next_steps` works every open one out again every few seconds, only as the safety net for a wake a restart lost.
   The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
   So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders: the job `evaluation.decide` begins its pass at once and not with its timer.
   A reader who may not read the workgroup of the released task sees the release without the task's ID.

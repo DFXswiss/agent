@@ -107,7 +107,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import heads, hubfacts, mergerules, metrics, owners, selfmerge, store, unlinked
+from agent_hub.automerge import asked, heads, hubfacts, mergerules, metrics, owners, selfmerge, store, unlinked
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging.requests import EXECUTE_JOB
@@ -782,14 +782,14 @@ def _asked_live(connection: Connection) -> None:
     it (the executor's outcome is taken and may order again at once), one still live is asked again after the
     others."""
     with _WAITING_LOCK:
-        asked = [pull for pull, entry in WAITING.items() if entry.live]
-        asked = heapq.nsmallest(LIVE_LIMIT, asked, key=lambda pull: WAITING[pull].turn)
-    if not asked:
+        live = [pull for pull, entry in WAITING.items() if entry.live]
+        live = heapq.nsmallest(LIVE_LIMIT, live, key=lambda pull: WAITING[pull].turn)
+    if not live:
         return
-    named = {"repos": [repo for repo, _number in asked], "numbers": [number for _repo, number in asked]}
+    named = {"repos": [repo for repo, _number in live], "numbers": [number for _repo, number in live]}
     still = {(repo, int(number)) for repo, number in connection.execute(_LIVE_OF, named).fetchall()}
     with _WAITING_LOCK:
-        for pull in asked:
+        for pull in live:
             entry = WAITING.get(pull)
             if entry is None or not entry.live:
                 continue
@@ -1178,7 +1178,8 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
 
     now = clock()
     with transaction(pool) as connection:  # the pass sees the age of each newest kept read itself (`heads.expire`)
-        heads.expire(connection, now)
+        expired = heads.expire(connection, now)
+    asked.repos(expired)  # after the commit: what the pages show of them is stored anew
     generation = _generation()  # before the candidates: a write after this read is never lost (`_settle`)
     # before the snapshot: what another pass settles after it is kept (`_settle`); a build's pass voids skipped links
     mark = _mark(() if pulls is None else pulls)

@@ -2911,8 +2911,9 @@ The backup exports none of them: a restored hub projects its audit again.
     Written by `PUT /v1/tasks/{task}/merge-release`, kept like the row above.
 - Table: `core_pull_merge_after` **(new, ADR-1153, amendment of 2026-12-30)**
   - Columns: `pull_id` PK → `core_pull`, `org_id`, `level` NULL (`pull`, `task` or `org`; null: the hub waits for both reviews), `releasable` boolean, `release` jsonb NULL (`{level, set_by, set_at}` of the release that holds, of a task with its `task_id` and `wg_id`), `stored_at`; writer grants SELECT, INSERT, UPDATE
-  - Notes: what the page of the pull request shows of the two tables above and the setting ([KONZEPT E-101](../KONZEPT.md#e-101); hub migration `20261231101500_merge_after_stored`), written when it changed: by a save for the pull requests of its release, and by the job `coordinator.next_steps` for every open one (`mergereleases.store`).
-    No decision reads it; a pull request without a row shows as one that takes no release until the job's next pass.
+  - Notes: what the page of the pull request shows of the two tables above and the setting ([KONZEPT E-101](../KONZEPT.md#e-101); hub migration `20261231101500_merge_after_stored`).
+    Written when it changed (`mergereleases.store`): by the save of a pull request's own release for that one, by the job `automerge.merge_after` at once after every other event that concerns it, and by the job `coordinator.next_steps` for every open one as the safety net.
+    No decision reads it; a pull request without a row shows as one that takes no release.
 - Table: `org_release_branches` **(new, ADR-3800, amendment of 2026-12-29)**
   - Columns: `org_id` PK (no FK), `branches` text[] (at most 10 names in lower case, default `main`, `master`, `staging`), `set_by` NULL (null: the row the organization started with), `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_release_branches_history`
   - Notes: the release branches of an organization, whose workflow runs a session never re-runs outside the pull requests of its own task (check H4d; hub migration `20261229000500_org_release_branches`, which writes the default for every organization, as the genesis does for a new one).
@@ -4016,7 +4017,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (KONZEPT E-101, contracts/changes/PULLS-LINK-STATES.md): `pr_link_state`, `pr_link_figure` and `pr_link_task_total` (worked out by the job `contexts.link_states` from `pr_link`, `pr_link_watch`, `pr_link_pull`, `core_pull`, `core_repo`, the involvement rows, the auto-merge tables and the open obligations)
   - Tables (ADR-4518): `covered_pull_shown` (worked out by the job `coordinator.next_steps` from `covered_pull`, which keeps its own history)
-  - Tables (ADR-1153, amendment of 2026-12-30): `core_pull_merge_after` (worked out by the job `coordinator.next_steps` and each save from `core_pull_merge_release`, `task_merge_release`, `core_merge_rule` and `core_pull_task`)
+  - Tables (ADR-1153, amendment of 2026-12-30): `core_pull_merge_after` (worked out by the jobs `automerge.merge_after` and `coordinator.next_steps` and by the save of a pull request's release from `core_pull_merge_release`, `task_merge_release`, `core_merge_rule` and `core_pull_task`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)

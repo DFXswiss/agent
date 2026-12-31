@@ -1,9 +1,9 @@
 """U-HUB-automerge (ADR-1153, amendment of 2026-12-30; `agent_hub.automerge.mergereleases`): an admin releases one pull
 request, or one task with every pull request of it, to merge after a clean Review 1 - the pull request's release, then
 its task's, then the organization's setting -, every decision reads it live, it lifts nothing but a Review 2 that is not
-there yet, and nobody else sets it. What the pages show is stored: by the job and with each save the level of a pull
-request, with each decision the release it was taken with. The windows between the decision and the send are
-`test_merge_release_races.py`.
+there yet, and nobody else sets it. What the pages show is stored: after every event the level of a pull request
+(`test_mergestore.py`), with each decision the release it was taken with. The windows between the decision and the send
+are `test_merge_release_races.py`.
 
 Red on the old state: only the setting of a whole repository and base let Review 2 follow the merge."""
 
@@ -19,7 +19,17 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, hubfacts, mergereleases, mergerules, routes, selfmerge, unlinked
+from agent_hub.automerge import (
+    asked,
+    hubdecide,
+    hubfacts,
+    mergereleases,
+    mergerules,
+    mergestore,
+    routes,
+    selfmerge,
+    unlinked,
+)
 from agent_hub.automerge.conditions import first_missing
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.ids import uuid7
@@ -63,9 +73,11 @@ __all__ = ["fresh_memory", "owner_role", "recorded"]  # the fixtures this module
 def fresh_unlinked() -> Iterator[None]:
     unlinked.TOLD.clear()
     unlinked.LEFT.clear()
+    asked.ASKED.clear()
     yield
     unlinked.TOLD.clear()
     unlinked.LEFT.clear()
+    asked.ASKED.clear()
 
 
 def pull_path(checkpoints: Checkpoints, repo: str = OTHER, number: int = NUMBER) -> str:
@@ -101,9 +113,14 @@ def path_of(checkpoints: Checkpoints, level: str) -> str:
 
 
 def stored(checkpoints: Checkpoints) -> int:
-    """A pass of the job `coordinator.next_steps`, which stores what the page of a pull request shows; how many
-    changed."""
+    """A pass of the job `coordinator.next_steps`, the safety net, which stores what the page of a pull request shows;
+    how many changed."""
     return nextstore.run_job(checkpoints.outbox.desk.hub.app.state.hub)
+
+
+def told(checkpoints: Checkpoints) -> int:
+    """The pass of the job `automerge.merge_after` an event wakes (`test_mergestore.py`); how many asks it settled."""
+    return mergestore.run_job(checkpoints.outbox.desk.hub.app.state.hub)
 
 
 def audited(checkpoints: Checkpoints, action: str) -> list[tuple[Any, ...]]:
@@ -170,16 +187,19 @@ def test_an_admin_releases_one_task_and_its_audit_is_the_tasks(
     path = task_path(task)
     nothing = {"task_id": task, "merge_after": "inherit", "set_by": None, "set_at": None}
     assert read(checkpoints, path) == nothing
+    told(checkpoints)
     before_ = frames(published)  # those of the scene
     assert save(checkpoints, path, "inherit") == (200, nothing)
-    assert frames(published) == before_
+    assert (told(checkpoints), frames(published)) == (0, before_)
     status, answer = save(checkpoints, path)
     assert (status, answer["merge_after"], answer["set_by"]) == (200, "review1", admin)
-    [told] = [item for item in published.items() if item.frame == "pulls"][before_:]
-    assert told.data == {"org_id": str(checkpoints.scene.org)}  # what the card of the task's page takes
+    assert frames(published) == before_  # the pages are told once the answers of the task's pull requests are stored
+    assert told(checkpoints) == 1
+    [item] = [item for item in published.items() if item.frame == "pulls"][before_:]
+    assert item.data == {"org_id": str(checkpoints.scene.org)}  # what the card of the task's page takes
     assert read(checkpoints, path) == answer
     assert save(checkpoints, path) == (200, answer)
-    assert frames(published) == before_ + 1
+    assert (told(checkpoints), frames(published)) == (0, before_ + 1)
     shown = read(checkpoints, pull_path(checkpoints))  # the page of its pull request names it
     assert (shown["merge_after"], shown["level"]) == ("inherit", "task")
     assert shown["task"] == {"task_id": task, "set_by": admin, "set_at": answer["set_at"]}
@@ -247,17 +267,17 @@ def test_what_takes_no_release_is_refused_with_its_reason(checkpoints: Checkpoin
     elsewhere = seed.repo("example-org/elsewhere", org=seed.id())
     seed.pull(elsewhere, 1)
 
-    def asked(name: str, number: int, wanted: str = "review1") -> tuple[int, Any]:
+    def answered(name: str, number: int, wanted: str = "review1") -> tuple[int, Any]:
         status, body = save(checkpoints, pull_path(checkpoints, name, number), wanted)
         return status, body.get("detail", {}).get("reason") or body.get("error") or body["level"]
 
-    assert [asked(OTHER, number) for number in (1, 2, 3)] == [(409, "release_base")] * 3
-    assert asked(OTHER, 4) == (409, "release_pull")
+    assert [answered(OTHER, number) for number in (1, 2, 3)] == [(409, "release_base")] * 3
+    assert answered(OTHER, 4) == (409, "release_pull")
     for name in ("example-org/overview-only", "example-org/gone", "example-org/elsewhere", "example-org/unknown"):
-        assert asked(name, 1) == (409, "not_core")
-    assert asked(OTHER, 99) == (404, "not_found")
+        assert answered(name, 1) == (409, "not_core")
+    assert answered(OTHER, 99) == (404, "not_found")
     assert desk.rows("SELECT count(*) FROM hub.core_pull_merge_release") == [(0,)]
-    assert asked(OTHER, 1, "inherit")[0] == 200  # taking back is refused for none the hub keeps
+    assert answered(OTHER, 1, "inherit")[0] == 200  # taking back is refused for none the hub keeps
     assert read(checkpoints, pull_path(checkpoints, number=1))["releasable"] is False
     for path in (f"{OTHER}/0", f"{OTHER}/x", f"{OTHER}/99999999999", "dfxswiss/%20/1"):
         full = f"/v1/orgs/{checkpoints.scene.org}/pulls/{path}/merge-release"
@@ -272,6 +292,7 @@ def test_a_reader_without_the_workgroup_learns_no_task(checkpoints: Checkpoints)
     waiting_for_review_2(checkpoints)
     desk, task = checkpoints.outbox.desk, task_of(checkpoints)
     assert save(checkpoints, task_path(task))[0] == 200
+    told(checkpoints)
     reader = checkpoints.scene.reader.id
     desk.execute(
         "DELETE FROM hub.wg_access WHERE wg_id = (SELECT wg_id FROM hub.task WHERE id = %s) AND user_id = %s",
@@ -284,12 +305,13 @@ def test_a_reader_without_the_workgroup_learns_no_task(checkpoints: Checkpoints)
     assert error(checkpoints.scene.reader.browser.get(task_path(task), extensions=NOT_CONTRACT))[0] in (403, 404)
 
 
-def test_the_page_reads_what_is_stored_and_the_job_stores_what_changed(
+def test_the_page_reads_what_is_stored_and_the_safety_net_stores_what_no_event_asked_for(
     checkpoints: Checkpoints, published: publish.MemoryPublisher
 ) -> None:
-    """KONZEPT E-101: the request works nothing out. What another input changes - here the setting, then the base -
-    shows with the next pass of the job, which tells the page by its frame; a pass that finds nothing new writes and
-    tells nothing. Red before: the request worked the level out itself."""
+    """KONZEPT E-101: the request works nothing out. Every event stores the new answer at once
+    (`test_mergestore.py`). A change whose ask was lost - here the setting, then the base, written past the hub's own
+    entry points - shows with the next pass of `coordinator.next_steps`, which tells the page by its frame; a pass that
+    finds nothing new writes and tells nothing."""
     waiting_for_review_2(checkpoints)
     desk, path = checkpoints.outbox.desk, pull_path(checkpoints)
 
@@ -308,8 +330,8 @@ def test_the_page_reads_what_is_stored_and_the_job_stores_what_changed(
     assert shown() == ("org", True)
     stored(checkpoints)
     assert shown() == (None, False)
-    asked = mergereleases._PULL
-    assert not [name for name in ("core_merge_rule", "core_pull_task", "task_merge_release") if name in asked]
+    query = mergereleases._PULL
+    assert not [name for name in ("core_merge_rule", "core_pull_task", "task_merge_release") if name in query]
 
 
 def test_a_later_release_never_stands_beside_an_older_decision(checkpoints: Checkpoints) -> None:
@@ -418,6 +440,7 @@ def test_the_order_of_the_levels_names_the_reason(checkpoints: Checkpoints) -> N
     of_pull, of_task = path_of(checkpoints, "pull"), path_of(checkpoints, "task")
 
     def level() -> str | None:
+        told(checkpoints)
         return str(read(checkpoints, of_pull)["level"])
 
     assert level() == "org"

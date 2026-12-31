@@ -21,6 +21,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
+from agent_hub.automerge import asked
 from agent_hub.features import FINDING_CLASSES, GITHUB_MIRROR, Switches
 from agent_hub.ghmirror import facts, projector, store
 from agent_hub.webhooks import store as webhook_store
@@ -886,6 +887,20 @@ def test_the_job_projects_in_passes_and_nothing_while_switched_off(
     projector.run_job(_context(hub_pool, on=True))
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (5,)
     assert projector.drain(_context(hub_pool, on=True), clock=lambda: NOW) == 0
+
+
+def test_a_pull_request_the_mirror_did_not_know_asks_what_its_page_shows(
+    hub_pool: ConnectionPool[Any], writer: Connection
+) -> None:
+    """The author GitHub names decides whose a pull request without a task is (ADR-1153): its first row asks for the
+    stored answer after the step's commit (`agent_hub.automerge.asked`), a later delivery of it for none."""
+    asked.ASKED.clear()
+    for number, action, at in ((1, "opened", 2000), (2, "opened", 2000), (1, "edited", 2100)):
+        stored(writer, Sent("pull_request", gh.pull_request(double(), pull(number), action, at)), NOW)
+    assert projector.drain(_context(hub_pool, on=True)) == 3
+    for number in (1, 2):
+        assert asked.ASKED.take() == ((asked.MIRRORED, double().id, number), frozenset())
+    assert asked.ASKED.take() is None
 
 
 @pytest.mark.parametrize("classes", [False, True])

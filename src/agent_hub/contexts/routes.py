@@ -53,6 +53,7 @@ from agent_hub import features
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import asked as merge_asked
 from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
@@ -1024,6 +1025,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     if not replayed:
         linkstates.wake()  # the row may have made a link or named its pull request
+        if pull is not None:
+            merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
     return {"replayed": replayed}
 
 

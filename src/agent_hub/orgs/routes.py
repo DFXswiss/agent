@@ -34,6 +34,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
+from agent_hub.automerge import asked
 from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -136,6 +137,8 @@ def _publish_log(result: AppendResult) -> None:
     logs.remember(result.org_id, result.log)
     # committed: the prepared candidate lists the entries moved are built right after the answer (ADR-1963)
     candidate_rows.moved(org=result.org_id)
+    # and a member who came, went or changed the role: a rule for the pull requests of admins asks for it (ADR-1153)
+    asked.org(result.org_id)
     head = result.head
     publish(Audience("org", result.org_id), "log", {"org_id": str(result.org_id), "head": head.to_json()})
     for device in sorted(result.devices):

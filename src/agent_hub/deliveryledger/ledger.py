@@ -106,6 +106,7 @@ from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
+from agent_hub.automerge import asked
 from agent_hub.db.pool import transaction
 from agent_hub.deliveryledger import listing, redelivery, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY
@@ -521,6 +522,8 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
             opened = compare_page(connection, run.hook, relevant, run.now_of())
             beyond = compare_page(connection, run.hook, below, run.now_of()) if below else []
         found = [*opened, *beyond]
+        if found:
+            asked.every()  # a lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`)
         for reason in found:
             STATS.add("opened", run.hook, reason)
         for reason in beyond:
@@ -623,6 +626,8 @@ def _close(run: _Pass, after: int) -> None:
                 assert found.settled_seq is not None
                 after = found.settled_seq
                 store.set_stored(connection, hook, after, now)
+        if found.closed:
+            asked.every()  # its arrival is one as well
         STATS.add("closed", hook, "stored", len(found.closed))
         STATS.redelivered(hook, found.redelivered)
         if found.read < store.STORED_BATCH or not moved or run.late():

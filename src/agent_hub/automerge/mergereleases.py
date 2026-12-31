@@ -14,9 +14,11 @@ head and follows the merge. It lifts nothing else.
   (`agent_hub.merging.executor._follow_gone`). `STANDING` names the release that holds, with its level, its person and
   its time, for what is shown.
 - **What is shown is stored** (KONZEPT E-101). The page of the pull request reads the level from
-  `hub.core_pull_merge_after`, which `store` writes in the background and with each save. The tree of the merge
-  conditions names the release the stored decision was taken with (`agent_hub.evaluation.decide`,
-  `agent_hub.mergepolicy.tree.stored`); a later release or one taken back shows with the next decision.
+  `hub.core_pull_merge_after`, which `store` writes: for the pull request of a save with it, for every other one an
+  event concerns right after that event's commit, outside the request (`agent_hub.automerge.asked` names each event,
+  `agent_hub.automerge.mergestore` stores and then tells the browsers). The tree of the merge conditions names the
+  release the stored decision was taken with (`agent_hub.evaluation.decide`, `agent_hub.mergepolicy.tree.stored`); a
+  later release or one taken back shows with the next decision.
 - **Which task counts**: one that wrote to the pull request by an operation of its own (`mergerules.TASK_RELEASE`). One
   released task of several is enough.
 - **Which pull request takes a release**: an open or closed one of a listed, coordinated core repository, never a
@@ -42,7 +44,7 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
-from agent_hub.automerge import mergerules, owners, selfmerge
+from agent_hub.automerge import mergerules, selfmerge
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -105,13 +107,6 @@ _STORE: LiteralString = (
 other in a circle. `OFFSET 0` keeps PostgreSQL from working out each expression once per use."""
 STORE_MAX = 100
 """The most pull requests of one statement of `store`."""
-_TASK_PULLS: LiteralString = (
-    "SELECT DISTINCT p.id FROM hub.core_pull_task lt JOIN hub.core_pull p ON p.repo_id = lt.repo_id"
-    " AND p.number = lt.number WHERE lt.task_id = %s AND lt.source = 'operation' AND lt.role IN "
-    + owners.WRITES
-    + " ORDER BY p.id"
-)
-"""The pull requests a release of the task holds for (`mergerules.TASK_RELEASE`): a range of `core_pull_task_task`."""
 _LISTED: LiteralString = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
     " AND coordinated)"
@@ -158,11 +153,12 @@ def store(connection: Connection, pulls: Sequence[UUID], now: datetime) -> dict[
     """Work out by which level Review 2 follows the merge of `pulls` (IDs of `hub.core_pull`) and store what changed
     (`hub.core_pull_merge_after`); the organization of each changed one by its ID.
 
-    The job `coordinator.next_steps` calls it for every open pull request every few seconds
-    (`agent_hub.coordinator.nextstore.keep`), a save for the pull requests of its own release in its transaction, so its
-    answer and every later request read what it changed. The job's page reads one snapshot (`REPEATABLE READ`): where a
-    save changed a row after it, PostgreSQL refuses the page's older answer and the page runs again. No decision reads
-    the stored answer."""
+    The job `automerge.merge_after` calls it right after every event that may change an answer
+    (`agent_hub.automerge.mergestore`), and the save of one pull request's release for that one in its transaction, so
+    its own answer names the new level. The job `coordinator.next_steps` calls it for every open pull request every few
+    seconds as the safety net (`agent_hub.coordinator.nextstore.keep`); its page reads one snapshot
+    (`REPEATABLE READ`): where another writer changed a row after it, PostgreSQL refuses the page's older answer and the
+    page runs again. No decision reads the stored answer."""
     found: dict[UUID, UUID] = {}
     for start in range(0, len(pulls), STORE_MAX):
         values = {"pulls": list(pulls[start : start + STORE_MAX]), "on": selfmerge.on(), "now": now}
@@ -282,14 +278,15 @@ def task_answer(connection: Connection, task: UUID) -> dict[str, Any]:
 def put_task(  # noqa: PLR0917 - the setting of one task with who sets it and when
     connection: Connection, of: tuple[UUID, UUID], user: UUID, task: UUID, wanted: str, now: datetime
 ) -> bool:
-    """Set the release of one task of the organization and workgroup `of` (module docstring), as `put_pull`."""
+    """Set the release of one task of the organization and workgroup `of` (module docstring), as `put_pull`; True when
+    it changed. However many pull requests the task has, the save writes its own row and the audit row alone: the
+    caller asks for their stored answers after the commit (`asked.task`)."""
     org, wg = of
     released = wanted == REVIEW1
     values = {"task": task, "org": org, "released": released, "user": user, "now": now}
     if connection.execute(_SET_TASK, values).fetchone() is None:
         unchanged()
         return False
-    store(connection, [row[0] for row in connection.execute(_TASK_PULLS, (task,)).fetchall()], now)
     _record(
         connection,
         AuditRow(

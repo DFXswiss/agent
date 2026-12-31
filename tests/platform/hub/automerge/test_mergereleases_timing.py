@@ -16,7 +16,8 @@ open pull requests each, 12,500 of them with a clean Review 1 and no Review 2):
 - the order of the facts builds, `hubfacts.due` with `mergerules.NAMED` in it, over two repositories whose 2,000 open
   pull requests all have a clean Review 1 and are due;
 - `mergereleases.store`, which stores what the page of a pull request shows, for whole pages of the job
-  `coordinator.next_steps`.
+  `coordinator.next_steps`;
+- the pages of the job `automerge.merge_after` after an event (`mergestore`), read and stored in one transaction.
 
 They judge no time (ADR-3753): the slowest call of each goes to `tests/platform/hub/measured.py` as its piece of work,
 and the row `WORK <name>` of the response times judges it. Synthetic data only."""
@@ -34,9 +35,19 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, hubfacts, mergereleases, owners, selfmerge, unlinked
+from agent_hub.automerge import (
+    asked,
+    hubdecide,
+    hubfacts,
+    mergereleases,
+    mergestore,
+    owners,
+    selfmerge,
+    unlinked,
+)
 from agent_hub.coordinator import nextstore
 from agent_hub.http import limits, timing
+from agent_hub.pulls import frames
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.automerge.test_merge_owners_timing import closed, seeded
 from tests.platform.hub.conftest import HubDatabase
@@ -303,6 +314,49 @@ def test_the_store_of_what_the_page_shows_is_measured(
         tell("merge_releases.store", f"mergereleases.store, {size} pull requests, {case}", durations)
     released_ = owner.execute("SELECT count(*) FROM hub.core_pull_merge_after WHERE level IN ('pull', 'task')")
     assert released_.fetchone() != (0,)
+
+
+@pytest.mark.timing
+def test_the_pages_an_event_asks_for_are_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every page of the job `automerge.merge_after` as its pass runs it, read and stored in one transaction: of two
+    repositories with 1,000 open pull requests each, of a released task and of one pull request, each once with every
+    answer new and once with none changed, as after most events."""
+    hub, org, _now, (five, _ones) = released(checkpoints, owner, migrated_db, monkeypatch)
+    context = hub.app.state.hub
+    durations: list[float] = []
+    page = mergestore._page
+
+    def timed(*args: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            return page(*args)
+        finally:
+            durations.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(mergestore, "_page", timed)
+    monkeypatch.setattr(frames, "send", lambda _orgs: None)
+    [(task,)] = owner.execute("SELECT task_id FROM hub.task_merge_release WHERE released").fetchall()
+    keys = sorted(five)
+    repos = sorted({repo for repo, _number in keys})[:1]
+    others = owner.execute("SELECT id FROM hub.core_repo WHERE NOT (id = ANY(%s)) ORDER BY id LIMIT 1", (repos,))
+    repos += [row[0] for row in others.fetchall()]
+    asks: dict[str, Callable[[], None]] = {
+        "a repository": lambda: asked.repos(repos),
+        "a task": lambda: asked.task(task, UUID(org)),
+        "one pull request": lambda: asked.pulls(keys),
+    }
+    for name, ask in asks.items():
+        for case in ("changed", "unchanged"):
+            if case == "changed":
+                owner.execute("UPDATE hub.core_pull_merge_after SET releasable = NOT releasable")
+            asked.ASKED.clear()
+            durations.clear()
+            ask()
+            mergestore.run_job(context)
+            assert durations
+            tell("merge_releases.asked", f"a page of mergestore, {name}, {case}", list(durations))
 
 
 @pytest.mark.timing

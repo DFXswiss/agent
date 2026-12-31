@@ -375,6 +375,9 @@
    "STORED_MAX": "open",
    "VERSION_MAX": "integer"
   },
+  "src/agent_hub/automerge/asked.py": {
+   "KEYS_MAX": "size"
+  },
   "src/agent_hub/automerge/declared.py": {
    "MAX_SWITCHES": "size"
   },

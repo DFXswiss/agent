@@ -834,7 +834,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `merge_after` is the pull request's own setting, `review1` or `inherit` (the default); `set_by` and `set_at` are null while nobody ever set it.
     `task` is `{task_id, set_by, set_at}` of the release of its task where that one holds in place of its own, else null; `task_id` is null for a caller who does not read the task's workgroup.
     `level` is `pull`, `task` or `org`, by whose word Review 2 follows the merge, and null while the hub waits for both reviews; `releasable` is whether the pull request takes a release.
-    `task`, `level` and `releasable` are stored (`hub.core_pull_merge_after`): a save of a release stores them at once, and the job `coordinator.next_steps` stores what another input changed, such as the setting or the base, within seconds and sends the frame `pulls`; before its first pass over a new pull request `level` is null and `releasable` false.
+    `task`, `level` and `releasable` are stored (`hub.core_pull_merge_after`): a save of the pull request's own release stores them with it.
+    Every other event that may change them - a task's release, the setting, a person whose pull requests the hub merges at once, a new pull request or base, a task's new link - wakes the job `automerge.merge_after` after its commit, which stores them at once and then sends the frame `pulls`; the pass of `coordinator.next_steps` every few seconds is only the safety net.
+    Until a new pull request is stored for the first time `level` is null and `releasable` false.
     `404 not_found` for a pull request the hub does not keep; `PUT` with `review1` answers `409 conflict` with the reason `not_core` (no listed, coordinated core repository), `release_pull` or `release_base` (`staging`, `main`).
     Only an admin of the organization changes it, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same value again changes nothing.
     A change counts with the hub's next decision and sends the frame `pulls`; audit `pr.merge_release {repository, number, base, before_merge_after, merge_after}`, which waits for no audit lock; read audit `read.org.pull_merge_release`
@@ -842,7 +844,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:read / org:admin
   - Request → Response: → `{task_id, merge_after, set_by, set_at}` / `{merge_after}` → the answer of `GET`: the same for one task and every pull request it wrote to by an operation, now and later (`hub.task_merge_release`).
     Who changes it, how it counts and what the same value does are as above; the limits of a release are judged for each pull request at the decision.
-    A change sends the frame `pulls` of the organization as well, which the task's page takes.
+    A change sends the frame `pulls` of the organization as well, which the task's page takes, once the answers of the task's pull requests are stored; the save itself writes only the release and its audit row.
     Audit `task.merge_release {before_merge_after, merge_after}` of the task; read audit `read.task.merge_release`
 - Endpoint: `GET /v1/orgs/{org}/release-branches` / `PUT /v1/orgs/{org}/release-branches` **(ADR-3800, amendment of 2026-12-29)**
   - Right: org:member / org:admin
