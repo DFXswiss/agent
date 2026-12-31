@@ -138,8 +138,8 @@ def log_config() -> dict[str, Any]:
     """uvicorn's logging configuration plus the placement log (ADR-626 §2), the durations of requests and
     statements (`TIMING_LOGGER`, `agent_hub.http.timing`), the passes of `health.memory_release` (`MEMORY_LOGGER`,
     `agent_hub.health.memory`), the line `hub.start` (`RESTART_LOGGER`, `agent_hub.health.restarts`) and the line
-    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), and which process takes and leaves the
-    jobs of the webhook mirror (`MIRROR_LOGGER`), all at INFO on uvicorn's `default` handler (stderr). The timing,
+    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), and which process takes and leaves
+    the jobs of the webhook mirror (`MIRROR_LOGGER`), all at INFO on uvicorn's `default` handler (stderr). The timing,
     memory, start and connection lines are not passed on to the root logger (`propagate` false); the placement and
     mirror lines are. No line of uvicorn names the query of a request (`WithoutQuery`)."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
