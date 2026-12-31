@@ -1,8 +1,9 @@
 // The full list of the pull requests linked to a task (06-web.md section 5.6; calm pages C4): route
 // `/o/:org/t/:task/pulls/linked`, the sub-page of the task page, whose tab "Pull requests" shows the ten newest and
 // "Show all" to here (`ui/pulls/LinkList.tsx`). Every link of the task with the same rows, read from the hub in
-// pages while scrolling, newest first or oldest first by the hub, with a search over `owner/name#n`. A failed first read is said instead of the list, a failed later one above it, both with "Try again". The one number of the page
-// is the total the hub stores of the task's links (contracts/changes/PULLS-LINK-STATES.md); without one, or while it is
+// pages while scrolling, newest first or oldest first by the hub, with a search over `owner/name#n`. A failed first
+// read is said instead of the list, a failed later one above it, both with "Try again". The one number of the page is
+// the total the hub stores of the task's links (contracts/changes/PULLS-LINK-STATES.md); without one, or while it is
 // behind the rows the page holds already, there is none.
 import { useMemo } from 'react';
 import { formatNumber } from '../../../core/i18n';
