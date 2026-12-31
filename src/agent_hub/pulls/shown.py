@@ -149,15 +149,20 @@ FACTS: LiteralString = (
     + _SHOWN["review2_on_head"]
     + ", '"
     + mergerules.KEY
-    + "', "
+    + "', CASE WHEN p.release OR ("
+    + _SHOWN["review2_on_head"]
+    + " AND "
+    + _SHOWN["review2_result"]
+    + " IS NOT NULL) THEN NULL ELSE "
     + mergerules.FACT
-    + ") FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    + " END) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     + review_source.join()
     + " LEFT JOIN hub.task tt ON tt.id = p.responsible_task WHERE p.id = ANY(%(ids)s) AND p.state = 'open'"
 )
 """The open ones among the pull requests with what the central synchronizer stored of them (ADR-1137), a review as the
 pages show it (`review_source.SHOWN`), whether Review 2 follows the merge (`mergerules.FACT`), and their responsible
-task."""
+task. The merge rule is read only where it decides something (`_due`): not for a release and not for a head that has a
+Review 2, so a pass every few seconds looks it up only for the pull requests that lack one."""
 
 
 def _due(item: Mapping[str, Any], run: int) -> bool:
