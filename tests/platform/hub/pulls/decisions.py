@@ -13,12 +13,13 @@ JUDGE: LiteralString = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at, rules) SELECT p.repo_id, p.number, p.org_id,"
     " p.head_sha, p.head_sha, %s, %s::text[], 'test', %s, %s, p.changed_at, %s FROM hub.core_pull p"
-    " WHERE (%s::uuid IS NULL OR p.repo_id = %s) AND (%s::integer IS NULL OR p.number = %s)"
+    " WHERE p.merge_ready AND (%s::uuid IS NULL OR p.repo_id = %s) AND (%s::integer IS NULL OR p.number = %s)"
     " ON CONFLICT (repo_id, number) DO UPDATE SET (head_sha, assessed_sha, verdict, blockers, assessed_at,"
     " facts_built_at, source_changed_at, rules) = (EXCLUDED.head_sha, EXCLUDED.assessed_sha, EXCLUDED.verdict,"
     " EXCLUDED.blockers, EXCLUDED.assessed_at, EXCLUDED.facts_built_at, EXCLUDED.source_changed_at, EXCLUDED.rules)"
 )
-"""The decision of the present head and row of every pull request, or of those of one repository and number."""
+"""The decision of the present head and row of every pull request whose own row is ready to merge, or of those of one
+repository and number; the hub never decides the merge of any other."""
 
 EARLIER: dict[str, Any] = {"kind": "all_checks", "found": {"code": "aggregate_earlier", "values": {}}}
 """The hold of a head whose aggregate status judged an earlier definition of the checks."""

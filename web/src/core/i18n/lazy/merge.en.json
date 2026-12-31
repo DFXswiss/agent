@@ -23,7 +23,7 @@
   "conditions": "Conditions of the merge",
   "condition.approval": "Release approved by a person",
   "hold": "Not ready to merge – {condition}: {found}",
-  "tree.head.all":"All {total} points met",
+  "tree.head.all": "All {total} points met",
   "tree.head.missing": "{done} of {total} met – missing: {names}",
   "tree.head.more": "{names} and {count} more",
   "tree.unjudged": "The hub is judging the newest commit; until then its points are not known yet.",

@@ -112,7 +112,8 @@ def test_a_pull_request_the_hub_holds_names_the_condition_instead_of_ready(ops: 
         connection.execute(held, (Jsonb({"hold": EARLIER}), ready))
     assert shown() == (False, EARLIER)
     with storing(ops.hub.pool) as connection:
-        connection.execute("DELETE FROM hub.core_pull_decision WHERE number = %s", (ready,))
+        # the hub may delete no row (E-66): from here on the decision is one of another pull request
+        connection.execute("UPDATE hub.core_pull_decision SET number = number + 1000 WHERE number = %s", (ready,))
     assert shown() == (False, UNJUDGED)
 
 

@@ -23,7 +23,7 @@
   "conditions": "Bedingungen des Merges",
   "condition.approval": "Release von einer Person freigegeben",
   "hold": "Nicht bereit zum Mergen – {condition}: {found}",
-  "tree.head.all":"Alle {total} Punkte erfüllt",
+  "tree.head.all": "Alle {total} Punkte erfüllt",
   "tree.head.missing": "{done} von {total} erfüllt – es fehlt: {names}",
   "tree.head.more": "{names} und {count} weitere",
   "tree.unjudged": "Der Hub beurteilt den neuesten Commit gerade; bis dahin sind seine Punkte noch unbekannt.",

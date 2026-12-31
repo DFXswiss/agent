@@ -714,7 +714,7 @@ def actor(work: Json, *, ready: bool, release: bool, task: bool, held: bool = Fa
 
     1. `release`: a release pull request, merged by an agent into `staging` and by a person into `main`;
     2. `person`: the owner's merge, or a step only a person ends (`BY_PERSON`);
-    3. `merge`: its merge is queued, runs or is due (`MERGING`);
+    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due, the hub has it;
     4. `session`: a session, a review, an operation or a test run has the step;
     5. `ci`: its checks or GitHub have it;
     6. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head;
@@ -725,7 +725,7 @@ def actor(work: Json, *, ready: bool, release: bool, task: bool, held: bool = Fa
         return "release"
     if work["kind"] == OWNER or step in BY_PERSON:
         return "person"
-    if step in MERGING:
+    if step in MERGING and not (held and step == machine.MERGE_PENDING):
         return "merge"
     if by is not None:
         return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")

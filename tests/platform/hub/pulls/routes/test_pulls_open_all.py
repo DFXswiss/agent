@@ -104,7 +104,7 @@ def states_world(seed: Seed, name: str = "example-org/app") -> dict[str, str]:
     pull(10, 1, state="closed", closed_at=now)
     unread = seed.repo("example-org/unread")
     seed.pull(unread, 1)
-    seed.judge()  # the hub's merge decision holds none of them
+    seed.judge()  # the hub's merge decision holds none of the ready ones
     return {"app": app}
 
 

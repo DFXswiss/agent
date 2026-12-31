@@ -118,7 +118,8 @@ def test_every_read_names_what_holds_it_and_no_count_calls_it_ready(
 @pytest.mark.parametrize(
     ("change", "hold"),
     [
-        ("DELETE FROM hub.core_pull_decision WHERE number = 2", UNJUDGED),
+        # the hub may delete no row (E-66): the only decision is one of another pull request
+        ("UPDATE hub.core_pull_decision SET number = 1002 WHERE number = 2", UNJUDGED),
         ("UPDATE hub.core_pull_decision SET head_sha = %(b)s, assessed_sha = %(b)s WHERE number = 2", UNJUDGED),
         ("UPDATE hub.core_pull_decision SET source_changed_at = %(before)s WHERE number = 2", UNREAD),
         ("UPDATE hub.core_pull_decision SET facts_built_at = NULL WHERE number = 2", UNREAD),

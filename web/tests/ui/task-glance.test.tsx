@@ -520,18 +520,21 @@ describe('the pull requests (the cards of their full list)', () => {
   it.each([
     ['en', 'Not ready to merge – Merge blockers: Open merge blockers: 2'],
     ['de', 'Nicht bereit zum Mergen – Merge-Blocker: Offene Merge-Blocker: 2'],
-  ] as const)('names the condition that holds a pull request instead of "ready to merge", in %s', async (locale, line) => {
-    const clean = { state: 'open', ci: 'success', mergeable: 'clean', merge_ready: false };
-    const hold = { kind: 'review1_blockers', found: { code: 'blockers', values: { count: 2 } } };
-    await glancePage({
-      all: true,
-      locale,
-      glance: (w, row) => base(w, row, { pulls: [{ ...DRAFT, ...clean, merge_hold: hold }], pulls_total: 1 }),
-    });
-    await cards();
-    expect(screen.getByTestId('glance.pull.hold')).toHaveTextContent(line);
-    expect(screen.queryByTestId('glance.pull.ready')).toBeNull();
-  });
+  ] as const)(
+    'names the condition that holds a pull request instead of "ready to merge", in %s',
+    async (locale, line) => {
+      const clean = { state: 'open', ci: 'success', mergeable: 'clean', merge_ready: false };
+      const hold = { kind: 'review1_blockers', found: { code: 'blockers', values: { count: 2 } } };
+      await glancePage({
+        all: true,
+        locale,
+        glance: (w, row) => base(w, row, { pulls: [{ ...DRAFT, ...clean, merge_hold: hold }], pulls_total: 1 }),
+      });
+      await cards();
+      expect(screen.getByTestId('glance.pull.hold')).toHaveTextContent(line);
+      expect(screen.queryByTestId('glance.pull.ready')).toBeNull();
+    },
+  );
 
   it('refuses a glance whose condition is out of form', () => {
     const answer = (hold: unknown) => {
