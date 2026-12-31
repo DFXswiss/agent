@@ -1064,6 +1064,24 @@ def test_a_check_run_that_only_shows_a_run_is_no_check(name, status, conclusion)
         assert fake.transitions == [True]
 
 
+@pytest.mark.parametrize("newer,ready", [({"id": 6080269, "slug": "other-ci"}, False), ({"id": 777}, True)])
+def test_a_required_check_is_replaced_only_by_a_newer_run_of_its_app(newer, ready):
+    """Review 2 of #4535: the pass of another App in the suite hid the required check that was skipped."""
+    fake = LifecycleAPI()
+    fake.pull["draft"] = True
+    fake.own_authorization()
+    fake.config["lifecycle"]["required_checks"] = {PATH: ["Test"]}
+    fake.set_pr_guard_config(fake.config)
+    fake.checks = [
+        dict(id=ident, name="Test", check_suite={"id": 201}, status="completed", conclusion=conclusion, app=app)
+        for ident, conclusion, app in ((40, "skipped", {"id": 777}), (41, "success", newer))
+    ]
+    result = reconcile_pull(fake.api(), REPO, 1)
+    assert fake.transitions == ([False] if ready else [])
+    red = f"Required CI check not green: {PATH} / Test" in result.lifecycle["reasons"]
+    assert red is not ready
+
+
 @pytest.mark.parametrize(
     "name,conclusion",
     [

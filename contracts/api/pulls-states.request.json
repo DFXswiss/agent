@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-states.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/states request",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/states (03-api.md section 4.20): after (optional) is next of the page before, the ID of its last pull request; an ID that is no pull request the hub keeps of the organization is 400 request_invalid at /after",
+  "type": "object",
+  "properties": {
+    "after": { "$ref": "../common.json#/$defs/uuid" }
+  },
+  "required": [],
+  "additionalProperties": false
+}

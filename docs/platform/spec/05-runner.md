@@ -1392,6 +1392,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 ### 3.5 Lifecycle rules
 
 - Idle stop: no session in `working|idle|prompt_delivering|…` for `decisions.idle.vm_s` → `limactl stop`.
+  The hub names a shorter `idle.session_s` and `idle.vm_s` while other sessions wait for room (ADR-4588); the runner reads both at each use.
 - Workgroup unassigned (also by `device_unassign_org`), workgroup archived, org removed this device, device
   decertified: stop sessions (`stopping` reason `unassigned`), `limactl delete -f` of every VM of the workgroup, delete scope keys of that workgroup after rotation is
   observed or immediately when removed from the org.

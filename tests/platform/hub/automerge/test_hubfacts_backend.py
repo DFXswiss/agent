@@ -318,6 +318,53 @@ def test_the_aggregate_under_the_bases_current_definition_counts(rules: JudgedRu
     assert build(listing(read, [posted("success", digest=digest)]))["checks"] == "success"
 
 
+WITH_HEAVY = json.dumps(
+    {
+        "checks": [
+            {"name": "format", "command": "true", "cpus": 1, "kind": "light"},
+            {"name": "checks", "command": "true", "cpus": 1, "kind": "light"},
+            {"name": "coverage", "command": "true", "cpus": 1, "kind": "heavy"},
+        ]
+    }
+)
+"""A definition on the base that still names a heavy check, which never runs (ADR-4552)."""
+
+
+def left_behind(state: str, context: str = "agent/coverage") -> Answers:
+    """The read of a finished head under `WITH_HEAVY` with a status `context` in `state` beside the green ones."""
+    read = with_statuses(finished(), ((context, state), *((name, "success") for name in GREEN)))
+    read.files[gate.PATH] = WITH_HEAVY
+    digest = gate.version_of(WITH_HEAVY.encode("utf-8"))
+    return listing(read, [posted("success", digest=digest)])
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+@pytest.mark.parametrize("state", ["error", "failure", "pending", "success"])
+def test_a_status_of_a_heavy_check_neither_passes_nor_holds_a_head(rules: JudgedRules, state: str, word: str) -> None:
+    """ADR-4552: no heavy check runs in the CI, so what an earlier controller left there does not count, neither in the
+    state of the checks nor through GitHub's word `unstable`, which counts every status."""
+    read = left_behind(state)
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    facts = build(read)
+    assert checks_of(facts) == ("success", False, False, False)
+    assert facts["mergeable"] is True
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+def test_a_status_of_a_light_check_still_holds_a_head(rules: JudgedRules, state: str) -> None:
+    read = left_behind(state, "agent/other")
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == (state, False)
+
+
+def test_a_heavy_status_counts_where_the_definition_does_not_read(rules: JudgedRules) -> None:
+    """Which checks are heavy is then unknown, so nothing is left out."""
+    read = left_behind("failure")
+    read.files[gate.PATH] = "{"
+    assert build(read)["checks"] == "failure"
+
+
 DEFINITIONS = (
     '{"checks": [{"name": "Prüfung", "command": "echo ✓ 検査"}]}\n',
     '\ufeff{"checks": []}\r\n',
@@ -649,7 +696,8 @@ class AtSha(Answers):
     """The world whose `.agent/ci.json` differs by the ref it is read at (`by_ref`) and whose last read of the pull
     request (`fresh`) shows `change`; it records the refs the definition was read at and how the last read was asked.
     The base branch is at `tips` one read after the other, the last one for good; by default at `TIP` first and then
-    where `change` moved GitHub's recorded base, if it did. `tip_reads` counts them."""
+    where `change` moved GitHub's recorded base, if it did. `tip_reads` counts them. After the read at the tip each
+    build reads the names of the heavy checks at the recorded base `TIP` (`hubfacts._heavy`), so `refs` names it too."""
 
     def __init__(
         self,
@@ -703,7 +751,7 @@ def test_the_definition_is_read_at_the_sha_of_the_base_s_tip(rules: JudgedRules)
     counts, whatever the branch's name answered. The tip is read once at first and once at the last read."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, "develop": B_DEFINITION})
     assert build(read)["checks"] == "success"
-    assert (read.refs, read.whole, read.tip_reads) == ([TIP], [True], 2)
+    assert (read.refs, read.whole, read.tip_reads) == ([TIP, TIP], [True], 2)
 
 
 def test_a_definition_changed_on_the_base_counts_though_github_names_the_old_base(rules: JudgedRules) -> None:
@@ -714,7 +762,7 @@ def test_a_definition_changed_on_the_base_counts_though_github_names_the_old_bas
     read = stamped_by(B_DEFINITION, {TIP: A_DEFINITION, MOVED: B_DEFINITION}, tips=(MOVED,))
     facts, faults = built_with_faults(read)
     assert (facts["checks"], facts["light_missing"], held(facts), faults) == ("success", False, [], [])
-    assert read.refs == [MOVED]
+    assert read.refs == [MOVED, TIP]
 
 
 def test_an_aggregate_of_the_old_definition_does_not_count_though_github_names_the_old_base(
@@ -736,11 +784,13 @@ def test_a_definition_that_changes_during_the_build_moves_it_though_github_names
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: B_DEFINITION}, tips=(TIP, MOVED))
     with pytest.raises(hubfacts.Moved):
         build(read)
-    assert read.refs == [TIP, MOVED]
+    assert read.refs == [TIP, TIP, MOVED]
 
 
 @pytest.mark.parametrize(
-    ("tips", "refs"), [((MOVED,), [MOVED]), ((TIP, MOVED), [TIP, MOVED])], ids=["before the build", "during the build"]
+    ("tips", "refs"),
+    [((MOVED,), [MOVED, TIP]), ((TIP, MOVED), [TIP, TIP, MOVED])],
+    ids=["before the build", "during the build"],
 )
 def test_a_base_that_moved_without_a_change_of_the_definition_changes_nothing(
     rules: JudgedRules, tips: tuple[object, ...], refs: list[str]
@@ -756,7 +806,7 @@ def test_a_base_without_the_file_counts_the_digest_of_none(rules: JudgedRules) -
     """A repository without `.agent/ci.json` has the digest of no file, at every tip (`gate.version_of(None)`)."""
     read = AtSha(finished(), {}, tips=(TIP, MOVED))
     assert build(read)["checks"] == "success"
-    assert read.refs == [TIP, MOVED]
+    assert read.refs == [TIP, TIP, MOVED]
 
 
 @pytest.mark.parametrize(
@@ -765,12 +815,13 @@ def test_a_base_without_the_file_counts_the_digest_of_none(rules: JudgedRules) -
     ids=["a failure", "no such branch", "no SHA", "a SHA out of form", "no text"],
 )
 def test_a_tip_that_does_not_read_holds_the_head_as_unread(rules: JudgedRules, tip: object) -> None:
-    """Without the tip nothing says under which definition the aggregate must stand: the head is held, no file is read,
-    least of all at GitHub's `base.sha`, and the build is built again soon (`UNREAD`)."""
+    """Without the tip nothing says under which definition the aggregate must stand: the head is held, and the build is
+    built again soon (`UNREAD`). The one read at GitHub's `base.sha` names the heavy checks (`hubfacts._heavy`); it
+    never stands in for the definition at the tip."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION}, tips=(tip,))
     facts, faults = built_with_faults(read)
     assert (facts["checks"], held(facts)) == ("pending", [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]])
-    assert (faults, read.refs, read.tip_reads) == ([hubfacts.UNREAD], [], 1)
+    assert (faults, read.refs, read.tip_reads) == ([hubfacts.UNREAD], [TIP], 1)
 
 
 def test_a_tip_that_no_longer_reads_at_the_last_read_moves_the_build(rules: JudgedRules) -> None:
@@ -808,7 +859,7 @@ def test_a_base_that_moved_with_the_same_definition_keeps_the_build(rules: Judge
     comparison of that SHA with the head, both kept for good."""
     read = compared(stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED)))
     assert build(read)["checks"] == "success"
-    assert read.refs == [TIP, MOVED]
+    assert read.refs == [TIP, TIP, MOVED]
 
 
 @pytest.mark.parametrize(
