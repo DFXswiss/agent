@@ -61,19 +61,19 @@
   "additionalProperties": false,
   "not": {
     "properties": {
-      "before": true,
-      "limit": true,
-      "action": true,
-      "actor": true,
-      "task": true,
-      "session": true,
-      "wg": true,
-      "on_behalf_of": true,
-      "target": true,
-      "total": true,
-      "from": true,
-      "to": true,
-      "sort": true
+      "before": {},
+      "limit": {},
+      "action": {},
+      "actor": {},
+      "task": {},
+      "session": {},
+      "wg": {},
+      "on_behalf_of": {},
+      "target": {},
+      "total": {},
+      "from": {},
+      "to": {},
+      "sort": {}
     },
     "additionalProperties": false,
     "required": [
