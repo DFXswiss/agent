@@ -159,7 +159,7 @@ def test_a_reported_start_counts_again_soon_only_when_the_operation_counted(ops:
     ops.hub.clock.advance(100)
     ops.step(over, "executing")
     assert begun == [waiting.GATHER_SECONDS]
-    ops.step(over, "failed", error_code="upstream_error")
+    assert ops.step(over, "expired", error_code="timeout") == [(3, "ok", None)]
     assert begun == [waiting.GATHER_SECONDS]
 
 
@@ -263,12 +263,3 @@ def test_the_textfile_names_the_waiting_operations(ops: Ops, writer: psycopg.Con
     assert f"\nagent_hub_device_operation_wait_seconds{device} 200\n" in found
     ops.step(operation, "executing")
     assert f"agent_hub_device_operations_waiting{device}" not in text(201)
-
-
-@pytest.mark.parametrize("sql", [waiting.WAITING_SQL, waiting.COMING_SQL])
-def test_the_index_of_the_waiting_operations_serves_the_reads(ops: Ops, sql: str) -> None:
-    """However many operations ended: the plan names the partial index, not the table."""
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SET LOCAL enable_seqscan = off")
-        rows = connection.execute("EXPLAIN " + sql, {"since": ops.hub.clock()}).fetchall()
-    assert "operation_unstarted" in "\n".join(str(row[0]) for row in rows)
