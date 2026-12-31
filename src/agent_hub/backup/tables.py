@@ -485,6 +485,8 @@ RULES: tuple[TableRule, ...] = (
     # them
     TableRule("ci_head", ORG_ROWS),
     TableRule("ci_check", ORG_ROWS),
+    # the check runs that report those heads (20261230184500_hub_ci_report)
+    TableRule("ci_report", ORG_ROWS),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
@@ -1300,6 +1302,11 @@ EXCLUDED: Mapping[str, str] = {
     "pr_link_task_total": (
         "the number of links in the list of each task (migration 20261229143000_pr_link_state), derived from the links"
         " and hub.pr_link_state: the job contexts.link_states_fill counts them with the rows"
+    ),
+    "subscription_overview": (
+        "the figures of a person's subscriptions a small view shows (ADR-4570, migration"
+        " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
+        " restored hub holds none and its job subscriptions.overview computes them"
     ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"

@@ -444,7 +444,8 @@ function beginRead(store: Store, key: string): () => boolean {
  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
  * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
  * further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
- * comment).
+ * comment). With `again` as many pages are read as the list holds and shown at once, so a reader further down keeps the
+ * place (`core/pulls/queries.ts` `watchList`).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -455,6 +456,7 @@ export async function loadLinks(
   options: {
     readonly autoFix?: boolean;
     readonly obligations?: boolean;
+    readonly again?: boolean;
   } = {},
 ): Promise<void> {
   const { store } = context;
@@ -466,11 +468,17 @@ export async function loadLinks(
   const newest = beginRead(store, key);
   // an answer after a sign-out, or of a read a newer read of the list overtook, writes nothing
   const current = () => store.generation === generation && newest();
+  const pages = options.again === true && known !== undefined ? Math.ceil(known.ids.length / LIST_LIMIT) : 1;
+  const read = (cursor: string | null) =>
+    readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
   listLoading(store, key);
   let page: Page;
   try {
-    const cursor = more ? known!.nextCursor : null;
-    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
+    page = await read(more ? known!.nextCursor : null);
+    for (let count = 1; count < pages && page.nextCursor !== null && current(); count += 1) {
+      const further = await read(page.nextCursor);
+      page = { ...page, items: [...page.items, ...further.items], nextCursor: further.nextCursor };
+    }
   } catch (error) {
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;
@@ -480,8 +488,9 @@ export async function loadLinks(
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
 
-/** The first page, the next one (`next`), or as many pages again as the list holds (`again`). */
-export type QueryRead = 'first' | 'next' | 'again';
+/** The first page, the next one (`next`), as many pages again as the list holds (`again`), or the first page again
+ *  without being asked for by a person (`fresh`): a failure shown before stays until the answer. */
+export type QueryRead = 'first' | 'next' | 'again' | 'fresh';
 
 /** A read of the list of `wg` the hub answers for `search` (`core/pulls/queries.ts` `linkSearch`), under `queryKey`:
  *  the rows, the total and the figures as the hub sent them. A list that is loading or has no further page is not read
@@ -511,7 +520,7 @@ export async function loadQuery(
   };
   const limit = Number(new URLSearchParams(search).get('limit'));
   const pages = mode === 'again' && known !== undefined ? Math.ceil(known.ids.length / limit) : 1;
-  listLoading(store, key);
+  listLoading(store, key, mode === 'fresh');
   const items: PullLink[] = [];
   let figures: ListFigures;
   let next: string | null;

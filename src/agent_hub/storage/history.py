@@ -536,6 +536,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
         "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
         "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
+        # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
+        "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
         # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
@@ -1363,6 +1365,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the number of links in the list of each task, counted from pr_link and pr_link_state by the job"
             " contexts.link_states and by a member's change of a link (20261229143000_pr_link_state)",
+        ),
+        "subscription_overview": (
+            "3c",
+            "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
+            " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
         ),
         "list_total": (
             "3c",

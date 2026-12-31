@@ -43,6 +43,8 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
      A refused or expired order and a member's start end no such wait.
    - A running check is silent for at most the 90 minutes a CI VM works, and a wait the hub's retry schedule sets lasts at most an hour.
      A check that waits 15 minutes for room raises an alert of its own, so no normally queued start stays unchanged for two hours.
+   - Amended on 2026-12-30 ([ADR-4550](4550-the-ci-controllers-checks-show-as-running.md)): the App's newest check run `agent/ci` says it as well.
+     A `queued` one has not begun, one that is `in_progress` has, whenever it started, and one that ended counts like a final status.
 4. The alarm `light_late` reads the same answer, so it stays until the checks have begun and comes back when they stopped.
 5. The order is a row of `hub.ci_start` in the workgroup of the responsible task and has no actor.
    The statement that writes it asks the whole of point 2 again for its head, under the lock of the pull request's starts, and only a row it wrote is audited.

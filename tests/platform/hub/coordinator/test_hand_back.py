@@ -43,6 +43,9 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _now,
     _on,
     _post,
+    _pull,
+    _review,
+    _rows_facts,
     _session,
     _sweep,
     _turn,
@@ -393,6 +396,36 @@ def test_a_pull_request_with_a_change_keeps_the_mode_s_turn_rules_beside_an_empt
     assert _turns(ops, task) is None
     _another(ops, task, repo, NUMBER + 1, "e" * 40)
     assert _turns(ops, task) == turns.of("coordinator")
+
+
+def test_a_job_stale_facts_hide_holds_no_hand_back(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of #4577: a job for the rows no device was shown held the hand-back of a pull request the machine cannot
+    drive for as long as nobody could read the facts, up to `CHECKS_WAIT`. One that is listed still holds it."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    _rows_facts(ops, repo, now)
+    _sweep(ops, now)
+    [rows] = _jobs(ops)
+    _not_core(ops, task, session, "created")
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    assert [item["id"] for item in _jobs(ops)] == [rows["id"]]  # fresh facts: the job is handed over first
+    _rows_facts(ops, repo, now, stale=(_driver(ops, task)["number"],))
+    _sweep(ops, now)
+    [back] = _jobs(ops)
+    driver = _driver(ops, task)
+    [handed] = [value for key, value in driver[store.OTHERS].items() if key.startswith(store.HANDED)]
+    assert (handed["order"]["kind"], handed["order"]["reason"]) == (machine.HAND_BACK, "not_core")
+    assert back["covers"] == [handed["order"]["id"]]
+    assert driver["order"]["id"] == rows["id"]  # the hidden job stays the same one
+    _post(ops, back["id"], session)
+    _turn(ops, session)
+    _rows_facts(ops, repo, now)
+    _sweep(ops, now)
+    assert [item["id"] for item in _jobs(ops)] == [rows["id"]]
 
 
 def test_an_undelivered_hand_back_becomes_overdue_once_and_is_told_again(ops: Ops, core_org: CoreOrg) -> None:
