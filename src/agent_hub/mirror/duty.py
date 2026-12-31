@@ -19,7 +19,9 @@ allows that (its own locks and leases, ADR-4716 section 3).
 `idle_session_timeout` ends the session of a process that no longer looks at it (a stopped or frozen one), which frees
 its duties after `IDLE_SECONDS`.
 
-The same connection listens to `CHANNEL`; `on_message` gets each message, `on_connected` runs after each connect.
+The same connection listens to `CHANNEL`; `on_message` gets each message, `on_connected` runs after each connect and
+`on_tick` after each look. These two get the connection, so what they send waits for no connection of a pool the lanes
+use: that wait may be longer than `IDLE_SECONDS`, and the duties would go with the session.
 """
 
 from __future__ import annotations
@@ -80,8 +82,8 @@ class Duty:
         *,
         ready: Callable[[], bool] = lambda: True,
         on_message: Callable[[str], object] = lambda _text: None,
-        on_connected: Callable[[], object] = lambda: None,
-        on_tick: Callable[[], object] = lambda: None,
+        on_connected: Callable[[Any], object] = lambda _connection: None,
+        on_tick: Callable[[Any], object] = lambda _connection: None,
         connect: Callable[..., psycopg.Connection[Any]] = psycopg.connect,
     ) -> None:
         self.role = role
@@ -131,7 +133,7 @@ class Duty:
                     connection.execute(f"SET idle_session_timeout = '{IDLE_SECONDS}s'")
                     connection.execute(f"LISTEN {CHANNEL}")
                     self.pid = connection.info.backend_pid
-                    self._told(self._on_connected)
+                    self._told(self._on_connected, connection)
                     while not self._stop.is_set():
                         self._look(connection)
                         delay = RECONNECT_MIN_SECONDS
@@ -167,7 +169,7 @@ class Duty:
             else:
                 self._leave(connection, lane)
         self.looked_at = time.monotonic()
-        self._told(self._on_tick)
+        self._told(self._on_tick, connection)
 
     def _takes(self, connection: Any) -> bool:
         """Whether this process may run lane jobs now."""

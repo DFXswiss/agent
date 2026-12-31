@@ -348,13 +348,27 @@ class Reader:
             # after a hold every repository is read at once, before any queued read (ADR-1137 section 3)
             self.due = {repo.id: at for repo in repos}
             self.was_held = False
-        for index, repo in enumerate(repos):
-            self.due.setdefault(repo.id, at + index * period / len(repos))
+        self._first_due(context, repos, at, period)
         for repo in repos:
             if self.due[repo.id] > at:
                 continue
             self.due[repo.id] = max(self.due[repo.id] + period, at)
             await self._guarded(context, self.reconcile(context, repo), repo, changed)
+
+    def _first_due(self, context: Any, repos: list[store.Repo], at: float, period: float) -> None:
+        """When each repository this reader does not know yet is due: one period after its last complete reconciliation,
+        whichever process made it (`hub.core_repo.reconciled_at`, ADR-4716 section 3), so a takeover lets none grow
+        older than a period; those never reconciled are spread over the first period."""
+        new = [repo.id for repo in repos if repo.id not in self.due]
+        if not new:
+            return
+        with transaction(context.pool) as connection:
+            last = store.last_reconciled(connection, new)
+        for index, repo in enumerate(repos):
+            if repo.id in last:
+                self.due[repo.id] = min(last[repo.id].timestamp(), at) + period
+            else:
+                self.due.setdefault(repo.id, at + index * period / len(repos))
 
     async def _guarded(self, context: Any, work: Any, repo: store.Repo, changed: set[UUID]) -> bool:
         """Run one read; a hold ends the pass, any other failure is logged with its code. A read GitHub refused or that

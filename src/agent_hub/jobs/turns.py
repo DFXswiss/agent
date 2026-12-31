@@ -43,7 +43,8 @@ REFUSALS = 3
 PASS_WAIT_MS = 1000
 """The waits of a pass's refused steps, added up, that end it before `REFUSALS`: steps with long waits end it sooner."""
 AGAIN_S = 1.0
-"""The pause before the job runs again when a pass left steps over; it doubles with each such pass in a row."""
+"""The pause before the job runs again when a pass left steps over; it doubles with each such pass in a row that finished
+no step."""
 AGAIN_MAX_S = 8.0
 """The longest such pause: a pass looks at everything that is due, so passes in a row must not become a load."""
 REFUSED = (psycopg.errors.LockNotAvailable, AuditHeld)
@@ -71,7 +72,8 @@ class Turns[K: Hashable]:
         self._lock = threading.Lock()
         self._left: OrderedDict[K, int] = OrderedDict()
         self._cuts = 0
-        """The passes in a row that left a step over (one job has one pass at a time)."""
+        """The passes in a row that left a step over and finished none (one job has one pass at a time), and at least 1
+        after a pass that left one over."""
 
     def left(self) -> dict[K, int]:
         """The steps left over, in their order, each with how often it was refused."""
@@ -90,7 +92,7 @@ class Turns[K: Hashable]:
         try:
             yield found
         finally:  # also when a step failed for another reason
-            self._cuts = self._cuts + 1 if found.cut else 0
+            self._cuts = 0 if not found.cut else 1 if found.finished else self._cuts + 1
             if found.cut:
                 wake(self.job, after=min(AGAIN_S * 2 ** (self._cuts - 1), AGAIN_MAX_S))
 
@@ -123,6 +125,8 @@ class Round[K: Hashable]:
         """The bounds of the refused steps' waits, added up."""
         self.cut = False
         """Whether a step was refused or not reached."""
+        self.finished = 0
+        """The steps that ran to their end."""
 
     @property
     def over(self) -> bool:
@@ -148,10 +152,12 @@ class Round[K: Hashable]:
             yield key
 
     @contextmanager
-    def step(self, key: K) -> Iterator[int]:
+    def step(self, key: K, *, repeats: bool = False) -> Iterator[int]:
         """One step: yields the bound of its lock waits in milliseconds, which the step's transaction sets first
         (`bound`). A lock held longer ends the step here, after its transaction was rolled back, and it is left over;
-        every other failure is raised, and the step is not left over: the job's next pass finds what is due."""
+        every other failure is raised, and the step is not left over: the job's next pass finds what is due.
+        A step that `repeats` under one key while there is work (the fold's) keeps its longer wait after a success,
+        until `done`: a lock that was busy for one step is busy for the next."""
         tries = self._turns.left().get(key, 0)
         wait_ms = WAITS_MS[min(tries, len(WAITS_MS) - 1)]
         try:
@@ -162,4 +168,10 @@ class Round[K: Hashable]:
             self.cut = True
             self._turns._refused(key)
         else:
-            self._turns._done(key)
+            self.finished += 1
+            if not repeats:
+                self.done(key)
+
+    def done(self, key: K) -> None:
+        """No work is left under `key`: its next step waits briefly again."""
+        self._turns._done(key)

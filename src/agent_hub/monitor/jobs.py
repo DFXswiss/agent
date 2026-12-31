@@ -13,8 +13,9 @@ wake is told (`reconcile {}`), a device a session was placed on gets its start h
 notice, a restart prompt or a dead-man message gets `notice_now`. Last, for every owner whose notices or dead-man
 messages wait while the newest main session of the owner's hosted orchestrator has ended, that session is placed again,
 each in its own transaction with the orchestrator's task locked (`agent_hub.monitorops.orchestrator`, ADR-1495).
-A step waits for a lock only for a moment; one left over comes first in a pass that follows soon
-(`agent_hub.jobs.turns`, ADR-4716 section 7).
+A task or an orchestrator the pass would change nothing for takes no lock (`moves`, `orchestrator.wanted`). A step
+waits for a lock only for a moment; one left over comes first in a pass that follows soon (`agent_hub.jobs.turns`,
+ADR-4716 section 7).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from agent_hub.monitorops import deadman, messages, orchestrator, placement
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import read_task
 
 SWEEP_INTERVAL_SECONDS = 15.0
 ORPHANS: Turns[str] = Turns("monitor.sweep")
@@ -50,13 +52,38 @@ def sweep(context: Any) -> int:
         store.end_orphans(connection, now)
     with transaction(context.pool) as connection:
         tasks = store.candidates(connection)
+    moved: list[UUID] = []
+    waiting = Effects()
+    for task_id in tasks:
+        with transaction(context.pool) as connection:
+            if moves(connection, task_id, now):
+                moved.append(task_id)
+                continue
+            devices = messages.restart_devices(connection, task_id)
+        for device in sorted(set(devices)):
+            waiting.hint(device, NOTICE_HINT, {})
+    waiting.flush()
     told = 0
     with SWEPT.round() as pass_:
-        for task_id in pass_.turns(tasks):
+        for task_id in pass_.turns(moved):
             with pass_.step(task_id) as wait_ms:
                 told += _sweep_task(context, task_id, now, online, wait_ms)
     heal_orchestrators(context, now, online)
     return told
+
+
+def moves(connection: Any, task_id: UUID, now: datetime) -> bool:
+    """Whether the step of a monitored task would write something, by the conditions of its parts read without a lock
+    (ADR-4716 section 7). Most monitors have nothing to do in most passes, and each took the global audit lock before.
+    The answer is a look, not the decision: the step reads everything again under the locks."""
+    task, monitor = read_task(connection, task_id), store.load(connection, task_id)
+    if task is None or monitor is None or not store.active(connection, task):
+        return False
+    return (
+        store.moves(connection, monitor, now)
+        or placement.wanted(connection, monitor, now) is not None
+        or deadman.moves(connection, monitor, now)
+    )
 
 
 def _sweep_task(context: Any, task_id: UUID, now: datetime, online: int, wait_ms: int) -> int:
@@ -87,7 +114,8 @@ def heal_orchestrators(context: Any, now: datetime, online: int) -> int:
     """Place the hosted orchestrators whose notices wait while their newest main session has ended
     (`agent_hub.monitorops.orchestrator`), each in its own transaction; the number placed."""
     with transaction(context.pool) as connection:
-        waiting = orchestrator.candidates(connection)
+        found = orchestrator.candidates(connection)
+        waiting = [pair for pair in found if orchestrator.wanted(connection, pair[1], now) is not None]
     placed = 0
     with HEALED.round() as pass_:
         for owner, task_id in pass_.turns(waiting):

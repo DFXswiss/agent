@@ -94,6 +94,22 @@ def waiting(connection: Connection, owner: UUID) -> bool:
     return found is not None and bool(found[0])
 
 
+def wanted(connection: Connection, task_id: UUID, now: datetime) -> tuple[placement.Newest, int] | None:
+    """The ended main session `place` follows with a new one, and the placements of the window so far; None while a
+    session starts, runs or stops (the listing hands it the notices once it is live), after a person's stop, at the cap
+    and before the backoff passed (module docstring). Only reads, so the job looks before it takes a lock (ADR-4716
+    section 7)."""
+    newest = placement.newest_row(connection, task_id)
+    if newest is None or newest[1] not in placement.ENDED:
+        return None
+    session, state, _created, reason, ended, _state_reason = newest
+    if failover.held(connection, session)[0]:
+        return None
+    placed, failed = placement.restarts(connection, task_id, now, reason=REASON)
+    waits = state == "failed" and reason == REASON and now < ended + placement.backoff(failed)
+    return None if waits or placed >= placement.RESTART_CAP else (newest, placed)
+
+
 def place(
     connection: Connection, owner: UUID, task_id: UUID, now: datetime, *, online_seconds: int, effects: Effects
 ) -> UUID | None:
@@ -102,16 +118,10 @@ def place(
     task = lock_task(connection, task_id)
     if task is None or task.state == "closed" or task.owner_id != owner or not waiting(connection, owner):
         return None
-    newest = placement.newest_row(connection, task_id)
-    if newest is None or newest[1] not in placement.ENDED:
-        return None  # it starts, runs or stops: the listing hands it the notices once it is live
-    session, state, created, reason, ended, state_reason = newest
-    if failover.held(connection, session)[0]:
-        return None  # a person stopped it
-    placed, failed = placement.restarts(connection, task_id, now, reason=REASON)
-    waits = state == "failed" and reason == REASON and now < ended + placement.backoff(failed)
-    if waits or placed >= placement.RESTART_CAP:
+    found = wanted(connection, task_id, now)
+    if found is None:
         return None
+    (session, state, created, _reason, _ended, state_reason), placed = found
     at = max(now, created + TICK)
     pin = load.task_pin(connection, task_id)
     kept = None if pin is not None else agent_orchestrator.parked_device(connection, task_id, owner, now)

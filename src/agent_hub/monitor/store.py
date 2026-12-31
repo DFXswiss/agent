@@ -531,6 +531,19 @@ class Swept:
     """The devices to tell of a notice to the owner's hosted orchestrator (`notice_now`, ADR-1316 P4)."""
 
 
+def moves(connection: Connection, monitor: Monitor, now: datetime) -> bool:
+    """Whether `sweep` would write something for the monitor: its conditions, read without a lock (ADR-4716 section
+    7). The caller checked that the monitor may run (`active`). The answer is a look, not the decision: `sweep` reads
+    everything again under the locks."""
+    return (
+        _cost_moves(monitor, task_cost(connection, monitor.task_id), now)
+        or _silent(monitor, now)
+        or _overdue(connection, monitor.task_id, now) is not None
+        or notices.has_ended(connection, monitor.task_id)
+        or _next_run(connection, monitor, now) is not None
+    )
+
+
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     """One sweep of the task's monitor, the task locked first (the lock order of the tasks area): the daily cost cap,
     a lost run, a stale monitor, the watched turns of sessions that ended (`notices.close_ended`, their notices' device
@@ -561,24 +574,35 @@ def wake_device(connection: Connection, task_id: UUID) -> UUID | None:
     return None if live is None else live[1]
 
 
-def _order_due(connection: Connection, task: TaskRow, now: datetime) -> UUID | None:
-    """Order the task's next run when it is due (module docstring); the device that is to run it."""
-    monitor = cast(Monitor, load(connection, task.id))
+def has_ordered(connection: Connection, task_id: UUID) -> bool:
+    """Whether a run of the task is ordered and not reported yet."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'", (task_id,)
+    ).fetchone()
+    return found is not None
+
+
+def _next_run(connection: Connection, monitor: Monitor, now: datetime) -> tuple[UUID, UUID] | None:
+    """The session and the device of the monitor's next run when it is due and can be ordered now (module docstring)."""
     if monitor.state not in SHOULD_RUN or monitor.check_version is None:
         return None
     if not rules.due(monitor.last_started_at, monitor.interval_s, now, resumed_at=monitor.cap_since):
         return None
-    pending = connection.execute(
-        "SELECT 1 FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'", (task.id,)
-    ).fetchone()
-    live = live_main_session(connection, task.id)
-    if pending is not None or live is None:
+    live = live_main_session(connection, monitor.task_id)
+    if live is None or has_ordered(connection, monitor.task_id):
         return None
-    session, device = live
-    if runner_version.device_below(connection, device):
-        # KONZEPT E-89: no run for a device below the minimum runner version; the failover sweep continues the resting
-        # session on another device (`agent_hub.failover.outdated`), where the next sweep orders the run
+    # KONZEPT E-89: no run for a device below the minimum runner version; the failover sweep continues the resting
+    # session on another device (`agent_hub.failover.outdated`), where the next sweep orders the run
+    return None if runner_version.device_below(connection, live[1]) else live
+
+
+def _order_due(connection: Connection, task: TaskRow, now: datetime) -> UUID | None:
+    """Order the task's next run when it is due (module docstring); the device that is to run it."""
+    monitor = cast(Monitor, load(connection, task.id))
+    found = _next_run(connection, monitor, now)
+    if found is None:
         return None
+    session, device = found
     connection.execute(
         "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at)"
         " VALUES (%s, %s, %s, %s, %s, 'ordered', %s, %s)",
@@ -590,20 +614,26 @@ def _order_due(connection: Connection, task: TaskRow, now: datetime) -> UUID | N
     return device
 
 
+def _overdue(connection: Connection, task_id: UUID, now: datetime, *, lock: bool = False) -> UUID | None:
+    """The task's ordered run once it is overdue."""
+    found = connection.execute(
+        "SELECT id, ordered_at, timeout_s FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'"
+        + (" FOR UPDATE" if lock else ""),
+        (task_id,),
+    ).fetchone()
+    return None if found is None or found[1] + rules.lost_after(found[2]) > now else cast(UUID, found[0])
+
+
 def _lose_overdue(connection: Connection, task: TaskRow, now: datetime) -> tuple[UUID | None, list[Notification]]:
     """End the task's ordered run as `timeout` (`lost`) once it is overdue; the wake it ordered and the notices."""
-    found = connection.execute(
-        "SELECT id, ordered_at, timeout_s FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered' FOR UPDATE",
-        (task.id,),
-    ).fetchone()
-    if found is None or found[1] + rules.lost_after(found[2]) > now:
+    run_id = _overdue(connection, task.id, now, lock=True)
+    if run_id is None:
         return None, []
     connection.execute(
         "UPDATE hub.monitor_run SET state = 'timeout', error_code = %s, reported_at = %s WHERE id = %s",
-        (LOST, now, found[0]),
+        (LOST, now, run_id),
     )
     monitor = cast(Monitor, load(connection, task.id))
-    run_id = cast(UUID, found[0])
     failure = _Failure(run_id=run_id, reason=TIMEOUT, code=LOST, reported=False)
     return _failed(connection, task, monitor, failure, now=now, actor=HUB)
 
@@ -852,10 +882,19 @@ def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID
     )
 
 
+def _cost_moves(monitor: Monitor, total: int, now: datetime) -> bool:
+    """Whether the daily cost cap changes something: the first look of a UTC day, or the cost reached the cap."""
+    if monitor.cost_day != now.astimezone(UTC).date():
+        return True
+    return monitor.state != PAUSED and cost_today(monitor, total, now) >= monitor.daily_cost_cap_micro_usd
+
+
 def _cost(connection: Connection, task: TaskRow, monitor: Monitor, now: datetime) -> list[Notification]:
     """The daily cost cap of one monitor (module docstring)."""
     today = now.astimezone(UTC).date()
     total = task_cost(connection, task.id)
+    if not _cost_moves(monitor, total, now):
+        return []
     if monitor.cost_day != today:
         connection.execute(
             "UPDATE hub.monitor SET cost_day = %s, cost_base_micro_usd = %s, updated_at = %s WHERE task_id = %s",
@@ -864,18 +903,20 @@ def _cost(connection: Connection, task: TaskRow, monitor: Monitor, now: datetime
         if (monitor.state, monitor.reason) == (PAUSED, COST_CAP):
             set_state(connection, task, monitor, RUNNING, None, actor=HUB, now=now)
         return []
-    if monitor.state == PAUSED or cost_today(monitor, total, now) < monitor.daily_cost_cap_micro_usd:
-        return []
     return set_state(connection, task, monitor, PAUSED, COST_CAP, actor=HUB, now=now)[1]
 
 
-def _stale(connection: Connection, task: TaskRow, now: datetime) -> list[Notification]:
-    """Mark the monitor `stale` when it should run and none of its runs was reported for too long (module
-    docstring)."""
-    monitor = cast(Monitor, load(connection, task.id))
+def _silent(monitor: Monitor, now: datetime) -> bool:
+    """Whether the monitor should run and none of its runs was reported for too long (module docstring)."""
     if monitor.state not in (RUNNING, DEGRADED) or monitor.check_version is None:
-        return []
+        return False
     since = max(monitor.last_reported_at or monitor.state_at, monitor.state_at)
-    if since + rules.stale_after(monitor.interval_s) > now:
+    return since + rules.stale_after(monitor.interval_s) <= now
+
+
+def _stale(connection: Connection, task: TaskRow, now: datetime) -> list[Notification]:
+    """Mark the monitor `stale` when it is silent (`_silent`)."""
+    monitor = cast(Monitor, load(connection, task.id))
+    if not _silent(monitor, now):
         return []
     return set_state(connection, task, monitor, STALE, None, actor=HUB, now=now)[1]

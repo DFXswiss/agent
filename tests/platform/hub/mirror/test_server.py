@@ -31,6 +31,7 @@ from agent_hub.config import ConfigError, HubConfig
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import jobs as app_jobs
 from agent_hub.dfx_app import shared
+from agent_hub.http import timing
 from agent_hub.jobs import Job, check_jobs
 from agent_hub.mirror import LANE_JOBS, duty, server, standin
 from agent_hub.mirror.server import EXIT_STUCK, Mirror
@@ -222,10 +223,29 @@ def test_its_textfile_lies_beside_the_hub_s_with_a_label_of_its_own(hub_config: 
     assert not server.write_textfile(SimpleNamespace(config=hub_config))
     config = SimpleNamespace(textfile_dir=tmp_path, features=hub_config.features, github_app=None, dfx_app=None)
     context = SimpleNamespace(config=config)
+    timings = timing.Timings()
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(ledger, "current_hooks", lambda _config: frozenset())
+        patched.setattr(timing, "TIMINGS", timings)
+        with (
+            timing.attributed("ghmirror.project"),
+            psycopg.connect(**hub_config.database.connect_kwargs(), cursor_factory=timing.TimedCursor) as connection,
+        ):
+            connection.execute("SELECT 4799")
         assert server.write_textfile(context)
-    text = (tmp_path / "agent_hub_mirror.prom").read_text(encoding="utf-8")
+        text = (tmp_path / "agent_hub_mirror.prom").read_text(encoding="utf-8")
+        assert server.write_textfile(context)
+        later = (tmp_path / "agent_hub_mirror.prom").read_text(encoding="utf-8")
+    # the statements of a lane job by its name, as in the hub's file; the longest one is that of the interval
+    named = 'process="mirror",owner="job ghmirror.project",statement="'
+    assert f"\nagent_hub_statements_total{{{named}" in text
+    [longest] = [line for line in text.splitlines() if line.startswith("agent_hub_statement_duration_seconds_max{")]
+    assert named in longest
+    assert float(longest.rsplit(" ", 1)[1]) > 0
+    [after] = [line for line in later.splitlines() if line.startswith("agent_hub_statement_duration_seconds_max{")]
+    assert float(after.rsplit(" ", 1)[1]) == 0
+    assert '\nagent_hub_statement_info{process="mirror",statement="' in text
+    assert "agent_hub_request" not in text
     assert "\nagent_hub_mirror_textfile_timestamp_seconds " in text
     samples = [line for line in text.splitlines() if not line.startswith("#")]
     assert all('{process="mirror"' in line for line in samples[1:])

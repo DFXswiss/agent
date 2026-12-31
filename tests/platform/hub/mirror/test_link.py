@@ -126,7 +126,13 @@ def test_a_change_the_mirror_process_found_starts_the_build_in_the_hub_at_once(
     ready = Job(told.JOB, 3600, lambda _context: passes.append(time.monotonic()), 3600, wakeable=True)
     hub = Link(context, HUB)
     listening = threading.Event()
-    listener = Duty(HUB, [], hub_config.database.connect_kwargs(), on_message=hub.take, on_connected=listening.set)
+    listener = Duty(
+        HUB,
+        [],
+        hub_config.database.connect_kwargs(),
+        on_message=hub.take,
+        on_connected=lambda _own: listening.set(),
+    )
     sent: list[float] = []
 
     async def scene() -> None:
@@ -166,20 +172,27 @@ def test_a_frame_of_the_mirror_process_reaches_the_hubs_streams_and_an_event_goe
 
 
 def test_a_process_that_connects_asks_for_the_quota_and_the_hub_looks_at_everything(
-    context: SimpleNamespace, writer: psycopg.Connection[Any], woken: list[str]
+    hub_config: HubConfig, clock: FixedClock, writer: psycopg.Connection[Any], woken: list[str]
 ) -> None:
+    """All of it over the duty's own connection: the lanes' pool has none to give here."""
+
+    def none_left() -> Any:
+        raise AssertionError("the duty waits for a connection of the lanes")
+
+    context = SimpleNamespace(pool=SimpleNamespace(connection=none_left), clock=clock, config=installation.config())
     writer.execute(f"LISTEN {duty.CHANNEL}")
     mirror, hub = Link(context, MIRROR), Link(context, HUB)
-    mirror.connected()
-    assert woken == []
-    hub.connected()
-    assert set(woken) >= {told.JOB, hubdecide.JOB}
-    texts = heard(writer, 2)
-    assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]
-    hub.tick()
-    hub.tick()  # nothing changed: nothing is said
-    hub.take(texts[0])
-    hub.tick()  # a process connected: said again
+    with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
+        mirror.connected(own)
+        assert woken == []
+        hub.connected(own)
+        assert set(woken) >= {told.JOB, hubdecide.JOB}
+        texts = heard(writer, 2)
+        assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]
+        hub.tick(own)
+        hub.tick(own)  # nothing changed: nothing is said
+        hub.take(texts[0])
+        hub.tick(own)  # a process connected: said again
     assert [json.loads(text)["k"] for text in heard(writer, 2)] == ["guard", "guard"]
     hub.take(json.dumps({"i": "another", "k": "of a later release"}))  # an unknown kind changes nothing
 
@@ -261,7 +274,13 @@ def test_the_quota_travels_over_the_channel_within_a_look_of_the_duty(
     shared.configure(provider)
     hub = Link(context, HUB)
     listening = threading.Event()
-    listener = Duty(HUB, [], hub_config.database.connect_kwargs(), on_message=hub.take, on_connected=listening.set)
+    listener = Duty(
+        HUB,
+        [],
+        hub_config.database.connect_kwargs(),
+        on_message=hub.take,
+        on_connected=lambda _own: listening.set(),
+    )
     listener.start()
     try:
         assert listening.wait(30)

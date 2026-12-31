@@ -124,6 +124,35 @@ def test_the_job_runs_again_soon_while_steps_are_left(woken: list[float]) -> Non
     assert woken[-1] == AGAIN_S
 
 
+def test_a_pass_that_finished_a_step_is_followed_soon(woken: list[float]) -> None:
+    """Only passes that finish nothing are put off longer and longer: a job that gets on keeps its short pause."""
+    found: Turns[int] = Turns("test.turns")
+    for _ in range(3):
+        one_pass(found, [1, 2], {1, 2})
+    for _ in range(3):
+        one_pass(found, [1, 2], {1})
+    assert woken == [AGAIN_S, 2.0, 4.0, AGAIN_S, AGAIN_S, AGAIN_S]
+    one_pass(found, [1, 2], {1, 2})
+    assert woken[-1] == 2.0
+
+
+def test_a_repeated_step_keeps_its_longer_wait_until_no_work_is_left(woken: list[float]) -> None:
+    found: Turns[int] = Turns("test.turns")
+    for _ in range(3):
+        one_pass(found, [1], {1})
+    waits = []
+    with found.round() as pass_:
+        for _ in range(2):
+            with pass_.step(1, repeats=True) as wait_ms:
+                waits.append(wait_ms)
+        assert found.left() == {1: 3}
+        pass_.done(1)
+        with pass_.step(1, repeats=True) as wait_ms:
+            waits.append(wait_ms)
+    assert waits == [WAITS_MS[3], WAITS_MS[3], WAITS_MS[0]]
+    assert (found.left(), len(woken)) == ({}, 3)
+
+
 def test_a_step_that_is_no_longer_due_loses_its_place_unless_the_keys_are_a_part(woken: list[float]) -> None:
     found: Turns[int] = Turns("test.turns")
     one_pass(found, [1, 2], {1, 2})

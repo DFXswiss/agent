@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Iterable
+from contextlib import nullcontext
 from typing import Any
 from uuid import UUID
 
@@ -49,14 +50,16 @@ class Link:
 
     # --- sending ---
 
-    def send(self, kind: str, **body: Any) -> None:
-        """Send one message now; a failure is logged (module docstring: nothing depends on it alone)."""
+    def send(self, kind: str, *, over: Any = None, **body: Any) -> None:
+        """Send one message now, on the thread of the duty `over` its own connection (`duty.Duty`), else over the lanes'
+        pool; a failure is logged (module docstring: nothing depends on it alone)."""
         text = json.dumps({"i": self.instance, "k": kind, **body}, separators=(",", ":"))
-        self._notify([(duty.CHANNEL, text)])
+        self._notify([(duty.CHANNEL, text)], over)
 
-    def _notify(self, messages: list[tuple[str, str]]) -> None:
+    def _notify(self, messages: list[tuple[str, str]], over: Any = None) -> None:
+        lent = self._context.pool.connection if over is None else lambda: nullcontext(over)
         try:
-            with self._context.pool.connection() as connection:
+            with lent() as connection:
                 connection.execute(bus.NOTIFY_ALL, ([name for name, _ in messages], [text for _, text in messages]))
         except Exception:
             LOG.error("mirror link: %d message(s) could not be sent", len(messages), exc_info=True)
@@ -77,18 +80,18 @@ class Link:
             return  # events reach every process through their own channel, as in the hub (`stream.service`)
         self._notify([(bus.STREAM_CHANNEL, bus.encode(self.instance, item))])
 
-    def tick(self) -> None:
-        """After each look of the duty: say the quota when it changed since it was last said."""
+    def tick(self, connection: Any) -> None:
+        """After each look of the duty, over its `connection`: say the quota when it changed since it was last said."""
         word = quota.word(self._context.config)
         if word != self._said:
-            self.send("guard", w=word)
+            self.send("guard", over=connection, w=word)
             self._said = word
 
-    def connected(self) -> None:
-        """The duty's connection listens: ask for the quota of the others, and in the hub look at everything a lost
+    def connected(self, connection: Any) -> None:
+        """The duty's `connection` listens: ask for the quota of the others, and in the hub look at everything a lost
         message may have named."""
         self._said = None
-        self.send("hello")
+        self.send("hello", over=connection)
         if self.role == duty.HUB:
             told.announce([])
             hubdecide.again(every=True)

@@ -148,26 +148,34 @@ def restart_state(connection: Connection, task_id: UUID, monitor: monitors.Monit
     return FAILED if placed >= RESTART_CAP else RUNNING
 
 
+def wanted(connection: Connection, monitor: monitors.Monitor, now: datetime) -> tuple[Newest, int] | None:
+    """The ended main session `place` follows with a new one, and the placements of the window so far; None while it
+    places nothing (module docstring). Only reads; the caller checked that the monitor may run."""
+    task_id = monitor.task_id
+    if not due(monitor, now) or monitors.live_main_session(connection, task_id) is not None:
+        return None
+    newest = newest_row(connection, task_id)
+    if monitors.has_ordered(connection, task_id) or newest is None or newest[1] not in ENDED:
+        return None
+    session, state, _created, reason, ended, _state_reason = newest
+    placed, failed = restarts(connection, task_id, now)
+    waits = state == "failed" and reason == REASON and now < ended + backoff(failed)
+    if waits or placed >= RESTART_CAP or failover.held(connection, session)[0]:
+        return None  # the backoff, the cap, or a person stopped it
+    return newest, placed
+
+
 def place(connection: Connection, task_id: UUID, now: datetime, *, online_seconds: int, effects: Effects) -> bool:
     """Place the task's main session for its due run (module docstring); True when a session was created."""
     task = lock_task(connection, task_id)
     monitor = monitors.load(connection, task_id, lock=True)
     if task is None or monitor is None or task.state == "closed" or not modes.is_on(connection, task_id, monitors.MODE):
         return False
-    if not due(monitor, now) or monitors.live_main_session(connection, task_id) is not None:
+    found = wanted(connection, monitor, now)
+    if found is None:
         return False
-    ordered = connection.execute(
-        "SELECT 1 FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'", (task_id,)
-    ).fetchone()
-    newest = newest_row(connection, task_id)
-    if ordered is not None or newest is None or newest[1] not in ENDED:
-        return False
-    session, state, created, reason, ended, state_reason = newest
-    placed, failed = restarts(connection, task_id, now)
+    (session, state, created, _reason, ended, state_reason), placed = found
     restart = state == "failed"
-    waits = restart and reason == REASON and now < ended + backoff(failed)
-    if waits or placed >= RESTART_CAP or failover.held(connection, session)[0]:
-        return False  # the backoff, the cap, or a person stopped it
     at = max(now, created + TICK)
     rechoice.after_failure(connection, task, at)  # after a start without a model access, before the placement
     # `task`: only a device that holds the key epochs of the sealed check and state (`load.with_monitor_keys`);

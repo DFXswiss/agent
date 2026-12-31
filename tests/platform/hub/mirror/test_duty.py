@@ -114,7 +114,7 @@ def test_a_process_whose_connection_broke_connects_again_and_keeps_the_jobs_runn
 ) -> None:
     runs = Runs()
     connected: list[int] = []
-    hub = of(hub_config, HUB, runs.lanes(HUB), on_connected=lambda: connected.append(1))
+    hub = of(hub_config, HUB, runs.lanes(HUB), on_connected=lambda _own: connected.append(1))
     with started(hub):
         until(lambda: hub.held == ALL)
         before = hub.pid
@@ -132,7 +132,7 @@ def test_a_mirror_process_that_is_not_ready_takes_nothing_from_the_hub(hub_confi
     ready = threading.Event()
     hub = of(hub_config, HUB, runs.lanes(HUB))
     looks: list[int] = []
-    mirror = of(hub_config, MIRROR, runs.lanes(MIRROR), ready=ready.is_set, on_tick=lambda: looks.append(1))
+    mirror = of(hub_config, MIRROR, runs.lanes(MIRROR), ready=ready.is_set, on_tick=lambda _own: looks.append(1))
     with started(hub, mirror):
         until(lambda: hub.held == ALL and len(looks) >= 3)
         assert not mirror.present

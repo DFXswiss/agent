@@ -46,6 +46,7 @@ from agent_hub.dfx_app import jobs as app_jobs
 from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.github_budgets import hub_meter
 from agent_hub.github_budgets import jobs as budget_jobs
+from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import RateLimiter
 from agent_hub.http.readlog import ReadLog
@@ -84,6 +85,8 @@ VERIFY_AGAIN_SECONDS = 480.0
 read of the jobs has to verify first, and less often than the hub's own job, which also decides on a new grant."""
 TEXTFILE_SECONDS = 60.0
 FILE_NAME = "agent_hub_mirror.prom"
+REQUESTS = "agent_hub_request"
+"""The start of the names of every series about requests (`timing.prom_lines`)."""
 
 
 class _Verified:
@@ -117,10 +120,12 @@ def ready(config: Any) -> bool:
     return provider is not None and provider.ready()
 
 
-def render(wall: float, hooks: frozenset[str]) -> str:
-    """The body of `agent_hub_mirror.prom`: the counters this process keeps in its memory, each with the label
-    `process="mirror"`, so they stay apart from the hub's own series of the same names."""
+def render(wall: float, hooks: frozenset[str], found: timing.Snapshot) -> str:
+    """The body of `agent_hub_mirror.prom`: the counters this process keeps in its memory and the durations of its
+    statements by job (`found`), each with the label `process="mirror"`, so they stay apart from the hub's own series of
+    the same names. The series of requests are left out: this process answers none of the Agent API."""
     lines = [
+        *(line for line in timing.prom_lines(found) if REQUESTS not in line.partition("{")[0]),
         *github_calls.CALLS.lines(),
         *etag_figures.lines(github_app.kept_by_client()),
         *pull_metrics.READ_FAILURES.lines(),
@@ -150,8 +155,9 @@ def write_textfile(context: Any) -> bool:
     directory = context.config.textfile_dir
     if directory is None:
         return False
-    body = render(time.time(), ledger.current_hooks(context.config))
+    body = render(time.time(), ledger.current_hooks(context.config), timing.TIMINGS.snapshot(interval=True))
     textfile.write_atomic(directory, body, name=FILE_NAME)
+    timing.TIMINGS.written()  # as the hub's file (`textfile.write`): the longest durations begin anew
     return True
 
 

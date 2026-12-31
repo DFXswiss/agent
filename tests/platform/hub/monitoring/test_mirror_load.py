@@ -10,10 +10,12 @@ For `SECONDS` seconds
   that lock without a bound, so the job runner's threads and connections are taken;
 - executors report their GitHub budgets, `REPORTS_PER_S` a second, through the real route;
 - GitHub's double answers the reconciliations of `REPOS` repositories, whose pull requests go on changing. The hub's
-  clock runs `SCALE` times as fast as the wall, so every pause of a lane counts `SCALE` times in the ages.
+  clock runs `SCALE` times as fast as the wall, so every pause of a lane counts `SCALE` times in the ages of the
+  reconciliations and of the reports, and the bound of a minute lies well within the run.
 
 The figures are printed (`pytest -s`): the longest time a delivery waited for the projector, the oldest reconciliation
-in the hub's time and the longest time a report waited for its fold.
+and the longest time a report waited for its fold, the last two in the hub's time. Every delivery and every report
+counts, also those still waiting at the end.
 
 The test is not marked `timing` (ADR-3753): its bounds are no speed of a request, a page or a statement, but the ages at
 which a build of merge facts stops taking the mirror's answer, and jobs that wait behind others exceed them by far."""
@@ -47,6 +49,7 @@ from tests.platform.hub import installation
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import both, double, pull, stored
 from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.mirror.support import until
 from tests.platform.hub.monitoring.github_capacity_volume import largest_reports
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_github_budgets import item, report
@@ -128,6 +131,7 @@ class Seen:
         self.lags: list[float] = []
         self.ages: list[float] = []
         self.waits: dict[int, float] = {}
+        """How long each report was seen waiting, in the hub's time; one that is never folded goes on counting."""
         self._arrived: dict[int, float] = {}
 
     def __enter__(self) -> Seen:
@@ -158,7 +162,7 @@ class Seen:
         now = time.monotonic()
         there = {int(row[0]) for row in rows}
         for found in there:
-            self.waits[found] = now - self._arrived.setdefault(found, now)
+            self.waits[found] = (now - self._arrived.setdefault(found, now)) * SCALE
 
     def _reconciled(self, connection: psycopg.Connection[Any]) -> None:
         now = self._clock()
@@ -179,8 +183,9 @@ def contending(job: Job, passes: list[float]) -> Job:
     return Job(job.name, job.interval_seconds, run, initial_delay_seconds=min(job.initial_delay_seconds, 1.0))
 
 
-def drive(watch: Watch, writer: psycopg.Connection[Any], github: GitHub, seen: Seen, clock: Fast) -> int:
-    """The arrivals of the module docstring for `SECONDS`; the deliveries stored."""
+def drive(watch: Watch, writer: psycopg.Connection[Any], github: GitHub, seen: Seen, clock: Fast) -> tuple[int, int]:
+    """The arrivals of the module docstring for `SECONDS`, and then no longer than `PROJECTED_S` until the last delivery
+    is projected; the deliveries and the reports stored."""
     began = time.monotonic()
     count = bursts = reports = 0
 
@@ -205,7 +210,8 @@ def drive(watch: Watch, writer: psycopg.Connection[Any], github: GitHub, seen: S
             changed = github.repos[f"dfxswiss/load-{reports % REPOS}"].pulls[1]
             changed.title, changed.updated = f"Changed {reports}", clock().strftime("%Y-%m-%dT%H:%M:%SZ")
         time.sleep(0.02)
-    return count
+    until(lambda: not seen.stored, PROJECTED_S)
+    return count, reports
 
 
 def test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock(
@@ -234,9 +240,8 @@ def test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock(
     assert len(jobs) > 90
     pool = open_pool(watch.hub.config.database, min_size=1, max_size=10, name="load")
     context = dataclasses.replace(watch.hub.app.state.hub, pool=pool, clock=clock)
-    count = 0
 
-    async def scene() -> int:
+    async def scene() -> tuple[int, int]:
         runner = HubJobs(jobs, context, lanes=True)
         await runner.prepare()
         runner.start()
@@ -247,21 +252,25 @@ def test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock(
 
     try:
         with Seen(migrated_db, clock) as seen, lock_held_nearly_always(migrated_db):
-            count = asyncio.run(scene())
+            count, reports = asyncio.run(scene())
     finally:
         pool.close()
-    waited = max(seen.waits.values(), default=0.0)
+    waited = max(seen.waits.values())
+    [(left,)] = watch.desk.rows("SELECT count(*) FROM hub.github_budget_report")
+    [(folded,)] = watch.desk.rows("SELECT COALESCE(sum(waits), 0)::int FROM hub.github_quota_wait")
     print(
         f"deliveries={count} projector_max_s={max(seen.lags):.2f}"
         f" projector_p50_s={sorted(seen.lags)[len(seen.lags) // 2]:.2f} reconciled_max_s={max(seen.ages):.0f}"
-        f" reports={len(seen.waits)} report_max_s={waited:.2f} blocked_passes={len(passes)}"
+        f" reports={reports} reports_left={left} report_max_s={waited:.0f} blocked_passes={len(passes)}"
         f" blocked_max_s={max(passes):.1f}"
     )
     assert max(passes) > HOLD_S / 2  # the other jobs did wait
-    assert len(seen.lags) > count * 0.9
+    assert len(seen.lags) == count  # every delivery was projected, and its wait counted
     assert max(seen.lags) <= PROJECTED_S
     assert max(seen.ages) <= RECONCILED_S
-    assert waited <= FOLDED_S
+    assert SECONDS * SCALE > 2 * FOLDED_S  # the run is long enough to break the bound
+    assert waited <= FOLDED_S  # also of the reports left at the end
+    assert folded == reports - left  # each report holds one wait: every other one was folded once
 
 
 def production_shape(watch: Watch) -> list[dict[str, Any]]:
@@ -364,6 +373,7 @@ def test_a_pass_of_the_fold_ends_at_a_held_lock_and_after_its_time(
     times = iter([0.0, 1.0, budget_jobs.FOLD_PASS_S])
     first = budget_jobs.fold_due(watch.hub, timer=lambda: next(times))
     assert 2 <= first < 21  # two steps
-    assert budget_jobs.FOLD.left() == {}
+    assert budget_jobs.FOLD.left() == {budget_jobs.FOLD_JOB: 3}  # reports are left: the longer wait stays
     assert first + budget_jobs.fold_due(watch.hub) == 21
+    assert budget_jobs.FOLD.left() == {}
     assert watch.desk.rows("SELECT sum(waits)::int FROM hub.github_quota_wait") == [(21,)]

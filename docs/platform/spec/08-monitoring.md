@@ -446,7 +446,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Not counted: a repository whose reader is not `ok` or whose reading GitHub refuses has no series; its failure is alarmed by `agent-hub-pulls-read-failing`
   - Type: gauge
   - Labels: `repository` / – / `holder` (`hub`, `mirror`)
-- File `agent_hub_mirror.prom`: the mirror process writes the counters its own jobs keep in memory (the requests to GitHub, the reads of the pull reader and the ledger's counters) beside `agent_hub.prom`, each series with the label `process="mirror"`, so a sum over the server counts both processes
+- File `agent_hub_mirror.prom`: the mirror process writes the counters its own jobs keep in memory (the requests to GitHub, the reads of the pull reader and the ledger's counters) and the durations of its database statements by job (`agent_hub_statements_total`, `agent_hub_statement_seconds_total`, `agent_hub_statements_over_budget_total`, `agent_hub_statement_duration_seconds_max`, `agent_hub_statement_info` and `agent_hub_timing_failures_total`, §3.1) beside `agent_hub.prom`, each series with the label `process="mirror"`, so a sum over the server counts both processes; it answers no request of the Agent API and writes no series of requests
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -728,6 +728,7 @@ The fields, statuses, owners and what is and is not timed are defined in `agent_
 **Alarm and view** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7).
 The figures live in the hub process and start anew at each hub start; Prometheus keeps them across starts, and `increase()` spans the reset of a counter.
 There is one hub process per database ([hub-operation.md §1](../runbooks/hub-operation.md)), so nothing is merged across processes; the label `server` names the hub host.
+The mirror process writes the statements of its own jobs with the label `process="mirror"` into a file of its own ([ADR-4716](../adr/4716-the-mirror-runs-in-a-process-of-its-own.md)); a query that joins `agent_hub_statement_info` aggregates it by `statement` first, since both processes may name one shape.
 
 - `agent-hub-request-over-budget` (§5) fires per route (`server`, `method`, `route`, `kind`) while the longest request of the last 15 minutes is above 100 ms.
   The condition reads `agent_hub_request_duration_seconds_max`, the longest request the hub kept per file, so one request is enough, also the first of a route after a hub start, which `increase()` of a new series does not count.

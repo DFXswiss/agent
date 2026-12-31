@@ -157,6 +157,24 @@ def up_text(number: str) -> str:
     return f"Monitor #{number} läuft wieder."
 
 
+def _told(connection: Connection, task_id: UUID) -> tuple[datetime | None, str | None, datetime | None]:
+    """The told state of a monitor that has a record (module docstring)."""
+    found = connection.execute(
+        "SELECT down_since, down_restart, down_ok_at FROM hub.monitor WHERE task_id = %s", (task_id,)
+    ).fetchone()
+    return cast(tuple[datetime | None, str | None, datetime | None], found)
+
+
+def moves(connection: Connection, monitor: monitors.Monitor, now: datetime) -> bool:
+    """Whether `sweep` would tell something or end the told state: its conditions, read without a lock; the caller
+    checked that the monitor may run (ADR-4716 section 7)."""
+    down_since, down_restart, _down_ok_at = _told(connection, monitor.task_id)
+    down = judge(connection, monitor, now)
+    if (down_since is None) != (down is None):
+        return True
+    return down is not None and (down_restart, down.restart) == (RUNNING, FAILED)
+
+
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> list[UUID]:
     """The dead-man alert of one monitor (module docstring), the task and the monitor locked; the devices to tell of a
     new Telegram message (`notice_now`)."""
@@ -164,10 +182,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> list[UUID]:
     monitor = monitors.load(connection, task_id, lock=True)
     if task is None or monitor is None or not monitors.active(connection, task):
         return []
-    told = connection.execute(
-        "SELECT down_since, down_restart, down_ok_at FROM hub.monitor WHERE task_id = %s", (task_id,)
-    ).fetchone()
-    down_since, down_restart, down_ok_at = cast(tuple[datetime | None, str | None, datetime | None], told)
+    down_since, down_restart, down_ok_at = _told(connection, task_id)
     down = judge(connection, monitor, now)
     number = _number(connection, task_id)
     event: tuple[str, str] | None = None

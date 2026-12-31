@@ -548,6 +548,11 @@ It is no second hub process: it answers no request of the Agent API and sends no
 - Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
 - A second mirror process is a standby: it takes over the moment the first one ends.
   During a release, start the new one before the old one stops.
+- **A pass that never ends** ends the mirror process, which starts anew, but not the hub: the hub answers requests and does not end itself for one job.
+  While it runs the jobs itself, such a pass holds the duty of that one job, and no mirror process gets it; the other four jobs and all requests go on.
+  One of the three `late` or `unfolded` alarms below names the job, with `took <job>` in the hub's log and no `left <job>` since.
+  Restart the hub: the pass ends with its process, its transaction is rolled back, and the next holder does the work again.
+  This is the case for `ghmirror.compare` and `deliveryledger.compare` as well, whose standstill has no alarm of its own here: `gave up` or `left` missing for one job after a mirror process started is its sign.
 
 **Release order.**
 

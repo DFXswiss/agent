@@ -88,6 +88,39 @@ def test_two_readers_ask_github_as_often_as_the_one_did(scene: Scene, apart: boo
     assert marked >= FIXED_NOW + timedelta(seconds=60)
 
 
+def test_a_new_holder_goes_on_where_the_last_reconciliation_stood(two: Two) -> None:
+    """ADR-4716 section 3: the process that takes the job over knows from the database when each repository was
+    reconciled last, so each stays on its minute; one that is overdue is read at once."""
+    scene = two.scene
+    ages: list[float] = []
+
+    def oldest() -> float:
+        rows = [scene.one("SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s", n) for n in (NAME, DOCS_NAME)]
+        return max((scene.clock() - row[0]).total_seconds() for row in rows)
+
+    def taken_over() -> None:
+        two.job = Reconciler(
+            scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True, found_wait=FOUND_WAIT_SECONDS
+        )
+        reconciler._STATE["reconciler"] = two.job
+
+    for _ in range(80):
+        two.both()
+    taken_over()
+    count = len(scene.github.queries)
+    two.both()
+    assert "reconcile" not in scene.operations()[count:]  # neither is due yet
+    for _ in range(80):
+        two.both()
+        ages.append(oldest())
+    assert max(ages) <= 65
+    scene.clock.advance(100)  # nobody ran the job
+    taken_over()
+    count = len(scene.github.queries)
+    reconciler.reconcile(scene.context)
+    assert scene.operations()[count:].count("reconcile") == 2
+
+
 def test_a_change_without_an_event_is_read_by_the_reconciliation_and_announced(two: Two) -> None:
     for _ in range(5):
         two.both()

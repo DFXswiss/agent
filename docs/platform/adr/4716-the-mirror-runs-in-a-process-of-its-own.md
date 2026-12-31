@@ -58,6 +58,8 @@ So this decision removes both.
 6. **No work is lost** by a crash, a stop or a takeover, because a job finds its work in the database: the stored deliveries after the position, the reports not folded, the repositories whose reconciliation is due.
    A pass cut in the middle rolls its transaction back.
 7. A pass beyond its bound (120 seconds for the projector and the fold, 600 for the jobs that wait for GitHub) cannot be ended from outside its thread, so the mirror process ends itself and is started again.
+   The hub does not end itself for it, since it answers the requests: while it runs the lanes, such a pass keeps the duty of its one job until the hub restarts ([runbook](../runbooks/hub-operation.md#31-the-mirror-process-adr-4716)).
+8. The next holder of the reconciliation begins where the last one stood: each repository is due 60 seconds after `hub.core_repo.reconciled_at`, so a takeover lets none grow older than that and the time of the takeover.
 
 ## 4. What the two processes share
 
@@ -106,6 +108,8 @@ A pass folded once a second and at most three reports of production's shape, and
 - A pass repeats its steps until no report is left, for at most 5 seconds.
   Each step stays as small as before, one transaction with the audit rows last, so it holds the audit lock no longer than before.
 - A step waits for a lock at most 80 to 2,560 ms, longer after each refusal, and a pass ends after three refused steps or a second of such waits (section 7).
+  The longer wait stays until no report is left.
+  With a wait that began at 80 ms again after each success, a lock held for a second at a time let one step of three reports through in about 3.3 seconds, by the bounds of the waits and the pause: 9 in 10 seconds, while 12 arrive.
 - The backlog of 40,000 reports needs more than 11.1 reports a second beside the 1.2 that arrive.
   Section 8 names what was measured.
 
@@ -140,13 +144,16 @@ This is read from the code and from the sum of the waits; who held the lock in a
 1. **Look first, without a lock.**
    A step takes the lock only when a read before it says that it would write; what it then writes it decides again under the lock.
    So a pass over many tasks without a change takes no lock, which is also what shortens the queue for everybody else.
+   `monitor.sweep` looks at each monitored task and at each waiting orchestrator by the same functions that then decide under the lock.
+   Its first step, which ends the runs of monitors that may no longer run, needs no look: it changes only rows that are due and never takes the audit lock, unless it was refused a row several times (point 2).
+   Two parts take the lock without a look: a row of `models.access_pending`, because an open row is work by itself, and the notice of `models.access_review` to the admins of an organization with a waiting session.
 2. **Wait briefly.**
    Each step is a transaction whose waits for a lock are bounded (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`): to 80 ms in the first two tries, then to 160, 320, 640, 1,280 and at most 2,560 as it is refused again.
    A refused step is rolled back whole.
    Above 320 ms only the audit lock is waited for, and as the first lock of the transaction, so a step that waits long holds no row a request could wait for.
 3. **End early, come back soon.**
    A pass ends after three refused steps, or once its refused steps waited a second together, so it holds its thread and connection for less than 3.6 seconds of waiting.
-   It runs again after 1 second, doubled up to 8 while passes in a row leave something over.
+   It runs again after 1 second, doubled up to 8 while passes in a row leave something over and finish nothing.
 4. **Nobody starves, nothing is lost.**
    The refused steps come first in the next pass with a longer wait, and PostgreSQL grants a lock in the order of the waits.
    A refused wait loses its place in that order, so a step gets its turn once its wait outlasts the writers that queue before it.
