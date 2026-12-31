@@ -842,11 +842,11 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
-    taken before the row's (`tasks.lock_claims`), and between them the lock of its heads (`agent_hub.pulls.locks`),
-    under which no push moves a base: the merge state of an answer the base moved under is not written
-    (`Context.seen`)."""
-    tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
+    taken before the row's (`tasks.lock_claims`), and before it the lock of its heads (`agent_hub.pulls.locks`), under
+    which no push moves a base: the merge state of an answer the base moved under is not written (`Context.seen`).
+    Routes of the Agent API take the claim lock, so nobody waits for the heads while holding it."""
     locks.lock_heads(connection, repo.id)
+    tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     began = context.seen
     moved = began is not None and began.moved(seen(connection, repo, pull.number), pull.base)

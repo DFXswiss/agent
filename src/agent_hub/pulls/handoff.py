@@ -183,18 +183,36 @@ MOVES = tuple(name for name in WRITTEN if name not in QUIET)
 """The written columns whose change moves `changed_at` (`store_pull` without `read`), the derived ones included:
 `_pulls` reads every one of them (`PULL_COLUMNS`)."""
 CHANGED = (
-    "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s"
+    "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = ANY(%s)"
     " AND (changed_at IS NULL OR changed_at < %s)"
 )
-"""Move `changed_at` of a row whose `read_at` stays (as `agent_hub.records.store.VISUAL_CHANGED`): the trigger takes
+"""Move `changed_at` of rows whose `read_at` stays (as `agent_hub.records.store.VISUAL_CHANGED`): the trigger takes
 `read_at` for a change of a column outside `QUIET` and keeps an own `changed_at` only in an update of none of them."""
 OUTDATED = (
     "UPDATE hub.core_pull SET changed_at = GREATEST(%s, changed_at, read_at) + interval '1 microsecond'"
-    " WHERE repo_id = %s AND number = %s AND state = 'open'"
+    " WHERE repo_id = %s AND number = ANY(%s) AND state = 'open'"
 )
 """Move `changed_at` for a delivery that changes what the kept facts say but no column of the row (`_outdate`,
 ADR-3487). Always beyond the row's newest time, not only beyond the hub's: facts and a Ready's note compare with exactly
 these times, so whichever of them comes first, none of them can pass for one that knew the delivery."""
+NOT_CURRENT = (
+    "UPDATE hub.core_pull p SET mergeable_current = false, class = n.class, counted = n.counted,"
+    " merge_ready = n.merge_ready, release = n.release, review1_on_head = n.review1_on_head,"
+    " review2_on_head = n.review2_on_head"
+    " FROM unnest(%s::integer[], %s::text[], %s::boolean[], %s::boolean[], %s::boolean[], %s::boolean[],"
+    " %s::boolean[]) AS n (number, class, counted, merge_ready, release, review1_on_head, review2_on_head)"
+    " WHERE p.repo_id = %s AND p.number = n.number"
+)
+"""The merge state of the pull requests into a moved base is not current any more, with their derived columns
+(`DERIVED`): one statement for all of them, each found by the unique key and locked before (`_pulls`)."""
+DERIVED = ("class", "counted", "merge_ready", "release", "review1_on_head", "review2_on_head")
+"""The columns `derived` computes, in the order of `NOT_CURRENT`."""
+CLASS_CHANGES = (
+    "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause,"
+    " delivery_seq) SELECT n.id, %s, %s, n.number, %s, 'class', n.old, n.new, 'delivery', %s"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::text[]) AS n (id, number, old, new)"
+)
+"""The class changes of the pull requests into a moved base (`_change` for one row)."""
 NEW_PULL = {
     "mergeable": None,
     "mergeable_current": False,
@@ -458,6 +476,26 @@ def derived(facts: derive.Facts, repo: Repo) -> dict[str, object]:
     return dict(derive.derive(facts, repo.counting_base).columns())
 
 
+def _facts(row: Mapping[str, Any]) -> derive.Facts:
+    """The facts of a row of `PULL_COLUMNS` its derived columns are computed from."""
+    return derive.Facts(
+        state=row["state"],
+        draft=row["draft"],
+        title=row["title"],
+        labels=row["labels"],
+        base=row["base"],
+        head=row["head"],
+        head_sha=row["head_sha"],
+        mergeable=row["mergeable"],
+        mergeable_current=row["mergeable_current"],
+        ci=row["ci"],
+        review1_result=row["review1_result"],
+        review1_head_sha=row["review1_head_sha"],
+        review2_result=row["review2_result"],
+        review2_head_sha=row["review2_head_sha"],
+    )
+
+
 def store_pull(
     connection: Any,
     repo: Repo,
@@ -474,24 +512,8 @@ def store_pull(
     request's payload (a check or a push of its base), so `read_at`, `written_by` and `delivery_seq` stay those of its
     last read and only a change of a column of `MOVES` moves `changed_at` (`CHANGED`)."""
     row = {**(old if old is not None else NEW_PULL), **values}
-    facts = derive.Facts(
-        state=row["state"],
-        draft=row["draft"],
-        title=row["title"],
-        labels=row["labels"],
-        base=row["base"],
-        head=row["head"],
-        head_sha=row["head_sha"],
-        mergeable=row["mergeable"],
-        mergeable_current=row["mergeable_current"],
-        ci=row["ci"],
-        review1_result=row["review1_result"],
-        review1_head_sha=row["review1_head_sha"],
-        review2_result=row["review2_result"],
-        review2_head_sha=row["review2_head_sha"],
-    )
     previous_class = row["class"]
-    row.update(derived(facts, repo))
+    row.update(derived(_facts(row), repo))
     written = [Jsonb(row[name]) if name == "ci_counts" else row[name] for name in WRITTEN]
     if old is None:
         connection.execute(
@@ -512,7 +534,7 @@ def store_pull(
             (*written, repo.id, number),
         )
         if any(old[name] != row[name] for name in MOVES):
-            connection.execute(CHANGED, (now, repo.id, number, now))
+            connection.execute(CHANGED, (now, repo.id, [number], now))
     before: Mapping[str, Any] = old if old is not None else {}
     found: list[tuple[str, object, object]] = []
     kind = _state_change(before.get("state"), row["state"])
@@ -740,9 +762,9 @@ def _pull_request(hand: Hand) -> list[Read]:
     return [Read(key, "pull_request", readied=readied[0] if readied else None, closed=closed)]
 
 
-def _outdate(hand: Hand, number: int) -> None:
-    """The kept facts of the open pull request miss what this delivery says (`OUTDATED`)."""
-    hand.connection.execute(OUTDATED, (hand.now, hand.repo.id, number))
+def _outdate(hand: Hand, numbers: Sequence[int]) -> None:
+    """The kept facts of the open pull requests miss what this delivery says (`OUTDATED`)."""
+    hand.connection.execute(OUTDATED, (hand.now, hand.repo.id, list(numbers)))
 
 
 def _review(hand: Hand) -> list[Read]:
@@ -750,7 +772,7 @@ def _review(hand: Hand) -> list[Read]:
     if number is None:
         return []
     if hand.event == "pull_request_review":  # every state counts: a mere remark replaces its author's approval
-        _outdate(hand, number)
+        _outdate(hand, [number])
     return [Read(Key.pull(hand.repo.id, number), "review")]
 
 
@@ -763,7 +785,7 @@ def _comment(hand: Hand) -> list[Read]:
         return []
     # a new comment shows in GitHub's count of them (`automerge.readied.digest`), an edited or deleted one may not
     if hand.payload.get("action") in ("edited", "deleted") and not review_columns.records():
-        _outdate(hand, number)
+        _outdate(hand, [number])
     return [Read(Key.pull(hand.repo.id, number), "comment")]
 
 
@@ -835,6 +857,25 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
         heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now)
 
 
+def _not_current(hand: Hand, pulls: Sequence[Mapping[str, Any]]) -> None:
+    """The merge state of `pulls`, locked and current until now, is not current any more: what `store_pull` with `read`
+    False writes for one of them, in three statements for all. A route that links or closes a task waits for these rows
+    (`agent_hub.pulls.locks`), so the time they are held must not grow by several statements with each pull request."""
+    connection, repo = hand.connection, hand.repo
+    numbers = [old["number"] for old in pulls]
+    found = [derived(_facts({**old, "mergeable_current": False}), repo) for old in pulls]
+    connection.execute(NOT_CURRENT, (numbers, *([row[name] for row in found] for name in DERIVED), repo.id))
+    connection.execute(CHANGED, (hand.now, repo.id, numbers, hand.now))
+    moved = [
+        (new_id(hand.now), old["number"], derive.change_value(old["class"]), derive.change_value(row["class"]))
+        for old, row in zip(pulls, found, strict=True)
+        if old["class"] != row["class"]
+    ]
+    if moved:
+        columns = [list(column) for column in zip(*moved, strict=True)]
+        connection.execute(CLASS_CHANGES, (repo.org_id, repo.id, hand.now, hand.seq, *columns))
+
+
 def _push(hand: Hand) -> list[Read]:
     connection, repo = hand.connection, hand.repo
     ref = hand.payload.get("ref")
@@ -862,15 +903,16 @@ def _push(hand: Hand) -> list[Read]:
         reads.append(Read(Key.branch_of(repo.id, branch), "push"))
     judged = light.platform_runs(repo_of(hand.payload) or "")
     # the merge state and the definition are those of the base's tip, whether the hub lists the base or not
-    for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
-        if old["mergeable_current"]:
-            values = {"mergeable_current": False}
-            store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
-        # judged: whatever changed above, the definition of the checks may have (module docstring); an unlisted base has
-        # no row that tells a read under way of the push, so its pull requests do (`store.Seen`)
-        if judged or not (listed or old["mergeable_current"]):
-            _outdate(hand, old["number"])
-        reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
+    into = _pulls(connection, repo, "base = %s AND state = 'open'", (branch,))
+    current = [old for old in into if old["mergeable_current"]]
+    if current:
+        _not_current(hand, current)
+    # judged: whatever changed above, the definition of the checks may have (module docstring); an unlisted base has no
+    # row that tells a read under way of the push, so its pull requests do (`store.Seen`)
+    outdated = [old["number"] for old in into if judged or not (listed or old["mergeable_current"])]
+    if outdated:
+        _outdate(hand, outdated)
+    reads.extend(Read(Key.pull(repo.id, old["number"]), "base_moved") for old in into)
     rows = connection.execute(
         "SELECT number FROM hub.core_pull WHERE repo_id = %s AND head = %s AND state = 'open' ORDER BY number",
         (repo.id, branch),

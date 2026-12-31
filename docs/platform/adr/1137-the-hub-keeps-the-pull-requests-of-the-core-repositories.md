@@ -294,6 +294,7 @@ Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repo
 - The prefix's lock is one of 256 in all (`hub.core_pull_title_lock`, the hash of the organization and the prefix together modulo 256), which the triggers and `tasks.lock_claims` take alike: a transaction that writes many tasks or titles holds at most 256 of them, whatever the number of organizations, never one per task, and two prefixes of one bucket only wait for each other.
 - A backup restore, alone on the database, takes no prefix lock, as it takes no task lock.
 - The sync of the list takes the locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`sync.write_list`), as a close takes them, so the two never wait for each other.
+  Since 2026-12-31 it locks the organization's rows of `core_repo` before them ([ADR-3826](3826-the-hub-judges-the-database-change-notice.md), third amendment).
 - The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
 - For the same reason a change of it alone moves no `changed_at` (ADR-1316 P5, `hub.core_pull_changed()`), the back-fill included; a changed title still does.
 - `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.

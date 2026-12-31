@@ -263,14 +263,23 @@ Points 1 and 3 of the second amendment are extended; the rest stands.
    So a push to an unlisted base now moves `changed_at` in every repository, not only where the platform runs the light checks.
    Where the base moved until the write, the last known merge state stays and is not current, and the pull request is read again after two seconds, like one whose merge state GitHub still computes.
    Any other change of a pull request into an unlisted base counts as a move too, and so does its first read; each costs one read more.
+   So does every delivery of a check of its head or of a review that arrives during the read, since it moves `changed_at` as well.
+   The merge state is then not current for these two seconds and current again with the next read, and the facts are built twice instead of once.
+   That is the price of a base without a row of its own; a listed base does not pay it.
 2. **One lock order for the writers of a repository's heads (new).**
    The reconciliation locked the pull requests into a moved branch and then wrote the checks of the next branch.
    The delivery of a check locks the check first and then, by a trigger, the pull requests of its head, so the two could wait for each other.
    The trigger runs between two checks of one writer, so no order of the rows alone serves all of them.
-   The reconciliation's first page, the read of a pull request, the hand-off of a push and that of a check now take one advisory lock of the repository first (`agent_hub.pulls.locks`, which names the whole order).
+   The reconciliation's first page, the read of a pull request, the hand-off of a push and that of a check now take one advisory lock of the repository before those rows (`agent_hub.pulls.locks`, which names the whole order).
    The reconciliation also locks every pull request it may write before the first one, in the order of their numbers, as the merge executor locks those of a base.
    It locks the row of the repository in a mode the foreign keys of other writers' rows pass.
    All four run in the background and in short transactions without a request to GitHub; no route takes the lock.
+   Some routes take the claim lock of the repository, which the read of a pull request takes too: a device's involvement row and a task that is created, closed or opened again.
+   So the lock of the heads comes before the claim lock, and nobody waits for the heads while a route waits for that one.
+   The list's sync locks its rows of `core_repo` before the claim locks for the same reason (`agent_hub.pulls.sync`).
+   Those routes also write rows of `core_pull`, which a push or a reconciliation holds until its end.
+   The hand-off of a push therefore writes the open pull requests into the moved base in at most four statements, no longer in up to four for each.
+   `tests/platform/hub/contexts/test_heads_lock_timing.py` measures the longest holds and the routes behind them against the maximum of an endpoint.
 3. **The generation is that of the decision's own read (extends point 3).**
    The executor's assessor reads the request first, and the stored decision then reads the facts itself.
    The assessment named the generation of the first read: none where a build was kept only between the two, and then no later check asked about the facts.
