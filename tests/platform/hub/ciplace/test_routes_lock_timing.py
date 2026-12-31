@@ -7,9 +7,8 @@ to 3.6 s (2026-12-18).
 No route takes the placement lock (`store` "Time"): `place` only stores the request, `poll` reads, `report` and
 `cancel` lock only their own row, and the routes' write log rows wait for their place in the chain instead of waiting
 for the lock (`readwait.CI_PLACEMENT_ROUTES`, migration `20261222210500_audit_wait_ci_placement`). The job runs again
-and again in a thread beside the requests and only tries the lock (`try_audit_lock`): a step that finds it held is
-rolled back and tried again, so the job places the checks in the gaps between two holds, and none of its statements
-waits.
+and again in a thread beside the requests and takes the audit lock nowhere: its steps take the placement lock alone
+(`occupancy.lock_alone`), so the job places the checks also while the audit lock is held.
 
 Measured at the hub (`agent_hub.http.timing`), each route with its own figures and every statement of the routes and
 of the job: `room`; `place` (new requests); `place` again with the same tickets; `poll` (until the job placed them);

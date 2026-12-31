@@ -68,6 +68,8 @@ WAITING_STARTS = 1_000
 """Granted work starts within the reservations' window, spread over the devices."""
 NAMED_SESSIONS = 1_000
 """The sessions the measured heartbeat names, all at work: the most one frame may name (03-api.md section 6.2)."""
+BESIDE = 5
+"""The entries of `reported_states` beside the sessions: `presence.FRAME`, `BACK`, `WHOLE`, `UNSTEADY` and `BEFORE`."""
 UNBOUNDED = 10_000
 """The sessions each column of the first trim holds before it: ten full frames, five times what the hub keeps."""
 TRANSITIONS = 3
@@ -254,7 +256,7 @@ def _watchdog(
         for state in ("working", "idle"):
             _beat(connection, device, desk.hub.clock.advance(1), {session: state})
         now = desk.hub.clock()
-        assert _held(connection, device) == (presence.KEPT_SESSIONS, presence.KEPT_SESSIONS + 4)
+        assert _held(connection, device) == (presence.KEPT_SESSIONS, presence.KEPT_SESSIONS + BESIDE)
         assert watchdog.judged(connection, own, device, "idle", now, now=now).ended is not None
         figures["watchdog.ENDED_SQL"] = _slowest(lambda: connection.execute(watchdog.ENDED_SQL, (own,)).fetchone())
         figures["watchdog.judged (waiting session)"] = _slowest(
@@ -272,8 +274,8 @@ def _watchdog(
 
 
 def _held(connection: Any, device: UUID) -> Any:
-    """How many entries the row of the device holds in `worked_at` and in `reported_states`: there four beside the
-    sessions, `presence.FRAME`, `BACK`, `UNSTEADY` and `BEFORE`."""
+    """How many entries the row of the device holds in `worked_at` and in `reported_states`, there `BESIDE` that are no
+    sessions."""
     return connection.execute(
         "SELECT (SELECT count(*) FROM jsonb_object_keys(worked_at)),"
         " (SELECT count(*) FROM jsonb_object_keys(reported_states)) FROM hub.device_presence WHERE device_id = %s",
@@ -316,7 +318,7 @@ def _reconnect(desk: Desk, task: str, session: str, figures: dict[str, list[floa
                 assert presence.connect(connection, device, "hub-reconnect", now, window) is not None
             if turn:  # the first one has no words from before yet
                 connects.append(time.perf_counter() - started)
-            assert _held(connection, device) == (presence.KEPT_SESSIONS, 4)
+            assert _held(connection, device) == (presence.KEPT_SESSIONS, BESIDE)
         ((before,),) = connection.execute(
             "SELECT count(*) FROM hub.device_presence, jsonb_object_keys(reported_states -> %s::text)"
             " WHERE device_id = %s",
@@ -357,7 +359,7 @@ def _first_trim(desk: Desk, owner: psycopg.Connection[Any], figures: dict[str, l
             started = time.perf_counter()
             _beat(connection, device, now, states)
             found.append(time.perf_counter() - started)
-            assert _held(connection, device) == (presence.KEPT_SESSIONS, NAMED_SESSIONS + 4)
+            assert _held(connection, device) == (presence.KEPT_SESSIONS, NAMED_SESSIONS + BESIDE)
     figures["presence.heartbeat (first trim)"] = found
 
 

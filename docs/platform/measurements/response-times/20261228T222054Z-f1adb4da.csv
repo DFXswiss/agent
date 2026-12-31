@@ -1,6 +1,0 @@
-f1adb4da,2026-12-28T22:19:27.883Z,6.7,,DELETE /v1/github-identities/{id}
-f1adb4da,2026-12-28T22:19:40.061Z,5.5,,DELETE /v1/mailboxes/{id}
-f1adb4da,2026-12-28T22:19:15.369Z,5.7,,PUT /v1/device/github-identities/{id}
-f1adb4da,2026-12-28T22:19:23.423Z,5.8,,PUT /v1/device/mailboxes/{id}
-f1adb4da,2026-12-28T22:19:35.465Z,4.7,,PUT /v1/github-identities/{id}
-f1adb4da,2026-12-28T22:19:44.603Z,8.9,,PUT /v1/mailboxes/{id}

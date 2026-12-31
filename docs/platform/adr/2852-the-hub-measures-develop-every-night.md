@@ -11,6 +11,7 @@ Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a 
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
 Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
 Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a line that changes the maximum a person set for its row, or brings a new row a higher one than the default, stays out (point 8).
+Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -94,6 +95,12 @@ Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a 
     A VM the hub gave up, by a stop or because its device was offline, counts within every bound until its device has written that it ended, at most two hours after its start: no VM lives longer.
     CI checks and test runs go first: while one waits for a device, no measuring VM is placed on a device that could run it, whatever room it has now, and the VMs that already run stay (`agent_hub.measuring.precedence`).
     A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
+    A guaranteed share keeps a run going whatever waits (amendment of 2026-12-31, [#4740](https://github.com/DFXswiss/agent/pull/4740)): while an organization has fewer placed measuring VMs than half of those its setting allows in all, rounded up, the next one is placed although a check or a test run waits.
+    That is 4 of the default 8 VMs, and the setting moves it: no number of its own is set.
+    Before, one check or test run without room held every device that could run it, without an end, so on a day with something always waiting a run got no VM for hours.
+    A VM of the share takes a device nothing waits for when one has room, and only else one that is waited for.
+    The share lifts this one precedence alone: the free share for people, the bounds, the device that stays for the CI, the low load for endpoints and the room of the device hold for it as for every measuring VM.
+    So the share gives a run its turn and never room that is not there: while no device has room beside the free share, nothing is placed, and the limits below end the run with their reason.
     A VM no device took within 12 hours stays not finished when no device started a VM of its organization within the same time: one that waits for its turn within the bounds is still measured, and a placement a device refused or never started is no such turn.
     A VM that started and was lost later is one.
     A run always ends: a VM that measures and still waits 20 hours after the start of its run stays not finished, whatever else goes on, and one that enters the results after 24 hours.
@@ -226,6 +233,21 @@ Of a repository they missed later it keeps the time of the first pass that did s
   | 3 | 3.6 h | 8.5 h | 5.7 h | 13.4 h |
 
   With one such device the four alone would reach the last limit and leave no time for the fifth repository, so there are two; a third one would save little and take one more device.
+- On a day on which something always waits, a run has its guaranteed share alone (point 12).
+  The figures come from this repository's lists on 2026-12-31, 1,171 rows in 275 VMs with 92.6 core hours, by the same calculation and with the same 5 minutes of set-up:
+
+  | VMs at a time | Hours | with set-up |
+  |---|---|---|
+  | 2 | 10.5 | 22.0 |
+  | 3 | 7.0 | 14.7 |
+  | 4, the share of the default | 5.3 | 11.0 |
+  | 8, all of the default | 4.4 | 9.3 |
+
+  So with 4 the run ends within its limit of 20 hours also when it never gets more, and with 2 it would not.
+  The four repositories of the first table together take about 16.0 hours with 4, estimated for the other three from their sums in that table.
+  Devices without room are left out here as well: they make a run longer, and the share does not change that.
+- The share costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, on average 18 cores in this calculation, and never more than the bounds allowed before.
+  A check or a test run that waits can therefore wait for one of these VMs to end, at most 2 hours.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
@@ -237,5 +259,8 @@ Of a repository they missed later it keeps the time of the first pass that did s
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
 - **Larger bounds at night**: a run that ends late or a morning with many checks would meet a full fleet, and a bound that holds at every hour needs no clock.
+- **A bound on the time a waiting check goes first**: with many checks a day another one is always new, so a run would still wait without an end.
+- **A share of its own in the setting**: one more number to keep right, while half of the bound in all follows it.
+- **A share of cores instead of VMs**: the small VMs would fill it again and again, and a VM of 8 cores would wait until none of them is left.
 - **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
 - **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

@@ -168,6 +168,33 @@
 # the alert fires as well when they are older than 900 (hubfacts.BOUND_S). The
 # hub's log line pulls.facts late names the heads and their wait.
 #
+# agent-hub-mirror-projector-late (warning, 2m). The oldest stored GitHub
+# delivery the mirror has not projected is older than 30 seconds
+# (agent_hub_github_mirror_lag_seconds of agent_hub.prom; ADR-4716): the
+# projector runs every second, so it stands still, and a build of merge facts
+# asks GitHub instead of the mirror. The rule is held during a rebuild
+# (agent_hub_github_mirror_rebuild names a state other than none), when the lag
+# is the age of the deliveries the replay walks.
+#
+# agent-hub-mirror-reconciliation-late (warning, 2m). The newest complete
+# reconciliation of a coordinated repository began more than 120 seconds ago
+# (agent_hub_github_reconciled_age_seconds of agent_hub.prom, by repository;
+# ADR-4716): the mirror proves no build of this repository. A repository the
+# reader cannot read has no series; its failure is alarmed by
+# agent-hub-pulls-read-failing.
+#
+# agent-hub-github-reports-unfolded (warning, 2m). The oldest budget report of
+# an executor waits longer than 60 seconds for its fold
+# (agent_hub_github_budget_report_age_seconds of agent_hub.prom; ADR-4716): the
+# views of the GitHub capacity miss what the devices used since then.
+#
+# agent-hub-mirror-process-gone (warning, 10m). A mirror process ran within the
+# last 24 hours and none runs now (agent_hub_mirror_duty{holder="mirror"} of
+# agent_hub.prom; ADR-4716): the hub runs its jobs itself meanwhile, on its own
+# processor time, so nothing is lost and a build may ask GitHub more often.
+# Without a mirror process ever the rule never fires; a day after its removal
+# the rule ends by itself.
+#
 # agent-hub-database-growth (warning, 60m). The hub database grew by more than
 # 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
 # hours earlier: two samples, no state in the hub; task 01a2699c). After
@@ -1031,6 +1058,222 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [120] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-mirror-projector-late
+        title: Agent hub's webhook mirror stands still
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The oldest GitHub delivery the mirror has not projected is older than 30 seconds
+          description: >-
+            agent_hub_github_mirror_lag_seconds stays above 30 for 2 minutes
+            outside a rebuild (ADR-4716). The projector runs every second, so it
+            stands still; builds of merge facts ask GitHub meanwhile. The answer
+            of the mirror process's GET /health and its log name the job; the
+            runbook is hub-operation.md.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_github_mirror_lag_seconds)
+                and on (server) (max by (server) (agent_hub_github_mirror_rebuild{state="none"}) == 1)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [30] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-mirror-reconciliation-late
+        title: Agent hub reconciles a repository late
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The newest reconciliation of a coordinated repository is older than 120 seconds
+          description: >-
+            agent_hub_github_reconciled_age_seconds of the repository in the
+            labels stays above 120 for 2 minutes (ADR-4716). The mirror proves no
+            build of this repository then and every one asks GitHub. The log of
+            the process that runs pulls.reconcile names why; the runbook is
+            hub-operation.md.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, repository) (agent_hub_github_reconciled_age_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [120] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-reports-unfolded
+        title: Agent hub's GitHub budget reports wait for their fold
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The oldest budget report of an executor waits longer than 60 seconds
+          description: >-
+            agent_hub_github_budget_report_age_seconds stays above 60 for 2
+            minutes (ADR-4716). The job github_budgets.fold does not keep up or
+            stands still; the capacity and the breakdown of the GitHub quota miss
+            what the devices used since then. The runbook is hub-operation.md.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_github_budget_report_age_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [60] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-mirror-process-gone
+        title: Agent hub runs without its mirror process
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 10m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The mirror process that ran within the last day is gone
+          description: >-
+            agent_hub_mirror_duty names no mirror process for 10 minutes although
+            one ran within the last 24 hours (ADR-4716). The hub runs its jobs
+            itself meanwhile and loses nothing. Look at the service's restarts,
+            its log and its GET /health; the runbook is hub-operation.md.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (max_over_time(agent_hub_mirror_duty{holder="mirror"}[1d]))
+                - max by (server) (agent_hub_mirror_duty{holder="mirror"})
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
