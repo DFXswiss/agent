@@ -1012,9 +1012,10 @@ def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_liste
     assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
     assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
     assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
-    # the merge state is not current any more: only the outdating itself is left to do, and only where it decides
+    # the merge state is not current any more: only the outdating itself is left to do. It tells a read under way of the
+    # push in every repository, since the hub keeps no row of the branch that could (Review 2 of #4601)
     hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
-    assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform
+    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:

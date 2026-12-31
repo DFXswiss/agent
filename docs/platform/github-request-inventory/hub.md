@@ -573,6 +573,7 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
   - Queued: the branch, reason `push`.
 - **`push` to any branch** (`_push`):
   - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch.
+    There every push moves their `changed_at` too, in every repository (#4721).
   - Queued: every open pull into it (reason `base_moved`) and every open pull with that head branch (reason `push`).
 - **`issues`** (`_issues`):
   - Written: nothing.
@@ -589,6 +590,7 @@ What each queued read fetches:
 - For `check` the read fetches the contexts again to get the workflow name of each run (`checkSuite.workflowRun.workflow.name`).
   The hand-off says it cannot write that name for suites ("a gap of ADR-1137, kept on purpose").
 - For `base_moved` and `mergeable` the read exists only for `mergeable`, retried by `MERGEABLE_DELAYS` while GitHub answers `UNKNOWN`.
+  Since #4721 it is retried likewise where the base moved while the answer was on its way, and after the first read of a pull into a base the hub does not list (`store.Seen`).
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.

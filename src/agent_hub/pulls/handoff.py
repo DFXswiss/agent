@@ -49,16 +49,18 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   light checks of the repository (`light.platform_runs`), `changed_at` moves for each of them, beyond every time the
   row knows (`OUTDATED`): the push may change the definition of the checks at the base's tip, under which the kept
   facts judged the aggregate, so facts from before it decide nothing and are built again (ADR-3826, #4579). A push to a
-  branch that is not listed does the same to the open pull requests into it, and writes no branch (#4601). A listed
-  branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was
-  not forced and started where the one before it ended, which proves that the branch was not rewritten since.
+  branch that is not listed does the same to the open pull requests into it, and writes no branch (#4601); there
+  `changed_at` moves in every repository, since it alone tells a read under way that the base moved (`store.Seen`). A
+  listed branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each
+  push was not forced and started where the one before it ended, which proves that the branch was not rewritten since.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
 
 The derived fields (`class`, `counted`, `merge_ready`, `release`, `on_head` of the reviews) are computed again with
 every write (`agent_hub.pulls.derive`); no author is waived Review 2 for `merge_ready` (ADR-1153, `derive.reviewed`),
-so the hand-off needs no waiver list. Every real class change is written as a change row.
+so the hand-off needs no waiver list. Every real class change is written as a change row. A check and a push take the
+lock of the repository's heads before their first row (`agent_hub.pulls.locks`, the lock order of all their writers).
 
 **Queued reads** (`Read`, put into `agent_hub.pulls.queue.QUEUE` by `enqueue` after the commit, reasons of
 `queue.REASONS`):
@@ -100,7 +102,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, leftovers, linked, tasks, told
+from agent_hub.pulls import derive, leftovers, linked, locks, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -786,14 +788,12 @@ def _check(hand: Hand) -> list[Read]:
     pulls = item.get("pull_requests")
     named = isinstance(pulls, list) and any(_int(_obj(found).get("number"), NUMBER_MAX) is not None for found in pulls)
     changed: list[int] = []
-    if (
-        check is not None
-        and (named or _known_head(connection, repo, check.head_sha))
-        and write_check(connection, repo, check, hand.now)
-    ):
-        changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
-        if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this one alone
-            hand.unread.extend((repo.id, number) for number in counted)
+    if check is not None and (named or _known_head(connection, repo, check.head_sha)):
+        locks.lock_heads(connection, repo.id)  # before the check's row, whose trigger locks the head's pull requests
+        if write_check(connection, repo, check, hand.now):
+            changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+            if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this alone
+                hand.unread.extend((repo.id, number) for number in counted)
     if event == "check_suite" and hand.payload.get("action") == "completed":
         sha = _sha(item.get("head_sha"))
         numbers = [] if sha is None else _open_with_head(connection, repo, sha)
@@ -843,7 +843,9 @@ def _push(hand: Hand) -> list[Read]:
     branch, after = ref[11:], _sha(hand.payload.get("after"))
     before = _sha(hand.payload.get("before"))
     reads: list[Read] = []
-    if branch in repo.branches:
+    locks.lock_heads(connection, repo.id)
+    listed = branch in repo.branches
+    if listed:
         plain = hand.payload.get("forced") is False and after is not None
         chain = {"after": after, "before": before, "plain": plain, "now": hand.now, "repo": repo.id, "name": branch}
         connection.execute(LINEAR, chain)
@@ -864,7 +866,9 @@ def _push(hand: Hand) -> list[Read]:
         if old["mergeable_current"]:
             values = {"mergeable_current": False}
             store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
-        if judged:  # whatever changed above: the definition of the checks may have (module docstring)
+        # judged: whatever changed above, the definition of the checks may have (module docstring); an unlisted base has
+        # no row that tells a read under way of the push, so its pull requests do (`store.Seen`)
+        if judged or not (listed or old["mergeable_current"]):
             _outdate(hand, old["number"])
         reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
     rows = connection.execute(
