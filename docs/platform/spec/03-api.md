@@ -1466,7 +1466,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before,total?}`;
     `category` required, or instead `overview=working|waiting|no_agent` (the open tasks of one number of the start page: `working` = category `working`, `waiting` = `needs_decision`, `no_agent` = `blocked` and `done` without `done/closed`;
     contracts/changes/HOME-COUNTS.md), or `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|working|closed` (HOT-53, ADR-387 §3: the open tasks of one tile of the sub-page of the situations, `agent_hub.attention.derive.SITUATIONS` – `answer` = `needs_decision/question|approval`, `person` = `needs_decision/assigned`, `merge` = `needs_decision/merge`,
-    `decision` = every other `needs_decision`, `stuck` = `blocked` without `quota_wait` and `urgency_hold`, `paused` = these two,
+    `decision` = every other `needs_decision`, `stuck` = `blocked` without `quota_wait`, `urgency_hold`, `wake_pending` and `wake_unknown`, `paused` = these four,
     `pull` = `done/pull_*` (contracts/changes/PULL-LACKS.md),
     `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `working` = `working`; `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
     `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it.
@@ -7872,6 +7872,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A runner that announced `model.access_order` sends the item, only to a hub with `subscriptions.api >= 6`; a new order is announced with the hint `reconcile`
 - `item_kind`: `operation_transition`
   - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,at}`
+    A step from a final state is refused, except the real result of an operation the hub itself ended `expired` with `timeout` (ADR-4685).
     `written` (only with `succeeded`, of a `github.push`, `github.rebase` or `github.create_branch`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha,before_sha?,boundaries?,base_sha?}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; never null.
     `before_sha` is the head the branch was at before, null for a write that created the branch; it is kept for the record and proves nothing.
     `boundaries` (only of a push, at most 4 SHAs) are the head's boundary commits: reachable from the head over all parents, not in the repository's default branch, not made by the task, and reached through the task's own commits alone; their absence means the device could not name them, so the head has no proof.
@@ -7951,8 +7952,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: accepted only from a valid central executor (any other device `403 forbidden`): stored as routing metadata of that executor, appended and never changed or deleted (E-66); the newest row per executor counts and is named in `channel` of the answer of `POST /v1/device/central-checks/route` and of the entries of `central.transfers` (§4.16a)
     The row of `hub.central_channel` keeps `at`, no later than the hub's time (`agent_hub.central.channel`).
 - `item_kind`: `audit`
-  - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry`, also marks the `session_ping` row delivered;
-    the runner's own `subagent.finished`/`operation.finished` pings are audited without a hub row, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
+  - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry` or the end of a step (ADR-4685), also marks the `session_ping` row delivered;
+    a runner's own `subagent.finished`/`operation.finished` ping without a hub row is audited alone, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
     `session.context_fallback` (both also set `context_restore`/`context_reason` on the main session and send its `session` frame, §4.6.3))
   - Effect: audit row
 - `item_kind`: `wrap`
@@ -9940,7 +9941,11 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: MCP request body
   - Value: ≤ 1 MiB, checked after the authentication (`413 size_exceeded`, journaled)
 - Item: Operation expiry
-  - Value: 10 min in `received` (hub unreachable) ⇒ `expired` (`hub_unreachable`); 30 min in `accepted` without `executing` ⇒ `expired`
+  - Value: 10 min in `received` (hub unreachable) ⇒ `expired` (`hub_unreachable`); 30 min in `accepted` without `executing` ⇒ `expired`; 4 h in `executing`, 10 h for `test.run`, 24 h for the types that wait for a subagent, a person or an ordered machine ⇒ `expired` (`timeout`, ADR-4685);
+    a task with a working mode that has a driver of its own keeps its `executing` operations without that bound
+  - Value: a `succeeded` or `failed` the device reports after an expiry of the hub with `timeout` replaces it and wakes the task once more (not for `mac.request`)
+- Item: Wake of a main session for the end of a step (ADR-4685)
+  - Value: at most 3 attempts, at once, after 2 min and after 10 min more; given up 10 min later (`undelivered`) or after 1 h offline (`device_offline`), then `blocked/wake_undelivered`; until then `blocked/wake_pending`, or `blocked/wake_unknown` while the device is away
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend

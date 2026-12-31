@@ -1414,6 +1414,10 @@
   "src/agent_hub/notifications/routes.py": {
    "LIST_MAX": "page"
   },
+  "src/agent_hub/notifications/steps.py": {
+   "MAX_ATTEMPTS": "retry",
+   "OFFLINE_LIMIT": "time"
+  },
   "src/agent_hub/notifications/view.py": {
    "SEQ_MAX": "integer"
   },
@@ -1431,7 +1435,10 @@
   },
   "src/agent_hub/operations/jobs.py": {
    "ACCEPTED_LIMIT": "page",
-   "RECEIVED_LIMIT": "page"
+   "EXECUTING_LIMIT": "time",
+   "LONG_LIMIT": "time",
+   "RECEIVED_LIMIT": "page",
+   "TEST_LIMIT": "time"
   },
   "src/agent_hub/operations/read.py": {
    "LIST_MAX": "page",
