@@ -831,7 +831,8 @@ def open_starts(connection: Connection, found: DeviceView, clock: Callable[[], d
     past_review, poll_only, cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or,
     when a session asked, in `session_reruns` of the same form and no other list, an admin's past the review rule in
     `past_review` of the same form with `age_ms` (`age_ms`, by the hub's `clock` read after the starts, so the
-    controller needs no clock of its device to tell what came first), and every other one the hub refused before ADR-4463, a rerun as well, in `poll_only`
+    controller needs no clock of its device to tell what came first), and every other one the hub refused before
+    ADR-4463, a rerun as well, in `poll_only`
     of the same form with `rerun`, `outside` (the pull request is outside the core repositories, so the controller
     compares the workgroup) and `by_admin` (an admin gave it for a core repository by the role of the organization
     alone, so the hub judged the workgroup), each in no other list; the page takes the members' first, then the

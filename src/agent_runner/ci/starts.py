@@ -145,8 +145,8 @@ def _of_wg(found: object) -> list[dict[str, Any]]:
 
 
 def _past(found: object) -> list[dict[str, Any]]:
-    """The starts of the list `past_review` that fit (`_scoped`), each with its age when the hub answered (`age_ms`, None
-    from a hub that does not say one): the controller compares it with when the pull request last left its head
+    """The starts of the list `past_review` that fit (`_scoped`), each with its age when the hub answered (`age_ms`,
+    None from a hub that does not say one): the controller compares it with when the pull request last left its head
     (`Controller._stands`). `created_at`, the time the hub took the start, is for a controller from before the age; none
     for an answer without the list."""
     kept: list[dict[str, Any]] = []
