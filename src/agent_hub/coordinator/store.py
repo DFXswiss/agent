@@ -2176,21 +2176,7 @@ def step(
     _log_silent(task_id, decisions)
     decisions = _acted(connection, task, decisions, now, wakes, leads=leads)
     after = decisions[0].after
-    rows: list[dict[str, Any]] = []
-    told = False
-    others_after: dict[str, Any] = {}
-    for item in decisions + ended:
-        more, new = _rows(
-            item.before,
-            item.after,
-            extra=item.extra,
-            started=item.started,
-            cause=machine.TURN_HUNG if hangs else SESSION_ENDED,
-        )
-        rows, told = rows + more, told or new
-        if item.key is not None:
-            unchanged = item.key in stored_others and item.after == item.before
-            others_after[item.key] = stored_others[item.key] if unchanged else item.after.json(now)
+    rows, told, others_after = _written(decisions + ended, stored_others, now, hangs=hangs)
     if after == before and not swapped and others_after == stored_others and set(others_after) == stored_keys:
         return None
     base = after.json(now) if after != before or swapped or not stored else stored
@@ -2203,6 +2189,25 @@ def step(
         append_audits(connection, [audit_row(HUB, "task.mode_driver", task, now, detail=detail) for detail in rows])
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _written(
+    decisions: list[Decision], stored_others: dict[str, Any], now: datetime, *, hangs: bool
+) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
+    """What `step` writes of the pass's `decisions`: the details of their audit rows and whether the device is to be
+    told (`_rows`; `hangs`: a session was started because the turn of the one before hung), and the states of the
+    task's pull requests besides the newest, an unchanged one as it is in `stored_others`."""
+    rows: list[dict[str, Any]] = []
+    told = False
+    others_after: dict[str, Any] = {}
+    cause = machine.TURN_HUNG if hangs else SESSION_ENDED
+    for item in decisions:
+        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started, cause=cause)
+        rows, told = rows + more, told or new
+        if item.key is not None:
+            unchanged = item.key in stored_others and item.after == item.before
+            others_after[item.key] = stored_others[item.key] if unchanged else item.after.json(now)
+    return rows, told, others_after
 
 
 def _decision(key: str | None, before: machine.State, after: machine.State, read: machine.Facts | None) -> Decision:
@@ -2679,6 +2684,9 @@ def _rows(
         rows.append(
             {"mode": MODE, "step": after.step, "reason": _LATE.get(cast(str, after.late), REVIEW_LATE), **extra}
         )
+    if after.repeats is not None and (before.repeats != after.repeats or after.repeated > before.repeated):
+        # what repeats without an end, a row of its own with each further time (ADR-4718)
+        rows.append({"mode": MODE, "step": after.step, "reason": after.repeats, "count": after.repeated, **extra})
     if started:
         rows.append({"mode": MODE, "step": after.step, **_job(cast(machine.Order, order)), "reason": cause, **extra})
     offered = same and cast(machine.Order, old).parked and not cast(machine.Order, order).parked

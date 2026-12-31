@@ -11,7 +11,8 @@ clear them.
 The order of the steps is today's process of the harness rules, moved unchanged from the model to the hub:
 
 1. A pull request that is no longer open: `closed`; reopened, the machine starts over.
-2. A new head starts the head's steps again (the rounds count on; after `asked` they start from zero).
+2. A new head starts the head's steps again (the rounds count on; after `asked` they start from zero, the total of the
+   pull request does not: "Rounds that do not end" below). Only a reopened or another pull request has a new total.
 3. Nothing is decided while the session's turn runs or its job is not delivered yet: a session that pushes in steps is
    never reviewed in the middle of its work. While the hub leads only a turn on this pull request counts ("The hub
    leads" below). After `DELIVERY_BOUND` the job's result counts as its delivery, and a
@@ -170,6 +171,18 @@ operation or a subagent of the task, or a check run of the head (`Facts.checking
 session pushes is no missing head -, nor within `DELIVERY_BOUND` after its end, at most `CHECKS_WAIT` in all. While the
 hub leads, such a job is ordered again instead ("A job nobody works on"). Every number is a constant of version 1
 (ADR-1417 section 4).
+
+**Rounds that do not end** (ADR-4718). A review job tells the session to repair what the review found and to push, so
+the new head often comes without a job that counts a round. While the hub leads, a head that replaces one whose newest
+Review 1 or Review 2 found defects counts a round as well, once per head and whoever pushed it (`_observed`) - in
+`State.total` alone, which counts the rounds of the whole pull request and survives the job `ask`. `State.rounds`, whose
+bound gives that job, counts as before: a head that converged after many such rounds gets the job for its conflict, its
+red check or its rows, never `ask` in their place. From `ROUNDS` rounds in all on the state names it
+(`State.repeats`), and the first Review 1 of each further head waits with the reason `rounds_pause` for a growing time
+after the head came (`_paused`). The third time a job nobody finished comes again is named the same way. Neither asks a
+person, and neither ever stops the pull request. The pause holds that review alone, never a conflict or the job for
+migrations that do not fit the base, and a head that waits in the queue of the heavy runs or for its red base counts no
+round there (ADR-4700, point 9).
 
 **The job `ask` asks nobody** (ADR-2911): wherever this module says that the machine asks the person, it gives the job
 `ask`, whose session finds the cause and repairs it itself (`texts._ask`).
@@ -382,6 +395,10 @@ MERGE_PENDING, CHANGE_UNREAD, CARRY_PENDING = "merge_pending", "change_unread", 
 REVIEW2_UNREAD, SILENT = "review2_unread", "silent"
 PERSON_MERGE, EARLIER_OPEN = "person_merge", "earlier_open"
 HEAVY_QUEUE, BASE_RED = "heavy_queue", "base_red"
+MANY_ROUNDS, JOB_AGAIN, ROUNDS_PAUSE = "many_rounds", "job_again", "rounds_pause"
+REPEATS = (MANY_ROUNDS, JOB_AGAIN)
+"""What repeats without an end (`State.repeats`, module docstring, "Rounds that do not end"): the rounds of the pull
+request, or the job of the head."""
 SESSION_ASKED, REVIEW_WAITS_DEVICE = "session_asked", "review_waits_device"
 PARKED, TURN_HUNG = "parked", "turn_hung"
 SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING = "session_busy", "session_paused", "session_updating"
@@ -413,6 +430,7 @@ NAMED = (
     BASE_RED,
     SESSION_ASKED,
     REVIEW_WAITS_DEVICE,
+    ROUNDS_PAUSE,
 )
 """The reasons of a wait only a hub that leads names (module docstring, "The hub leads"; `_named` derives them anew in
 every decision): `quick_running` - the job `quick_checks` of before ADR-3486 (only in the audit); `work_running` - a
@@ -427,7 +445,8 @@ merged yet; `change_unread` - the reader has not counted the head's changed file
 read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
 merges (`PERSON_HOLDS`); `earlier_open` - a finished head whose line `Merge order` names an open pull request;
 `heavy_queue` - another pull request of the task has the job for the rows of its heavy runs; `base_red` - every red
-check of the head is red at the tip of its base as well."""
+check of the head is red at the tip of its base as well; `rounds_pause` - the growing time before the next Review 1 of a
+pull request with many rounds (`_paused`)."""
 SILENT_AFTER = timedelta(minutes=2)
 """How long a wait may go without a named reason before it is an error (the owner's order of 2026-12-24)."""
 CLEAN, UNKNOWN = "clean", "unknown"
@@ -473,6 +492,11 @@ answer to order the review on, for at most `MERGE_WAIT` (module docstring, point
 waits for its result instead of starting the run a second time, for at most `REVIEW_WAIT` (module docstring, "A review
 that runs or ended")."""
 ROUNDS = 10
+"""How many rounds the machine orders before the job `ask` (`State.rounds`), and from how many in all (`State.total`) a
+pull request counts as one that does not converge (`_repeats`)."""
+AGAIN_SHOWN = 3
+"""From which time on a job that comes again without a result is named (`JOB_AGAIN`): `REOFFERS` times are the normal
+way of a session that ended."""
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
 FIX_WAIT = timedelta(hours=2)
@@ -1368,6 +1392,23 @@ class State:
     base_names: tuple[str, ...] = ()
     """The red checks of the head that were red at the tip of its base when the hub last knew their result there
     (`_base_known`): a new tip that has no result of them yet ends neither that wait nor Review 1."""
+    total: int = 0
+    """The rounds of the pull request over all its heads, also over the job `ask`, after which `rounds` starts from zero
+    (module docstring, "Rounds that do not end"). A state stored before it has those of `rounds`."""
+    spent: int = 0
+    """The rounds this head counted by its own jobs (`_round`)."""
+    defective: bool = False
+    """A review of this head found defects while the hub leads, and no newer one is clean: the head after it counts a
+    round in `total` (`_observed`)."""
+    repeats: str | None = None
+    """What repeats without an end now, one of `REPEATS`; only while the hub leads (`_repeating`)."""
+
+    @property
+    def repeated(self) -> int:
+        """How often what `repeats` names came: the rounds of the pull request, or how often its job came again."""
+        if self.repeats == JOB_AGAIN and self.order is not None:
+            return self.order.rested
+        return self.total
 
     @property
     def waiting(self) -> bool:
@@ -1427,6 +1468,10 @@ class State:
             **({"base_since": format_time(self.base_since)} if self.base_since is not None else {}),
             **({"base_used": self.base_used} if self.base_used else {}),
             **({"base_names": list(self.base_names)} if self.base_names else {}),
+            **({"total": self.total} if self.total != self.rounds else {}),
+            **({"spent": self.spent} if self.spent else {}),
+            **({"defective": True} if self.defective else {}),
+            **({"repeats": self.repeats} if self.repeats is not None else {}),
             **({} if self.taken is None else {"taken": [str(self.taken[0]), format_time(self.taken[1])]}),
             "step": self.step,
             "at": format_time(now),
@@ -1513,6 +1558,10 @@ class State:
             base_since=None if value.get("base_since") is None else parse_time(value["base_since"]),
             base_used=int(value.get("base_used") or 0),
             base_names=tuple(str(name) for name in value.get("base_names") or ()),
+            total=int(value.get("total", value["rounds"])),  # none of these before ADR-4718
+            spent=int(value.get("spent") or 0),
+            defective=value.get("defective") is True,
+            repeats=value.get("repeats"),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -1564,7 +1613,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = replace(state, taken=None)  # the turn the job began is over
     state = _requested(facts.requests if facts is not None and facts.hold_read else None, state)
     if facts is None or not facts.leads or not facts.open:
-        return replace(_decide(facts, state, now, make_id, why), late_since=None, late=None, unread_since=None)
+        decided = _decide(facts, state, now, make_id, why)
+        return replace(decided, late_since=None, late=None, unread_since=None, repeats=None)
     earlier = state.order
     if state.wait_reason in _ANEW or (state.wait_reason == TURN_OPEN and facts.turn_ended):
         state = _waiting(state, NO_WHY)  # this decision names it again while it still holds
@@ -1582,7 +1632,26 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     named = _named(facts, decided, now)
     if named.wait_reason not in (BASE_RED, TURN_OPEN):  # an open turn decides nothing: that wait goes on
         named = _base_over(named, now)
-    return _lateness(facts, named, now)
+    return _repeating(facts, _lateness(facts, named, now))
+
+
+def _repeating(facts: Facts, state: State) -> State:
+    """While the hub leads, whether a review of the head found defects (`State.defective`, kept for the head after it,
+    until a newer review of the same head is clean) and what repeats without an end (`_repeats`)."""
+    results = {review.result for review in (facts.review1, facts.review2) if review is not None}  # each run's newest
+    clean = results == {NO_DEFECT} and not facts.review2_unread
+    defective = DEFECTS in results or (state.defective and not clean)
+    return replace(state, defective=defective, repeats=_repeats(state))
+
+
+def _repeats(state: State) -> str | None:
+    """What repeats without an end in the decided `state` of a hub that leads, one of `REPEATS` (module docstring,
+    "Rounds that do not end"); nothing at a finished head, which converged."""
+    if state.total >= ROUNDS and state.step != DONE:
+        return MANY_ROUNDS
+    order = state.order
+    again = order is not None and STEP_OF.get(order.kind) == state.step and order.rested >= AGAIN_SHOWN
+    return JOB_AGAIN if again else None
 
 
 def _requested(stand: tuple[int, ...] | None, state: State) -> State:
@@ -1677,7 +1746,8 @@ def _started(state: State, why: Why) -> State:
     reason, code, read = why
     if state.step == START and (state.start_reason, state.start_code) == (reason, code):
         return state if state.start_read == read else replace(state, start_read=read)
-    return State(rounds=state.rounds, taken=state.taken, start_reason=reason, start_code=code, start_read=read)
+    fresh = State(rounds=state.rounds, total=state.total, taken=state.taken)
+    return replace(fresh, start_reason=reason, start_code=code, start_read=read)
 
 
 def _closed(state: State, now: datetime) -> State:
@@ -1712,9 +1782,13 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
         # migrations repaired before the head's reviews are no way out of its rounds of fixes: these go on
         asked = state.step == ASKED and not (state.order is not None and _before_reviews(state.order))
         rounds = 0 if asked else state.rounds + pushed
-        changes = state.changes if (facts.repo, facts.number) == (state.repo, state.number) else ()
+        same = (facts.repo, facts.number) == (state.repo, state.number)
+        # a head pushed for the defects of a review without a job of its own (the review job said to repair them) counts
+        # in the total alone: the rounds bound the machine's own jobs, and a converged head still gets those (ADR-4718)
+        counted = pushed or (same and facts.leads and state.defective and state.spent == 0)
+        total = (state.total if same or state.number is None else 0) + counted
         fresh = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
-        state = replace(fresh, changes=changes, taken=state.taken)
+        state = replace(fresh, changes=state.changes if same else (), taken=state.taken, total=total)
     if facts.stale > state.stale:
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
     if facts.mergeable == CLEAN and state.conflict_given:
@@ -1778,9 +1852,11 @@ def _unfit(facts: Facts, state: State, reviews: Mapping[int, Review | None], now
         return None
     kept = state.step == (REVIEW_1 if run == 1 else REVIEW_2)
     began = _began(state) if kept else state.running_since if state.running == run else None
-    runs = began is not None and (review is None or review.at < began) and now - began <= REVIEW_WAIT
-    if runs and not _run_ended(facts, cast(datetime, began), now):
-        return None
+    if began is not None and (review is None or review.at < began):
+        # as in `_review`: a subagent that waits for a device has the run as well, and its time begins with its turn
+        within = facts.review_waits or now - _run_from(facts, began) <= REVIEW_WAIT
+        if within and not _run_ended(facts, began, now, _refusals(state)):
+            return None
     return None if _review_running(facts, state, now) or (run == 1 and _authored(facts, state, now)) else run
 
 
@@ -1864,6 +1940,8 @@ def _withdrawn(state: State) -> State:
         closed_head=state.closed_head and order.kind != CLOSING,
         reran=() if order.kind == RERUN else state.reran,
         rounds=state.rounds - unused,
+        total=max(state.total - unused, 0),
+        spent=max(state.spent - unused, 0),
         rows_got=had_rows,
         writes=writes,
     )
@@ -2353,8 +2431,8 @@ def _merge_until(facts: Facts, state: State) -> list[datetime]:
 
 def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
     """Until when `_first_review` holds the first job of run `run`: for an unknown merge state (`_merge_until`), then
-    for a review that runs already or for the author - but not where the conflict job takes the place of the review,
-    or was given already."""
+    for a review that runs already, for the author or for the pause after many rounds - but not where the conflict job
+    takes the place of the review, or was given already."""
     if facts.mergeable == UNKNOWN and _conflict_stands(facts, state):
         return [_pushed_until(facts, state)]
     ends = _merge_until(facts, state)
@@ -2365,7 +2443,8 @@ def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[dat
         ends.append(_run_from(facts, since) + REVIEW_WAIT)
     if run == 1 and _authored(facts, state, now):
         ends.append(since + AUTHOR_WAIT)
-    return ends
+    paused = _paused(facts, state, run, now)
+    return ends if paused is None else [*ends, paused]
 
 
 def _unread_long(state: State, now: datetime) -> bool:
@@ -2591,7 +2670,8 @@ def _first_review(
     facts: Facts, state: State, run: int, now: datetime, make_id: MakeId, *, reviews: Mapping[int, Review | None]
 ) -> State:
     """The first job of review run `run` for the head (`_review`), unless the hub holds no merge state to order it on
-    (point 4a), a review of the head may run already (`_review_running`) or its author still writes (`_authored`)."""
+    (point 4a), a review of the head may run already (`_review_running`), its author still writes (`_authored`) or the
+    pull request had many rounds (`_paused`)."""
     kind = REVIEW_1 if run == 1 else REVIEW_2
     unknown = _merge_unknown(facts, state, now, make_id)
     if unknown is not None:
@@ -2603,6 +2683,9 @@ def _first_review(
         return replace(_waiting(state, (reason, None, ()), late), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)
+    paused = _paused(facts, state, run, now)
+    if paused is not None:
+        return _waiting(state, (ROUNDS_PAUSE, None, ()), paused)
     first = _review_facts(facts, state, run, reviews)
     if run == 1 and facts.light and not state.lit:
         # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
@@ -2618,6 +2701,17 @@ def _authored(facts: Facts, state: State, now: datetime) -> bool:
     if not facts.leads or not facts.writing:
         return False
     return now - cast(datetime, state.since) <= AUTHOR_WAIT
+
+
+def _paused(facts: Facts, state: State, run: int, now: datetime) -> datetime | None:
+    """While the hub leads, until when the first Review 1 of a head waits after `ROUNDS` rounds of its pull request
+    (module docstring, "Rounds that do not end"): 15, 30, 60 and then every 120 minutes (`growing`) after the step
+    began. The review of a new head starts the next cycle, so this one wait slows all its jobs. None before that many
+    rounds, for Review 2 (`run`) and once the time passed."""
+    if not facts.leads or run != 1 or state.total < ROUNDS:
+        return None
+    until = cast(datetime, state.since) + growing(state.total - ROUNDS)
+    return until if now <= until else None
 
 
 def _merge_open(facts: Facts) -> bool:
@@ -3123,6 +3217,7 @@ def queued(before: State, after: State, place: int, now: datetime) -> State:
     own = replace(_step(_withdrawn(after), CHECKS, since), tries=after.tries)
     return replace(
         _waiting(own, (HEAVY_QUEUE, None, ())),
+        repeats=_repeats(own),  # the job that came again and its round are gone
         queue_place=place,
         queued_since=(before.queued_since if here else None) or now,
         heavy_rested=max(after.heavy_rested, cast(Order, after.order).rested),
@@ -3134,7 +3229,10 @@ def granted(after: State) -> State:
     nobody worked on the job before (`State.heavy_rested`)."""
     order = cast(Order, after.order)
     rested = max(order.rested, after.heavy_rested)
-    return after if rested == order.rested else replace(after, order=replace(order, rested=rested))
+    if rested == order.rested:
+        return after
+    given = replace(after, order=replace(order, rested=rested))
+    return replace(given, repeats=_repeats(given))
 
 
 def _hub_retries(facts: Facts, state: State, now: datetime) -> State:
@@ -3283,7 +3381,8 @@ def _round(
         return _order(state, now, make_id, kind, **params)
     if state.rounds >= ROUNDS:
         return _ask(state, now, make_id, ROUNDS_REASON)
-    return replace(_order(state, now, make_id, kind, **params), rounds=state.rounds + 1)
+    given = _order(state, now, make_id, kind, **params)
+    return replace(given, rounds=state.rounds + 1, total=state.total + 1, spent=state.spent + 1)
 
 
 def _ask(state: State, now: datetime, make_id: MakeId, reason: str, **params: Any) -> State:

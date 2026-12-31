@@ -108,6 +108,8 @@ WAITS: tuple[Wait, ...] = (
             {"mergeable": "conflict", "fix_open": True},
         )
     ),
+    # a pull request with many rounds waits before the first Review 1 of its head (ADR-4718)
+    Wait(State(total=machine.ROUNDS), {}),
     *(
         Wait(delivered(_given(kind)), holds)
         for kind in WANTS
@@ -205,7 +207,7 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
                 assert held is not True, (at, reason, own, kind)
     named = {"no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
     named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "session_asked", "checks_pending"}
-    named |= {"light_missing", "rerun_pending", *UNSEEN}
+    named |= {"light_missing", "rerun_pending", "rounds_pause", *UNSEEN}
     assert seen >= named
 
 
