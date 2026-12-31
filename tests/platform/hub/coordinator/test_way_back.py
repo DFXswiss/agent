@@ -17,7 +17,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import try_audit_lock, wait_audit_lock
-from agent_hub.coordinator import failing, jobs, machine, noted, routes, store, withdraw
+from agent_hub.coordinator import failing, figurestore, jobs, machine, noted, routes, store, withdraw
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -27,6 +27,7 @@ from agent_hub.notices import pull as pull_notice
 from agent_hub.openpulls import jobs as guard_jobs
 from agent_hub.openpulls import store as guard
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
@@ -469,6 +470,96 @@ def test_a_person_s_switch_off_and_on_starts_the_machine_over(ops: Ops) -> None:
     assert not _driver(ops, task)
 
 
+# ------------------------------------------------------------------------------------------------- the rows and figures
+
+
+def _hub_ends(ops: Ops, task: str, reason: str) -> None:
+    with transaction(ops.hub.pool) as connection:
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        assert modes.switch_off(connection, row, store.MODE, actor=HUB, now=_now(ops), reason=reason)
+
+
+def _ends(ops: Ops) -> list[tuple[str, dict[str, Any]]]:
+    """The rows without a job or a reason that name a head: those of the mode's end."""
+    rows = [(row[0], row[3]) for row in audit_rows(ops.desk, "task.mode_driver")]
+    return [(actor, detail) for actor, detail in rows if "head" in detail and not {"job", "reason"} & detail.keys()]
+
+
+def _figures(ops: Ops, task: str, hours: int) -> dict[str, Any]:
+    """The figures of the task from yesterday until `hours` from now."""
+    now = _now(ops)
+    period = figurestore.Period(UUID(ops.desk.wg), now - timedelta(days=1), now + timedelta(hours=hours))
+    found: dict[str, Any] = figurestore.compute(ops.hub.pool, period, [UUID(task)])["all"]["figures"]
+    return found
+
+
+def _counts(figures: dict[str, Any], *names: str) -> tuple[int | None, ...]:
+    return tuple(figures[name]["count"] for name in names)
+
+
+@pytest.mark.parametrize("reason", [*modes.ENDED_BY_HUB, modes.PERSON])
+def test_the_hub_s_own_end_is_one_row_of_each_kept_pull_request(ops: Ops, reason: str) -> None:
+    """The task's newest one without its number, as in every row of it. Red on the old state: no such row."""
+    lead(ops.desk)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _another(ops, task, repo, NUMBER + 1, NEXT_HEAD)
+    _session(ops, session, "idle")
+    _sweep(ops, _now(ops))
+    _hub_ends(ops, task, reason)
+    row = {"mode": store.MODE, "step": machine.OBSERVE}
+    expected = [("hub", {**row, "head": NEXT_HEAD}), ("hub", {**row, "head": HEAD, "number": NUMBER})]
+    assert _ends(ops) == (expected if reason in modes.ENDED_BY_HUB else [])
+
+
+def test_a_state_that_cannot_be_read_stops_no_end(ops: Ops) -> None:
+    task, _session_id, _repo, _at = _driven(ops)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state - 'since' WHERE task_id = %s", task)
+    _leave(ops, task, "setting")
+    assert _ends(ops) == []
+    assert _reason(ops, task)[:3] == ("off", "hub", "hub_leads_off")
+
+
+def test_a_withdrawn_job_is_not_lost_and_a_standstill_after_the_end_counts(ops: Ops) -> None:
+    """Red on the old state: the job counted as lost, and its row named the standstill, so no wait was counted."""
+    task, _session_id, _repo, _at = _driven(ops)
+    _leave(ops, task, "setting")
+    found = _figures(ops, task, 3)
+    assert _counts(found, "lost", "doubled", "repeated", "waits") == (0, 0, 0, 1)
+    assert found["waits"]["max"] > timedelta(hours=2).total_seconds()
+
+
+def test_the_job_given_anew_after_off_and_on_is_repeated_and_not_doubled(ops: Ops) -> None:
+    """Red on the old state: the same job twice in a row counted as doubled."""
+    task, _session_id, _repo, _at = _driven(ops)
+    _leave(ops, task, "setting")
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    _sweep(ops, _now(ops) + timedelta(minutes=1))
+    assert _ordered(ops) == 2
+    assert _counts(_figures(ops, task, 1), "lost", "doubled", "repeated", "waits") == (0, 0, 1, 0)
+
+
+def test_a_reason_that_still_stands_is_named_again_after_off_and_on(ops: Ops) -> None:
+    """The delivered review goes on, and no decision writes its unchanged reason again: without the row of the start the
+    whole time after it would count as a wait nobody named."""
+    task, session, _repo, _at = _driven(ops)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    reason = Jsonb({"wait_reason": machine.REVIEW_RUNNING})
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s", reason, task)
+    _leave(ops, task, "setting")
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    last = audit_rows(ops.desk, "task.mode_driver")[-1]
+    assert (last[0], last[3]) == (
+        "hub",
+        {"mode": store.MODE, "step": machine.REVIEW_1, "reason": machine.REVIEW_RUNNING},
+    )
+    assert _counts(_figures(ops, task, 3), "lost", "doubled", "repeated", "waits") == (0, 0, 0, 0)
+
+
 # ------------------------------------------------------------------------------------------------- the guard
 
 
@@ -732,9 +823,9 @@ def test_a_state_to_take_over_that_cannot_be_read_stops_no_other_pull_request(
 def test_a_parked_state_nobody_took_over_is_gone_on_from(
     ops: Ops, shared: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One task parks the pull request, the takeover of the other one fails, and that one leaves the mode. Red on the old
-    state: the first task's own state named no pull request then, so the parked one was ignored and the review of the
-    same head ordered a second time."""
+    """One task parks the pull request, the takeover of the other one fails, and that one leaves the mode. Red on the
+    old state: the first task's own state named no pull request then, so the parked one was ignored and the review of
+    the same head ordered a second time."""
     parking, taking, repo = shared
     now, job = _first_review(ops, parking, repo)
     given, real, key = _state(ops, parking).order, store._facts_of, store.key_of(REPO, NUMBER)

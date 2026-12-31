@@ -2,10 +2,12 @@
 
 A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request. The end
 of a session's turn, of a task's last operation and of the task note it (`agent_hub.coordinator.signals`), and so does
-whoever switches its mode `coordinator` off (`agent_hub.coordinator.withdraw`, `agent_hub.modes`). A note is one entry
-in memory: it reads and decides nothing, so the few workers that build the facts wait for no step. The first note after
-a pass took them wakes the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests
-of a task whose facts one push to the base changes within that time are one decision of that task.
+whoever switches its mode `coordinator` off (`agent_hub.coordinator.withdraw`, `agent_hub.modes`). The flow notes a pull
+request whose start of the light checks is lost for good, once it recorded the question `ci_lost`
+(`agent_hub.prflow.jobs`): no build follows that record. A note is one entry in memory: it reads and decides nothing, so
+the few workers that build the facts wait for no step. The first note after a pass took them wakes the job `SETTLE_S`
+later; every further one until then joins the same pass, so the pull requests of a task whose facts one push to the base
+changes within that time are one decision of that task.
 
 The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until the next
 pass of `coordinator.sweep`, which decides every task, or of `openpulls.sweep`, which decides every pull request. Every
@@ -87,7 +89,7 @@ NOTED = Noted()
 
 
 def note_pull(key: Key) -> None:
-    """The facts of the pull request changed: the tasks that drive it are due."""
+    """The facts of the pull request changed, or its start was lost: the tasks that drive it are due."""
     if NOTED.pull(key):
         wake(JOB, after=SETTLE_S)
 

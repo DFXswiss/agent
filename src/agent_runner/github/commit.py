@@ -155,6 +155,7 @@ from agent_runner.github import (
     access,
     app,
     artefacts,
+    branch_home,
     checkout,
     fork,
     gitdata,
@@ -833,13 +834,16 @@ async def _merge_here(
     request: PrecheckRequest,
     github: GitHubClient,
     repo: str,
-    info: Mapping[str, Any],
+    info: dict[str, Any],
     prep: merge_prep.Prep | None,
 ) -> None:
     """The merge commit of a head in the repository itself is made there: an identity that may only read the repository
     is `identity.WriterNeeded` before a fork is looked for or created (`merge_base.writes_here`), whether the session
-    named it or the preparation's own identity may no longer act."""
+    named it or the preparation's own identity may no longer act. A normal commit goes to the repository itself as well
+    while an account of the task may write it, unless its branch is in the own fork already
+    (`branch_home.writes_here`)."""
     if prep is None:
+        await branch_home.writes_here(request, github, repo, info, branch=str(request.params["branch"]))
         return
     async with store_session(request.context.pool) as conn:
         here = await merge_prep.in_repository(conn, prep.id)

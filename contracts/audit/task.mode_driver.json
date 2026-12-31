@@ -101,7 +101,7 @@
       ]
     },
     "head": {
-      "description": "ADR-1417: with job - the head SHA of the pull request the job is for; none on a hand_back row of a pull request the hub keeps no head of",
+      "description": "ADR-1417: with job - the head SHA of the pull request the job is for; none on a hand_back row of a pull request the hub keeps no head of. Without job and reason, in step observe - the head of a pull request the hub kept when it ended the mode itself (chooser_left, hub_leads_off): its job is withdrawn and nobody names a wait from then on (addendum The way back)",
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },
@@ -109,6 +109,13 @@
       "description": "ADR-1417: only on a row of a pull request of the task besides its newest one, also its last row closed once it is merged or closed - that pull request's number (addendum Every open pull request); on a handed_back row only for a pull request the hub ties to a core repository",
       "type": "integer",
       "minimum": 1
+    },
+    "begun": {
+      "description": "ADR-1417: only on a device's row of a job it handed over, never beside mid - the hub knew the turn the job began before the device reported the hand-over, so no turn of the job is still to come",
+      "type": "boolean",
+      "enum": [
+        true
+      ]
     },
     "mid": {
       "description": "ADR-3486: only on a device's row of a job it handed over - the job went into a turn of the session with its own work: one that ran before the job was ordered, or one a person began",

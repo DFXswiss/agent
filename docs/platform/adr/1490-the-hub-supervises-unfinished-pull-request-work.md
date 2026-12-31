@@ -5,6 +5,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): a Review 2 counts only with the model the approval policy requires for the base (section 1).
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back" (section 2): a task in the mode `coordinator` is decided as a task without the mode for the pull requests the mode handed back to it.
 Amended on 2026-12-31 by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The way back" (section 2): a pull request the hub drives for another open task in the mode is left out.
+Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (section 2): the hub also decides a task whose attention record is `blocked/wake_undelivered`.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no

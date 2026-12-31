@@ -682,6 +682,7 @@ That held for a task without a pull request, and for a draft with changes whose 
   The moved-target decision, the early-stop decision and the device state read this one condition; it extends the addenda "The hand-back" and "A draft without a change stands still for nobody".
 - **A draft with changes.**
   An early stop is `unanswered` only when a device handed the session a job of the mode after that turn ended, whose own turn is about to begin (`agent_hub.earlystop.store.handed_job`, read from the audit rows `task.mode_driver` of the task), or when no person ever instructed the session.
+  The audit row has the time of the device's report, which can reach the hub only after the job's own turn ended; the row then says `begun`, because the hub knew that turn before the report, and the job counts as one handed before the turn ended.
   Every other case is decided like that of any other task, with the same legitimate waits and the same bound of continuations: a job of the hub finishes no instruction of a person, which may name more than the pull request.
   A job that still runs in a subagent or an operation is such a legitimate wait, so the rest of the instruction is continued once no job runs.
   (Amended on 2026-12-31: until then any job since the person's last instruction ended the case, and what the instruction named beside was never continued.)
@@ -838,6 +839,12 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   A delivery reported afterwards is answered `404`, which the device takes as settled.
   A delivered job runs to the end of its turn, and its result stays on the head; the machine decides nothing more, so neither a second review nor a merge is ordered.
   The driver state stays on the row (rule [E-66](../KONZEPT.md#e-66)).
+- **The audit tells it for each pull request.**
+  When the hub ends the mode itself (`chooser_left`, `hub_leads_off`), it writes one row `task.mode_driver {mode, step: observe, head, number?}` for each pull request it kept, without a job or a reason (`coordinator.store.hub_ended`).
+  So the figures count a withdrawn job neither as lost nor, when it is given again, as doubled, and a standstill after the end counts as a wait.
+  The row of the task's newest pull request names no number, as every other row of it: the parity comparison takes a number for a pull request besides the newest one (`prflow.parity_waits`).
+  When the mode goes on, the reason of each wait that still stands is written again (`coordinator.store.went_on`), because a decision writes a reason only when it changes.
+  A person's or a session's switch-off writes no such row.
 - **The session learns it, and somebody is responsible at once.**
   The guard's order of a pull request the kept driver state names waits neither for its ten minutes nor for its hour, once per pull request and switch-off, and its notice begins with the sentence that the session leads the pull request itself again (`agent_hub.openpulls.store._left_by_hub`, `agent_hub.notices.pull.LEFT_BY_HUB`).
   The switch-off notes the task for the job `coordinator.step` ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md) point 5), which orders the notice within a second (`agent_hub.openpulls.jobs.owed`).

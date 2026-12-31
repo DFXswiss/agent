@@ -14,7 +14,9 @@ its way back, which only switches off (`coordinator.withdraw`). A test holds thi
 - `switch_off`: a mode that is not on is answered unchanged; otherwise the row becomes `off` with the reason and
   `task.mode_off` is audited. The driver state stays with the row. A later `on` starts the driver afresh: it is
   cleared then - but for the mode `coordinator` the hub had ended itself (`ENDED_BY_HUB`), which goes on from the kept
-  state (`_resumed`), so nothing the hub ordered before is ordered a second time.
+  state (`_resumed`), so nothing the hub ordered before is ordered a second time. These two changes also write the
+  hub's own rows `task.mode_driver` of the kept pull requests: at the end one per pull request without a job
+  (`_tell_ended`), and when it goes on the reasons that still stand (`_tell_went_on`).
 - `keep_hub_driver`: the driver state of a mode the hub runs itself (ADR-1417), written by its hub job and by a
   device's report of a delivered job (audited by that device); it never switches a mode on or off.
 
@@ -124,7 +126,7 @@ def _current(connection: Connection, task_id: UUID, name: str) -> dict[str, Any]
     return _json(row[:-1])
 
 
-def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) -> Jsonb | None:
+def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) -> dict[str, Any] | None:
     """The driver state a mode that goes on starts from: none, but for the mode `coordinator` whose end was the hub's
     own (`ENDED_BY_HUB`) the kept one, without the jobs no session got (`agent_hub.coordinator.store.resumed`). The
     caller holds the mode's row (`_current`)."""
@@ -139,7 +141,25 @@ def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) ->
         return None
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    return Jsonb(coordinator.resumed(row[0], now))
+    return coordinator.resumed(row[0], now)
+
+
+def _tell_went_on(connection: Connection, task: TaskRow, state: dict[str, Any], now: datetime) -> None:
+    """The rows of a mode that goes on from the kept `state` (`_resumed`, `agent_hub.coordinator.store.went_on`)."""
+    from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
+
+    coordinator.went_on(connection, task, state, now)
+
+
+def _tell_ended(connection: Connection, task: TaskRow, name: str, now: datetime) -> None:
+    """The rows of the pull requests of a mode the hub ends itself (`agent_hub.coordinator.store.hub_ended`). The caller
+    holds the mode's row (`_current`)."""
+    from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
+
+    row = connection.execute(
+        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task.id, name)
+    ).fetchone()
+    coordinator.hub_ended(connection, task, None if row is None else row[0], now)
 
 
 def switch_on(
@@ -159,6 +179,7 @@ def switch_on(
         unchanged()
         return current, False
     require_needs(connection, task.id, mode, also)
+    resumed = _resumed(connection, task.id, mode.name, now)
     connection.execute(
         "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, op_id, origin_task, changed_at,"
         " changed_by, reason, driver_state) VALUES (%s, %s, %s, 'on', %s, %s, %s, %s, %s, %s, NULL, %s)"
@@ -176,7 +197,7 @@ def switch_on(
             choice.origin_task,
             now,
             actor.id,
-            _resumed(connection, task.id, mode.name, now),
+            None if resumed is None else Jsonb(resumed),
         ),
     )
     audit(
@@ -195,6 +216,8 @@ def switch_on(
         },
         on_behalf_of=on_behalf_of,
     )
+    if resumed:
+        _tell_went_on(connection, task, resumed, now)
     return cast(dict[str, Any], _current(connection, task.id, mode.name)), True
 
 
@@ -219,6 +242,8 @@ def switch_off(
         " op_id = COALESCE(%s, op_id) WHERE task_id = %s AND mode = %s",
         (reason, now, actor.id, operation_id, task.id, name),
     )
+    if name == COORDINATOR and reason in ENDED_BY_HUB:
+        _tell_ended(connection, task, name, now)
     audit(
         connection,
         actor,
