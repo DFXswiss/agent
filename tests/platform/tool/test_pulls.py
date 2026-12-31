@@ -237,8 +237,8 @@ def test_the_hubs_repositories_and_the_line_that_names_the_state() -> None:
     outside = pullstate.answer("Other/Repo", 5, None, None)
     assert (outside["status_error"], outside["hub"], outside["state_source"]) == ("not_kept", None, "hub")
     assert outside["state_line"] == (
-        "state_source: hub, the hub keeps no state row of Other/Repo: that row exists only for the core repositories"
-        " of this organization; of a closed task's link of another repository it reads only whether it ended"
+        "state_source: hub, the hub keeps no state row of Other/Repo this command reads: it reads the core repositories"
+        " of this organization alone; `agent-platform pr show` shows what the hub keeps of any other pull request"
     )
     assert set(pullstate.STATUS_ERRORS) >= {"not_kept", "no_row", "throttled", "not_configured", *pullstate.READ_ERRORS}
 
@@ -814,7 +814,7 @@ def test_what_the_hub_could_not_read_is_named(tool: Tool, hub: HubFake, account:
     """ADR-1316: a read failure is loud. A reader that is `throttled` (the GitHub quota of the hub's App used up) or
     `not_configured` keeps the row as the hub last read it and names the reader's state and its reset time; a
     repository GitHub does not let the hub read names GitHub's error; a repository the hub keeps without that pull
-    request says so; one the hub keeps no state row of (only core repositories have one) says that the hub does
+    request says so; one the hub keeps no state row of (`pullstate.NOT_COVERED_LINE`) says that the hub does
     not keep it - and no device reads any of them instead."""
     org, wg, _device, task = setup(tool, hub, account)
     for number, repo in ((1, "Octo/Held"), (2, "Octo/Off"), (3, "Octo/Refused"), (4, "Octo/Empty"), (5, "Else/Where")):
