@@ -149,7 +149,7 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
         ),
     ),
     # a question ends by its reason, which no row keeps (`_asked_out`, `_cause_over`); without a Review 1 none of them
-    # ends it: the questions of a finished head (`machine.SESSION_HOLDS`, `NOT_MERGED`) come after one. Rows of before
+    # ends it: the questions of a finished head (`machine.JOB_HOLDS`, `NOT_MERGED`) come after one. Rows of before
     # ADR-4700 name it `person_asked`
     **dict.fromkeys(
         (machine.SESSION_ASKED, machine.PERSON_ASKED), (_held("review_1", unsure=ALL - {"review_1"}), dict[str, Held]())
