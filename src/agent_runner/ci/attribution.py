@@ -1,8 +1,9 @@
 """Which task the checks of a pull request belong to: pull request -> task -> workgroup (decisions D-12 and D-13,
 spec 16 section 18.1 step 1).
 
-`attribute(repo, number, config, pulls, pull_id)` answers an `Attribution` (the task, its workgroup and organization, and the
-session that bears the checks' runtime) or a `Refusal` with a closed reason; nothing runs for a refused pull request.
+`attribute(repo, number, config, pulls, pull_id)` answers an `Attribution` (the task, its workgroup and organization,
+and the session that bears the checks' runtime) or a `Refusal` with a closed reason; nothing runs for a refused pull
+request.
 
 - Apart from the release rule below, a pull request counts only when a session of agent.dfx.swiss created it
   (`github.create_pull_request`, origin `device`): a pull request a person opened on GitHub, merely linked to a task,

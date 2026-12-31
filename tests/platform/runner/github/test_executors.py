@@ -612,11 +612,22 @@ def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_ado
                 async with session(env.context.pool) as conn:
                     await conn.execute("DELETE FROM runner.operation WHERE session_id = %s", (other,))
                     ident = uuid7()
-                    await records.insert(conn, operation_id=ident, session_id=other, task_id=uuid7(),
-                                         wg_id=uuid7(), org_id=uuid7(), vm_id="vm-00000001", pending_id=uuid7(),
-                                         op_type="github.create_pull_request",
-                                         params={**PR_PARAMS, **changes.get("params", {})}, requested_at=AT,
-                                         idempotency_key=None, local_error=None, actor_id=ALICE)  # fmt: skip
+                    await records.insert(
+                        conn,
+                        operation_id=ident,
+                        session_id=other,
+                        task_id=uuid7(),
+                        wg_id=uuid7(),
+                        org_id=uuid7(),
+                        vm_id="vm-00000001",
+                        pending_id=uuid7(),
+                        op_type="github.create_pull_request",
+                        params={**PR_PARAMS, **changes.get("params", {})},
+                        requested_at=AT,
+                        idempotency_key=None,
+                        local_error=None,
+                        actor_id=ALICE,
+                    )
                     await conn.execute(
                         "UPDATE runner.operation SET state = %s, result = %s, created_at = %s, updated_at = %s"
                         " WHERE id = %s",

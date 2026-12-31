@@ -359,6 +359,7 @@ def test_a_creation_that_names_another_pull_request_id_does_not_count(world: Wor
         await _pull_operation(area, REPO, 9, n=5, pull_id=109)  # the old #9; the new one came from another device
         await _pull_operation(area, REPO, 12, n=3, pull_id=105)
         await _pull_operation(area, REPO, 12, n=4, owner=OTHER_OWNER, minute=1, pull_id=106)
+
         async def owner(number: int, pull_id: int | None) -> Any:
             body: dict[str, Any] = {"repo": REPO, "number": number}
             if pull_id is not None:
