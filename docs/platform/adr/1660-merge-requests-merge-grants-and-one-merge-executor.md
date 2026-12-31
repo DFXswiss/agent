@@ -163,6 +163,9 @@ What existed before this decision:
 - After an unclear answer the request waits longer with every attempt before it is taken again: 1, 2 and 4 minutes (`executor._LONGER`, amended by #4697), so an outage of some minutes does not use up its attempts within seconds.
 - After three attempts, and only after that read found no merge, the request ends `failed`: with `unclear` when GitHub gave the last write no clear answer, with `read_failed` when the reads after that write failed until the last one, else with `attempts_exhausted`.
 - When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after the same wait, a cancel ends it, and after three attempts it ends `failed` with `read_failed`.
+- When that read cannot begin because the hub does not know the repository scope yet (`scope_unknown`, after a restart), the request returns to `queued` without an attempt and keeps the reason `unclear` or `read_failed` it waited with; every other reason becomes `writer_unavailable`.
+  So a restart of the hub during an outage does not turn its end into `attempts_exhausted`, which counts against the head.
+- The last counted attempt names the end: two drops of the merge queue and then one failed read end with `read_failed`.
 - An end with `unclear` or `read_failed` says nothing about the head, so auto-merge does not count it and orders the head again (`requests.PASSING_ENDS`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 6).
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
   Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
