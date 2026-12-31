@@ -18,6 +18,8 @@ Rules:
   enqueues asked for (their delays are kept, counted from each enqueue), and never before `min_interval` after the
   read began. So the reader may enqueue a retry of the key it reads (the merge state's next try) before or after its
   `done`: both keep the delay.
+- **Not read after all**: a key another reader reads at that moment is given back with `defer` and comes with the next
+  `take`; no interval holds it, since this reader asked nothing.
 - **Delay**: `enqueue(..., delay=s)` makes the key due after `s` seconds (the merge state's retries after 2, 4, 8, 16
   and 30 seconds); an earlier enqueue of the same key wins.
 - **Bounded**: at most `bound` waiting keys; a new key beyond it is refused (`enqueue` answers False) and counted in
@@ -213,6 +215,18 @@ class DirtyQueue:
             if not arrived.reasons:
                 return False
             return self._add(key, arrived.reasons, arrived.due, arrived.needed)
+
+    def defer(self, item: Item) -> bool:
+        """The taken `item` was not read, since another reader reads its key now: it waits again with every reason it
+        had and got meanwhile, due at once, so the next `take` hands it out; what a read must answer (`Item.needed`)
+        stays. False when the queue is full."""
+        with self._lock:
+            arrived = self._reading.pop(item.key, None)
+            if arrived is None:
+                raise KeyError("the key is not being read")
+            self._last_read.pop(item.key, None)
+            needed = max(item.needed, arrived.needed)
+            return self._add(item.key, set(item.reasons) | arrived.reasons, self._clock(), needed)
 
     def next_due(self) -> float | None:
         """Seconds until the earliest waiting key is due (0 when one is due now); None when nothing waits."""

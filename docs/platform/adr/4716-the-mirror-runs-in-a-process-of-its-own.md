@@ -72,7 +72,15 @@ Each part that lived in the memory of one process, and its form between two:
   The reconciliation has its own reader, client and queue.
   In one process it uses the guard of the hub's reader; between two the guards are exchanged as above.
 - **No read twice.**
-  A queued pull request the other reader read after the reason arose is not read again, one the reconciliation found waits 2 seconds for the read of its event, only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
+  What the reconciliation finds is read in the pass that found it; no time is waited for its event.
+  A reader owns the read of a pull request at the database while it runs (a session lock on a connection of its pool, so a crash frees it).
+  The other reader does not wait for it: it goes on, and the pull request comes back in its next pass; after 60 seconds it reads it all the same, for an owner that stands still.
+  With the read in hand a reader looks again whether it is answered: by a read that began when the reason arose or later, and for what the reconciliation found also by a row that no longer differs from what GitHub listed.
+  Only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
+- **A change without an event.**
+  What the reconciliation writes and no delivery had brought is a defect of the event path, logged as `metric pulls_reconcile_lost` with the repository and the pull request or branch.
+  A change younger than 5 seconds at GitHub is only noted, since its delivery may still be on its way, and a merge state GitHub computed or a changed rule of the hub is no such change, since no delivery says it.
+  A change the hub's reader had an event for and did not reach in time counts too: that path was too slow.
 - **No older answer over a newer one.**
   Two reconciliations of one repository can overlap: at a takeover, and when an event asks the hub's reader for a page while the lane reads one.
   What each writes of the repository, its branches and its lists is ordered by the time its read began (`hub.core_repo.read_at`): under the lock of the repository's row, a first page whose read began before that of the stored one writes nothing, and that reconciliation ends there without a mark, because the later one covers it (`store.superseded`).
@@ -88,7 +96,7 @@ Each part that lived in the memory of one process, and its form between two:
   The meter is written to the database by each; the counters stand in `agent_hub_mirror.prom` with the label `process="mirror"`.
 
 **The quota.**
-Moving the reconciliation sends no other request than before.
+Moving the reconciliation sends no other request than before: of two readers that want the same pull request one asks.
 A second process adds these, stated so that nobody has to find them:
 
 - One token per installation and hour.
@@ -100,11 +108,12 @@ The exchanged guards bound the sum: both processes pause at the same reading.
 
 **The connections.**
 
-- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 6 of the lanes, 28.
-- The mirror process: at most 6 of the lanes and 1 of the duty, 7, and 14 while two of them run during a release.
+- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 7 of the lanes, 29.
+  The reader's ownership of a read takes one of the general ones while it reads.
+- The mirror process: at most 7 of the lanes (a job each, the ownership of a read and the messages) and 1 of the duty, 8, and 16 while two of them run during a release.
 - The relay process of #4674: none.
 
-That is at most 42 of the 97 the database gives (`max_connections` 100, 3 reserved).
+That is at most 45 of the 97 the database gives (`max_connections` 100, 3 reserved).
 While a mirror process runs the lanes, the hub's lane pool rests at one connection.
 
 ## 5. The fold catches up
@@ -178,7 +187,7 @@ The order avoids that.
 
 - There is a second service to run, watch and release with the hub.
 - The hub's textfile no longer counts the requests of the lanes while the mirror process runs them; a sum over both leaves out the label `process`.
-- A pull request only the reconciliation finds is read up to 2 seconds later than before, and its build then starts at once.
+- A pull request only the reconciliation finds is read in the pass that finds it, as before, its build starts at once, and the log names it as lost by the event path.
 - A job that is to run apart is added to `LANE_JOBS`; one that shares state in memory with the hub needs its form in section 4 first.
 
 ## 11. Rejected

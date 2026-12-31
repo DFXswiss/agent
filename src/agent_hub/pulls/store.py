@@ -485,11 +485,16 @@ def _stored(records: bool) -> str:
 STORED = {records: _stored(records) for records in (False, True)}
 
 
-def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
-    """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
-    source whose runs the review columns must rest on (`Stored.stale_source`)."""
+def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: int | None = None) -> dict[int, Stored]:
+    """The stored pull requests of `repo` (`Stored`), or the one with `number` alone; `records` is the switch
+    `records_decide` for the repository, the source whose runs the review columns must rest on
+    (`Stored.stale_source`)."""
     own = sorted(derive.HUB_STATUSES)
-    rows = connection.execute(STORED[records], (own, own, repo.id)).fetchall()
+    statement, values_of = STORED[records], [own, own, repo.id]
+    if number is not None:
+        statement += " AND p.number = %s"
+        values_of.append(number)
+    rows = connection.execute(statement, values_of).fetchall()
     found: dict[int, Stored] = {}
     for number, *values in rows:
         values[14] = tuple(values[14])  # labels

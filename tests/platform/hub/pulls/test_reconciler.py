@@ -19,8 +19,9 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access
 from agent_hub.db.pool import open_pool
 from agent_hub.pulls import reader, reconciler, store, told
+from agent_hub.pulls.graphql import PULL_QUERY
 from agent_hub.pulls.queue import DirtyQueue, Key
-from agent_hub.pulls.reconciler import FOUND_WAIT_SECONDS, REACH_SECONDS, Reconciler
+from agent_hub.pulls.reconciler import REACH_SECONDS, Reconciler
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.github_double import FakeBranch
 from tests.platform.hub.pulls.test_pull_reader import DOCS_NAME, NAME, ORG, Scene, entries, frames, key, pool, scene
@@ -34,9 +35,7 @@ class Two:
     def __init__(self, scene: Scene) -> None:
         self.scene = scene
         scene.reader.reconciles, scene.reader.beside = False, True
-        self.job = Reconciler(
-            scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True, found_wait=FOUND_WAIT_SECONDS
-        )
+        self.job = Reconciler(scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True)
         reconciler._STATE["reconciler"] = self.job
         reader._state["reader"] = scene.reader
 
@@ -92,20 +91,119 @@ def test_two_readers_ask_github_as_often_as_the_one_did(scene: Scene, apart: boo
     assert marked >= FIXED_NOW + timedelta(seconds=60)
 
 
-def test_a_change_without_an_event_is_read_by_the_reconciliation_and_announced(two: Two) -> None:
+def lost(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the event path lost, as the log names it since the last call."""
+    said = [record.getMessage() for record in caplog.records if reader.LOST_METRIC in record.getMessage()]
+    caplog.clear()
+    return said
+
+
+def test_a_change_without_an_event_is_read_in_the_pass_that_finds_it_and_logged_as_lost(
+    two: Two, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The first read of a repository misses no event. A change GitHub has had for a while does, also the end of a pull
+    request; one of this second may still have its delivery on the way."""
+    scene, repo = two.scene, two.scene.repo()
     for _ in range(5):
         two.both()
+    assert lost(caplog) == []
     told.TOLD.clear()
-    change(two.scene, 12, "Nobody said it", event=False)
-    two.scene.clock.advance(56)
-    count = len(two.scene.github.queries)
-    two.both()
-    assert two.scene.operations()[count:] == ["reconcile"] * 2  # the found one waits for the read of its event
-    two.both()
-    two.both()
-    assert two.scene.operations()[count:].count("pull") == 1
-    assert two.scene.pull(12, "title") == ("Nobody said it",)
-    assert (two.scene.repo().id, 12) in told.TOLD.known()
+    change(scene, 12, "Nobody said it", event=False)
+    scene.clock.advance(56)
+    count = len(scene.github.queries)
+    reconciler.reconcile(scene.context)
+    assert scene.operations()[count:] == ["reconcile", "reconcile", "pull"]
+    assert scene.pull(12, "title") == ("Nobody said it",)
+    assert (repo.id, 12) in told.TOLD.known()
+    [said] = lost(caplog)
+    assert f"repo={repo.id} pull=12: the reconciliation read a change GitHub had for 56 s" in said
+    scene.run()
+    scene.clock.advance(60)
+    change(scene, 12, "Said in this second", event=False)
+    reconciler.reconcile(scene.context)
+    assert scene.pull(12, "title") == ("Said in this second",)
+    assert lost(caplog) == []
+    ended = scene.github.repos[NAME].pulls[12]
+    ended.state, ended.closed_at = "CLOSED", ended.updated
+    scene.clock.advance(60)
+    reconciler.reconcile(scene.context)
+    assert scene.pull(12, "state") == ("closed",)
+    assert len(lost(caplog)) == 1
+
+
+def test_a_base_that_moved_without_an_event_is_logged_as_lost_and_its_pull_requests_are_read(
+    two: Two, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Their own facts are as the deliveries said, so the branch is what is lost, not they."""
+    scene = two.scene
+    for _ in range(4):
+        two.both()
+    scene.github.repos[NAME].branches["develop"] = FakeBranch("9" * 40, "SUCCESS", [])
+    scene.clock.advance(60)
+    count = len(scene.github.queries)
+    reconciler.reconcile(scene.context)
+    asked = [variables["number"] for operation, variables in scene.github.queries[count:] if operation == "pull"]
+    assert asked == [11, 12]
+    [said] = lost(caplog)
+    assert "branch=develop" in said
+
+
+def test_overlapping_reads_of_the_two_readers_ask_github_once(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's reader reads a pull request for its event, and while GitHub answers the reconciliation finds the same
+    change. It leaves the read to its owner, comes back in its next pass and finds the row as GitHub listed it, although
+    that read began before the listing."""
+    scene, app = two.scene, two.scene.reader.app
+    assert app is not None
+    for _ in range(5):
+        two.both()
+    scene.clock.advance(56)
+    change(scene, 12, "Found by both")
+    graphql, began = app.graphql, scene.clock()
+    overlapped: list[bool] = []
+
+    async def overlapping(query: str, *args: Any, **kwargs: Any) -> Any:
+        answer = await graphql(query, *args, **kwargs)
+        if query == PULL_QUERY and not overlapped:
+            overlapped.append(True)
+            scene.clock.advance(1)
+            await asyncio.to_thread(reconciler.reconcile, scene.context)
+        return answer
+
+    monkeypatch.setattr(app, "graphql", overlapping)
+    count = len(scene.github.queries)
+    scene.run()
+    repo = scene.repo().id
+    key = Key.pull(repo, 12)
+    assert scene.operations()[count:] == ["pull", "reconcile", "reconcile"]
+    assert scene.pull(12, "title, read_at") == ("Found by both", began)
+    assert (two.job.reconciling[repo].keys, set(two.job.refused)) == ({key}, {key})
+    scene.clock.advance(1)
+    reconciler.reconcile(scene.context)
+    assert scene.operations()[count:] == ["pull", "reconcile", "reconcile"]
+    assert (two.job.reconciling, two.job.refused, two.job.found) == ({}, {}, {})
+    marked = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo)
+    assert marked == (began + timedelta(seconds=1),)
+
+
+def test_a_reader_waits_for_no_owner_that_stands_still(two: Two) -> None:
+    """The other process owns the read and never ends it: the event comes back with every pass and is read after
+    `OWNED_SECONDS`."""
+    scene = two.scene
+    for _ in range(4):
+        two.both()
+    name = (f"{scene.repo().id}:12",)
+    assert scene.one(reader.OWN, *name) == (True,)
+    change(scene, 12, "Owned elsewhere")
+    count = len(scene.github.queries)
+    for seconds in (0, 1, reader.OWNED_SECONDS - 2):
+        scene.run(seconds)
+        assert scene.operations()[count:] == []
+        assert scene.queue.stats()["waiting"] == 1
+    scene.run(1)
+    assert scene.operations()[count:] == ["pull"]
+    assert scene.pull(12, "title") == ("Owned elsewhere",)
+    assert (scene.reader.refused, scene.queue.stats()["waiting"]) == ({}, 0)
+    assert scene.one(reader.DISOWN, *name) == (True,)
 
 
 def test_an_event_the_reconciliation_answered_meanwhile_is_not_read_again(two: Two) -> None:
@@ -133,11 +231,10 @@ def test_only_the_later_of_two_readers_asks_again_for_a_merge_state(two: Two) ->
     """GitHub still computes when both have asked: the one that asked last goes on, the other's tries end."""
     scene = two.scene
     scene.github.repos[NAME].pulls[12].mergeable = "UNKNOWN"
-    reconciler.reconcile(scene.context)
-    scene.clock.advance(2)
     reconciler.reconcile(scene.context)  # reads the three it found
     asked = Key.pull(scene.repo().id, 12)
     assert set(two.job.retries) == {asked}
+    scene.clock.advance(1)
     scene.reader.queue.enqueue(asked, "comment")
     scene.run(1)
     assert set(scene.reader.retries) == {asked}
@@ -328,7 +425,7 @@ def test_the_job_makes_its_reader_once_and_waits_for_the_apps_key(monkeypatch: p
     try:
         reconciler.scope_kept(True)
         first = reconciler.reconciler_of(context)
-        assert (first.app, first.kept_scope, first.beside, first.found_wait) == (None, True, True, FOUND_WAIT_SECONDS)
+        assert (first.app, first.kept_scope, first.beside) == (None, True, True)
         assert reconciler.current() is first
         guard = object()
         monkeypatch.setitem(reader._state, "reader", SimpleNamespace(app=SimpleNamespace(guard=guard)))
