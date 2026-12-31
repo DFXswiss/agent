@@ -917,8 +917,8 @@ describe('the full list of the runs on a task', () => {
     const shown = () => screen.getAllByTestId('task.rule-runs.item').map((row) => row.dataset.run);
     await waitFor(() => expect(shown().slice(0, 2)).toEqual([runId(1), runId(0)]));
     const sort = screen.getByTestId('task.rule-runs.page.sort');
-    // the browser turns no order of the hub round
-    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'name']);
+    // the hub makes both orders of time, the browser the one by name
+    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'oldest', 'name']);
     fireEvent.change(sort, { target: { value: 'name' } });
     // the rule without a readable name comes last
     await waitFor(() => expect(shown()).toEqual([runId(0), runId(2), runId(1)]));

@@ -1,9 +1,10 @@
 // The full lists of the platform's own checks of a task (ADR-691, 06-web.md section 5.6a; calm pages C4), sub-pages of
 // the task page, whose tab "CI" shows the ten newest runs and of each its first ten checks. The runs,
 // `/o/:org/t/:task/ci`: every run, the newest or the oldest first as the hub orders them (`useHubView`), ten a page
-// while scrolling (`useCiRuns`), with a search over the pull request, the commit and the names of the checks. The checks of one run,
-// `/o/:org/t/:task/ci/checks?run=<run>`: every check (at most 20) with the same cells as in the tab and its memory and
-// CPU timeline across the row (ADR-3757), in the order they were first reported or by name (`useCiRun`).
+// while scrolling (`useCiRuns`), with a search over the pull request, the commit and the names of the checks. The
+// checks of one run, `/o/:org/t/:task/ci/checks?run=<run>`: every check (at most 20) with the same cells as in the tab
+// and its memory and CPU timeline across the row (ADR-3757), in the order they were first reported or by name
+// (`useCiRun`).
 import { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import '../../../core/i18n/lazy/ci';

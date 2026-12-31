@@ -1,6 +1,7 @@
 // The orders of a full list the hub answers in pages (calm pages C4): the hub's own order first, that order the other way
 // round where it is one of time, and by name. Where the hub makes both orders of time (`hub`), they stand in place of
-// its own. An order other than the hub's is one of the whole list, so the further pages are read for it (`useWholeList`), and the one by name applies only once they are (`byText`).
+// its own. An order other than the hub's is one of the whole list, so the further pages are read for it
+// (`useWholeList`), and the one by name applies only once they are (`byText`).
 import '../../../../core/i18n/lazy/calm';
 import { useMemo } from 'react';
 import type { SortDef } from '../../../calm/FullListPage';

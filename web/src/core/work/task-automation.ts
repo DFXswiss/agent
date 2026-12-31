@@ -1,8 +1,9 @@
 // The automation of one task in the web client (ADR-906 section 8; work package WM-15b): the runs of every rule on the
 // task and the offer to start an agent on it, read and answered through the routes of WM-14 (03-api.md section 4.6.15):
 //
-// - `GET /v1/tasks/{task}/rule-runs?before&limit&sort` - the runs on the task, newest or oldest first (`task:read` of a member of its
-//   workgroup; a support person reads none, invariant 16); the hub names no total of them, only the next page.
+// - `GET /v1/tasks/{task}/rule-runs?before&limit&sort` - the runs on the task, newest or oldest first (`task:read` of a
+//   member of its workgroup; a support person reads none, invariant 16); the hub names no total of them, only the next
+//   page.
 // - `GET /v1/tasks/{task}/offers?before&limit` - the offers on the task, newest first; at most one is open, and an open
 //   one is always the newest (a rule makes an offer only while none is open, and an open offer whose person may no
 //   longer write the task lapses when the next one is made), so the task page reads the newest alone.

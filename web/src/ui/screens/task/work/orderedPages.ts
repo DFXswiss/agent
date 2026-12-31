@@ -19,6 +19,8 @@ type Load<T> = (before: string | null) => Promise<RowsPage<T>>;
 
 interface Held<T> extends OrderedPages<T> {
   readonly load: Load<T>;
+  /** How many of the last rows were put in behind the pages read so far (`change`): a further page stands before them. */
+  readonly late: number;
   /** The read asked for last: a new object is a new read. */
   readonly asked: { readonly cursor: string | null };
 }
@@ -29,8 +31,21 @@ const begun = <T>(load: Load<T>): Held<T> => ({
   code: null,
   items: [],
   next: null,
+  late: 0,
   asked: { cursor: null },
 });
+
+/** The rows with those of a further page behind the pages read. A row put in here (`change`) may be on the page too: it
+ *  stands once, at the page's place and as it is here. */
+function joined<T>(was: Held<T>, page: readonly T[], keyOf: (item: T) => string): Pick<Held<T>, 'items' | 'late'> {
+  const here = new Map(was.items.map((item) => [keyOf(item), item]));
+  const paged = new Set(page.map(keyOf));
+  const rest = (items: readonly T[]) => items.filter((item) => !paged.has(keyOf(item)));
+  const end = was.items.length - was.late;
+  const late = rest(was.items.slice(end));
+  const read = page.map((item) => here.get(keyOf(item)) ?? item);
+  return { items: [...rest(was.items.slice(0, end)), ...read, ...late], late: late.length };
+}
 
 /** `load` must be stable per list and order, `keyOf` is module-level; nothing is read while `enabled` is false. */
 export function useOrderedPages<T>(load: Load<T>, keyOf: (item: T) => string, enabled = true) {
@@ -43,12 +58,13 @@ export function useOrderedPages<T>(load: Load<T>, keyOf: (item: T) => string, en
     load(asked.cursor).then(
       (page) =>
         live &&
-        setHeld((was) => {
-          // a row put in here while the page was read (`change`) may be on the page too: it stands once, as it is here
-          const known = new Set(was.items.map(keyOf));
-          const fresh = page.items.filter((item) => !known.has(keyOf(item)));
-          return { ...was, status: 'ready', code: null, items: [...was.items, ...fresh], next: page.next };
-        }),
+        setHeld((was) => ({
+          ...was,
+          ...joined(was, page.items, keyOf),
+          status: 'ready',
+          code: null,
+          next: page.next,
+        })),
       // the cursor stays the one that failed: "Read again" reads that page again
       (failure: unknown) =>
         live && setHeld((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: asked.cursor })),
@@ -61,9 +77,14 @@ export function useOrderedPages<T>(load: Load<T>, keyOf: (item: T) => string, en
     () => setHeld((was) => ({ ...was, status: 'loading', code: null, asked: { cursor: next } })),
     [next],
   );
-  /** Changes the rows read so far in place. */
+  /** Changes the rows read so far in place; with `atEnd` a row it adds is the last of the whole list, so every further
+   *  page stands before it. */
   const change = useCallback(
-    (by: (items: readonly T[]) => readonly T[]) => setHeld((was) => ({ ...was, items: by(was.items) })),
+    (by: (items: readonly T[]) => readonly T[], atEnd = false) =>
+      setHeld((was) => {
+        const items = by(was.items);
+        return { ...was, items, late: was.late + (atEnd ? items.length - was.items.length : 0) };
+      }),
     [],
   );
   const pages: OrderedPages<T> = held;

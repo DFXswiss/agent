@@ -23,8 +23,8 @@ conflict` with `detail.reason` `hierarchy` (`agent_hub.workitems.store.concurren
 be sent again.
 
 The list has the cursor of the other lists (`next_before`), which belongs to its order (`agent_hub.events.views`),
-`limit` 1 to 200 (default 50), and names on every page the number of logs over all of them (`total`, at most `store.LOGS_TOTAL_MAX` + 1: more than
-`store.LOGS_TOTAL_MAX`). The read log `read.task.worklogs` is written by the pipeline.
+`limit` 1 to 200 (default 50), and names on every page the number of logs over all of them (`total`, at most
+`store.LOGS_TOTAL_MAX` + 1: more than `store.LOGS_TOTAL_MAX`). The read log `read.task.worklogs` is written by the pipeline.
 """
 
 from __future__ import annotations

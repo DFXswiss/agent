@@ -111,7 +111,10 @@ export function useLogPages(task: string, limit: number, enabled = true, asked?:
   const { pages: read, readOn, change } = useOrderedPages(load, logId, enabled);
   const oldest = view?.sort === OLDEST;
   /** Applies a change the hub answered in place (module comment). */
-  const apply = useCallback((log: WorkLog) => change((logs) => applyLogChange(logs, log, oldest)), [change, oldest]);
+  const apply = useCallback(
+    (log: WorkLog) => change((logs) => applyLogChange(logs, log, oldest), oldest),
+    [change, oldest],
+  );
   const { status, code, items: logs, next } = read;
   const pages: LogPages = { status, code, logs, next };
   return { pages, readOn, apply };
