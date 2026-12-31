@@ -1183,6 +1183,7 @@ LIVE: dict[str, str] = {
     "checkpoint": "UPDATE runner.context_session SET due_at = now() WHERE session_id = %(main)s",
     "upload": "UPDATE runner.context_object SET state = 'sealed' WHERE object_id = %(checkpoint)s",
     "usage": "INSERT INTO runner.usage_pending (session_id, item, first_wall) VALUES (%(child)s, '{}', 1)",
+    "runtime": "INSERT INTO runner.billing_item (body) VALUES (jsonb_build_object('session_id', %(child)s::text))",
     # an outbox item of the task held for a newer key epoch (its body is sealed with the task's key); the other half of
     # the gate, an item the hub has not acknowledged, holds the first attempt of the proof test of the local copies
     "outbox": "INSERT INTO runner.outbox_held (scope, scope_id, item_kind, event_id, body_ct, created_at, task_tag)"
