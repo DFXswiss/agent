@@ -36,7 +36,7 @@ def test_the_statements_of_a_pass_over_every_environment_are_measured(
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     changed = []
-    # every result changes, none does, every result changes again, and every result of the pass before is out of date
+    # every result changes, none does, and twice more every result changes
     for answer in (healthy, healthy, lambda request: httpx.Response(502), healthy):
         network(answer)
         with timing.attributed(JOB):
