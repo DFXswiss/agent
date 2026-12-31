@@ -16,13 +16,14 @@ after another. With one worker everything does, and one seed gives exactly one o
 from __future__ import annotations
 
 import contextvars
+import functools
 import heapq
 import itertools
 import threading
 import time
 import traceback
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
@@ -107,6 +108,8 @@ class Driver:
         self._active = 0
         self.deaths = 0
         self.on_death: Callable[[], object] = lambda: None
+        self.on_events: Callable[[Collection[str]], object] = lambda _labels: None
+        """Told the labels of the events that just ran, before the clock moves on."""
         self._dead = False
         self._heap: list[tuple[float, int, str, Callable[[], object]]] = []
         self._order = itertools.count()
@@ -156,14 +159,18 @@ class Driver:
                 self._dead = False
                 self.deaths += 1
                 self._one("death", self.on_death)
+            self._one("look", functools.partial(self.on_events, {one[2] for one in found}))
             if done():
                 return True
         return done()
 
     def observe(self, seconds: float, cut: Callable[[], bool]) -> float:
-        """Go on for `seconds` more; how many of them were not observed, because `cut` ended it before."""
+        """Go on for `seconds` more; how many of them were not observed, because `cut` ended it before. Once nothing is
+        due in them any more, all were."""
         until = self.clock.elapsed() + seconds
-        return max(0.0, until - self.clock.elapsed()) if self.run(until, cut) else 0.0
+        self.run(until, cut)
+        due = bool(self._heap) and self._heap[0][0] <= until
+        return max(0.0, until - self.clock.elapsed()) if due else 0.0
 
     def _next(self, until: float) -> list[tuple[float, int, str, Callable[[], object]]]:
         """The earliest event, and with it - when it is a pass and there are threads - those that run beside it."""

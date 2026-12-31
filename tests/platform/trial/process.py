@@ -20,7 +20,7 @@ import logging
 import os
 import tarfile
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -170,6 +170,20 @@ SLOW_STATEMENT = "hub.statement "
 the trial judges by the route's own maximum (`invariants.slow`)."""
 CAUSES = 4
 """How many exceptions behind the logged one an error names."""
+MODES = "hub.task_mode"
+"""The table in which the hub keeps what it decided of the pull requests of a task."""
+
+
+def each(steps: Iterable[Callable[[], object]]) -> None:
+    """Take every step, whatever became of those before it, then raise what failed."""
+    failed: list[Exception] = []
+    for step in steps:
+        try:
+            step()
+        except Exception as error:
+            failed.append(error)
+    if failed:
+        raise ExceptionGroup("the end of the trial's hub failed", failed)
 
 
 def _raised(error: BaseException) -> str:
@@ -202,7 +216,8 @@ class Notes(logging.Handler):
         key = f"{record.name} {record.msg}"[:120]
         self.counts[key] = self.counts.get(key, 0) + 1
         error = record.exc_info[1] if record.exc_info else None
-        text = line[:200] if error is None else f"{line[:200]} {_raised(error)}"
+        # without an exception the whole line: an error over several pull requests names each (`actors.explains`)
+        text = line[:600] if error is None else f"{line[:200]} {_raised(error)}"
         if key not in self.first:
             self.first[key] = f"{self._clock.elapsed():.0f}s {text[:600]}"
         if record.levelno >= logging.ERROR:
@@ -234,6 +249,7 @@ class HubProcess:
         self._memory: Memory
         self.network: list[str] = []
         """Each attempt to reach a network, whatever the hub made of the refusal."""
+        self._wrote = False
         self._own: psycopg.Connection[Any] | None = None
 
     # --- begin and end ---
@@ -269,18 +285,33 @@ class HubProcess:
     def _measured(self) -> None:
         """The figures of the statements begin with the hub under trial, without what built the scene."""
         self._patch.setattr(timing, "TIMINGS", timing.Timings())
-        self._patch.setattr(timing, "statement_done", self.audit_lock.done)
+        self._patch.setattr(timing, "statement_done", self._done)
         self._patch.setattr(timing.TimedCursor, "fetchone", self.audit_lock.reading(timing.TimedCursor.fetchone))
         self.notes.slow.clear()
 
+    def _done(self, query: Any, seconds: float, *, command: bool = False, fixed: Any = None) -> None:
+        """A statement of the hub was answered (`agent_hub.http.timing.statement_done`)."""
+        self.audit_lock.done(query, seconds, command=command, fixed=fixed)
+        if isinstance(query, str) and MODES in query and not query.startswith("SELECT"):
+            self._wrote = True
+
+    def wrote(self) -> bool:
+        """Whether the hub wrote something of a working mode since this was asked last (`actors.Crew.look`)."""
+        found, self._wrote = self._wrote, False
+        return found
+
     def close(self) -> None:
-        self.driver.close()
-        self._stop()
-        shared.configure(None)
-        self.clock.moved = None
-        for end in reversed(self._ends):
-            end()
-        self._patch.undo()
+        """End everything the trial began; one end that fails keeps none of the others from its turn (`each`)."""
+        each(
+            [
+                self.driver.close,
+                self._stop,
+                functools.partial(shared.configure, None),
+                functools.partial(setattr, self.clock, "moved", None),
+                *reversed(self._ends),
+                self._patch.undo,
+            ]
+        )
 
     def _refused(self, request: httpx.Request) -> Any:
         self.network.append(f"{self.clock.elapsed():.0f}s {request.method} {request.url.host}")
@@ -333,11 +364,8 @@ class HubProcess:
     def _stop(self) -> None:
         if self._running is None:
             return
-        scheduler_signals.wait()
-        device_signals.wait()
-        merge_engine.uninstall()
         running, self._running = self._running, None
-        next(running, None)
+        each([scheduler_signals.wait, device_signals.wait, merge_engine.uninstall, lambda: next(running, None)])
 
     def _forget(self) -> None:
         """What ends with a process: its open loop and its switches, then everything its modules keep (`Memory`)."""

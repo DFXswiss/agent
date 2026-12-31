@@ -8,6 +8,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -34,12 +35,14 @@ from agent_hub.merging import jobs as merging_jobs
 from agent_hub.pulls import github_app
 from tests.platform.hub.conftest import TEST_POSTGRES
 from tests.platform.hub.dfx_app.support import INSTALLATION
-from tests.platform.trial import disturbances, figures, invariants, jobtext
+from tests.platform.trial import actors, disturbances, figures, invariants, jobtext
 from tests.platform.trial import process as trial_process
 from tests.platform.trial.actors import (
     AGAIN,
     ENDED_CHECKS,
     FOLLOWED,
+    KEPT_OF,
+    MARKS,
     MOVED,
     TRIES,
     WORKED,
@@ -364,6 +367,7 @@ def test_a_write_after_the_last_end_is_still_seen_and_a_cut_says_what_was_not() 
     assert driver.observe(300, lambda: False) == 0
     assert seen[-1] == 360
     assert driver.observe(300, lambda: seen[-1] >= 480) == 180
+    assert driver.observe(10, lambda: True) == 0  # nothing was due in them, so nothing was missed
 
 
 def test_the_hub_dies_only_inside_a_pass_and_starts_again() -> None:
@@ -487,7 +491,7 @@ def _merged(
 
 def _result(**changed: Any) -> dict[str, Any]:
     """What a trial without any trouble measured, with `changed`."""
-    load: dict[str, Any] = {"statements_over_100_ms": 0, "routes_ms": {}, "job_pass_ms": {}}
+    load: dict[str, Any] = {"statements_ms": {}, "routes_ms": {}, "job_pass_ms": {}}
     nothing: dict[str, Any] = {
         "doubled_writes": [],
         "writes_outside": [],
@@ -498,7 +502,7 @@ def _result(**changed: Any) -> dict[str, Any]:
         "failures": {},
         "step_failed": [],
         "first_breaches": [],
-        "unobserved_minutes": 0.0,
+        "unobserved_seconds": 0.0,
         "expected": {},
         "effects": {},
         "unexplained": [],
@@ -732,6 +736,13 @@ class _Hub:
         self.stored: list[tuple[str, tuple[object, ...]]] = []
         """Each statement the trial ran, and each device it reported as there or gone."""
         self.scene = SimpleNamespace(device=SimpleNamespace(id="d"), other_device=SimpleNamespace(id="e"))
+        self.looked = 0
+        self.fresh = False
+        """Whether it wrote a state since it was asked last."""
+
+    def wrote(self) -> bool:
+        found, self.fresh = self.fresh, False
+        return found
 
     def execute(self, query: str, *params: object) -> None:
         self.stored.append((query, params))
@@ -747,12 +758,17 @@ class _Hub:
             return [self.followed]
         if query == MOVED:
             return self.moved
+        if query == MARKS:
+            self.looked += 1  # each look finds every state written anew
+            return [(task, self.looked) for task in self.kept]
         if "('stopped', 'failed')" in query:
             return [(one,) for one in self.ended]
         found = []
         for task, (first, *others) in self.kept.items():
             value = {**first.json(START), "others": {str(one.number): one.json(START) for one in others}}
             found.append((task, {**value, failing.FAILED: self.failed} if self.failed else value))
+        if query == KEPT_OF:
+            return [(task, value) for task, value in found if task in cast(list[str], params[0])]
         return [(value,) for task, value in found if task == params[0]] if params else found
 
     def transition(self, session: str, state: str, _reason: str | None = None, **_device: object) -> None:
@@ -787,12 +803,15 @@ class _Alone(Crew):
         self.failing, self.hub_refused, self.github_away = {}, [], []
         self.wrong_jobs, self.known_jobs, self.kept_before = [], set(), {}
         self.checks_end = lambda _repo, _run: "success"
+        self.arrives = lambda _number: True
+        self._moments, self._marks, self._states, self._found = set(), {}, {}, ({}, {})
 
     def helper(self, parent: Session, profile: str) -> Session:
         return Session("h", parent.task, parent.device, parent=parent.id)
 
     def wait(self, minutes: int) -> None:
-        """So many minutes pass, each with its sample."""
+        """So many minutes pass, each with its sample; what was changed before is seen at once."""
+        self.sample()
         for _ in range(minutes):
             self.driver.clock.advance(self.times.sample)
             self.sample()
@@ -881,7 +900,7 @@ def test_a_refusal_of_github_explains_a_wait_for_an_ended_run_until_the_hub_can_
 ) -> None:
     crew, work, repo = _led(reason)
     crew.hub_refused = [(0.0, 60 * 60.0)]
-    crew.wait(60 + 4 + bound)
+    crew.wait(60 + 5 + bound)
     assert _judged(work, repo) == []
     work.ended = None
     crew.wait(1)
@@ -904,21 +923,77 @@ def test_a_lost_device_explains_a_missing_rerun_but_no_missed_end_of_a_run(reaso
 def test_a_wait_for_ended_checks_breaks_one_limit_and_other_idle_work_beside_it_its_own() -> None:
     """Red before: one wait of 25 minutes for ended checks was named twice, as if it had two causes."""
     work, repo = _merged(CLEAN)
-    work.sampled(25 * 60, 25 * 60, ENDED_CHECKS, idle=True)
+    work.sampled(0, ENDED_CHECKS, idle=True)
+    work.sampled(25 * 60, f"wait: {machine.RERUN_PENDING}", idle=True)
     waits = f"waits for ended checks: t1p1 #{work.number}: 25 minutes"
     assert _verdict(work, repo) == [waits]
     found = [str(one) for one in invariants.criteria(_result(), [work], repo)]
     assert "longest wait for ended checks: 25 min (max 10 min) BROKEN" in found
     assert "longest wait for work nobody does: 0 min (max 20 min)" in found
-    work.sampled(30 * 60, 5 * 60, f"wait: {machine.RERUN_PENDING}", idle=True)
+    work.sampled(30 * 60, "wait: x", idle=False)
     assert _verdict(work, repo) == [f"nobody does the work the hub names: t1p1 #{work.number}: 30 minutes", waits]
+
+
+@pytest.mark.parametrize(("seconds", "lines"), [(598, []), (600, []), (601, ["10 minutes"]), (658, ["11 minutes"])])
+def test_a_wait_counts_from_its_real_begin_to_its_real_end(seconds: int, lines: list[str]) -> None:
+    """Red before: only a sample each minute saw it, so one from 00:01 to 10:59 counted as ten minutes and passed."""
+    crew, work, repo = _led(machine.CHECKS_PENDING)
+    run = _tests_run(repo)
+    run.status = "in_progress"
+
+    def ends() -> None:
+        run.status = "completed"
+
+    def reads() -> None:
+        state = machine.State(repo=REPO, number=work.number, wait_reason=machine.CHECKS_HELD)
+        crew.hub.kept["task"], crew.hub.fresh = [state], True
+
+    crew.driver.on_events = crew.look
+    crew.driver.every(60, "sample", crew.sample)
+    crew.driver.after(1, "run", ends)
+    crew.driver.after(1 + seconds, "job coordinator.next_steps", reads)
+    crew.driver.run(20 * 60, lambda: False)
+    assert (work.longest_missed, work.began["missed"], crew.driver.failures) == (seconds, 1, {})
+    assert _judged(work, repo) == lines
+
+
+def test_a_wait_counts_also_from_the_moment_at_which_time_alone_ends_its_reason() -> None:
+    """A job nobody got is a reason for 15 minutes; no event tells of their end."""
+    crew, work, repo = _led(None)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=_order(machine.REVIEW_1))]
+    crew.driver.on_events = crew.look
+    crew.driver.every(60, "sample", crew.sample, 30)
+    crew.driver.run(25 * 60 + 1, lambda: False)
+    crew.driver.clock.move_to(25 * 60 + 5)
+    crew.sample()
+    assert work.longest_unnamed == pytest.approx(605, abs=0.01)
+    assert len(_judged(work, repo)) == 1
+
+
+def test_a_wait_ends_with_its_pull_request() -> None:
+    crew, work, repo = _led(None)
+    crew.wait(10)
+    crew.driver.clock.advance(30)
+    work.ended = 602.0
+    crew.sample()
+    assert (work.longest_unnamed, work.since, len(_verdict(work, repo))) == (602, {}, 1)
+
+
+def test_only_an_event_that_can_change_a_wait_brings_a_look() -> None:
+    crew, _work, _repo = _led(None)
+    for labels, looks in (({"job x"}, 0), ({"webhook", "wake"}, 0), ({"job x", "turn"}, 1), ({"poll"}, 2)):
+        crew.look(labels)
+        assert crew.hub.looked == looks
+    crew.hub.fresh = True
+    crew.look({"job x"})
+    assert crew.hub.looked == 3
 
 
 def test_a_crash_explains_idle_work_for_the_time_the_hub_has_to_replace_the_session() -> None:
     crew, work, repo = _led(machine.FIX_RUNNING)
     crew.crash(crew.tasks["task"], "at rest")
     assert crew.hub.told == [("s", "failed")]
-    crew.wait(60 + 20)
+    crew.wait(61 + 20)  # the sample after the hour is the first one it no longer explains
     assert _judged(work, repo) == []
     work.ended = None
     crew.wait(1)
@@ -1112,6 +1187,26 @@ def test_a_right_job_is_done_and_a_wrong_one_is_named_and_not_done() -> None:
     crew.take(crew.sessions["s"].device, notice)
     assert work.given == []
     assert crew.wrong_jobs == [(0.0, f"fix_review of {REPO}#{work.number}: the text names {REPO}#1")]
+
+
+def test_a_job_that_reaches_another_device_is_wrong_and_not_done() -> None:
+    """Red before: nobody looked which device got it, so a job for one device that another one received passed."""
+    crew, work, _kept, notice = _offered()
+    other = cast(Any, SimpleNamespace(id="e"))
+    crew.take(other, notice)
+    assert (work.given, crew.hub.sent, crew.refusals) == ([], [], [])
+    assert crew.wrong_jobs == [(0.0, "a prompt for the main session of t1 came to another device")]
+    crew.take(crew.sessions["s"].device, notice)
+    assert (len(work.given), len(crew.wrong_jobs)) == (1, 1)
+
+
+def test_a_crash_before_the_report_hides_no_job_that_reached_another_device() -> None:
+    crew, _github, _repo = _disturbed("crash_before")
+    notice, [effect] = {"session_id": "s", "covers": []}, disturbances.DISTURBANCES["crash_before"].effects
+    crew.take(cast(Any, SimpleNamespace(id="e")), notice)
+    assert (len(crew.wrong_jobs), crew.effects[effect]) == (1, 0)
+    crew.take(crew.sessions["s"].device, notice)
+    assert (len(crew.wrong_jobs), crew.effects[effect]) == (1, 1)
 
 
 BUSY = httpx.Response(503, json={"error": "busy"})
@@ -1319,19 +1414,45 @@ def test_a_device_that_comes_back_ends_only_the_sessions_the_hub_ended() -> None
     assert (work.busy["fix"], given.lost) == (0, "its device was away and the hub replaced it")
 
 
-@pytest.mark.parametrize(
-    ("state", "hub", "moved"),
-    [
-        ("working", ("device_failed", True), True),
-        ("idle", ("device_failed", False), True),
-        ("working", ("device_failed", False), False),
-        ("working", (None, False), False),
-        ("idle", (None, False), False),
-    ],
-    ids=["moved", "a resting one ended", "no successor", "left while it worked", "left at rest"],
-)
+TAKEN = ("stopped", "device_failed")
+"""How the hub ends a session of a lost device."""
+LEFT = ("working", None, False, None, None, None)
+"""What it says of one it did not touch (`actors.MOVED`)."""
+MOVES: dict[str, tuple[str, tuple[Any, ...], bool]] = {
+    "moved": ("working", (*TAKEN, True, "n", "e", "working"), True),
+    "the next one starts": ("working", (*TAKEN, True, "n", "e", "vm_assigning"), True),
+    "a resting one ended": ("idle", (*TAKEN, False, None, None, None), True),
+    "no successor": ("working", (*TAKEN, False, None, None, None), False),
+    "left while it worked": ("working", LEFT, False),
+    "left at rest": ("idle", ("idle", *LEFT[1:]), False),
+    "the next one on the lost device": ("working", (*TAKEN, True, "n", "d", "working"), False),
+    "the next one without a device": ("working", (*TAKEN, True, "n", None, "requested"), False),
+    "the next one ended": ("working", (*TAKEN, True, "n", "e", "stopped"), False),
+    "one that follows nothing": ("working", (*TAKEN, False, "n", "e", "working"), False),
+    "the old one not ended": ("working", ("working", "device_failed", True, "n", "e", "working"), False),
+    "a resting one replaced on the lost device": ("idle", (*TAKEN, False, "n", "d", "idle"), False),
+}
+
+
+def test_the_next_session_is_of_use_only_on_a_device_that_is_there_or_when_the_trial_let_it_crash() -> None:
+    crew = _Alone()
+    session, other = crew.sessions["s"], cast(Any, SimpleNamespace(id="e"))
+    crew.hub.moved = [(*TAKEN, True, "n", "e", "failed")]
+    crew.sessions["n"] = Session("n", "task", other, state="failed")
+    assert not crew.moved(session, worked=True)
+    crew.sessions["n"].crashed = 60.0
+    assert crew.moved(session, worked=True)
+    crew.hub.moved = [(*TAKEN, True, "n", "e", "working")]
+    crew.lost.add("e")
+    assert not crew.moved(session, worked=True)
+    crew.hub.moved = []
+    assert not crew.moved(session, worked=False)
+
+
+@pytest.mark.parametrize(("state", "hub", "moved"), MOVES.values(), ids=list(MOVES))
 def test_a_lost_device_demands_that_the_hub_moves_its_tasks(state: str, hub: tuple[Any, ...], moved: bool) -> None:
-    """Red before: the hub never learned since when the device was away, so a broken failover passed."""
+    """Red before: the hub never learned since when the device was away, so a broken failover passed; then any session
+    that followed counted, also one on the same lost device, which can do nothing until it is back."""
     crew, _github, _repo = _disturbed("lost_device")
     crew.tasks["task"].works = [Work("t1p1", "task", Plan(), 5001, 0.0)]
     crew.sessions["s"].state, crew.hub.moved = state, [hub]
@@ -1355,9 +1476,9 @@ def test_a_hub_that_moves_the_tasks_of_a_lost_device_too_late_fails(minutes: int
     """Red before: the trial looked only when the device came back after 30 minutes, so a move after 25 passed."""
     crew, _github, _repo = _disturbed("lost_device")
     crew.tasks["task"].works = [Work("t1p1", "task", Plan(), 5001, 0.0)]
-    crew.hub.moved = [(None, False)]
+    crew.hub.moved = [LEFT]
     crew.driver.run((20 + minutes) * 60 - 1, lambda: False)
-    crew.hub.moved = [("device_failed", True)]
+    crew.hub.moved = [(*TAKEN, True, "n", "e", "working")]
     crew.driver.run(51 * 60, lambda: False)
     assert crew.effects["the hub moved every task of the lost device"] == count
     assert (crew.lost, dict(crew.driver.failures)) == (set(), {})
@@ -1457,7 +1578,8 @@ def test_a_review_recorded_twice_fails() -> None:
         ),
         ({"unexplained": ["refused: x"]}, "refused: x"),
         ({"step_failed": ["x: ValueError"]}, "decision fails: x: ValueError"),
-        ({"unobserved_minutes": 5.0}, "not observed: 5.0 minutes after the last pull request ended"),
+        # red before: the seconds were rounded to a tenth of a minute first, so two of them were none
+        ({"unobserved_seconds": 2.0}, "not observed: 2 seconds after the last pull request ended"),
     ],
 )
 def test_each_criterion_of_the_whole_trial_fails(changed: dict[str, Any], line: str) -> None:
@@ -1495,7 +1617,7 @@ def _replaced(shown: str | None = "a" * 40) -> tuple[_Alone, Work, Repo]:
 
 def test_a_new_head_the_hub_cannot_read_explains_idle_work_until_it_can_read_again() -> None:
     crew, work, repo = _replaced()
-    crew.wait(29 + 20)
+    crew.wait(30 + 20)
     assert _judged(work, repo) == []
     work.ended = None
     crew.wait(1)
@@ -1562,6 +1684,7 @@ def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     assert "longest wait for work nobody does: 0 min (max 20 min)" in found
     assert "longest wait for ended checks: 0 min (max 10 min)" in found
     assert "slowest call: 0 ms, no call (max 100 ms) NOT JUDGED" in found
+    assert "slowest statement: 0 ms, no statement (max 100 ms) NOT JUDGED" in found
     assert (len(found), len({line.partition(":")[0] for line in found})) == (23, 23)
 
 
@@ -1594,6 +1717,23 @@ def test_the_times_of_shards_that_run_at_once_are_not_judged() -> None:
     assert (len(several), {one.beside for one in several}) == (8, {True})
     [alone] = script.split(argparse.Namespace(tasks=1, shards=8, seed=1, beside=False))
     assert not alone.beside
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("tasks", "0"), ("pulls", "0"), ("shards", "0"), ("tasks", "-1"), ("minutes", "0"), ("hours", "nan")],
+)
+def test_a_trial_of_nothing_does_not_begin(name: str, value: str) -> None:
+    """Red before: a trial of 0 tasks passed without one pull request."""
+    parser = _script().arguments()
+    assert parser.parse_args([f"--{name}", "1"]) is not None
+    with pytest.raises(SystemExit):
+        parser.parse_args([f"--{name}", value])
+
+
+def test_a_trial_without_a_pull_request_proves_nothing() -> None:
+    _clock, _github, repo = _world()
+    assert invariants.broken(_result(), [], repo) == [invariants.EMPTY]
 
 
 def test_the_short_report_has_every_criterion_and_the_first_cause_within_its_size() -> None:
@@ -1756,13 +1896,78 @@ def test_a_refused_token_explains_the_errors_of_that_minute_only() -> None:
     assert not _covered(crew, "agent_hub.pulls.reader head=ab401cd failed")
 
 
-def test_only_a_lost_or_late_delivery_explains_a_late_read() -> None:
-    crew, _github, _repo = _disturbed("webhooks")
-    late = "agent_hub.automerge.hubfacts pulls.facts late: x#1 built 900 s after its change"
-    while not crew.effects["a webhook was lost"] + crew.effects["a webhook came late"]:
-        assert not _covered(crew, late)
-        crew.deliveries(5001)
-    assert (_covered(crew, late), _covered(crew, late, 36)) == (True, False)
+def _facts_late(*numbers: int) -> str:
+    """The hub's error over the pull requests whose facts it read too late."""
+    each = ", ".join(f"{REPO}#{number} 900 s" for number in numbers)
+    return f"agent_hub.automerge.hubfacts pulls.facts late: 1 open heads wait for their facts: {each}"
+
+
+def _not_seen(number: int, head: str) -> str:
+    return f"record {{'refused': 'head_not_seen'}} (#{number} at {head[:8]})"
+
+
+@pytest.mark.parametrize("lot", [0.5, 2.0], ids=["lost", "late"])
+def test_a_lost_or_late_delivery_explains_only_its_own_pull_request_and_head(lot: float) -> None:
+    """Red before: one lost delivery explained for 35 minutes that the hub knew the head of no pull request at all."""
+    crew, github, repo = _disturbed("webhooks")
+    for name in ("one", "two"):
+        _branch(repo, name, {f"{name}.py": "1\n"})
+        github.open_pull(repo, name, name, "", "dev-one")
+    head = repo.head_of(repo.pulls[5001])
+    drawn = [9.0]
+    crew.draw = lambda _key, _span: drawn[0]  # type: ignore[method-assign]
+    crew.deliveries(5001)
+    assert not _covered(crew, _facts_late(5001))
+    drawn[0] = lot
+    crew.deliveries(5001)
+    for text in (_facts_late(5001), _not_seen(5001, head)):
+        assert (_covered(crew, text), _covered(crew, text, 36)) == (True, False)
+    for text in (_facts_late(5002), _facts_late(5001, 5002), _not_seen(5002, head), _not_seen(5001, "f" * 40)):
+        assert not _covered(crew, text)
+    newer, drawn[0] = repo.push("one", {"one.py": "2\n"}, "Again.", "dev-one"), 9.0
+    crew.deliveries(5001)
+    assert not _covered(crew, _facts_late(5001), 2)
+    assert not _covered(crew, _not_seen(5001, newer))
+
+
+def test_the_refusal_of_a_record_names_its_pull_request_and_its_head() -> None:
+    crew, given = _refused("head_not_seen", moved=False)
+    [(_at, text)] = crew.refusals
+    assert text.endswith(f" (#5001 at {given.head[:8]})")
+
+
+def test_a_person_explains_a_refused_record_only_of_the_pull_request_of_the_push() -> None:
+    crew = _Alone(Work("t1p1", "task", Plan(), 5001))
+    disturbances._gone(crew, crew.works[5001])
+    refused = "record {{'refused': 'stale_head'}} (#{} at abcdef12)"
+    assert (_covered(crew, refused.format(5001)), _covered(crew, refused.format(5002))) == (True, False)
+
+
+@pytest.mark.parametrize("reads", [True, False], ids=["a hub that reads by itself", "one that waits for the notice"])
+def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: any lost delivery counted, though every notice of the end of each check may have arrived."""
+    crew, github, repo = _disturbed("webhooks")
+    crew.deliveries = lambda _number: [1.0]  # no other notice is lost
+    told: list[str] = []
+    monkeypatch.setattr(actors, "QUEUE", SimpleNamespace(enqueue=lambda _key, reason: told.append(reason)))
+    crew._repo_id = UUID(int=1)
+    _branch(repo, BRANCH, {"a.py": "1\n"})
+    work = Work("t1p1", "task", Plan(), github.open_pull(repo, BRANCH, "One", "", "dev-one").number, 0.0)
+    crew.works, crew.planned = {work.number: work}, [work]
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, wait_reason=machine.CHECKS_PENDING)]
+    github.on_change, github.on_run, crew.driver.on_events = crew.webhook, crew.run_started, crew.look
+    run = github.start_run(repo, disturbances.LAST_LIGHT, BRANCH, "workflow_dispatch", work.number)
+    crew.driver.run(3600, lambda: run.status == "completed")
+    crew.driver.run(crew.driver.clock.elapsed() + 5 * 60, lambda: False)
+    effect = disturbances.DISTURBANCES["webhooks"].effects[-1]
+    assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 0, False)  # only of its begin
+    if reads:
+        crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, wait_reason=machine.CHECKS_HELD)]
+    crew.driver.run(crew.driver.clock.elapsed() + 10 * 60, lambda: False)
+    assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 1, reads)
+    crew.sample()
+    assert (work.longest_missed > invariants.MISSED_MINUTES * 60, dict(crew.driver.failures)) == (not reads, {})
+    assert disturbances.UNHEARD == invariants.MISSED_MINUTES
 
 
 def test_only_the_job_of_the_hub_ends_a_ring_of_merge_orders() -> None:
@@ -1883,7 +2088,10 @@ def test_a_set_judges_only_lines_it_wrote_itself(tmp_path: Path) -> None:
 
 def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others() -> None:
     load = {
-        "statements_over_100_ms": 1,
+        "statements_ms": {
+            "job x 01ab": {"largest": 100.5, "over": 2, "count": 9, "text": "SELECT ?"},
+            "job y 02cd": {"largest": 100.0, "over": 0, "count": 1, "text": "COMMIT"},
+        },
         "routes_ms": {"GET /x": {"largest": 101.5, "over": 1}, "GET /y": {"largest": 99.0, "over": 0}},
         "job_pass_ms": {
             "slow": {"largest": 61_000.5, "interval": 60_000.0},
@@ -1892,17 +2100,35 @@ def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others(
     }
     work, repo = _merged(CLEAN)
     assert _verdict(work, repo, load=load) == [
-        "1 statements over 100 ms",
+        "statement over 100 ms: job x 01ab: 100.5 ms (2 times): SELECT ?",
         "route over 100 ms: GET /x: 101.5 ms (1 calls)",
         "a pass longer than its interval: slow: 61000.5 of 60000.0 ms",
     ]
     assert invariants.broken(_result(load=load), [work], repo, beside=True) == []
 
 
+def test_the_maximum_of_a_call_and_a_statement_is_the_one_the_repository_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = (Path(__file__).resolve().parents[3] / "scripts/response_times.py").read_text(encoding="utf-8")
+    [bound] = re.findall(r"^BOUND_MS = ([0-9.]+)$", source, re.MULTILINE)
+    assert invariants.CALL_MS == float(bound) == 100
+    assert invariants.EXEMPT == {}
+    monkeypatch.setattr(invariants, "EXEMPT", {"GET /x": 50, "job x 01ab": 40})
+    timed = {"largest": 60.0, "over": 0, "text": "SELECT ?"}
+    load = {"statements_ms": {"job x 01ab": timed}, "routes_ms": {"GET /x": timed, "GET /y": timed}, "job_pass_ms": {}}
+    assert invariants.slow(load) == [
+        "statement over 40 ms: job x 01ab: 60 ms (0 times): SELECT ?",
+        "route over 50 ms: GET /x: 60 ms (0 calls)",
+    ]
+
+
 def test_a_time_just_over_its_maximum_is_not_rounded_down_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """Red before: the figures were rounded to a tenth of a millisecond first, so 100.04 ms passed as 100.0."""
     timings = timing.Timings()
     timings.request("GET", "/x", "plain", 0.10004)
+    shape = timing.shape_of("SELECT a FROM b")
+    timings.statement("job x", shape, 0.10004)
+    for place in range(9):  # longer ones hide none
+        timings.statement(f"job {place}", shape, 0.2)
     monkeypatch.setattr(timing, "TIMINGS", timings)
     driver = Driver(VirtualClock())
     driver.passes["trial.job"] = Passes([60.00004], interval=60.0)
@@ -1914,7 +2140,10 @@ def test_a_time_just_over_its_maximum_is_not_rounded_down_to_it(monkeypatch: pyt
     crew = SimpleNamespace(works={}, github=_world()[1])
     found = figures.load(driver, cast(Any, process), cast(Any, crew))
     assert (found["routes_ms"]["GET /x"]["max"], found["job_pass_ms"]["trial.job"]["max"]) == (100.0, 60_000.0)
-    assert invariants.slow(found) == [
+    *statements, call, pass_ = invariants.slow(found)
+    assert len(statements) == 10
+    assert f"statement over 100 ms: job x {shape.digest}: 100.04 ms (1 times): SELECT a FROM b" in statements
+    assert [call, pass_] == [
         "route over 100 ms: GET /x: 100.04 ms (1 calls)",
         "a pass longer than its interval: trial.job: 60000.04 of 60000.0 ms",
     ]
@@ -2159,6 +2388,40 @@ def test_only_a_slow_statement_of_the_hub_under_trial_counts_as_one() -> None:
     finally:
         process._patch.undo()
     assert timing.TIMINGS is before
+
+
+def test_only_a_write_of_a_working_mode_says_that_the_hub_wrote_one() -> None:
+    process = _Process(Driver(VirtualClock()))
+    for query, wrote in (
+        ("SELECT driver_state FROM hub.task_mode FOR UPDATE", False),
+        ("UPDATE hub.task SET state = %s", False),
+        ("UPDATE hub.task_mode SET driver_state = %s", True),
+    ):
+        process._done(query, 0.0)
+        assert (process.wrote(), process.wrote()) == (wrote, False)
+
+
+def test_an_end_that_fails_keeps_no_other_one_from_its_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: the first failure left the database, the log handler and every patch of the hub in place."""
+    process, before = _Process(Driver(VirtualClock())), timing.TIMINGS
+    ended: list[str] = []
+
+    def fails() -> None:
+        raise ValueError("invented")
+
+    def stops() -> None:
+        raise RuntimeError("invented")
+
+    process._patch.setattr(timing, "TIMINGS", timing.Timings())
+    process.clock.moved = lambda _now: None
+    process._ends = [lambda: ended.append("first"), fails, lambda: ended.append("last")]
+    monkeypatch.setattr(process.driver, "close", fails)
+    monkeypatch.setattr(process, "_stop", stops)
+    with pytest.raises(ExceptionGroup) as raised:
+        process.close()
+    assert [type(error) for error in raised.value.exceptions] == [ValueError, RuntimeError, ValueError]
+    assert (ended, process.clock.moved, timing.TIMINGS is before) == (["last", "first"], None, True)
+    _Process(Driver(VirtualClock())).close()  # nothing fails: nothing is raised
 
 
 def test_the_hub_that_dies_starts_again_with_nothing_in_memory_and_the_trial_goes_on() -> None:
