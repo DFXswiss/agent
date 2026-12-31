@@ -20,7 +20,8 @@
   first save leaves that row out and waits for it no longer than `shown.FIRST_WAIT_MS` (Review 2 of #4622, ADR-1191
   V51); without a row the reads answer the stored setting with nothing counted (`shown.counted`), so the page reads
   the new setting after the save's frame whether or not anybody writes the row (Review 2 of #4651, CONTRIBUTING
-  E-105).
+  E-105). Its size lies beside its names: the statement that writes them sets `size` (the trigger of migration
+  `20261231082400_pull_overview_size`), so these reads count nothing either (Review 2 of #4672).
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
 `coordinator.next_steps` works them out and stores them (`agent_hub.pulls.shown`), and no request counts, adds up or

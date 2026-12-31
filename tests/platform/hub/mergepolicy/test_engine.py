@@ -546,6 +546,31 @@ def test_with_decided_a_merge_and_a_persons_head_pass_and_the_decision_is_stored
     assert (hubs.passes, hubs.reasons) == (False, ("person",))
 
 
+BUILT = NOW - timedelta(minutes=1)
+"""The time of the build in the rows of these tests (`row`, `decided_pool`)."""
+
+
+def test_the_answer_on_kept_facts_names_their_generation() -> None:
+    """#4601: the executor writes only on exactly the facts assessed, whether they pass or not and whichever path
+    judged them. An answer without facts names none."""
+    clean, failing = stored(feature_facts(APP, change_class="none")), stored(feature_facts(APP, checks="failure"))
+    for facts in (clean, failing):
+        assert assessor(row(facts)).assess(request()).generation == (BUILT, BUILT)
+    for decided in (False, True):
+        pool = decided_pool(stored(UNREAD_FACTS))
+        assert decided_assessor(pool, decided=decided).assess(request()).generation == (BUILT, BUILT)
+    assert assessor(None).assess(request()).generation is None
+    assert assessor(row(clean, failure="moved")).assess(request()).generation is None
+
+
+@pytest.mark.parametrize("missing", [8, 9])
+def test_a_row_without_a_build_has_no_generation(missing: int) -> None:
+    found = list(row(stored(feature_facts(APP))))
+    assert engine.generation_of(tuple(found)) == (BUILT, BUILT)
+    found[missing] = None
+    assert engine.generation_of(tuple(found)) is None
+
+
 def test_with_decided_a_merge_order_passes_a_person_verdict_only_in_the_feature_stage() -> None:
     """The decision is taken without an origin (`decide.ORIGIN`): its `person` stands for a merge order's `merge` only
     in the feature stage (`assess.assess`), never in a release stage."""
