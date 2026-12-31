@@ -10,9 +10,11 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.coordinator import figurestore
+from agent_hub.coordinator import figures, figurestore, light
+from agent_hub.coordinator.machine import CARRIED, Carry
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -176,16 +178,182 @@ def _alone(ops: Ops, repo: str, since: datetime) -> str:
     return task
 
 
-def test_the_figures_of_a_history_with_and_without_the_mode(ops: Ops) -> None:
-    since, until = _period(ops)
-    led, repo = _led(ops, since)
-    alone = _alone(ops, repo, since)
+def _hub_waited(ops: Ops, since: datetime) -> None:
+    """Three waits of the whole hub for GitHub's budget, the longest of 70 seconds."""
     ops.desk.execute(
         "INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min, held_write,"
         " held_read, held_background, longest_write, longest_read, longest_background) VALUES ('installation:1',"
         " 'core', %s, 5000, 0, 1, 2, 0, 5, 70, 0)",
         since.replace(minute=0, second=0),
     )
+
+
+def _hub_waits(answer: Any) -> tuple[Any, Any, Any]:
+    figure = answer["figures"]["hub"]["github_waits"]
+    return figure["count"], figure["max"], figure["not_measured"]
+
+
+@pytest.mark.parametrize("admin_first", [True, False])
+def test_only_a_platform_admin_sees_the_waits_of_the_whole_hub(ops: Ops, admin_first: bool) -> None:
+    """Decided at each answer, so an answer an admin asked for shows a plain reader nothing more, and the other way
+    round; the waits of the named tasks are for both."""
+    since, _until = _period(ops)
+    task, _repo = _led(ops, since)
+    _hub_waited(ops, since)
+    ops.desk.execute(
+        "INSERT INTO hub.platform_role (user_id, role, granted_seq) VALUES (%s, 'operator', 1)", ops.scene.writer.id
+    )
+    admin, reader = ops.scene.writer, ops.scene.reader
+    _ask(ops, [task], actor=admin if admin_first else reader)
+    assert figurestore.run_pass(_context(ops)) == 1
+    for _ in range(2):  # the one answer both read
+        seen, shown = _ask(ops, [task], actor=admin)[1], _ask(ops, [task], actor=reader)[1]
+        assert (_hub_waits(seen), _hub_waits(shown)) == ((3, 70, None), (None, None, "withheld"))
+        assert shown["figures"]["all"] == seen["figures"]["all"]
+        assert shown["figures"]["all"]["figures"]["github_waits"]["count"] == 2
+    # the stored answer, which the export of the organization holds as well, never has them, whoever asked for it
+    assert ops.desk.rows("SELECT figures -> 'hub' -> 'github_waits' FROM hub.coordinator_figures") == [
+        (figures.withheld(),)
+    ]
+    # the right ends with the role
+    ops.desk.execute("UPDATE hub.platform_role SET revoked_seq = 2 WHERE user_id = %s", ops.scene.writer.id)
+    assert _hub_waits(_ask(ops, [task], actor=admin)[1]) == (None, None, "withheld")
+
+
+def _pull_of(ops: Ops, task: str) -> figures.Pull:
+    [pull] = figurestore.read_task(ops.hub.pool, figurestore.Period(UUID(ops.desk.wg), *_period(ops)), UUID(task)).pulls
+    return pull
+
+
+def _merged(ops: Ops, task: str) -> tuple[list[str], list[str]]:
+    """What the merge of the task's pull request lacked, and what it lacked with a rule's permission."""
+    period = figurestore.Period(UUID(ops.desk.wg), *_period(ops))
+    items = figurestore.compute(ops.hub.pool, period, [UUID(task)])["items"]
+    found = {item["kind"]: item["missing"] for item in items}
+    return found.get("skipped", []), found.get("permitted", [])
+
+
+def _rule(ops: Ops, at: datetime, merge_after: str = "review1", pulls: str = "all") -> None:
+    """The setting saved at `at`; the history of the row keeps the values it had before."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at) VALUES (%s, %s, 'develop',"
+        " %s, %s, %s) ON CONFLICT (org_id, repo, base) DO UPDATE SET merge_after = excluded.merge_after,"
+        " pulls = excluded.pulls, set_at = excluded.set_at",
+        ops.desk.org,
+        REPO.lower(),
+        merge_after,
+        pulls,
+        at,
+    )
+
+
+def test_a_merge_before_review_2_is_permitted_by_the_rule_of_its_time(ops: Ops) -> None:
+    since, _until = _period(ops)
+    task, _repo = _led(ops, since)
+    assert _merged(ops, task) == (["review_2"], [])
+    _rule(ops, since)
+    assert _merged(ops, task) == ([], ["review_2"])
+    # both reviews hold since a save after the merge: at the merge the rule still permitted it
+    _rule(ops, _now(ops), merge_after="both")
+    assert _merged(ops, task) == ([], ["review_2"])
+    # and one more save changes nothing of that: the first save after the merge names the values it had
+    _rule(ops, _now(ops), merge_after="review1")
+    assert _merged(ops, task) == ([], ["review_2"])
+
+
+@pytest.mark.parametrize(
+    ("minutes", "merge_after", "pulls"),
+    [(120, "review1", "all"), (0, "both", "all"), (0, "review1", "admins")],
+)
+def test_another_rule_permits_no_merge_before_review_2(ops: Ops, minutes: int, merge_after: str, pulls: str) -> None:
+    """One set after the merge, one that asks for both reviews, and one for admins' pull requests alone."""
+    since, _until = _period(ops)
+    task, _repo = _led(ops, since)
+    _rule(ops, since + timedelta(minutes=minutes), merge_after=merge_after, pulls=pulls)
+    assert _merged(ops, task) == (["review_2"], [])
+
+
+def test_a_pull_request_of_a_measuring_run_is_merged_without_a_review(ops: Ops) -> None:
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    ops.desk.execute(
+        "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, started_by, state, commit_sha, number, created_at,"
+        " ended_at) VALUES (%s, %s, %s, %s, %s, 'done', %s, %s, %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        FIRST,
+        ops.scene.writer.id,
+        SECOND,
+        NUMBER,
+        since,
+        since + timedelta(minutes=5),
+    )
+    assert _pull_of(ops, task).measured
+    assert _merged(ops, task) == ([], ["review_2"])
+
+
+def test_the_light_checks_of_the_repository_are_asked_for(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A placeholder that was skipped is no check; the runs of the light workflows and a commit status count, the hub's
+    own statuses do not."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    monkeypatch.setattr(light, "LIGHT", {REPO.lower(): ("ci.yml",)})
+    monkeypatch.setattr(light, "RUNS", {REPO.lower(): ("light",)})
+    ops.desk.execute("UPDATE hub.core_check SET conclusion = 'skipped' WHERE repo_id = %s", repo)
+    pull = _pull_of(ops, task)
+    assert (pull.light, sorted((check.name, check.workflow) for check in pull.checks)) == (
+        ("light",),
+        [("ci", "ci"), ("light", "light")],
+    )
+    assert _merged(ops, task) == ([], ["review_2"])  # the run of the light workflow, dispatched at 81 minutes
+    ops.desk.execute("UPDATE hub.gh_workflow_run SET conclusion = 'failure'")
+    assert _merged(ops, task) == (["checks"], [])
+    ops.desk.execute("DELETE FROM hub.gh_workflow_run")
+    assert _merged(ops, task) == (["checks"], [])
+    for name in ("light", "agent/hub"):
+        ops.desk.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
+            " started_at, updated_at, read_at) VALUES (%s, %s, %s, %s, 'status', %s, 'completed', %s, 7, %s, %s, %s)",
+            str(uuid7()),
+            ops.desk.org,
+            repo,
+            SECOND,
+            name,
+            "success" if name == "light" else "failure",
+            *[since + timedelta(minutes=90)] * 3,
+        )
+    assert sorted(check.name for check in _pull_of(ops, task).checks) == ["ci", "light"]
+    assert _merged(ops, task) == ([], ["review_2"])
+
+
+def test_the_runs_of_a_repository_whose_owner_has_capitals_are_found(ops: Ops) -> None:
+    """The mirror of GitHub keeps the owner in lower case, the repository's name as GitHub writes it."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    ops.desk.execute("UPDATE hub.core_repo SET full_name = 'Invented-Org/invented-core' WHERE id = %s", repo)
+    assert [start.what for start in _pull_of(ops, task).starts] == [".github/workflows/ci.yml"]
+
+
+def test_a_carried_review_counts_from_when_it_was_carried(ops: Ops) -> None:
+    """In the driver state the time of the judgement decides, as `Carry.json` writes it."""
+    since, _until = _period(ops)
+    task, _repo = _led(ops, since)
+    for minutes, missing in ((100, []), (111, ["review_2"])):
+        judged = Carry(2, CARRIED, FIRST, 77, since + timedelta(minutes=minutes), "tree", "e" * 40).json()
+        changed = Carry(1, "changed", FIRST, 77, since, "patch_id").json()
+        state = {"head": SECOND, "number": NUMBER, "repo": REPO, "carry": [judged, changed]}
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
+        assert _pull_of(ops, task).carried == ((2, since + timedelta(minutes=minutes)),)
+        assert _merged(ops, task) == (missing, [])
+
+
+def test_the_figures_of_a_history_with_and_without_the_mode(ops: Ops) -> None:
+    since, until = _period(ops)
+    led, repo = _led(ops, since)
+    alone = _alone(ops, repo, since)
+    _hub_waited(ops, since)
     status, asked = _ask(ops, [led, alone])
     assert (status, asked["state"], asked["computed_at"], asked["figures"]) == (200, "computing", None, None)
     assert _ask(ops, [alone, led, led])[1] == asked  # the same question waits once
@@ -203,7 +371,9 @@ def test_the_figures_of_a_history_with_and_without_the_mode(ops: Ops) -> None:
         "fix_merge": (1, 3000, None),
         "waits": (1, 900, None),  # after the step without a job or a reason
         "doubled": (1, None, None),
+        "repeated": (0, None, None),
         "skipped": (1, None, None),
+        "permitted": (0, None, None),
         "lost": (0, None, None),
         "jobs_at_once": (5, 1, None),
         "jobs_told_again": (0, None, None),
@@ -221,7 +391,7 @@ def test_the_figures_of_a_history_with_and_without_the_mode(ops: Ops) -> None:
         ("wait", f"{REPO}#{NUMBER}", None),
     ]
     assert found["items"][0]["missing"] == ["review_2"]
-    assert (found["hub"]["github_waits"]["count"], found["hub"]["github_waits"]["max"]) == (3, 70)
+    assert _hub_waits(answer) == (None, None, "withheld")  # the whole hub's waits are a platform admin's to see
     assert found["hub"]["sweep_passes"]["not_measured"] == "not_stored"
     # the row stays with who asked, and its history keeps every state before
     assert ops.desk.rows("SELECT asked_by::text, state, attempts FROM hub.coordinator_figures") == [
@@ -265,7 +435,7 @@ def test_a_carried_review_an_equal_head_and_an_order_are_read(ops: Ops) -> None:
         (".github/workflows/ci.yml", False),
         ("one,two", True),
     ]
-    assert (pull.carried, pull.cut) == (frozenset(), False)
+    assert (pull.carried, pull.later, pull.measured, pull.light, pull.cut) == ((), False, False, (), False)
 
 
 def test_only_a_reader_of_the_workgroup_sees_figures_and_only_of_its_tasks(ops: Ops) -> None:

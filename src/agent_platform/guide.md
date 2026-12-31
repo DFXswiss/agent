@@ -1407,6 +1407,8 @@ Only an admin of the organization sets it; the hub refuses everyone else and an 
 
 `wg coordinator-figures` answers how the pull requests of 1 to 50 tasks of a workgroup went that were created between `--since` and `--until` (default now, at most 62 days apart), for everybody who may read the workgroup.
 `all` holds every figure with its number, median, 90th percentile and maximum in seconds, `tasks` the same per task, `items` each wait without a named reason and each doubled, skipped or lost step, and `hub` the load of the hub.
+What the hub did again on purpose is `repeated`, and a merge without a review its repository's rules do not ask for before the merge is `permitted`: neither is an error.
+The waits of the whole hub for the budget of GitHub are `withheld` from everybody but a platform admin.
 With `--compare`, `compare` puts each figure of the tasks with the working mode `coordinator` beside the one of those without it.
 A figure with `count` null was not measured, and `not_measured` says why; it is never a 0.
 The hub computes the figures in the background and keeps them for five minutes: `state` `computing` after two minutes means the same command with the `until` of that answer shows them later.

@@ -1,7 +1,7 @@
 # Figures of the pull request process of named tasks
 
 One read-only command shows how the pull requests of named tasks went, with the working mode `coordinator` ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)) or without it.
-Everybody who may read the workgroup sees the figures, nobody else.
+Everybody who may read the workgroup sees the figures of its tasks, nobody else; one figure of the whole hub is a platform admin's ("The load of the hub").
 [coordinator-investigation.md](coordinator-investigation.md) describes the steps, jobs and waits they count.
 
 ```text
@@ -13,6 +13,7 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
 - `--compare` puts the tasks with the mode beside those without it, in the same period.
 - `--json` is accepted; the answer is always one JSON object.
 - The command waits at most two minutes for the figures; an answer with `state` `computing` is asked for again with its own `until`.
+  It asks every two seconds for the answer to its own question; why that is no event of the platform stands in the ADR's addendum "The figures of named tasks".
 
 ## How it is computed
 
@@ -29,7 +30,10 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
 - What happened after the end of the period does not count.
 - In a group a pull request of several tasks counts once.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
-- `cut` names the reads of a task that reached their bound; a pull request such a read belongs to is left out of its figures.
+- A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
+- `cut` names the reads of a task that reached their bound.
+  Every figure such a read may make too small is not measured (`cut`), also in each group with that task: one cut pull request does it for all figures of the pull requests.
+  `items` still names what was found in the pull requests that were read whole.
 
 ## The figures
 
@@ -43,28 +47,44 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `fix_merge`: from the last fix to the merge.
   A head is no fix when the hub's comparison proved that its own change is the reviewed one or differs only in lists.
 - `waits`: the times longer than 10 minutes between two events of a pull request, from publishing to its end.
+  Without a Review 1 a pull request has no publishing: its waits begin at its creation.
   Events are heads, reviews and their starts, checks, starts of checks and the rows of the coordinator.
   With the mode a wait counts only while the coordinator names neither a job nor a reason; the reasons `silent`, `review_late` and `light_late` name none.
   Without the mode every such time counts, because nothing names a reason.
-- `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind.
-  A job the coordinator orders a second time on purpose, after its limit, counts as well.
-- `skipped`: merges of a head without a clean Review 1, a clean Review 2 or finished green checks; a review carried over to the head counts as its own.
+- `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind, without a purpose the hub knows.
+- `repeated`: the same done again on purpose, which is no error:
+  - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;
+  - a review of a head whose review of the same run before was not clean;
+  - as many further review sessions of a head as its review jobs came again on purpose.
+- `skipped`: merges whose head lacked a clean Review 1, a clean Review 2 or its checks when it was merged.
+  Only reviews and carry-overs until the merge count, and the head's own review counts before one carried over to it.
+  Checked means: of the check runs and commit statuses begun until the merge at least one succeeded, none was red or unfinished, and each light check of the repository succeeded.
+  A skipped run checks nothing, a newer run of the same name replaces an older one, and the hub's own statuses do not count.
   A release has rules of its own and is left out.
-- `lost`: jobs no row of their pull request followed within 2 hours while it stayed open at that head.
-  A row that only says that nobody took the job, that a session was started for it or that a start is late follows nothing.
+- `permitted`: merges that lacked only what a rule allows, which is no error:
+  - Review 2, where the setting of the repository let it follow the merge at that time; a Review 2 with defects before the merge is never permitted;
+  - both reviews of a pull request a measuring run wrote.
+  No rule permits a merge without checks.
+  The hub keeps that setting since 2026-12-27: an earlier merge without a Review 2 counts as skipped.
+- `lost`: jobs nothing followed within 2 hours while their pull request stayed open at that head: neither a delivery nor another step or job.
+  A reason the coordinator names follows a job only after its delivery, so a job nobody took is lost whatever the hub names for it.
 - `jobs_at_once`: `count` is the number of jobs, `max` how many ran at the same time; a job runs until the next step or job of its pull request.
 - `jobs_told_again`: jobs that became overdue without a delivery; the audit names each once, so it is the least number.
 - `sessions_replaced`: main sessions created in the period after the first one of their task.
 - `prompts`: `count` is the number of turns the main sessions began, and of jobs handed into a running turn; `median`, `p90` and `max` are per pull request, over the tasks.
 - `github_waits`: waits of the tasks' sessions for the budget of GitHub; `max` is the longest.
 
-`items` names each wait, doubled, skipped and lost step with its task, pull request and time, at most 200; `items_left_out` counts the rest.
+`jobs_told_again` and `prompts` count everything of a task in the period, so they include its pull requests created before it (`outside`).
+
+`items` names each skipped, doubled and lost step, then the waits, the longest first, then each repeated step and permitted merge, with its task, pull request and time, at most 200; `items_left_out` counts the rest.
 
 ## The load of the hub
 
 `hub` holds figures of the whole hub in the period, not of the tasks.
 
 - `github_waits`: the waits for the budget of GitHub by the hours that touch the period.
+  It counts every identity and organization, so only a platform admin (`platform:admin`) sees it, as in every other view of these numbers; everybody else gets `withheld`.
+  They are never stored with the figures, which every reader of the workgroup gets and the export of its organization holds: each answer to an admin reads them anew.
 - `sweep_passes`: the duration of the passes of `coordinator.sweep`, `not_stored`: no table keeps it, only the metric `agent_hub_coordinator_pass_seconds` ([08-monitoring.md](spec/08-monitoring.md)).
 - `requests_over_maximum`: the requests over the maximum of their endpoint, `not_stored`: the hub's process counts them only in memory.
 
@@ -74,5 +94,6 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `no_review`: no pull request has a Review 1.
 - `no_merge`: no pull request was merged in the period.
 - `no_mode`: no task has the mode, and only its rows tell the figure.
-- `cut`: the reads of every pull request reached their bound.
+- `cut`: a read the figure needs reached its bound, so its number could be too small; `left_out` says how many pull requests were cut.
 - `not_stored`: the hub does not keep the value.
+- `withheld`: the reader lacks the right to see it.

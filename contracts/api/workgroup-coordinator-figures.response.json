@@ -90,6 +90,7 @@
             "no_mode",
             "cut",
             "not_stored",
+            "withheld",
             null
           ]
         },
@@ -125,8 +126,16 @@
         "doubled": {
           "$ref": "#/$defs/figure"
         },
+        "repeated": {
+          "$ref": "#/$defs/figure",
+          "description": "what was done again for the same head on purpose: no double"
+        },
         "skipped": {
           "$ref": "#/$defs/figure"
+        },
+        "permitted": {
+          "$ref": "#/$defs/figure",
+          "description": "merges that lacked only a review a rule of the repository does not ask for before the merge: not skipped"
         },
         "lost": {
           "$ref": "#/$defs/figure"
@@ -153,7 +162,9 @@
         "fix_merge",
         "waits",
         "doubled",
+        "repeated",
         "skipped",
+        "permitted",
         "lost",
         "jobs_at_once",
         "jobs_told_again",
@@ -239,13 +250,15 @@
     },
     "item": {
       "type": "object",
-      "description": "one finding: a wait without a named reason (at its start, with its seconds), a step done more than once for the same head (what and how often), a merge without a review or a check (missing), or a job nothing followed",
+      "description": "one finding: a wait without a named reason (at its start, with its seconds), a step done more than once for the same head (what and how often; repeated when on purpose), a merge without a review or a check (missing; permitted when a rule allows it), or a job nothing followed",
       "properties": {
         "kind": {
           "enum": [
             "wait",
             "doubled",
+            "repeated",
             "skipped",
+            "permitted",
             "lost"
           ]
         },
@@ -357,7 +370,8 @@
           "description": "the load of the whole hub in the period",
           "properties": {
             "github_waits": {
-              "$ref": "#/$defs/figure"
+              "$ref": "#/$defs/figure",
+              "description": "withheld from everybody without platform:admin, because it counts every identity and organization"
             },
             "sweep_passes": {
               "$ref": "#/$defs/figure"
