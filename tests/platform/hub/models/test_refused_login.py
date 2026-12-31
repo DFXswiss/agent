@@ -13,7 +13,8 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.models import limits, refused_login
+from agent_hub.models import limits, pending, refused_login
+from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
@@ -296,6 +297,18 @@ def test_a_renewal_wakes_through_the_notification_worker(keys: Keys, monkeypatch
         model_wake.on_access("access.pending", {})
         worker.wait()
     assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
+
+
+def test_the_look_after_a_change_of_an_access_waits_for_its_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both run on the thread of the decisions made again, in the order they were queued: on another one the look could
+    read the orders from before the decision."""
+    queued: list[tuple[Any, str]] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(pending, "worker", worker)  # not the one of the test hub, which runs the work at once
+        patch.setattr(worker, "queue", lambda work, lane="": queued.append((work, lane)))
+        for subscriber in model_signals.SUBSCRIBERS[pending.SIGNAL]:
+            subscriber(pending.SIGNAL, {})
+    assert queued == [(pending.after_answer, worker.DECISIONS), (model_wake.after_access, worker.DECISIONS)]
 
 
 @each_kind()

@@ -151,6 +151,7 @@ import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { FeaturesDiffer } from '../devices/FeaturesDiffer';
+import { OperationsWaiting } from '../devices/OperationsWaiting';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
@@ -1989,6 +1990,8 @@ function DeviceDetail(
         {/* rule E-78: the features by which this runner device differs describe the device and are no state, so they
             stand below its name, apart from its one state, as in its row */}
         <FeaturesDiffer difference={device.feature_difference} testId="platform-fleet.device.features-differ" />
+        {/* the hub's backlog of the device: no state either, so it stands with them */}
+        <OperationsWaiting waiting={device.operations_waiting} testId="platform-fleet.device.operations-waiting" />
         {/* the details the overview leaves out: the reasons of the state, the load with what binds, CPU, memory and
             disk with their values and the time of the measurement, the hardware sizes, and their course over time */}
         <DeviceResources device={device} />

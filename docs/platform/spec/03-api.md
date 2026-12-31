@@ -336,13 +336,15 @@ The hub is operated as exactly one process
     Rule E-40, [ADR-102](../adr/102-stay-signed-in.md)
 - Endpoint: `GET /v1/me`
   - Right: user
-  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash},unique_name,former_names}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash},unique_name,former_names}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed,children:{pending,oldest_requested_at}}}`
   - `orgs[].unique_name`: the name links carry in place of the organization's ID, null without one; `orgs[].former_names`: every other name it ever had, the one first used last first ([ADR-2813](../adr/2813-unique-name-of-an-organization.md)); both are always there.
     This is the only answer that resolves a name, and only for the caller's own organizations: a client looks the first segment after `/o/` up here, and a name it does not find is an unknown organization, whether another one has it or nobody.
   - `cred_holders`: the devices holding a wrap of the user's current `CK` epoch (KOR-04).
   - `cred_holders` names IDs only.
   - `access_decisions`: the model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes and has not made yet, the time of the oldest one's change and how many failed and wait for their next try (ADR-1191 section 4, `agent_hub.models.pending`)
   - `access_decisions.platform`: only for a user with a platform role, the same of the decisions that concern no single person; only the token files of the time before 2026-12-27 made such decisions, so it counts no new one
+  - `access_decisions.children`: the user's subagents among them that wait for their first decision, without which they do not start, and the time of the oldest one's request, null while none waits (contracts/changes/SUBAGENT-START-WAITING.md)
+  - `access_decisions.all_children`: only for a user with a platform role, the same for the subagents of every person
   - `?passkeys=<1 to 200>` (contracts/changes/LISTS-ADMIN.md): only the newest passkeys, at most that many, with `passkeys_total`, the exact number of the active ones.
 - Endpoint: `GET /v1/me/passkeys`
   - Right: user
@@ -795,6 +797,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read / org:admin
   - Request → Response: → `{enabled, identity_id, set_by, set_at}` / `{enabled:bool, identity_id:uuid|null}` → the same: the auto-merge switch of the workgroup and its merge account (`hub.auto_merge_release`; without a row `enabled` true and the rest null - owner decision of 2026-12-14, ADR-695 "merge by default"; nothing merges unless `enabled` is true and `identity_id` names a merge account).
     Only an admin of its organization switches it, not on an archived workgroup (`403`); `identity_id` must be a company GitHub record of the organization enabled for the workgroup (ADR-681, ADR-113; `400 request_invalid` at `/identity_id` otherwise); the same values again change nothing; audit `workgroup.auto_merge {enabled, identity_id}`; read audit `read.workgroup.auto_merge`
+- Endpoint: `POST /v1/workgroups/{wg}/coordinator-figures` **(new, ADR-1417, contracts/changes/COORDINATOR-FIGURES.md)**
+  - Right: wg:read
+  - Request → Response: `{tasks, since, until}` → `{state, asked_at, computed_at, figures}`: the figures of the pull request process of 1 to 50 tasks of the workgroup in a period of at most 62 days, with the working mode `coordinator` or without it ([coordinator-figures.md](../coordinator-figures.md)).
+    The request computes nothing: it shows the newest answer to the same question while that is no older than five minutes, else it stores the question and answers `computing` with `figures` null; the job `coordinator.figures` computes it, and the same request again shows it.
+    A task of another workgroup is `404 not_found`, a period that is empty, reversed or longer `400 request_invalid`; at most 10 questions of a workgroup wait at a time (`429 rate_limited`).
+    `hub.github_waits` counts the whole hub, so only a caller with `platform:admin` sees it, read at each answer and never stored with the figures; everybody else gets it as `withheld`
 - Endpoint: `GET /v1/workgroups/{wg}/hub-leads` / `PUT …/hub-leads` **(ADR-1417, addendum "Whether the hub leads is a setting of the workgroup")**
   - Right: wg:read / org:admin
   - Request → Response: → `{enabled, set_by, set_at}` / `{enabled:bool}` → the same: whether the hub leads the pull requests of the workgroup (`hub.wg_hub_leads`; without a row `enabled` false and the rest null).
@@ -1056,8 +1064,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
     An entry is `{key, kind, state, name, found: {code, values}, read_at, refreshing, link, children}` with the `state` `met`, `open`, `running`, `unknown` or `not_needed`; the state of a rule is the outcome the hub's stored decision kept (`hub.core_pull_decision.rules`).
     A passed rule on the checks or the conflict is `running` with `facts_waiting` while one of them changed after that decision, and the assessor is `open` with `executor_unavailable` while the executor cannot merge for the organization.
     The entry `driver` names the coordinator's current job or the reason of its wait and is no condition of the merge (ADR-1417).
-    `judged` is false while that decision does not judge exactly this head; while it has no fresh facts of the head, an entry shows its outcome on the newest facts of exactly this head (`shown_rules`) with `refreshing` true and never as `met`, `facts_built_at` is the time of these facts and `facts_outdated` true, and `unknown` with `never_read` stays for what the hub never read for this head;
-    a pull request no task of the workgroup is linked to is `404 not_found`; read audit `read.workgroup.merge_conditions`
+    `judged` is false while that decision does not judge exactly this head for this base.
+    The entries on facts show the view the hub's background stored with it (`shown_rules`): the outcomes on the newest facts of exactly this head and base, the checks the passed rule excused and the approvals, with the stored time (`facts_built_at`) and flag (`facts_outdated`).
+    While the hub reads these facts again, such an entry has `refreshing` true and is never `met`; `unknown` with `never_read` stays for what the hub never read for this head.
+    What the request still puts together from the hub's rows of now is listed in contracts/changes/HUB-MERGE-REQUESTS.md.
+    A pull request no task of the workgroup is linked to is `404 not_found`; read audit `read.workgroup.merge_conditions`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-constraints` / `PUT …/merge-constraints` **(ADR-1316 D-7, ADR-1660 amendment of 2026-12-19)**
   - Right: wg:read / wg:write (never a session, `403 mode_needs_instruction`)
   - Request → Response: → `{constraints: merge_constraints|null, newest_seq}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
@@ -1108,7 +1119,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out, and the setting shown is the effective one: `off` while any link of the same core pull request that is not `merged` is `off`, ADR-695 §1, amendment of 2026-12-22) with its extra conditions `{github_approvals,checks,quiet_minutes}`,
     `effective` whether the link is a candidate (the setting is not `off`, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
     for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
-    a link that is not set `off`, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `not_read_yet` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
+    a link that is not set `off`, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, also before the first one of a new head after the hub stopped an older one, with `not_read_yet` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
     a link not set `off` that the switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`, `merging` instead while the outcome of an ordered merge is pending), the refusals of the current head and the time of the last change; `404 not_found` for an unknown or malformed epoch or tag (ADR-072 §8, ADR-084 §1);
     `obligation` what the merge of the link left open as in the list below (ADR-1153 decision 8, `api/objects.json#/$defs/pr_link_obligation`; null without one), so `pr show` and the involvement read (`link` of `GET …/pr-involvement/{epoch}/{tag}` and `GET /v1/me/pr-involvement`) carry it too
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=&state=&sort=&kept=&auto=&total=&people=` **(KOR-48)**
@@ -2343,6 +2354,10 @@ the starts that failed on the device in the hub's window - also a start without 
 whose access decision excluded a subscription as `runner_refused` by a refusal of the device's runner for a reason of
 the device (`missing`, `unreadable` or `record_invalid`, §4.6.2 point 8) - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
 while another eligible device fails less); an older hub does not send it.
+They also carry `operations_waiting` `{count, oldest_seconds, limit_seconds}` (`agent_hub.operations.waiting.state_json`):
+the operations the hub accepted for the device more than `limit_seconds` (120) ago whose start it has not reported, and
+the age of the oldest (null without one); an older hub does not send it.
+The device is the central executor an operation was routed to, else the session's.
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device
@@ -2719,7 +2734,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   **The heartbeat counts before late reports (2026-12-31):** the state the device's last heartbeat frame that named the session gave (`device_presence.reported_states`, `watchdog.judged`) does not pass the device's outbox.
   A session it names `working` is not ended, except in `stopping`; one it names in another state than the hub reads has moved on, and its time runs out 60 min later at the earliest (`HELD_SECONDS`); one it names in the state the hub reads is judged as above.
   The 5 min of an undelivered prompt run out 60 min later as well when a heartbeat named the waiting session `working` after the prompt came and more than 10 s after its last known turn ended by the device's clock (`device_presence.worked_at`): its turn took the prompt and ended again before the reports of it arrived.
-  A heartbeat may be split into several frames, each naming a part of the sessions, and break off with its connection: it is complete once a frame at least 10 s after its first one came over the same connection (`presence.APART_SECONDS`).
+  A heartbeat may be split into several frames, each naming a part of the sessions, and break off with its connection: it is complete once the first frame of the next regular one, which alone carries the load measurement (§6.2), came over the same connection (`presence.BACK`).
   That word holds until the newest complete heartbeat is 30 s younger than its frame (`presence.NAMED_KEPT_SECONDS`), 45 s after the frame in a steady contact, and no connect ends or renews it.
   The time of a session no frame names runs out later by the age of the newest complete heartbeat, and while the device sent none yet the session is not ended, except in `stopping` (`Heard.late`).
   When no heartbeat was complete for 60 min, the newest frame counts instead; a device without contact for 5 min was away, and its next connect begins that time anew (`presence.UNSTEADY`).
@@ -6370,7 +6385,8 @@ The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the op
 
 A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
-A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start.
+Without them the run ends: at once with `lists_moved` (they changed before the plan) or `lists_refused` (the hub refused one, because it does not know its form or it is too long), after 15 minutes with `lists_not_read` (not held until then).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
 The job `measuring.night` starts the runs of the night (`night` their date, `started_by` null).
 It also keeps the nights without one, which the read only shows.
@@ -7305,7 +7321,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements/room` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{session_id, cpus}` → `{room}`: whether an eligible device of the session's workgroup has room for a CI check of `cpus` cores now (spec 16 §18.1a, `agent_hub.ciplace.store.room`); decides nothing.
-    Without room anywhere the hub keeps the check as waiting for 60 seconds (`hub.ci_wait`), so no measuring VM takes the room it waits for (spec 16 §18.1b).
+    Without room anywhere the hub keeps the check as waiting for 60 seconds (`hub.ci_wait`), so no measuring VM beyond the guaranteed share takes the room it waits for (spec 16 §18.1b).
     Only from a device assigned to the session's workgroup for a session whose pull-request link is registered (else `403 forbidden`), only while the feature `ci_check_anywhere` is on (else the route does not exist).
 - Endpoint: `POST /v1/device/ci-placements` **(ML-20, ADR-2020)**
   - Right: device
@@ -7634,7 +7650,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
     a `pull` of a repository not or no longer listed writes no `core_pull_task`.
     **CREATION-PULL-ID (ADR-695, addendum of 2026-12-31):** `pull` may carry `id`, GitHub's ID of the pull request (1–9007199254740991), only for the roles `created` and `adopted` (another role is `400 request_invalid` at `/pull/id`);
-    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time, apart from the gap the addendum names, while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
+    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time, apart from the gaps the addendum names, while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
     an older hub refuses it at `/pull` and a device then sends the row once more without it.
     **PR-LINK-PULLS (ADR-1316 D-2):** with a new row the hub keeps every `pull` of a session of that organization, also of such a repository, with the row's tag (`hub.pr_link_pull`, source `device`; a tag named already keeps its first name; `agent_hub.pulls.linked.name`).
     **Pull request records, last step (switch `pull_records_all_repositories` with `pull_records`, contracts/changes/PULL-RECORDS-ALL-REPOSITORIES.md):** `pull` may carry `head_sha` (40 or 64 lower-case hex);
@@ -8003,9 +8019,9 @@ failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch st
 previous item) and the runner re-seals it with the current epoch.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
-A part ends where an event would share a transaction with an item that may wait for a lock of other writers.
-An event with an audit row of its own shares a part with other events only, so a part also ends between it and an item that takes no such lock.
-A batch without either is one part, unless the database refuses a value of it.
+Events share a part with `operation_transition`, `session_transition` and `audit` items (at most 16 of these together), `metrics`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key: the hub takes the audit lock before the first item and the scope heads last.
+A part ends where an event would share a transaction with any other item, and between other items and an event that is neither one of the kinds without an audit row of their own nor `session.status`, `session.error`, `test.run`, `browser.action`, `browser.state` or `mac.state`.
+Every other batch is one part, unless the database refuses a value of it.
 When the database refuses, as data, a row the items of a part add to common counters, for example one that would overflow, the hub runs the part again with half of its new items until the item at fault is alone and `rejected`; the items behind it follow in the next parts.
 So such a batch runs in several parts and may end after the fourth with items left, also when it holds no event.
 A part acknowledges no item behind it, also when another push of the device moved the stream position further meanwhile.
@@ -8426,6 +8442,7 @@ Integers reject booleans.
     While a rollout holds the device closed, `until` counts anew from each answer, so it moves; `get_operation` gives the current one.
     For a `test.run` the hub places on a device (ADR-1776) `message` names the hub's reason and what the run needs, without a device's figures: its cores, and the memory and disk its command declares.
     The platform asks again by itself until then; a guest with the change `VM-ROOM-WAITING` gets this answer as soon as the hub names a reason
+    A `pending` `subagent.request` whose child the hub placed on another device and that does not run yet carries the reason `subagent_start` (SUBAGENT-START-WAITING): `message` says why it waits, for example that the hub has not decided its model access yet, and `until` is the platform's next look, which moves with every answer.
   - A refused request says what helps to request it again (ADR-2944): the `message` of `params_invalid` names the example of the type, the one of `unknown_type` the closest known types, each with the next step.
     That holds for what the guest refuses itself, also arguments that do not match the tool, and for a `rejected` with `params_invalid` the platform answers within the wait, after its own words.
     An answer read later with `get_operation` and an operation that ends `failed` keep the platform's words alone; the `local_error` the runner gets stays the plain sentence
@@ -8582,7 +8599,8 @@ It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as 
 No `dispatch_pull` ⇒ `rejected` with `params_invalid` (fail closed); `workflow` `changed` or `new` ⇒ `rejected` with `rights_denied`; then the hub matches the tags against its own links of the task (`hub.pr_link`, under that epoch): none matches ⇒ `rejected` with `rights_denied`; a match without `workflow` `same` ⇒ `rejected` with `params_invalid`.
 A refusal with `rights_denied` answers its reason (`dispatch_pull:{refused}`: `workflow_changed`, `workflow_new`, `not_own`), also on a repetition; an accepted one answers the tag it matched (`dispatch_pull:{tag}`), also on a repetition, absent once no tag matches any more.
 H4d, the run of a re-run (ADR-3800, rule E-76, `agent_hub.operations.rerun`): a `github.rerun` that passed names `rerun_target:{repo,run_id,own,fork,event,branch,workflow}`, sent only to a hub with `limits.api` 20: the facts of the run the device read at GitHub, `null` where GitHub does not tell; `run_id` names it in what the hub keeps of GitHub's deliveries.
-A run of the task's own pull request (`own`) passes.
+A run whose workflow file did heavy work in the CI (`agent_hub.workflowruns.catalog.HEAVY`, per repository) is `rejected` with `rights_denied` on every branch, also one of the task's own pull request, with the reason `heavy_workflow` to a device that announced `rerun.heavy` and without a reason to any other (contracts/changes/RERUN-HEAVY.md).
+Any other run of the task's own pull request (`own`) passes.
 Another one is `rejected` with `rights_denied` and its reason (`rerun_target:{refused}`), in this order:
 `fork`; `release_event` (event `release`, `deployment`, `deployment_status`); `unknown` (event or branch `null`, or the workflow file of a run of any event but `push`);
 `release_branch` (a name that holds a word of the hard deny, or one of the organization's release branches, `hub.org_release_branches`; every branch while it has no such setting); `release_workflow` (a run of any event but `push` whose workflow file the hard deny holds, whichever branch GitHub names); `coordinated` (a listed, coordinated repository of the task's organization);
@@ -8787,6 +8805,8 @@ binding -, else the default of the ordered kind: the platform default with `requ
 for a parent's binding to its family's default).
 A child the registration places on another device (`child_elsewhere`) starts from its own device's state, never from this answer, so the hub decides its access right after the answer (ADR-1191 §4, `agent_hub.sessions.child_retry.begin`).
 Until that decision is made `GET /v1/device/state` of its device does not list it, and `GET /v1/me` counts it in `access_decisions`; the hint `session.start` follows the decision.
+This first decision waits for no decision made again for a live session: it has a worker of its own in the hub (`agent_hub.models.pending`, "Two lanes").
+While it is open the state of the parent's device lists the child with the `reason` `access_pending`, so `get_subagent_result` and the `pending` answer of the request say what the start waits for.
 A child that waits without a device (`child_elsewhere` as well) has no such open decision, so `GET /v1/me` does not count it: the hub decides its access in the transaction that places it (`agent_hub.sessions.child_retry.place`).
 For both the first answer has `child_access: null`, and its `child_model` names the model the access is then decided for.
 A repeated registration (`replayed: true`) answers the order as it stands at that moment: `null` until the hub decided, then the child's current order; the parent's runner carries out neither for a child on another device.

@@ -16,7 +16,7 @@ from .fallback_kit import T0, FKit
 from .test_retry import FIRST, at, child_of, failed, observe, row, run, started, waits
 from .test_retry_schedule import RETRY, due, exhausted, hub_sends
 
-LOGIN = retry.LOGIN
+LOGIN = retry.LOGIN_REFUSED
 OTHER = "01a21df5-0000-7000-8000-0000000000b1"
 """The ID of another prompt than the continuation."""
 
@@ -132,16 +132,16 @@ def test_a_refused_sign_in_is_given_up_after_the_hubs_count(store_dsn: str) -> N
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("case", ["main session", "older hub", "a hub without attempts"])
+@pytest.mark.parametrize("case", ["main session", "a hub without attempts"])
 def test_whose_refused_sign_in_is_not_continued_here(store_dsn: str, case: str) -> None:
-    """A main session goes on by `model.revocation` and the hub's wake; a hub that names no attempts for the class
-    leaves a subagent as before."""
+    """A main session goes on by `model.revocation` and the hub's wake; a schedule that names no attempts for the class
+    continues no subagent. Towards a hub without a schedule `test_retry` covers the runner's own waits."""
 
     async def body(found: FKit) -> None:
         attempts = {name: count for name, count in RETRY["attempts"].items() if name != LOGIN}
         if case == "main session":
             hub_sends(found, RETRY)
-        elif case == "a hub without attempts":
+        else:
             hub_sends(found, {**RETRY, "attempts": attempts})
         sid = await started(found) if case == "main session" else await child_of(found)
         await failed(found, sid, LOGIN)

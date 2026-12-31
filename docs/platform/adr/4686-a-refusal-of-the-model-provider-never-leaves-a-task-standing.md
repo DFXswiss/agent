@@ -83,6 +83,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A subagent whose login was refused keeps the turn of its instruction, so the instructions behind it stay in the queue and nothing fails it.
   Its runner continues the turn 10 to 70 seconds after the gateway of the session got another credential, and without one at the longest wait of the schedule, which costs one refused request every 15 to 30 minutes.
   The hub's count for the class `authentication_failed` bounds it at 8 days; then the turn ends and the subagent fails as before.
+  Towards a hub that sends no schedule the runner keeps its own three waits of 10, 180 and 600 seconds for the refused login of a subagent, with a count of its own.
 - The unit of a subagent runs 8 hours at most, and its end would lose the turn and the queued instructions.
   A subagent that waits for its next try is therefore suspended after 7 of these hours and resumed in a new unit once the try is due (`agent_runner.subagents.turns.Turns.rest_waiting`, `wake_child`).
   It is not resumed while its access order waits or names no access, because the resume would fail it.

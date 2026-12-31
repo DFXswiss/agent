@@ -25,8 +25,10 @@ parent's and the child's device locally before:
   `subagent.retry` a child is also listed with `retry_of` and `operation_id` when it is the hub's next attempt of a
   child a device refused for lack of capacity, or whose start did not come up (`agent_hub.sessions.child_retry`), and
   with `reason`: the failure reason of a failed child, or why a child without a device waits, as the scheduler judged it
-  last (`state_reason` of the waiting child, ADR-2928) - left out while no pass has judged it. A child between two turns
-  is listed with `wait` when the hub's record names what it waits for (`agent_hub.sessions.child_wait`, ADR-4686).
+  last (`state_reason` of the waiting child, ADR-2928) - left out while no pass has judged it -, or `access_pending`
+  (`agent_hub.models.pending.UNDECIDED`): the child has its device, and the hub has not decided its model access yet.
+  A child between two turns is listed with `wait` when the hub's record names what it waits for
+  (`agent_hub.sessions.child_wait`, ADR-4686).
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
   neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
@@ -60,6 +62,7 @@ from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.errors import HubError
+from agent_hub.models.pending import UNDECIDED
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
 from agent_hub.scheduler import load
@@ -183,6 +186,8 @@ _LISTING_COLUMNS = (
     " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
     f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %(max)s),"
     " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL,"
+    " EXISTS (SELECT 1 FROM hub.access_pending u WHERE u.occasion = 'session' AND u.subject = c.id::text"
+    " AND u.trigger = 'child' AND u.decided_at IS NULL),"
     f" {child_wait.COLUMNS}"
 )
 _LISTING_FROM = (
@@ -240,7 +245,7 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
     for row in rows:
-        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting, *waits = row
+        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting, undecided, *waits = row
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
@@ -251,6 +256,8 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
             item["setting_failure"] = {"model_id": from_setting, "reason": reason}
         if retries:
             judged = reason if state == "failed" or (waiting and (first is not None or anywhere)) else None
+            if state == "requested" and undecided:
+                judged = UNDECIDED
             item |= _retry_fields(first, request, state, judged)
         wait = child_wait.wait_of(state, waits, now)
         if wait is not None:
@@ -303,8 +310,8 @@ def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
 
 def _retry_fields(first: Any, operation: Any, state: str, reason: str | None) -> dict[str, Any]:
     """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
-    of the hub's next attempt of a child (`agent_hub.sessions.child_retry`), and why a child failed or waits without a
-    device (`reason`, None when neither or not judged)."""
+    of the hub's next attempt of a child (`agent_hub.sessions.child_retry`), and why a child failed or waits for a
+    device or for its model access (`reason`, None when neither or not judged)."""
     out: dict[str, Any] = {}
     if first is not None and operation is not None:
         out["retry_of"], out["operation_id"] = str(first), str(operation)

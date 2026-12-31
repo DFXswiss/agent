@@ -1,0 +1,230 @@
+"""U-HUB-outbox-reports-share-a-part (ADR-1191): what a device reports of its operations and sessions shares a part.
+
+Events alternate with operation steps, session transitions and audit rows all the time. A part for each change of the
+kind stored four items a push, and a busy device fell minutes behind (production, 2026-12-31). One part now stores
+them together (`agent_hub.outbox.process`, rule 2a): the audit lock before the first item, the scope heads last.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.events.store import send_events
+from agent_hub.outbox import parts, process, routes
+from agent_hub.sessions.taskstate import settle_all
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import Outbox, item
+
+ALERT = {"alert": "vm_budget_exceeded", "value": 2}
+SEQS = "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY scope_seq"
+
+
+@pytest.fixture
+def ops(outbox: Outbox, fleet: Fleet) -> Ops:
+    return Ops(outbox, fleet)
+
+
+@pytest.fixture(autouse=True)
+def pushes(monkeypatch: pytest.MonkeyPatch) -> parts.Pushes:
+    """The figures from zero on, as after a start of the hub."""
+    found = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", found)
+    return found
+
+
+def counted(pushes: parts.Pushes) -> dict[int, int]:
+    return {number: count for number, count in pushes.snapshot()[0].items() if count}
+
+
+def step(ops: Ops, seq: int, operation: str, state: str, **extra: Any) -> Json:
+    at = ops.outbox.now(-0.01)
+    return item(seq, "operation_transition", {"operation_id": operation, "state": state, "at": at, **extra})
+
+
+def ended(ops: Ops, seq: int, operation: str) -> list[Json]:
+    """The three items of an operation: begun, its result, its end that names the result."""
+    result = ops.scene.wg_event(ops.device, "operation.result", ref=operation)
+    return [
+        step(ops, seq, operation, "executing"),
+        ops.outbox.event(seq + 1, result),
+        step(ops, seq + 2, operation, "succeeded", result_event_id=result["header"]["id"]),
+    ]
+
+
+def test_many_operations_end_in_one_part(ops: Ops, pushes: parts.Pushes) -> None:
+    session = ops.session()[1]
+    operations = [ops.decide(session)[0] for _ in range(process.REPORTS_MOST // 2)]
+    before = len(ops.desk.rows(SEQS, ops.desk.wg))
+    items = [one for at, name in enumerate(operations) for one in ended(ops, 3 * at + 1, name)]
+    assert ops.outbox.statuses(*items) == [(seq, "ok", None) for seq in range(1, len(items) + 1)]
+    assert counted(pushes) == {1: 1}
+    for name in operations:
+        assert ops.state(name) == "succeeded"
+        assert [row[1] for row in ops.transitions(name)][-2:] == ["executing", "succeeded"]
+    rows = ops.desk.rows(SEQS, ops.desk.wg)
+    assert [seq for _id, seq in rows] == list(range(1, before + len(operations) + 1))
+    named = ops.desk.rows("SELECT result_event_id::text FROM hub.operation ORDER BY finished_at, id")
+    assert {row[0] for row in named} == {event for event, _seq in rows[before:]}
+
+
+def test_the_tasks_of_the_steps_of_a_part_are_settled_once_after_the_last(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole hub waits for the audit lock behind which a task is settled: each task once a part, however many steps
+    name it, before the scope heads; a refused step settles nothing, and the task ends in the state its rows give."""
+    order: list[Any] = []
+
+    def settled(connection: Any, tasks: Any, *args: Any) -> None:
+        order.append([str(task) for task in tasks])
+        settle_all(connection, tasks, *args)
+
+    def sent(*args: Any, **kwargs: Any) -> Any:
+        order.append("heads")
+        return send_events(*args, **kwargs)
+
+    monkeypatch.setattr(process, "settle_all", settled)
+    monkeypatch.setattr(process, "send_events", sent)
+    (first, session), (second, other) = ops.session(), ops.session()
+    done = [ops.decide(session)[0] for _ in range(3)]
+    begun = ops.decide(other)[0]
+    items = [one for at, name in enumerate(done) for one in ended(ops, 3 * at + 1, name)]
+    assert {found[1] for found in ops.outbox.statuses(*items, step(ops, 10, begun, "executing"))} == {"ok"}
+    assert order == [sorted([first, second]), "heads"]
+    assert ops.desk.rows("SELECT DISTINCT state FROM hub.task WHERE id = ANY(%s::uuid[])", [first, second]) == [
+        ("working",)
+    ]
+    order.clear()
+    refused = step(ops, 11, done[0], "executing")  # it ended already
+    assert ops.outbox.statuses(refused) == [(11, "rejected", "request_invalid")]
+    assert order == [[]]
+
+
+def test_an_event_with_an_audit_row_names_its_seq_beside_a_step(ops: Ops, pushes: parts.Pushes) -> None:
+    task, session = ops.session()
+    operation = ops.decide(session)[0]
+    status = ops.scene.wg_event(ops.device, "session.status", task=task, session=session)
+    items = [
+        ops.outbox.output(1, session),
+        step(ops, 2, operation, "executing"),
+        ops.outbox.event(3, status),
+        ops.outbox.audit(4, "runner.alert", ALERT, target_kind="device"),
+        ops.outbox.output(5, session),
+    ]
+    assert [found[1] for found in ops.outbox.statuses(*items)] == ["ok"] * 5
+    assert counted(pushes) == {1: 1}
+    [(seq,)] = ops.desk.rows("SELECT scope_seq FROM hub.event WHERE id = %s", status["header"]["id"])
+    [(detail,)] = ops.desk.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'event.append' AND target_id = %s", status["header"]["id"]
+    )
+    assert (detail["kind"], detail["scope_seq"]) == ("session.status", seq)
+    rows = ops.desk.rows(SEQS, ops.desk.wg)
+    assert [found for _id, found in rows] == list(range(1, len(rows) + 1))
+
+
+@pytest.mark.parametrize("wrong", ["another operation", "another kind", "behind the step", "unknown"])
+def test_a_result_that_does_not_stand_before_its_step_is_refused(ops: Ops, wrong: str) -> None:
+    """The event of the part counts as the stored one does: the operation's own result, earlier in the queue."""
+    task, session = ops.session()
+    operation, other = (ops.decide(session)[0] for _ in range(2))
+    if wrong == "another kind":
+        event = ops.scene.wg_event(ops.device, "session.status", task=task, session=session)
+    else:
+        event = ops.scene.wg_event(
+            ops.device, "operation.result", ref=other if wrong == "another operation" else operation
+        )
+    named = new_id() if wrong == "unknown" else event["header"]["id"]
+    if wrong == "behind the step":
+        items = [step(ops, 1, operation, "succeeded", result_event_id=named), ops.outbox.event(2, event)]
+        expected = [(1, "rejected", "request_invalid"), (2, "ok", None)]
+    else:
+        items = [ops.outbox.event(1, event), step(ops, 2, operation, "succeeded", result_event_id=named)]
+        expected = [(1, "ok", None), (2, "rejected", "request_invalid")]
+    assert ops.outbox.statuses(*items) == expected
+    assert ops.state(operation) == "accepted"
+
+
+def test_a_refused_event_leaves_its_step_to_a_part_of_its_own(ops: Ops) -> None:
+    """The event asks for a reseal: the step that names it is not stored either, and both come again."""
+    session = ops.session()[1]
+    operation = ops.decide(session)[0]
+    result = ops.scene.wg_event(ops.device, "operation.result", ref=operation, epoch=3)
+    items = [
+        step(ops, 1, operation, "executing"),
+        ops.outbox.event(2, result),
+        step(ops, 3, operation, "succeeded", result_event_id=result["header"]["id"]),
+    ]
+    assert [found[1] for found in ops.outbox.statuses(*items)] == ["ok", "reseal"]
+    assert (ops.outbox.position(), ops.state(operation)) == (1, "executing")
+
+
+def test_a_part_with_events_takes_a_bounded_number_of_reports(outbox: Outbox, pushes: parts.Pushes) -> None:
+    session = outbox.session()[1]
+    alerts = [
+        outbox.audit(seq, "runner.alert", ALERT, target_kind="device") for seq in range(2, process.REPORTS_MOST + 3)
+    ]
+    assert outbox.ok(outbox.output(1, session), *alerts)["acked_through"] == len(alerts) + 1
+    assert counted(pushes) == {2: 1}
+
+
+def test_a_push_with_steps_waits_for_the_audit_lock_without_a_head_or_an_operation(ops: Ops) -> None:
+    """While another writer holds the audit lock the push holds neither the scope head nor the row of its operation:
+    a registration, which takes the audit lock first, can never wait for the push that waits for it."""
+    session = ops.session()[1]
+    operation = ops.decide(session)[0]
+    items = [ops.outbox.output(1, session), *ended(ops, 2, operation)]
+    answers: list[int] = []
+    waiting = threading.Thread(target=lambda: answers.append(ops.outbox.push(*items).status_code))
+    pool = ops.hub.pool
+    with pool.connection() as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        waiting.start()
+        until_waiting(pool, what="the push (for the audit lock)")
+        with pool.connection() as beside, beside.transaction():
+            beside.execute("SELECT seq FROM hub.scope_head WHERE scope_id = %s FOR UPDATE NOWAIT", (ops.desk.wg,))
+            beside.execute("SELECT id FROM hub.operation WHERE id = %s FOR UPDATE NOWAIT", (operation,))
+    waiting.join(30)
+    assert (answers, ops.state(operation)) == ([200], "succeeded")
+
+
+def test_registrations_and_reports_at_once_end_without_a_deadlock(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = ops.session()[1]
+    started = [ops.decide(session)[0] for _ in range(8)]
+    pushed = [ended(ops, 3 * at + 1, name) for at, name in enumerate(started)]
+    bodies = [ops.request(session) for _ in range(8)]
+    failed: list[BaseException] = []
+    run = process.process
+
+    def noted(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return run(*args, **kwargs)
+        except psycopg.errors.DeadlockDetected as error:
+            failed.append(error)
+            raise
+
+    monkeypatch.setattr(routes, "process", noted)
+
+    def register() -> None:
+        try:
+            for body in bodies:
+                assert ops.register(body).json() == {"state": "accepted"}
+        except BaseException as error:  # reported below
+            failed.append(error)
+
+    beside = threading.Thread(target=register)
+    beside.start()
+    for items in pushed:
+        assert {found[1] for found in ops.outbox.statuses(*items)} == {"ok"}
+    beside.join(60)
+    assert failed == []
+    assert {ops.state(name) for name in started} == {"succeeded"}
+    rows = ops.desk.rows(SEQS, ops.desk.wg)
+    assert [seq for _id, seq in rows] == list(range(1, len(rows) + 1))

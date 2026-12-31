@@ -571,8 +571,9 @@ def after_access(context: Any) -> None:
 
 
 def on_access(_name: str, _ids: Mapping[str, Any]) -> None:
-    """`access.pending` (`agent_hub.models.signals`): after the worker decided the open rows (`pending.on_pending`)."""
-    worker.queue(after_access)
+    """`access.pending` (`agent_hub.models.signals`): after the worker decided the open rows (`pending.on_pending`), so
+    on the thread of those decisions, which works in the order of the queue."""
+    worker.queue(after_access, worker.DECISIONS)
 
 
 def on_refused(_name: str, ids: Mapping[str, Any]) -> None:

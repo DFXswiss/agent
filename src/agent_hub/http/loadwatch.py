@@ -90,6 +90,10 @@ class Load:
     """Of `threads_busy`, the threads of the report lane (the outbox pushes of the devices)."""
     report_queued: int = 0
     """Of `threads_queued`, the work that waits for the report lane."""
+    start_busy: int = 0
+    """Of `threads_busy`, the threads of the start lane (the work starts the devices ask for)."""
+    start_queued: int = 0
+    """Of `threads_queued`, the work that waits for the start lane."""
     general_pool: dict[str, int] | None = None
     """The general pool of the served hub (`agent_hub.db.pool.HubPool.general`); `pool` is then the device calls' pool.
     None when the pool has no general pool."""
@@ -122,6 +126,8 @@ def line(load: Load) -> str:
         f"device_threads_queued={load.device_queued}",
         f"report_threads_busy={load.report_busy}",
         f"report_threads_queued={load.report_queued}",
+        f"start_threads_busy={load.start_busy}",
+        f"start_threads_queued={load.start_queued}",
     ]
     if load.pool is None:
         parts.append("pool=none")
@@ -297,6 +303,8 @@ class LoadWatch:
             device_queued=executor.device_queued if executor is not None else 0,
             report_busy=executor.report_busy if executor is not None else 0,
             report_queued=executor.report_queued if executor is not None else 0,
+            start_busy=executor.start_busy if executor is not None else 0,
+            start_queued=executor.start_queued if executor is not None else 0,
             general_pool=None if general is None else dict(general.get_stats()),
             connections=self._connections(),
             lag_seconds=lag,
