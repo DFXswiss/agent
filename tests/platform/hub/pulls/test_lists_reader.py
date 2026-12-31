@@ -1,5 +1,5 @@
-"""The mark of the reader of the lists (`agent_hub.pulls.lists.READER`, ADR-2784 point 7): it changes with every rule that
-turns GitHub's answer into rows, so a hub with other rules reads each list once more.
+"""The mark of the reader of the lists (`agent_hub.pulls.lists.READER`, ADR-2784 point 7): it changes with every rule
+that turns GitHub's answer into rows, so a hub with other rules reads each list once more.
 
 The rules are the source of `STARTS` and of everything of the hub's own code they use, over all modules, without the
 docstrings of the functions. Whoever changes one of them gets the new value of `READER` from the failing test."""
@@ -124,8 +124,8 @@ def test_the_mark_of_the_reader_is_the_one_of_its_rules() -> None:
     ids=".".join,
 )
 def test_a_changed_rule_changes_the_mark(place: Place) -> None:
-    """Of every kind of rule one: a function, a constant and a class of the reader, of the entries, of a helper beside it
-    and of the parser of GitHub's answer."""
+    """Of every kind of rule one: a function, a constant and a class of the reader, of the entries, of a helper beside
+    it and of the parser of GitHub's answer."""
     found = rules()
     assert digest({**found, place: found[place] + "  # changed"}) != digest(found)
 

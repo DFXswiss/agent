@@ -4,9 +4,10 @@ A core repository keeps one row per test run and one per endpoint in two CSV fil
 `images/harness/topics/tests.md`; the column `ignored_until` is ADR-2777). The pull reader (`agent_hub.pulls.reader`)
 asks for the blob IDs of both files on the branches `BRANCHES` in its reconciliation query and reads a file only when
 its ID is another one than the hub holds, or when a hub of other rules read it (`mark`). A file may have a folder of
-entries beside it (`agent_hub.pulls.list_entries`, ADR-3245): the hub asks for the folder's tree ID as well, one ID stands for both (`identity`), and the list is the file
-with its entries. So it does for the values of production beside a list of response times (`Spec.production`): a row
-that came back without a run holds its own, and the hub keeps nothing else of that file.
+entries beside it (`agent_hub.pulls.list_entries`, ADR-3245): the hub asks for the folder's tree ID as well, one ID
+stands for both (`identity`), and the list is the file with its entries. So it does for the values of production beside
+a list of response times (`Spec.production`): a row that came back without a run holds its own, and the hub keeps
+nothing else of that file.
 
 - `specs`: the files of a repository, by its listed branches; `PATHS` where they lie elsewhere than `DEFAULT`.
 - `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have), marks
@@ -65,7 +66,7 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 """The columns of each list; a file or a row from before its maxima (`Form.fixed`), or from before `ignored_until`, is
 read as well (ADR-2777 point 1; `_columns`). The hub keeps no maximum: it reads past those columns."""
-READER = "000000000000"
+READER = "6df1b8f642a9"
 """The rules by which this hub reads a file, as a part of every `mark`: the digest of the code that turns GitHub's
 answer into rows. `test_the_mark_of_the_reader_is_the_one_of_its_rules` computes it and fails with the new value once
 that code changes; with it every hub reads each list once more."""
