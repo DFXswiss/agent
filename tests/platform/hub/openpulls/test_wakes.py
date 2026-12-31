@@ -86,14 +86,15 @@ def _opened_by_the_admin(ops: Ops, repo: str, case: str) -> None:
     ops.desk.execute(
         "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
         " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
-        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (424242, %s, 9001, %s, 'open',"
-        " false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}', now(), false, '{}', 1,"
-        " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery')",
+        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) SELECT 424242, %s, 9001, p.number,"
+        " 'open', false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}', p.created_at, false, '{}',"
+        " 1, decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery'"
+        " FROM hub.core_pull p WHERE p.repo_id = %s",
         REPO.split("/", maxsplit=1)[0].lower(),
-        NUMBER,
         ACCOUNT,
         HEAD,
         "b" * 40,
+        repo,
     )
     ops.desk.execute(
         "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)"
