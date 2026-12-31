@@ -18,8 +18,10 @@ from agent_hub.coordinator.machine import CARRIED, Carry
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.ghmirror import projector
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO, _helper, _now, _on, _pull, _review
+from tests.platform.hub.ghmirror import support as mirrored
 from tests.platform.hub.operations.support import Ops
 
 EMPTY, FIRST, SECOND = "0" * 40, "a" * 40, "b" * 40
@@ -523,11 +525,44 @@ def test_the_light_checks_of_the_repository_are_asked_for(ops: Ops, monkeypatch:
 
 
 def test_the_runs_of_a_repository_whose_owner_has_capitals_are_found(ops: Ops) -> None:
-    """The mirror of GitHub keeps the owner in lower case, the repository's name as GitHub writes it."""
+    """The hub stores the names of repositories and owners in lower case only; GitHub's delivery of a run names them as
+    their owner writes them, and the mirror keeps the run where the figures look for it."""
     since, _until = _period(ops)
-    task, repo = _led(ops, since)
-    ops.desk.execute("UPDATE hub.core_repo SET full_name = 'Invented-Org/invented-core' WHERE id = %s", repo)
-    assert [start.what for start in _pull_of(ops, task).starts] == [".github/workflows/ci.yml"]
+    task, _repo = _led(ops, since)
+    ops.desk.execute("DELETE FROM hub.gh_workflow_run")  # the run written directly: the delivered one alone counts
+    assert _pull_of(ops, task).starts == ()
+    began = since + timedelta(minutes=81)
+    payload = {
+        "action": "requested",
+        "workflow_run": {
+            "id": 9002,
+            "run_attempt": 1,
+            "path": ".github/workflows/ci.yml",
+            "event": "workflow_dispatch",
+            "head_sha": SECOND,
+            "head_repository": {"id": GITHUB},
+            "check_suite_id": 2,
+            "status": "queued",
+            "conclusion": None,
+            "created_at": format_time(began),
+            "updated_at": format_time(began),
+            "pull_requests": [],
+        },
+        "repository": {
+            "id": GITHUB,
+            "name": "Invented-Core",
+            "full_name": "Invented-Org/Invented-Core",
+            "owner": {"login": "Invented-Org", "id": 70, "type": "Organization"},
+            "updated_at": format_time(since),
+        },
+        "organization": {"login": "Invented-Org", "id": 70},
+        "sender": {"login": "dev-one", "id": 5, "type": "User"},
+    }
+    with transaction(ops.hub.pool) as connection:
+        mirrored.stored(connection, mirrored.Sent("workflow_run", payload), began)
+        while projector.project_one(connection, began, checks_on=True) is not None:
+            pass
+    assert _pull_of(ops, task).starts == (figures.Start(began, SECOND, ".github/workflows/ci.yml"),)
 
 
 def test_a_carried_review_counts_from_when_it_was_carried(ops: Ops) -> None:
