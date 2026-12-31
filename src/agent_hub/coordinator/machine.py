@@ -193,14 +193,16 @@ judgement before the run's job is given. A carried Review 1 starts no light chec
 on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
 gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
 repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655). While
-the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names the one carry.
+the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names what counts then.
 
 **A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
 2 of an earlier head over to a head that only takes the base branch in or changes only CSV files (ADR-3588,
 `agent_hub.pulls.review_carry`). The carried
 record is a review of the head here (`Facts.review1`, `Facts.review2`), in a private repository as well, and its Review
 1 starts the light checks as the record of a review does. Until the comparison is done (`Facts.comparing`) a newly
-observed head waits at most `CARRY_WAIT` before the run's job is given.
+observed head waits at most `CARRY_WAIT` before the run's job is given. A head that changes only approved screenshot
+baselines keeps its clean reviews as well (ADR-1525, `store.review_rows`), by the rule the merge reads; such a Review 1
+is no record of the head, so it counts here only once the light checks of the head have a run.
 
 **Scoped Review 1** (ADR-1476, switch `coordinator_review1_scope`): from the second round on - an earlier head has a
 clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the head (`State.scope`, written by
@@ -1240,7 +1242,7 @@ class State:
     closed_head: bool = False
     order: Order | None = field(default=None)
     carry: tuple[Carry, ...] = ()
-    """The hub's judgements of the head's review runs, at most one per run (ADR-1468)."""
+    """The hub's judgements of the head's review runs, at most one per run and source (ADR-1468, `judged`)."""
     own_review1: bool = False
     """The head needs its own Review 1: its light checks did not start on the carried one (module docstring)."""
     scope: Scope | None = None
