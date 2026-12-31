@@ -72,6 +72,7 @@ from agent_hub.stream.publish import (
     CLOSE_KEYS,
     LIVE,
     UNCONSUMED,
+    UNUSABLE,
     Audience,
     Published,
     hint,
@@ -368,8 +369,10 @@ class StreamService:
             self._end_keys(keys, self._browsers(item.audience))
             return
         if item.audience.kind == "device":
-            if item.frame == "decertified":
+            if item.frame in ("decertified", UNUSABLE):
                 self._end_relayed(item.audience.id)
+            if item.frame == UNUSABLE:
+                return
             socket = self.devices.get(item.audience.id)
             if socket is None:
                 return
@@ -757,12 +760,13 @@ class StreamService:
         if self.relay is None or peer is None:
             runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
             return
-        socket.offer_data(self.relay.frame(socket.device_id, placement, phase, role, opening=False)[0])
+        socket.offer_data(self.relay.frame(socket.device_id, placement, phase, role, renewing=peer)[0])
 
     def _end_relayed(self, device: UUID) -> None:
         """End the relayed streams of a device that may no longer be used: the other end is told and leaves the relay.
         Called when the device is decertified, whether it is connected or not, and when its heartbeat or its connection
-        finds it unusable. An end that cannot be told ends with the other one's ticket."""
+        finds it unusable, also one the signature gate refuses (`UNUSABLE`). An end that cannot be told ends with the
+        other one's ticket."""
         if self.relay is None:
             return
         for peer, placement, phase, role in self.relay.peers(device):
