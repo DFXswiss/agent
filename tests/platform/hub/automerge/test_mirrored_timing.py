@@ -93,8 +93,8 @@ INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, 
   now(), CASE WHEN n %% 2 = 0 THEN r.github_id END, now(), 'settled'
   FROM hub.core_repo r, generate_series(1, {LARGE}) n WHERE r.id = %(repo)s;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
-  repository_id) SELECT '{HOOK}', 'open-' || n, CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'deployment' END, 500, 'failed', now(),
-  now(), CASE WHEN n %% 2 = 0 THEN 4711 WHEN n %% 3 = 0 THEN %(github)s END
+  repository_id) SELECT '{HOOK}', 'open-' || n, CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'deployment' END, 500,
+  'failed', now(), now(), CASE WHEN n %% 2 = 0 THEN 4711 WHEN n %% 3 = 0 THEN %(github)s END
   FROM generate_series(1, {ledger.MAX_MISSING}) n;
 UPDATE hub.gh_hook_health SET open_failed = {ledger.MAX_MISSING};
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)

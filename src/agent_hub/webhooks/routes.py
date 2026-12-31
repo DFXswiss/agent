@@ -172,7 +172,7 @@ def _verified(
 @router.post(PATH, auth="anon", right="anon", max_body=MAX_BODY, anon_limit="webhook")
 async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     signature = request.headers.get("x-hub-signature-256")
-    named = intake.named(lambda name: request.headers.get(name))
+    named = intake.named(request.headers.get)
     if named is None:
         raise await _refuse(context, "headers")
     event, delivery_id = named

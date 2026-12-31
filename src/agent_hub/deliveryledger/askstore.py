@@ -283,8 +283,8 @@ def hub_hook(connection: Any, named: str | None, app_id: int, now: datetime) -> 
 
 
 REPOSITORIES = (
-    "SELECT id FROM hub.core_repo WHERE github_id = %s AND unlisted_at IS NULL ORDER BY id LIMIT "
-    + str(store.MAX_HOOKS)
+    "SELECT id FROM hub.core_repo WHERE github_id = %s AND unlisted_at IS NULL"
+    f" ORDER BY id LIMIT {store.MAX_HOOKS}"
 )
 
 

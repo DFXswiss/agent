@@ -126,8 +126,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   and only while the provider is verified (`agent_hub.deliveryledger.sources`). `hook_redeliver` (S1c) asks GitHub to
   send one listed attempt again (`POST /app/hook/deliveries/{id}/attempts`) and `hook_address` reads where the
   webhook posts (`GET /app/hook/config`), `hook_content` reads one attempt with its content
-  (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31), sent the same way; `_send` admits each only under the provider's lock while
-  it is verified and no refusal stands (`_admit_verified`), so a source kept across a refusal sends nothing.
+  (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31), sent the same way; `_send` admits each only
+  under the provider's lock while it is verified and no refusal stands (`_admit_verified`), so a source kept across a
+  refusal sends nothing.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).

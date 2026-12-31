@@ -358,45 +358,56 @@ def _taken(run: Any, gap: askstore.Due, now: datetime) -> bool:
         return bool(askstore.take(connection, run.hook, gap, next_at=_next(gap, now), now=now, **bounds))
 
 
+def _next_due(run: Any) -> tuple[askstore.Due, datetime] | None:
+    """The gap that is due first, its request counted, and when; None without one or without room for its request."""
+    with run.write() as connection:
+        found = askstore.due(connection, run.hook, run.now_of(), 1)
+    if not found or run.budget() == "low":
+        return None  # below the floor, or without a reading at the ledger's own bound (`ledger` docstring)
+    now = run.now_of()
+    try:
+        return (found[0], now) if _taken(run, found[0], now) else None
+    except askstore.NoRoom:
+        return None
+
+
+def _redeliver(run: Any, gap: askstore.Due, *, holds: int, sent_at: datetime) -> int | None:
+    """Steps 5 and 6 for one gap whose ask is counted: the request and its record. The hook's holds in a row
+    afterwards, None when the pass asks nothing more."""
+    answer, outcome = _send(run, gap)
+    _record(run, gap, answer, outcome, holds=holds, sent_at=sent_at)
+    if outcome in HOOK_OUTCOMES or outcome == "not_sent":
+        return None
+    return 0 if outcome == "asked" else holds  # an accepted ask clears the holds in a row (`askstore.ANSWER_HOOK`)
+
+
+def _unsent(run: Any, gap: askstore.Due, ended: str, *, holds: int, now: datetime) -> None:
+    """A counted request that may no longer leave (`_ended`): an ask is given back, and the read of a content is due
+    again later (step 7)."""
+    if gap.asks >= askstore.MAX_ASKS:
+        run.count("contents", "not_sent")
+        return
+    LOG.warning("deliveryledger.compare hook=%s redelivery not sent (%s)", run.hook, ended)
+    _record(run, gap, None, "not_sent", holds=holds, sent_at=now)
+
+
 def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> None:
     """The loop of steps 5 and 7: the due gaps in their order while the pass's and the hour's bounds have room; a
     request leaves only before the pass's deadline and before `until`, the end of the reading that found this hub's
     address."""
     identity = run.source.identity
-    holds = claimed.ask_holds
-    while not run.late() and spent.used(identity) < PER_PASS:
-        with run.write() as connection:
-            found = askstore.due(connection, run.hook, run.now_of(), 1)
-        if not found:
+    holds: int | None = claimed.ask_holds
+    while holds is not None and not run.late() and spent.used(identity) < PER_PASS:
+        found = _next_due(run)
+        if found is None:
             return
-        gap = found[0]
-        if run.budget() == "low":
-            return  # below the floor, or without a reading at the ledger's own bound (`ledger` docstring)
-        now = run.now_of()
-        try:
-            if not _taken(run, gap, now):
-                return
-        except askstore.NoRoom:
-            return
+        gap, now = found
         ended = _ended(run, until)
-        if gap.asks >= askstore.MAX_ASKS:
-            if ended is not None:
-                run.count("contents", "not_sent")  # nothing leaves; the gap is due again later (step 7)
-                return
-            spent.add(identity)
-            left = _read(run, gap, holds=holds)
-            if left is None:
-                return
-            holds = left
-            continue
         if ended is not None:
-            LOG.warning("deliveryledger.compare hook=%s redelivery not sent (%s)", run.hook, ended)
-            _record(run, gap, None, "not_sent", holds=holds, sent_at=now)  # nothing leaves; the gap's ask is back
+            _unsent(run, gap, ended, holds=holds, now=now)
             return
         spent.add(identity)
-        answer, outcome = _send(run, gap)
-        _record(run, gap, answer, outcome, holds=holds, sent_at=now)
-        if outcome in HOOK_OUTCOMES or outcome == "not_sent":
-            return
-        if outcome == "asked":
-            holds = 0  # an accepted ask clears the hook's holds in a row (`askstore.ANSWER_HOOK`)
+        if gap.asks >= askstore.MAX_ASKS:
+            holds = _read(run, gap, holds=holds)
+        else:
+            holds = _redeliver(run, gap, holds=holds, sent_at=now)
