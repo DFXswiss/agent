@@ -57,7 +57,7 @@ _ENROLLED = (
 _PAGE = _ENROLLED + " AND tm.task_id > %(after)s ORDER BY tm.task_id LIMIT %(limit)s"
 _ONE = _ENROLLED + " AND tm.task_id = %(task)s FOR UPDATE OF tm NOWAIT"
 """One of them with the mode's row held, never waited for (module docstring): `modes.switch_off` locks it again."""
-_OF= {"mode": store.MODE, "way": modes.HUB_WAY}
+_OF = {"mode": store.MODE, "way": modes.HUB_WAY}
 
 
 def _switch_off(context: Any, task_id: UUID, effects: Effects) -> bool:
