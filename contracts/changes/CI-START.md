@@ -131,6 +131,9 @@ This addendum replaces every sentence above that starts a heavy check: no heavy 
 
 - `api/workgroup-ci-starts-post.request.json`: `checks` is required and holds 1 to 20 names; a request without a name is `400 request_invalid`.
   This narrows the request on purpose: the start it asked for no longer exists, and a client from before this change that sends no name gets the refusal instead of a start.
-- A start that names a heavy check, or a stored one that names none, ends `refused` with the reason `unknown_check` of the controller; no reason is new.
+- A start that names a heavy check, or a stored one that names none, ends `refused` with the reason `unknown_check` of the controller.
+- Where the hub's kept facts of the head name the check heavy, the hub stores no such start: `409 conflict` with the reason `unknown_check`, new in `common.json` for an error, audited `refused` like every other refusal.
+  For a session's `ci.rerun` the reason is `not_ended`, because what an earlier controller left for a heavy check is no result.
+  Without such facts the start goes to the controller, and one from before this change still runs the check.
 - The answers keep their form: an empty `checks` still stands on the starts of before this change and meant every heavy check of the base's definition.
 - The hub's own starts (`automatic`) are unchanged: they always ordered light checks only.

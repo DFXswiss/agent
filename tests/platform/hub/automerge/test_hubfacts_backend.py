@@ -339,17 +339,65 @@ def left_behind(state: str, context: str = "agent/coverage") -> Answers:
     return listing(read, [posted("success", digest=digest)])
 
 
+APP = {"id": identity.load().app_id, "slug": identity.load().slug}
+"""The App the CI controller posts its check runs as."""
+
+
+def also_as_runs(read: Answers, state: str, context: str = "agent/coverage", app: Any = APP) -> Answers:
+    """`read` where the controller reports check runs beside its statuses (`reports` `both`): the green ones as its own
+    and `context` in `state` as a run of `app`."""
+
+    def run(ident: int, name: str, state: str, app: Any) -> dict[str, Any]:
+        going, conclusion = state == "pending", {"error": "cancelled"}.get(state, state)
+        found = run_(name, conclusion, status="in_progress" if going else "completed", ident=ident)
+        return {**found, "conclusion": None if going else conclusion, "app": app}
+
+    runs = [run(20 + index, name, "success", APP) for index, name in enumerate(GREEN)]
+    runs.append(run(30, context, state, app))
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
+    read.answers[f"/repos/{JUDGED}/check-runs/30/annotations"] = []  # asked of a failed run that counts
+    return read
+
+
+@pytest.mark.parametrize("reports", ["statuses", "both"])
 @pytest.mark.parametrize("word", ["clean", "unstable"])
 @pytest.mark.parametrize("state", ["error", "failure", "pending", "success"])
-def test_a_status_of_a_heavy_check_neither_passes_nor_holds_a_head(rules: JudgedRules, state: str, word: str) -> None:
+def test_what_a_heavy_check_left_neither_passes_nor_holds_a_head(
+    rules: JudgedRules, state: str, word: str, reports: str
+) -> None:
     """ADR-4552: no heavy check runs in the CI, so what an earlier controller left there does not count, neither in the
-    state of the checks nor through GitHub's word `unstable`, which counts every status."""
+    state of the checks nor through GitHub's word `unstable`, which counts every status and check run. Red before with
+    `both`: the old check run held the head beside a green aggregate (Review 2 of #4552)."""
     read = left_behind(state)
+    if reports == "both":
+        also_as_runs(read, state)
     read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
     facts = build(read)
     assert checks_of(facts) == ("success", False, False, False)
     assert facts["mergeable"] is True
     assert facts[leftovers.KEY] == ["agent/coverage"]  # what the stored CI and the constraints leave out by
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+@pytest.mark.parametrize(
+    "app",
+    [{"id": 777, "slug": "other-ci"}, {"id": 777, "slug": APP["slug"]}, {"slug": APP["slug"]}, None],
+    ids=["another App", "another ID", "no ID", "no App"],
+)
+def test_another_app_s_run_of_a_heavy_name_still_holds_a_head(rules: JudgedRules, app: Any, state: str) -> None:
+    """Only a run proven to be the controller's own is a leftover."""
+    read = also_as_runs(left_behind("error"), state, app=app)
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == (state, False)
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+def test_the_controller_s_run_of_a_light_check_still_holds_a_head(rules: JudgedRules, state: str) -> None:
+    read = also_as_runs(left_behind("error"), state, "agent/other")
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == (state, False)
 
 
 @pytest.mark.parametrize("state", ["failure", "pending"])

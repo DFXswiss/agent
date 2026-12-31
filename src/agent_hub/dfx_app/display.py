@@ -115,6 +115,13 @@ def is_display(run: Mapping[str, Any]) -> bool:
     return shown(found.get("id"), found.get("slug"), run.get("name")) and not foreign(suite.get("app"))
 
 
+def posted_by_own(run: Mapping[str, Any]) -> bool:
+    """Whether the hub's App is proven to have posted a check run as GitHub's REST API and its deliveries give it: the
+    run names the App's ID, and neither its slug nor its suite names another App. One without an ID proves nothing."""
+    found, suite = (item if isinstance(item, Mapping) else {} for item in (run.get("app"), run.get("check_suite")))
+    return found.get("id") is not None and own(found.get("id"), found.get("slug")) and not foreign(suite.get("app"))
+
+
 def _belongs(text: str, names: Iterable[str]) -> bool:
     return any(text == name or text.startswith(name + " / ") for name in names)
 

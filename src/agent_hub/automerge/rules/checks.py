@@ -81,6 +81,17 @@ def foreign(run: Run) -> dict[str, Any]:
     return {FOREIGN: True} if isinstance(slug, str) and slug and slug != ACTIONS_SLUG else {}
 
 
+CONTROLLER = "controller"
+"""The key of a listed check run whose App is proven to be the hub's own (`display.posted_by_own`), as which the CI
+controller posts its checks where it reports check runs (ADR-871 section 10). Absent for every other one, so a run of
+another App under the name of a check is never taken for the controller's (`without_heavy_runs`)."""
+
+
+def controllers(run: Run) -> dict[str, Any]:
+    """`CONTROLLER` for a check run of GitHub's REST API that the hub's own App posted; nothing for any other one."""
+    return {CONTROLLER: True} if display.posted_by_own(run) else {}
+
+
 def judged(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The runs that are checks of the head: every one but a display of the hub (`DISPLAY`)."""
     return [run for run in runs if not run.get(DISPLAY)]
@@ -405,16 +416,25 @@ def without_heavy(statuses: list[dict[str, Any]], heavy: frozenset[str]) -> list
     return [status for status in statuses if status["context"] not in heavy]
 
 
+def without_heavy_runs(runs: list[dict[str, Any]], heavy: frozenset[str]) -> list[dict[str, Any]]:
+    """The check runs but those the CI controller itself posted (`CONTROLLER`) under the contexts `heavy`: a controller
+    that reports check runs leaves them as one that reports statuses leaves those (`without_heavy`, ADR-4552). A run of
+    that name from another App, or from one that is not proven, is a check like every other."""
+    return [run for run in runs if not (run.get(CONTROLLER) and run["name"] in heavy)]
+
+
 def only_hub_statuses_open(
     runs: list[dict[str, Any]], statuses: list[dict[str, Any]], heavy: frozenset[str] = frozenset()
 ) -> bool:
-    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays, or a status of a check that
-    never runs (`heavy`, `without_heavy`), alone (ADR-2915, ADR-3794; no copy): the head carries one, and every other
-    check run and status passed or there is none. GitHub counts each status and check run that is not green, so a
-    waiting or red entry of the light checks and a shown run that goes or failed make the word `unstable`, whatever the
-    checks say. One that is green by now counts too: GitHub gave its word before the lists were read."""
-    own = any(status["context"] in HUB_STATUSES | heavy for status in statuses) or len(judged(runs)) < len(runs)
-    return own and checks_state(runs, without_heavy(statuses, heavy)) in ("none", "success")
+    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays, or a status or check run the
+    CI controller left for a check that never runs (`heavy`, `without_heavy`, `without_heavy_runs`), alone (ADR-2915,
+    ADR-3794; no copy): the head carries one, and every other check run and status passed or there is none. GitHub
+    counts each status and check run that is not green, so a waiting or red entry of the light checks and a shown run
+    that goes or failed make the word `unstable`, whatever the checks say. One that is green by now counts too: GitHub
+    gave its word before the lists were read."""
+    kept = judged(without_heavy_runs(runs, heavy))
+    own = any(status["context"] in HUB_STATUSES | heavy for status in statuses) or len(kept) < len(runs)
+    return own and checks_state(kept, without_heavy(statuses, heavy)) in ("none", "success")
 
 
 def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:

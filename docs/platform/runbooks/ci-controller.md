@@ -779,6 +779,10 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   It has no run and posts no status, `agent/ci` does not count it, and the merge gate neither requires nor counts its `agent/<name>`.
   A heavy check a controller from before this rule left running, queued or waiting for a retry ends with the first poll: its status reads "stopped: heavy checks never run in the CI".
   A release rule (section 2) serves the light checks of its head only.
+  **Mixed versions:** a controller from before ADR-4552 still starts heavy checks: those of a release head, those a comment names, and a start or rerun of the hub that names one.
+  Stop or upgrade every such controller; only then does the rule hold.
+  The hub refuses a start that names a heavy check (`unknown_check`) only where its kept facts of the head name the check heavy; without them it hands the start on.
+  That the hub sends no retry schedule for heavy checks (`ci_retry.heavy`) ends only their automatic retries.
 - A running check normally outlives a restart of the runner: the next runner goes on with it in its VM.
   One the restart still cut (`runner_restarted`) runs again on the same head by itself, each time (`uncounted` of `ci_retry`).
 - A newer head ends every check of the older head in the same poll (`superseded`).
