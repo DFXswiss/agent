@@ -1067,7 +1067,7 @@ def facts(
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
-    return _facts_of(connection, task_id, pull, switches, now, org=org, leads=leads, once=once)
+    return _facts_of(connection, task_id, pull, switches, now, org=org, leads=leads, once=once or Once())
 
 
 def key_of(repo: str, number: int) -> str:
@@ -1161,7 +1161,7 @@ def _facts_of(
     own: bool = True,
     org: UUID | None = None,
     leads: bool = False,
-    once: Once | None = None,
+    once: Once,
 ) -> tuple[machine.Facts, UUID | None]:
     """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session; `leads`
     whether the hub leads the pull requests of the task's workgroup (`hubleads`; off, every fact is as before the
@@ -1176,7 +1176,6 @@ def _facts_of(
     what the step read of the task already."""
     from . import writes  # noqa: PLC0415 - the writes module reads this one
 
-    once = once or Once()
     once.count.pulls += 1
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
     usable = read and hubfacts.fresh((head, *pull[13:22]), now, repo=str(repo))  # p.head and p.base follow (ADR-1478)
@@ -1212,8 +1211,6 @@ def _facts_of(
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
         found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author, records=records))
-    # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
-    carriable = found_runs if carry_on and not private else frozenset()
     comparing: frozenset[int] = frozenset()
     if records and state == "open" and pull[19] == "ok":  # ADR-2930, every open one
         comparing = review_carry.pending(connection, repo_id, number, head) - reviews.keys()
@@ -1272,7 +1269,9 @@ def _facts_of(
         operating=once(operating, connection, task_id) if work is None else work.operating,
         **checking(connection, repo_id, head),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
-        carriable=carriable,
+        # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there
+        # too
+        carriable=found_runs if carry_on and not private else frozenset(),
         comparing=comparing,
         carry_on=carry_on,
         # the light checks have a run on the head, whatever the freshness of the facts' other values (ADR-1468)
@@ -1858,6 +1857,7 @@ def wake(
     locked = cast(TaskRow, lock_task(connection, task.id))  # the hub deletes no task (E-66), and the row is free
     if locked.state == "closed" or newest_main(connection, task.id) != main:
         return state  # a closed task is a person's decision: the sweep never takes one, and a start never reopens it
+    session: UUID | None
     if main is None or gone(main, now):
         session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     else:

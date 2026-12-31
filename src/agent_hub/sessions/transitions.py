@@ -381,8 +381,7 @@ def record_all(
 
     ended = [each.session.id for each, ending in zip(steps, ends, strict=True) if ending]
     mac_store.end_holds(connection, sessions=ended, reason=mac_store.SESSION_ENDED, at=steps[-1].received_at)
-    for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
-        effects.signal(RESTED_SIGNAL, task_id=task_id)
+    _rested(steps, effects)
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
@@ -391,6 +390,12 @@ def record_all(
                 refresh_task(connection, found.task, found.received_at, actor, effects)
         if closed:
             attention.refresh_all(connection, closed, steps[-1].received_at, effects)
+
+
+def _rested(steps: Sequence[Step], effects: Effects) -> None:
+    """Signal each task once of whose sessions a turn or the session itself ended (`RESTED_SIGNAL`)."""
+    for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
+        effects.signal(RESTED_SIGNAL, task_id=task_id)
 
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:

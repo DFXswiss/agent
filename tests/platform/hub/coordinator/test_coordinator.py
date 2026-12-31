@@ -21,6 +21,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import features
+from agent_hub.audit.chain import append_audits
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts, reads
 from agent_hub.coordinator import carry, jobs, light, machine, noted, store, texts
@@ -1371,7 +1372,7 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     second = _second_repo(ops)
     _another(ops, task, second, NUMBER + 5, "e" * 40)  # the newest one
     events: list[str] = []
-    recorded_audit, recorded_start, recorded_facts = store.append_audits, openpulls.start_main, store._facts_of
+    recorded_audit, recorded_start, recorded_facts = append_audits, openpulls.start_main, store._facts_of
 
     def audit(connection: Any, rows: Any) -> Any:
         events.extend(f"audit {row.detail['step']}" for row in rows)

@@ -13,6 +13,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit.chain import append_audits
 from agent_hub.automerge import hubfacts
 from agent_hub.contexts import watch
 from agent_hub.coordinator import jobs, machine, noted, passes, store
@@ -217,7 +218,7 @@ def test_the_statements_of_a_pass_do_not_grow_with_the_closed_pull_requests(
         base._sweep(ops, now + timedelta(seconds=2))
         states = [machine.State.of(value) for value in base._driver(ops, task)[store.OTHERS].values()]
         assert sum(state.step == "closed" for state in states) == last - base.NUMBER + 1
-        return sum(statement == store._STATES or statement == store._ONE for statement in found)
+        return sum(statement in (store._STATES, store._ONE) for statement in found)
 
     assert closed(base.NUMBER, base.NUMBER) == 1
     assert closed(base.NUMBER + 1, base.NUMBER + 6) == 1
@@ -277,7 +278,7 @@ def test_a_step_takes_no_lock_while_no_start_is_due_and_writes_its_rows_together
     task, _session, _repo = _task(ops, 3)
     locked: list[Any] = []
     written: list[int] = []
-    plain_free, plain_append = watch._task_free, store.append_audits
+    plain_free, plain_append = watch._task_free, append_audits
 
     def free(*args: Any, **named: Any) -> Any:
         locked.append(args[1])

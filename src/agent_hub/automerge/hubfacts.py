@@ -261,10 +261,9 @@ from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, database_notice, gate, guard_config, methods, migrations, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.automerge.rules.visual_copy import APP_LOGINS
-from agent_hub.coordinator import basemerge
+from agent_hub.coordinator import basemerge, noted
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.coordinator import light as platform_light
-from agent_hub.coordinator import noted
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import ci_checks, display

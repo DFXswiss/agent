@@ -39,8 +39,8 @@ _after: list[UUID] = [store.FIRST]
 `SWEEP_LIMIT` tasks every task is decided in turn. A position of this process only, never a fact: a new process starts
 at the first task."""
 REST_S = 3.0
-"""How long a task `coordinator.step` decided waits for its next decision there: the facts of its pull requests are built
-one after another after a push to the base, and each would decide all of them again."""
+"""How long a task `coordinator.step` decided waits for its next decision there: the facts of its pull requests are
+built one after another after a push to the base, and each would decide all of them again."""
 HELD_S = 1.0
 """When `coordinator.step` tries a task again whose mode another transaction held: it may have read before the event."""
 _stepped: dict[UUID, float] = {}
