@@ -19,7 +19,8 @@
     ["wgs", "ARRAY"],
     ["work", "jsonb"],
     ["outside", "jsonb"],
-    ["stored_at", "timestamp with time zone"]
+    ["stored_at", "timestamp with time zone"],
+    ["merge_hold", "jsonb"]
   ],
   "primary_key": ["pull_id"],
   "indexes": ["(org_id, created_at DESC, pull_id DESC) WHERE counted"],
@@ -30,7 +31,8 @@
   "notes": {
     "columns": [
       "what a list of open pull requests shows of each and selects it by, worked out outside the request (ADR-1516",
-      "section 13, KONZEPT E-101, migration 20261229140500_pull_figures)"
+      "section 13, KONZEPT E-101, migration 20261229140500_pull_figures); merge_hold is the condition of the hub's",
+      "merge that holds it (ADR-1869 section 7, migration 20261231000500_core_pull_shown_merge_hold)"
     ],
     "plaintext_allowed": [
       "the facts a list shows of an open pull request (ADR-1516 section 13, migration 20261229140500_pull_figures):",

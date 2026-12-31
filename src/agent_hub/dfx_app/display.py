@@ -92,14 +92,14 @@ def unproven(app_id: object, app_slug: object) -> bool:
 
 def apart(run: Mapping[str, Any]) -> bool:
     """`unproven` of a check run as GitHub's REST API and its deliveries give it: it or its suite names the hub's ID or
-    slug and one of them another App, or neither names an ID. One that names no App at all says nothing."""
+    slug and one of them another App, or neither names an ID, which holds also where both name no App at all."""
     suite = run.get("check_suite")
     suite = suite if isinstance(suite, Mapping) else {}
     named = [part for part in (run.get("app"), suite.get("app")) if isinstance(part, Mapping) and part]
     own_id, own_slug = app()
     if any(part.get("id") == own_id or part.get("slug") == own_slug for part in named):
         return any(foreign(part) for part in named)
-    return bool(named) and all(part.get("id") is None for part in named)
+    return all(part.get("id") is None for part in named)
 
 
 def shown(app_id: object, app_slug: object, name: object) -> bool:

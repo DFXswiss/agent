@@ -730,7 +730,7 @@
    "NAME_MAX": "size"
   },
   "src/agent_hub/coordinator/finish.py": {
-   "RING_MAX": "answer"
+   "RING_MAX": "page"
   },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
@@ -1711,6 +1711,9 @@
    "MAX_STEPS": "rate",
    "MAX_TEXT_BYTES": "size",
    "OUTSIDE_MAX": "page"
+  },
+  "src/agent_hub/pulls/review_source.py": {
+   "FACTS_MAX_AGE_S": "time"
   },
   "src/agent_hub/pulls/routes.py": {
    "NUMBER_MAX": "integer"
@@ -6052,6 +6055,9 @@
    "/properties/starts/maxItems": "page",
    "/properties/total/maximum": "integer"
   },
+  "contracts/api/workgroup-coordinator-figures.request.json": {
+   "/properties/tasks/maxItems": "answer"
+  },
   "contracts/api/workgroup-device-candidates.response.json": {
    "/properties/candidates/maxItems": "answer",
    "/properties/total/maximum": "integer"
@@ -7292,7 +7298,7 @@
    "/properties/tags/maxItems": "answer"
   },
   "contracts/ws/device/objects.json": {
-   "/$defs/heartbeat/properties/sessions/maxItems": "answer",
+   "/$defs/heartbeat/properties/sessions/anyOf/0/maxItems": "answer",
    "/$defs/heartbeat/properties/vms/maxItems": "answer",
    "/$defs/run_credit/properties/n/maximum": "answer",
    "/$defs/run_ended/properties/bytes/maximum": "integer",
