@@ -12,7 +12,11 @@ The job `pulls.covered_read` runs every `PASS_SECONDS` (`run_job`) with a read c
    delivery stored meanwhile writes nothing (`store.write_read`, `store.write_gone`).
 
 Of a repository without an owner webhook the hub keeps only the pull requests the platform created (ADR-4675): its turn
-asks for no list and makes those due (`recheck`), in the same lanes, bounds and budget.
+asks for no list and makes those due (`recheck`), in the same lanes, bounds and budget. No event says there that a
+closed one is open again: at its end a pass asks for at most `created.REOPENED_MAX` of those closed within
+`created.REOPENED_WINDOW` (`_read_ended`), each at the pace of the lane `QUIET` and only on an installation with at
+least `FLOOR` points left (`Budget.spare`), so it takes nothing from any other read. A failed one moves
+`asked_at` alone, which is written before GitHub is asked.
 
 **A failure** stays where it happened. One of a repository's list is recorded there, and the pass goes on with the next
 repository (`_guarded`). One of a single pull request leaves its repository current: the pull request keeps its stored
@@ -130,6 +134,10 @@ class Budget:
     def fast(self, repo: str, now: datetime) -> bool:
         return not self.serves_core(repo) and not self._low(repo, now)
 
+    def spare(self, repo: str, now: datetime) -> bool:
+        """Whether the installation has points for a read nothing asked for."""
+        return self.admits(repo, now) and not self._low(repo, now)
+
 
 class Refused(Exception):
     """GitHub does not show the repository; its argument is the read error (`graphql.repository_error`)."""
@@ -228,7 +236,38 @@ class Reader:
                 else:
                     done += await self._guarded(context, repo, self.reconcile(context, repo, budget))
         done += await self._read_due(context, by_id, goes)
-        return done + await self._read_new(context, by_id, goes)
+        done += await self._read_new(context, by_id, goes)
+        if self.monotonic() < ends:
+            done += await self._read_ended(context, core, budget)
+        return done
+
+    async def _read_ended(self, context: Any, core: Collection[str], budget: Budget) -> int:
+        """Ask GitHub whether a pull request that was closed lately is open again (module docstring)."""
+        now = context.clock()
+        with transaction(context.pool) as connection:
+            repos = {
+                repo.id: repo
+                for repo in created.quiet_repositories(connection, self.scope.org_id, now)
+                if repo.full_name not in core
+                and self.scope.reaches(repo.full_name)
+                and budget.spare(repo.full_name, now)
+            }
+            asked = created.reopened(connection, self.scope.org_id, repos, now) if repos else []
+        done = 0
+        for ident, number in asked:
+            repo = repos[ident]
+            try:
+                pull = await self._pull(repo, number)
+            except Exception as error:
+                LOG.info("pulls.covered repo=%s closed pull=%d not read: %s", repo.id, number, type(error).__name__)
+                continue
+            done += 1
+            if pull is None:
+                continue
+            with transaction(context.pool) as connection:
+                store.write_read(connection, repo, pull, asked=now, again=now, now=context.clock())
+                created.revive(connection, repo, context.clock())
+        return done
 
     async def _read_due(self, context: Any, repos: dict[UUID, store.Repo], goes: Any) -> int:
         allowed = [repo.id for repo in repos.values() if goes(repo)]

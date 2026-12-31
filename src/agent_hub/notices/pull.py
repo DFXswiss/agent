@@ -6,7 +6,8 @@
   order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended;
   for a task whose mode `coordinator` is off again it says that the session leads the pull request itself;
   for a head with rows it may not ignore it names them with their reasons as the kept facts have them now,
-  `ignores.told`). `covers` is the order's ID and then the mark of each of those rows (`ignores.marks`).
+  `ignores.told`; an order that keeps the next step names it, `NEXT`). `covers` is the order's ID and then the mark of
+  each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, and `refused` to the marks in the
@@ -35,6 +36,7 @@ from agent_hub.automerge import ignores
 from agent_hub.coordinator.store import driven_by_other, left_to_task
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
+from agent_hub.openpulls.wakes import BEFORE_REVIEW2
 from agent_hub.records import kinds
 
 KIND = "pull"
@@ -50,7 +52,7 @@ place and the hub's row of the pull request)."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
 _OPEN = (
-    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated,"
+    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated, o.next_step,"
     " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
     " AND f.number = o.number AND f.head_sha = o.head_sha), EXISTS (SELECT 1 FROM hub.task_mode w"
     " WHERE w.task_id = o.task_id AND w.mode = 'coordinator' AND w.state = 'off') FROM hub.session s"
@@ -109,21 +111,66 @@ ALONE = (
 """What holds for a pull request a session cannot finish (ADR-2911, #3317): a report in its answer, never a label."""
 
 
-def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = False) -> str:
-    """What the session does now: continue the pull request to its finished state, or, for an order of a head whose
-    Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8), run Review 2 again
-    with the model the hub decides for the base - its comment posted, or with `records` (the switch `records_decide`,
-    docs/platform/pull-request-records.md, "When the comments end") its record given with `review.verdict`; `close`
-    says how it closes one that is no longer wanted."""
+NEXT = {
+    "no_change": "its head adds nothing to its base, so push the work of this task to it",
+    "superseded": "it is marked as superseded, so close it",
+    "conflict": "it is in conflict with its base, so take the base in, resolve the conflict and push",
+    "checks_red": "a check of this head failed, so read it (`github.get_checks`, `github.get_job_logs`), repair its"
+    " cause and push",
+    "review1_defects": "Review 1 found defects at this head, so repair them and have the new head reviewed",
+    "review2_defects": "Review 2 found defects at this head, so repair them and have the new head reviewed",
+    "review1_missing": "Review 1 of exactly this head is missing, so run it",
+    "review2_missing": "Review 2 of exactly this head is missing, so run it",
+    "checks_none": "its light checks did not start, although they start by themselves once Review 1 of exactly this"
+    " head stands without a defect; start none by hand, but read what holds them back (`github.get_checks`) and repair"
+    " that cause",
+    "checks_running": "a check of this head still has no result although it should have ended, so read it"
+    " (`github.get_checks`) and start again what stands still",
+    "heavy_runs": "Review 1 and the light checks are done, so start the heavy runs the repository's rules ask for at"
+    " this head and enter their rows; one that already runs is only waited for",
+    "heavy_rows": "a row of its heavy runs is missing, did not pass or is not judged yet, so read which one: repair the"
+    " cause of a red one and enter the row of a new run, enter a missing one, and only wait for a judgement that is"
+    " pending",
+    "merge_state": "GitHub named no merge state for this head, so read it (`github.get_pull_request`) and go on",
+    "draft": "it is still a draft, so meet what its Ready still needs and set it Ready",
+    "release": "only its merge is open, so read which condition of it is not met yet and meet it",
+    "merge": "it is Ready and not merged, so read which condition of the merge is not met yet and meet it",
+}
+"""The next step of an order in words (`agent_hub.openpulls.wakes.STEPS`, `hub.core_pull_order.next_step`)."""
+
+
+def _next(next_step: str | None) -> str:
+    """The sentence that names the next step; none for an order without one or with a word of a later release."""
+    words = NEXT.get(next_step or "")
+    return "" if words is None else f"Its next step: {words}.\n"
+
+
+def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = False, next_step: str | None = None) -> str:
+    """What the session does now: the next step of the pull request (`_next`) and on to its finished state, or, for an
+    order of a head whose Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8),
+    run Review 2 again with the model the hub decides for the base - its comment posted, or with `records` (the switch
+    `records_decide`, docs/platform/pull-request-records.md, "When the comments end") its record given with
+    `review.verdict`. A step that comes before Review 2 (`BEFORE_REVIEW2`: a red check, a heavy run that is due) is
+    named first, and Review 2 runs at the head that follows from it. `close` says how it closes one that is no longer
+    wanted."""
     if review2_model is None:
         return (
+            f"{_next(next_step)}"
             "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews,"
             f" get its checks green and leave it ready for the merge; when it is no longer wanted, {close}.\n"
         )
+    earlier = next_step in BEFORE_REVIEW2
+    run = (
+        "Do that step now, and then each other one that comes before Review 2. Only then run Review 2 again, for"
+        " exactly the head the pull request has by then"
+        if earlier
+        else "Run Review 2 again for exactly this head now"
+    )
     return (
+        f"{_next(next_step) if earlier else ''}"
         "Its Review 2 of this head names another model than the one the platform now requires for Review 2 into its"
         f" base, `{review2_model}`, so the merge refuses it, also when this task finished its reviews (ADR-1882).\n"
-        f"Run Review 2 again for exactly this head now: a review subagent started with the model_id `{review2_model}`"
+        f"{run}: a review subagent started with the model_id `{review2_model}`"
         f" and the profile `review`, {RECORD_GIVEN if records else COMMENT_POSTED}; then leave the"
         f" pull request ready for the merge. When it is no longer wanted, {close}.\n"
     )
@@ -151,12 +198,15 @@ def text(
     recorded: bool = False,
     refused: Sequence[tuple[str, str]] = (),
     left: bool = False,
+    next_step: str | None = None,
 ) -> str:
     """The prompt of an order (module docstring): what is open, that the hub no longer leads it (`left`,
-    `LEFT_BY_HUB`), the rows the hub refuses (`ignores.told`), what the session does (`_work`; with `records` the
-    review is a record), and that it waits for no person (`ALONE`); with `recorded` (the switches `pull_records_notice`
-    and `records_decide`) the session closes one with its notice record instead of a note."""
-    waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
+    `LEFT_BY_HUB`), the rows the hub refuses (`ignores.told`), what the session does (`_work`; `next_step` the word of
+    the order's next step, with `records` the review is a record), and that it waits for no person (`ALONE`); with
+    `recorded` (the switches `pull_records_notice` and `records_decide`) the session closes one with its notice record
+    instead of a note."""
+    review2_next = review2_model is not None and next_step not in BEFORE_REVIEW2
+    waits = "it needs a new Review 2" if review2_next else "no session works on it"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
         " The platform started this session for it, also when the task was closed or its last session had ended."
@@ -167,7 +217,7 @@ def text(
         f"{opened}{restarted}\n"
         f"{LEFT_BY_HUB if left else ''}"
         f"{ignores.told(refused)}"
-        f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records)}"
+        f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records, next_step=next_step)}"
         f"{ALONE}"
         "A refused subagent or work VM start is no reason to stop or to ask a person: ask again later and go on with"
         " what does not need it.\n"
@@ -200,11 +250,12 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
                 recorded=deciding and coordinated is True,
                 refused=ignores.refused(rows_kept),
                 left=left is True,
+                next_step=next_step,
             ),
             "line": LINE,
             "covers": [str(order), *(str(UUID(mark)) for mark in ignores.marks(ignores.refused(rows_kept)))],
         }
-        for order, kind, session, number, head, repo, model, coordinated, rows_kept, left in rows
+        for order, kind, session, number, head, repo, model, coordinated, next_step, rows_kept, left in rows
     ]
 
 

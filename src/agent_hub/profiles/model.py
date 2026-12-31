@@ -61,6 +61,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "github.merge_base": WRITE,
         "github.push": WRITE,
         "github.rebase": WRITE,
+        # ADR-4767: a release that lets the hub merge; only the hosted orchestrator (`ORCHESTRATOR_ONLY`)
+        "github.release_rules": MERGE,
         "github.request_connection": READ,
         "github.update_issue": WRITE,
         "github.update_pull_request": WRITE,
@@ -191,7 +193,11 @@ ORCHESTRATOR_NOTES = frozenset({"pull.note", "pull.note_list"})
 """The notes about a pull request (ADR-2925): the hosted orchestrator names a merge blocker in one, because the hub
 refuses it as a plain comment (`note_instead`)."""
 
-ORCHESTRATOR_OPERATIONS = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES | ORCHESTRATOR_NOTES
+ORCHESTRATOR_ONLY = frozenset({"github.release_rules"})
+"""The types only the hosted orchestrator requests, for the person whose it is (ADR-4767): no built-in role gets them by
+its classes, and the hub denies them to every other session whatever its profile (`agent_hub.personacts.rulesops`)."""
+
+ORCHESTRATOR_OPERATIONS = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES | ORCHESTRATOR_NOTES | ORCHESTRATOR_ONLY
 """The operation types of the built-in `orchestrator`. Every other type stays refused (ADR-2807 section 3): no commit,
 push, branch or pull request, no merge (it asks the hub with `pr merge`), no re-run or start of a workflow of a session,
 no review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`, `web.request` with a vault item, subagent,
@@ -249,9 +255,10 @@ class Profile:
 
 
 def of_classes(classes: Iterable[str]) -> frozenset[str]:
-    """Every operation type and every right whose class is one of `classes`."""
+    """Every operation type and every right whose class is one of `classes`, without the types only the hosted
+    orchestrator requests (`ORCHESTRATOR_ONLY`)."""
     wanted = frozenset(classes)
-    return frozenset(name for name, found in {**CLASSES, **RIGHTS}.items() if found in wanted)
+    return frozenset(name for name, found in {**CLASSES, **RIGHTS}.items() if found in wanted) - ORCHESTRATOR_ONLY
 
 
 BUILTIN: Mapping[str, Profile] = MappingProxyType(

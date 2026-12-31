@@ -21,7 +21,7 @@ organization that is not private the person who created it, while that person is
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
   confirmed as well is in doubt and counts for nobody. The mirror's row counts only with the reader's creation time of
-  the present pull request (`_ACCOUNT`): the author of an older pull request of the same number, from before the
+  the present pull request (`AUTHOR`): the author of an older pull request of the same number, from before the
   repository was replaced under the same name, says nothing (ADR-695, addendum of 2026-12-31). So a pull request the
   owner opened from their own account on github.com, without a task, is theirs while a recorded push of their task
   published its present head (below).
@@ -92,7 +92,7 @@ _TASK: LiteralString = (
     " WHERE tk.id = by.task_id" + _COUNTS + ")"
 )
 """The task of the row `by` belongs to such a person: the task, the setting and the membership by their keys."""
-_ACCOUNT: LiteralString = (
+AUTHOR: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.core_pull ac JOIN hub.core_repo rr ON rr.id = ac.repo_id JOIN hub.gh_pull g"
     " ON g.repository_id = rr.github_id AND g.number = ac.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
     " AND g.created_at = ac.created_at"
@@ -114,7 +114,10 @@ name a delivery moves the reader's row at once, `hub.core_repo.github_id` only a
 until then the mirror's row under the old GitHub ID is the old pull request, whose author says nothing about the new
 one. Without such a row the author is unknown and gives no exemption until the next read. Of the gaps ADR-695 names
 (addendum of 2026-12-31) one concerns the author: an old pull request GitHub created in the same second as the present
-one passes the comparison while the repository's GitHub ID is stale."""
+one passes the comparison while the repository's GitHub ID is stale.
+
+The guard of open pull requests reads it as well, for whose pull requests its limit holds
+(`agent_hub.openpulls.store`, "Own pull requests")."""
 WRITES: LiteralString = "('created', 'adopted', 'pushed', 'rebased', 'resolved_conflicts')"
 """The roles of a task that wrote to the pull request's branch (ADR-650: `github.create_pull_request`, `github.push`,
 `github.rebase`, `github.merge_base`). A row of one of them that names a task of anybody else makes the pull request
@@ -176,7 +179,7 @@ CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
     + ") ELSE "
-    + _ACCOUNT
+    + AUTHOR
     + " AND "
     + _WROTE
     + " END FROM "
@@ -194,7 +197,7 @@ ADMIN_OR_OWNER: LiteralString = (
     "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + admins.TASK
     + ") FILTER (WHERE by.created_any) ELSE "
-    + _ACCOUNT
+    + AUTHOR
     + " AND "
     + _WROTE
     + " AND "
