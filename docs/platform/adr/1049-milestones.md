@@ -611,6 +611,8 @@ Navigation: category `work` (ADR-642), after "Pull requests".
   - Page: The overview, the one place of the milestone list: the summary of the hub's `counts` (open, at risk, overdue; at most six figures, C14), then the open milestones by target, at most 10 with "Show all {n}", `{n}` the hub's `counts.live`, or its count of the state a figure chose, which the link keeps (C3);
     each row: sealed title, `StateLabel` of the state, `TimeLabel` of the target (relative and exact, C7), "3 of 7 pull requests merged, 1 of 2 checklist items done" from `figures`, the responsible person.
     "Create" for whoever may (section 5); controls a user may not use are not rendered.
+    The filter card (search over the titles shown, workgroup) is closed and takes no height until the magnifier in the head opens it ([06-web.md section 12.3a](../spec/06-web.md#123a-visual-design-dfx-work), "Filter card").
+    It is open when the address already names a search or a workgroup; the state a figure chose is no part of it.
 - Route: `/o/:org/milestones/all`
   - Page: The full list (`FullListPage`, `WindowedList`, search over the opened titles, sort by target (the hub's order) or by title (sealed, so the page reads the whole list first), filter `state=open|at_risk|overdue|ended` and workgroup as chips with "Reset", C4/C5); the number of each state chip is the hub's `counts.live`, `counts.at_risk`, `counts.overdue` or `counts.ended`.
 - Route: `/o/:org/milestones/:milestone`

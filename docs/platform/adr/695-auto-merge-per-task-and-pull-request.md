@@ -363,6 +363,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    `merged` ends the link's auto-merge (`merged`); a refusal counts against the head (`refusals`) and the hub orders
    again only on new facts, never in a loop; after three refusals of the same head the state is `stopped` and the task
    owner sees it on the task.
+   Amended by #4697: that end is the head's, so a new head is decided anew (`store.Link.moved`); an `off` a person set stays.
+   Attempts GitHub gave no clear answer to (a server error, a timeout, a rate limit) say nothing about the head and count nothing: the hub orders the same facts again, and its executor waits between its writes ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4).
    Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
    counted in `agent_auto_merge_total{result}`.
    So is every new head or new first missing condition of a waiting
@@ -407,7 +409,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
    A closed task is told nothing: its kept notice keeps no link assigned.
    So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
-   A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped until a person sets it again (section 7).
+   A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped for that head until a person sets it again; a new head is decided anew (point 6).
    Since #4209 finding and order are two things.
    Finding: each statement of the sweep reads windows instead of all finished pull requests, the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, at most `WINDOWS_PER_SWEEP` per sweep, each call within 100 ms (ADR-1191).
    The cursor always moves past the window, whatever a pass decides; a short window ends the round and the next one begins at the start.
@@ -640,7 +642,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the organization's `pull.lifecycle` writer of the coordinator role
    (`prflow.live.OrgWriters`, never the merge executor's `merge` token), and the task is told (`readied`).
    A hub Ready that ends without the write is told as `not_ready` and wanted again, at most three times per head (the
-   third told with the reason `stopped`).
+   third told with the reason `stopped`); one that failed for a reason that passes by itself is none of the three ([ADR-1939](1939-the-hub-decides-and-writes-ready.md) section 2).
    Where the hub has no writer for the organization, a runner of version 7 or later without `ready.hub` still gets the order of before and judges it with its own rule, which takes the hub's Review 2 model.
    A runner with `ready.hub` writes nothing, and a runner below 7 or of an unknown version gets no order (ADR-1932 as amended by #2104, `automerge.store.orders_ready`).
    For both the head stays marked readied and `not_ready` with `ready_writer_unavailable` is audited once per head (told only to a device with `ready.hub`): a person marks it ready, or the hub writes it once it can.
@@ -656,7 +658,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
 - pull requests from a fork (D3);
 - every pull request that changes a protected path of §4, this addendum's own files included;
 - a link a person set `off`, and every link while the workgroup's switch is off or no merge account is named;
-- a pull request whose merge GitHub refused three times on one head (`stopped`), until a person sets its auto-merge again.
+- a head whose merge GitHub refused three times (`stopped`), until a person sets its auto-merge again or a new head comes.
 
 ### Not built
 
@@ -731,6 +733,7 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    The read right after such a call decides only a merge: when it finds none, the attempt's row keeps no outcome (`UNSETTLED`), because GitHub may complete the merge moments later.
    A later round settles it (`outcome_of`): `merged` when GitHub then reports the merge at the ordered head, else `outdated` with the code `upstream_error`, and the hub decides the head again.
    The hub counts such an `outdated` against the head like a refusal, so a GitHub that keeps failing the merge call stops the link after three attempts (`stopped`, the task told) instead of an order every round.
+   That holds for a device's attempt alone; one the hub's executor carries out waits between its writes and is not counted (section 10 point 6).
    A merge settled `merged` on a later round writes its `merged` row, but the device posts no class comment of the addendum on Markdown-only and tests-only pull requests for it, because the facts the merge call was made on are gone by then.
    Its row carries `change_class` only when that round's report still carries facts with the class.
    The later round is the device's next report on the hub's next order, so the hub and the pull request decide, never a timer of the device (ADR-820).
@@ -870,6 +873,7 @@ A pull request of a core repository such a person opened on github.com, or whose
 The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`.
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
+A request GitHub gave no answer (`merging.requests.PASSING_ENDS`) is none of the three: the next one follows at the pace of the executor's growing waits.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
 A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
@@ -1050,7 +1054,9 @@ Git ancestry does not change: when a read found the base contained in its tip, a
    a trim sees no row of a transaction that has not committed and no lock orders a push beside a read, so at a commit there are at most 4000 + 1005 (one read; two reads of a repository wait for each other) + one per push transaction open beside it, and the next trim removes them (Review 2 of #4457, point 6);
 3. `hub.core_repo` keeps the newest kept read: the hub's time before it asked (`ancestry_read_at`), GitHub's ID (`ancestry_github_id`), the default branch (`ancestry_branch`) and its tip (`ancestry_tip`), and where the walk goes on (`ancestry_cursor`, `ancestry_cycle`);
    a read **confirms** the chain when it began after that read, asked exactly that tip and found it contained in the tip it found (or the same tip): it becomes the newest kept read and keeps its answers;
-   a read **breaks** the chain when the asked tip is outside the tip it found, or it names another GitHub ID or default branch than the hub kept, or none: every answer kept before is void for good (`ancestry_void_at`, the hub's time it keeps the read), the read becomes the newest kept read, keeps no answer and is a sign itself;
+   a read **breaks** the chain when the asked tip is outside the tip it found, or it names another GitHub ID or default branch than the hub kept, or none: every answer kept before is void for good,
+   from the latest of the hub's time it keeps the read, the read's own start and the start of the newest kept read before it (`ancestry_void_at`), so that an answer whose start by a reader's clock lies after the hub's time of the break - two hub processes with different clocks, or a clock set back - is void too (follow-up of #4558);
+   the read becomes the newest kept read, keeps no answer and is a sign itself;
    a read that can tell neither (the moved tip unanswered by the page and by REST, a first page asked again without comparisons) keeps nothing and confirms nothing;
 4. `hub.core_default_since(repo)` answers from when an answer counts: never while there is no kept read or it is of another GitHub ID or default branch than the repository has now, or began less than two minutes (`heads.WINDOW_S` = `heads.STALE_S` + `heads.SKEW_S`) after the newest sign, live gap or closing of a gap as `stored`; otherwise after the newest break;
    `hub.core_head_chain` counts a row only while its base's `contained_at` is later;
@@ -1064,14 +1070,24 @@ Git ancestry does not change: when a read found the base contained in its tip, a
    live by `listed_at` from two minutes before the newest kept read on, and once the ledger closed it as `stored` also by that `closed_at`, whether the relay has handed the delivery on yet or not (follow-up of #4526, point S1: the ledger closes the gap when the redelivery is stored, before the relay hands it on);
    the deliveries that keep a sign are every delivery of every event that names a listed core repository - those of `deliveries.EVENTS` in their hand-off, every other one (a `repository` delivery of a repository created again) in the relay (`relay._signs`, follow-up of #4526, point S3) -, in a savepoint of their own, whatever their ref (a tag push of another GitHub ID too);
    except a delivery of an `app` hook while the relay hands those to no reader (`relay.APP_HOOK_HANDOFF` off, ADR-2032 S2): its installation is bound by an unverified choice, a trust boundary; and a delivery whose ID the feed had before the relay's table existed (`store.record` answers no `seq`), which the relay hands to nobody;
-   a read keeps what it proved of the kept tip, the ID and the branch in a transaction of its own before anything that can fail after it: a hold of its REST compares and a first page GitHub answered in part (a null pull request node beside its error, `graphql.parse_chain`, without a confirmation) alike (Review 2 of #4457, points 1 and 3; follow-up of #4526, points S5 and R3).
+   a read keeps what it proved of the kept tip, the ID and the branch in a transaction of its own before anything that can fail after it: a hold of its REST compares and a first page GitHub answered in part (a null pull request node beside its error, `graphql.parse_chain`, without a confirmation) alike (Review 2 of #4457, points 1 and 3; follow-up of #4526, points S5 and R3);
+   such a page reads GitHub's ID on its own: where GitHub also names an error of the default branch, of one of its comparisons or of no part, or the default branch does not parse, only another ID than the hub kept is kept, as a break, and every comparison is no answer, never a confirmation (`graphql.Chain.default_read`, `heads.answered` with `default` false; follow-up of #4558);
+   an otherwise whole first page whose default branch or its tip GitHub failed on (null beside its error) confirms nothing and keeps the stored default branch unless GitHub still names another one;
+   another GitHub ID or another branch name on such a page breaks the chain (void and sign), keeps that name or the kept one and stores no tip, so the next read after the doubt starts the chain again from GitHub's answers (Review 1 of #4589);
+   a default branch null without an error still breaks the chain (`graphql.Page.default_read`; Review 2 of #4558, point 3);
+   the expiry locks the repositories it signs in the order of their id, as the hand-off's signs take them (`heads._EXPIRE`, `handoff.listed_repos`), so the expiry in the claim of the hub's Ready and the relay never wait for each other in a circle (follow-up of #4558).
 
 A plain forward push voids nothing: it only adds ancestors.
 Nothing is derived from earlier rows, and only the clocks of the hub's processes are compared, with their allowed difference added ("The time source").
 A proof of more bases than one read asks is answered over several reads and keeps every answer through signs: the lowest open pull request gets at least 14 of the 16 turns of a read, so a proof of 200 bases has all its answers after at most ceil(200 / 14) = 15 confirming reads, 13 while no other base waits.
-Where GitHub takes no commit as `headRef` only the at most 4 REST compares a read answer (the moved tip first, then the bases in the order of the turns), at least two of them for that pull request: after at most ceil(200 / 2) = 100 reads, 50 while no other base waits.
+Where GitHub takes no commit as `headRef` only the at most 4 REST compares a read answer (`heads.REST_MAX`; the kept tip first when the default branch's tip moved since it was kept, then the bases in the order of the turns: the first of a push, the one that waited longest, then those of the lowest open pull request; `reader._ancestry`).
+With a tip that stays, at least two of them are for that pull request: after at most ceil(200 / 2) = 100 confirming reads, 50 while no other base waits (4 a read).
+With a tip that moves between the reads, the kept tip takes one of the 4 (a read confirms only with its answer), so at least one is for that pull request: after at most 200 confirming reads, ceil(200 / 3) = 67 while no other base waits (follow-up of #4558, point of Review 2);
+at a reconciliation every 300 seconds that is at most 60,000 seconds or about 16.7 hours (20,100 seconds or about 5.6 hours uncontested; 30,000 and 15,000 seconds with a tip that stays), a fifth of it every 60 seconds.
 Every open pull request gets its turn after a bounded number of reads (follow-up of #4526, point R1): its walk names its bases within one round, ceil(open pull requests / 5) reads;
-each of them is then asked by the second turn of a read once every base that became due before it was asked - at most the rows of the repository, 4000, and at least one a read, also where only the REST compares answer -, and a base that stays unanswered waits longer each time, so it goes behind;
+each of them is then asked by the second turn of a read once every base that became due before it was asked - at most the rows of the repository, 4000, and at least one a read, also where only the REST compares answer, as the third of the 4 when the tip moved -, and a base that stays unanswered waits longer each time, so it goes behind;
+as a time, with a reconciliation of the repository every 300 seconds (the slower period of the reader, 60 seconds the faster) and every read confirming the chain: at most ceil(open pull requests / 5) + 4000 reads;
+for 500 open pull requests that is 4100 reads, 1,230,000 seconds or about 14.2 days (246,000 seconds or about 2.8 days every 60 seconds), and each read that does not confirm the chain keeps no answer, so it lengthens the wait by its period (follow-up of #4558);
 a base a push names is asked by the first turn of the next read unless a base another push named waited longer.
 25 open pull requests with ways back of 200 heads on distinct bases need 5000 answers, more than 4000: the pull requests are completed one after the other, the lowest first.
 The ones whose bases do not fit beside those of the lower ones wait until a lower one is merged or closed, and their bases asked meanwhile are removed again by the same read; the bounds only delay an exemption, never give one.
@@ -1124,8 +1140,10 @@ A read adds REST compares only for what the first page left unanswered, at most 
 Per read: one first page with at most 17 comparisons, and at most 4 REST compares.
 A proof costs one primary key probe of `hub.core_repo`, one range of the gaps by `listed_at` (index `gh_delivery_gap_listed_push`), one range of the gaps closed as `stored` by `closed_at` (index `gh_delivery_gap_stored_push`) and per proven head one probe of its rows and one of the answer of each;
 a read the walk of 5 open pull requests (at most 1005 rows, whatever number of pull requests are open and however long their ways are; where rows share boundaries each row probes each of its at most four, so up to about 4000 probes of `core_head_write_head`),
-with PostgreSQL's JIT off for its transaction as a guard (`heads.NO_JIT`; follow-up of #4526, point R5: the walk's plan costs about 16,500, below the default `jit_above_cost`, so JIT did not cause the one slow run of 124.8 ms, a cold cache did),
-three ranges of at most 17 rows each for the three turns (`_OPEN`: two of `core_default_answer_due`, one of `core_default_answer_waited`; follow-up of #4526, point R6), and the updates by primary key, the insert of the found bases and one trim of the repository's rows (at most 4000 plus the ones the read added);
+with PostgreSQL's JIT off for its transaction as a guard (`heads.NO_JIT`; follow-up of #4526, point R5: the walk's plan costs about 16,500, below the default `jit_above_cost`, so JIT did not cause the one slow run of 124.8 ms; its cause is not measured, and a cold cache is no more than a guess, follow-up of #4558),
+three ranges for the three turns (`_OPEN`: the bases of pushes and those of the lowest open pull request, the base that waited longest; follow-up of #4526, point R6; measured since the follow-up of #4558, two of the three scan the repository's answers) that each return at most 17 rows but step over every answer that is valid or not yet due, in the order of its turn, before they find those 17,
+so each reads up to all of the repository's kept answers, at most `ANSWERS_MAX` (4000) index entries (follow-up of #4558, point a; `test_the_turns_of_a_read_step_over_the_kept_answers` prints the rows each turn steps over and the time),
+and the updates by primary key, the insert of the found bases and one trim of the repository's rows (at most 4000 plus the ones the read added);
 a probe of the walk or of the proof reads every row of its head, as many as the head was written, since the index has no `at` (Review 2 of #4457, point 7: the true cost, measured with 1000 writes of one head and with shared boundaries);
 a push of a merge owner's task one insert and the same trim; the reader's pass, each pass of the hub's decision and each question of the executor one update of the repositories whose newest kept read is too old;
 a delivery one update by primary key per listed repository it names (`test_merge_owners_timing.py`, also with 500 open pull requests of 200 heads each, and with heads of four boundaries each).
@@ -1210,6 +1228,36 @@ A skipped run in general stays no pass.
 - **The entries of a deleted workflow** in `ignored_workflows` may go with it, as long as its runs on older branches are skipped.
 
 `tests/platform/hub/automerge/test_hubfacts_deleted_workflows.py` holds the three heads and each case that stays held.
+
+## Addendum of 2026-12-31: a creation counts only for the pull request it created
+
+The hub keeps one pull request per repository name and number (`hub.core_pull`), and a device named a created pull request only by name and number.
+After a repository was replaced under the same name, a creation of the old pull request could count for the new pull request of the same number.
+This happened when the creation was registered before the replacement, or registered late after it, for example after an outage.
+The new pull request then counted as created by the old task, and the exemption of the addenda of 2026-12-26 and 2026-12-28 took its branch for created pull requests instead of asking for the real author; `HEAD_OWN` still kept foreign code out.
+
+- The device names GitHub's ID of the pull request with the row of a creation or adoption (`pull.id`, contracts/changes/CREATION-PULL-ID.md), and the hub keeps it with the row (`hub.core_pull_task.pull_id`).
+  Any other role that names it is refused at `/pull/id`.
+- The comparison only ever takes an exemption away, never gives one: a row of anybody else counts against the exemption whatever pull request it names, and a creation counts for it only when it is proven to be the creation of the present pull request.
+  So `admins.CORE` asks that every creation names an admin's task and at least one is proven; `owners` keeps every writing row as a write of its task and asks the proof only of the creation that takes the branch for created pull requests.
+  A pull request whose creation is not proven goes the way of a pull request without a creation (the author's confirmed account), and every task that wrote to it, a creating one too, must still be the merge owner's.
+- Each decision compares the creation again (`agent_hub.automerge.admins.creation_counts`).
+  The mirror's row of the number (`hub.gh_pull` under the repository's present GitHub ID) is the present pull request only when GitHub's creation time in it is the reader's (`hub.core_pull.created_at`).
+  After a replacement a delivery moves the reader's row at once, but `hub.core_repo.github_id` changes only at the next successful read of the repository, so until then the mirror's row under the old GitHub ID is the old pull request and is not compared.
+  If the creation's ID is the ID of that mirror's row, the creation is proven; if the two IDs differ, it never is.
+- **Without an ID to compare** (a row of an older device or from before this addendum, or no matching mirror row yet) the hub decides by what it proves itself.
+  The creation is proven only if the hub received the end of its operation (`hub.core_pull_task.at`, which is `hub.operation.finished_at`, the hub's receive time) no earlier than GitHub created the present pull request of the number (`hub.core_pull.created_at`), allowing 60 seconds for the clocks (`CREATION_SKEW`), since no operation creates a pull request that does not exist yet.
+  It is not proven either when the mirror holds a pull request of the creation's ID that GitHub created at another time.
+  Without the reader's row of the pull request it is not proven: in doubt it is nobody's.
+- Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and the ID stays with the row, so a replacement inherits nothing by it, apart from the gap below.
+- What is left open, no worse than before this addendum, when every such row counted: a creation decided by the times alone - without an ID, or with one the mirror never held - is proven for a replacement whose pull request GitHub created before the hub received the end, plus 60 seconds.
+  `at` is the time the hub received the end of the operation, not the time the operation ended, so the gap lasts as long as the report is delayed.
+  For example, an older device creates r#1 and goes offline before it reports the end; the repository is replaced and somebody else opens the new r#1; the report arrives two hours later, its `at` is later than the new `created_at`, and the creation counts.
+  A creation of somebody else is never part of this gap: it always counts against the exemption.
+
+Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
+Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
+There is no new feature switch; the owner asked for none.
 
 ## Consequences
 

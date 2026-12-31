@@ -214,10 +214,15 @@ def skipped(run: Run) -> bool:
     return bool(run["status"] == "completed" and run["conclusion"] == "skipped")
 
 
+def without_job(run: Run) -> bool:
+    """A completed workflow run no job of which ran: skipped, or GitHub could not start it (`startup_failure`)."""
+    return skipped(run) or bool(run["status"] == "completed" and run["conclusion"] == "startup_failure")
+
+
 def not_run(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> list[str]:
-    """The required workflows without a run that was not skipped (the hub's own, no copy): a skipped run checked nothing
-    and never passes (`workflows_state`), so only a start brings a result."""
-    worked = {run["path"] for run in runs if not skipped(run)}
+    """The required workflows without a run that had a job (the hub's own, no copy, `without_job`): such a run checked
+    nothing and never passes (`workflows_state`), so only a start brings a result."""
+    worked = {run["path"] for run in runs if not without_job(run)}
     return [path for path in paths if path not in worked]
 
 
@@ -381,8 +386,8 @@ def lifecycle_open(
     section 12; the hub's own, no copy): `missing` - each required workflow that did not run (`not_run`) and each
     required check without a run or a status -, `running` - each whose deciding run has not completed -, `read`:
     whether the workflow runs read at all (`workflows` None: they did not), and `ran`: every workflow with a run of the
-    head that was not only skipped, required or not, so a start leaves it out (`prflow.live`), named only when there is
-    one. None when nothing is open."""
+    head that had a job (`without_job`), required or not, so a start leaves it out (`prflow.live`), named only when
+    there is one. None when nothing is open."""
     if not paths:
         return None
     if workflows is None:
@@ -398,7 +403,7 @@ def lifecycle_open(
     missing += [name for name in dict.fromkeys(names) if not any(check_matches(ran, name) for ran in found)]
     if not missing and not running:
         return None
-    ran = sorted({str(run["path"]) for run in workflows if not skipped(run)})
+    ran = sorted({str(run["path"]) for run in workflows if not without_job(run)})
     return {"missing": missing, "running": running, "read": True, **({"ran": ran} if ran else {})}
 
 

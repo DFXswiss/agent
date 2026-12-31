@@ -54,6 +54,46 @@ The hub times an open event stream to the start of its response, and `GET /v1/st
 The rules on what the frontend may compute, show and connect to ("Priority 1 owner rules", "The frontend shows what the database holds" below) stay in force as well.
 The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text that names an interval as the way of an event is superseded as far as it contradicts it.
 
+## Hard rule: a wait is never presented as work
+
+This rule of priority 1 binds every change in this repository.
+
+1. **Work is proven, never presumed.**
+   Only two facts prove it: a turn of a session that is running, or a machine that is busy with an operation right now.
+   A test therefore counts from the moment its VM runs it, not from its request.
+   Tasks, sessions and subagents are all measured by this.
+2. **A wait names its cause and its beginning.**
+   Its state is reserved for waiting and carries both.
+   Some waits end through the platform itself (a test VM, a free place, a start), some through an outside system (checks, GitHub, the model provider), and some only through a person.
+   Neither a short duration nor a certain end turns a wait into work.
+3. **A wait is not an end.**
+   A waiting task has not ended and has not come to rest, so nothing may present it as done or as `idle`.
+4. **Not knowing is said.**
+   An unreachable or silent device leaves open whether anything still runs there; the state shown is then "unknown", never "working".
+5. **Every surface gives the same answer.**
+   A person who looks at a page, a list, a counter or a notification learns the same as a program that asks the CLI, `diagnose` or the Agent API.
+6. **Violations are defects, old and new.**
+   A place that breaks the rule today is a priority 1 defect awaiting repair and justifies nothing.
+   A path that is added or changed and breaks the rule is a blocking defect in every review.
+
+**What this means in this repository.**
+The points above say what has to hold; the built state does not meet them everywhere yet.
+
+- The hub derives the state in one place, stores it ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)) and pushes each change of it ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105)).
+  Clients and surfaces read this stored state and compute none themselves.
+- For sessions and operations, each state has exactly one meaning out of five: work, a wait, rest after an ended turn, an end, or unknown.
+  Work and wait divide only what is still pending and known; a state in which the platform cannot tell is unknown (point 4), and a resting or ended state is neither.
+  Whoever adds a state decides its meaning in the same change and names the cause of a wait.
+- The states `accepted` and `executing` of an operation prove nothing by themselves.
+  As long as no machine is busy with it, for example because its VM or its subagent has not started, the operation is a wait.
+- One part in real work is enough for a task to be shown as working.
+  Its other parts do not vanish behind that: whichever of them waits is still listed, with the cause and the beginning of its wait.
+- Code that acts on the state must know a wait from an end and from rest, so that a wait alone never makes it launch, halt, complete or merge something.
+  This concerns `task wait`, the capacity, the supervision, the coordinator, auto-merge and the wake of a session.
+- What the built state does differently today is a defect, listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
+
+The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text that counts a wait as work is superseded as far as it contradicts it.
+
 ## Rules for every change
 
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
@@ -293,6 +333,7 @@ The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text t
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
   The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
+  For the machines of the platform the section [Which machines exist is data of the hub](#which-machines-exist-is-data-of-the-hub) says what follows from this.
 - Add or update tests in the same change.
 - **Switching a feature on or off is a one-line change.**
   Switching a feature on or off in an environment is a change of exactly one line of code: the line of that switch for that environment in its versioned configuration file (`src/agent_hub/features.json`).
@@ -531,6 +572,7 @@ The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text t
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
+  Where the reviews are records the hub writes no such record any more; one written before keeps counting (ADR-1468, amended on 2026-12-31).
   In a repository whose reviews are comments, a review comment of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
   In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
   A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
@@ -654,6 +696,25 @@ This repository contains only what belongs to it and describes only the current 
 
 This section is the single allowed mention of a private repository in this repository.
 
+## Which machines exist is data of the hub
+
+This is a binding rule for every change.
+This repository is public, and the last rule of [docs/a38.md, "Language"](docs/a38.md#language) holds for it; this section adds what it means for the servers, runners and hosts of the platform.
+
+- Which servers, runners and hosts exist is held only in the database of the hub.
+- Nothing here describes the real fleet: no server name, host name, address, site, hardware assignment or count of machines, and no other description of it.
+  This covers code, configuration, migrations, seeds, fixtures, tests, snapshots, screenshots, contracts and documentation.
+  It also covers commit messages, branch names, and the titles, texts and comments of pull requests.
+- Tests and examples use invented, neutral names, such as `device-a`.
+- A migration creates structure only and never inserts a real entry.
+- An entry reaches the database in one of two ways: the runner registers and reports itself, or a platform operator uses an operation of the Agent API or its CLI command.
+  A file of this repository is never the way.
+- The Agent API returns the entries only to a signed-in person with the matching right.
+  No public endpoint, public page, error message or client bundle reveals them.
+- No check, script or test lists real names in order to find them, because the list itself would publish them.
+
+A violation is a `merge_blocker` in every review ([REVIEW.md](REVIEW.md#which-machines-exist-is-data-of-the-hub)).
+
 ## Priority 1 owner rules
 
 Mandatory rules of priority 1 for DFXswiss/agent:
@@ -680,6 +741,9 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
   What a person does with it and how says **A person's own act** above ([ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
   Whoever GitHub would refuse stays refused, and no session and no agent goes around a refusal of the platform.
+- The state "working" needs proof that a turn or an operation is running at that moment ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106)).
+  A wait appears as a wait, with its cause and its beginning, and never as work, as idle or as finished; what the platform does not know appears as unknown.
+  The full rule is the section [Hard rule: a wait is never presented as work](#hard-rule-a-wait-is-never-presented-as-work) above.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 
@@ -1045,7 +1109,10 @@ A task in the working mode `coordinator` has the same budget: its light jobs sta
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
-The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
+For such a failure it writes the failed check, the cause and the line of the log that proves it into the pull request's text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
+The clean reviews carry over to that head (ADR-2930).
+The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit, or a proven failure of a runner or of GitHub, ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
+A start that brought no run is no retry and costs no second budget: the hub starts the workflows without a run once more (ADR-1661 section 5).
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the heavy run `web/unit test coverage` runs them as well.
 On `develop` a newer head cancels the light runs of older heads, also in a burst of merges, and no merge into `develop` waits for one; the budget counts per push.
 The release PR takes both results from its current head.

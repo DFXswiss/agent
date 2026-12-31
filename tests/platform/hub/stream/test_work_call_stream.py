@@ -46,6 +46,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.stream.support import LiveHub
 from tests.platform.hub.stream.test_run_placed_end_to_end import databases, recorded
+from tests.platform.hub.stream.test_run_relay import _device, relay
 from tests.platform.hub.stream.test_run_stream import _key, _send, _socket, _timed_calls
 from tests.platform.hub.stream.workplace_scene import (
     WORKSPACE,
@@ -60,7 +61,7 @@ from tests.platform.hub.stream.workplace_side import VALUE
 from tests.platform.hub.tasks.conftest import fleet
 from tests.platform.hub.tasks.support import Desk
 
-__all__ = ["databases", "fleet", "placed", "recorded"]
+__all__ = ["databases", "fleet", "placed", "recorded", "relay"]
 
 PHASE = stream.CALLS
 ITEM = "0193000c-0000-7000-8000-0000000000a1"
@@ -203,7 +204,9 @@ def test_an_open_stream_ends_with_its_placement(
     checks: list[str] = []
     admitted = workstream.admitted
 
-    def counted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> UUID:
+    def counted(
+        connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime
+    ) -> tuple[UUID, UUID]:
         checks.append(role)
         return admitted(connection, device, placement, phase=phase, role=role, now=now)
 
@@ -532,3 +535,18 @@ def test_switching_off_ends_the_running_and_the_stopped_vms_on_both_devices(
     for session in placed.sessions:
         assert placed.placements(session) == [(placed.b_actor.id, "cancelled", "switched_off")]
     short_calls_reported(recorded)
+
+
+@pytest.mark.parametrize("newer", [True, False], ids=["relay", "device-sockets"])
+def test_the_target_of_a_stream_of_calls_is_hinted_once(live: LiveHub, scene: Moves, relay: Any, newer: bool) -> None:
+    """A second hint would make the target join once more after the stream, where nobody waits for it."""
+    placement = _running(scene)
+    source_socket = _device(live, scene, scene.short)
+    target_socket = _device(live, scene, scene.room, relayed=newer)
+    _send(source_socket, "run.open", placement, "source", phase=PHASE)
+    seen = _types_within(target_socket, 1.0)
+    assert seen.count(workstream.HINT) == 1
+    _send(target_socket, "run.open", placement, "target", phase=PHASE)
+    assert _next(target_socket, "run.")["type"] == ("run.relay" if newer else "run.paired")
+    _send(source_socket, "run.renew", placement, "source", phase=PHASE)
+    assert workstream.HINT not in _types_within(target_socket, 0.5)
