@@ -70,7 +70,8 @@ One entry per step: what starts it, what ends it, its longest time, and what fol
   - Ends: a new attempt.
   - Longest time: 15 minutes, then the job `fix_checks`.
 - **closing**
-  - Starts: both reviews are clean and every check is green; since #4711 only for a draft whose Ready is left to its session.
+  - Starts: both reviews are clean and every check is green.
+    Since #4711, while the hub leads and its closing record alone counts, only for a draft whose Ready is left to its session.
   - Ends: the pass after the delivery of the job.
   - Longest time: none while undelivered; it does not hold the hub's own Ready and merge.
 - **done**
@@ -106,10 +107,10 @@ A resting session is replaced after 1 hour when it was able to take the job for 
 | `fix_checks` | red check, open or refused rows | new head | none in total | offered again |
 | `rerun` | red run that may start again | new attempt | 15 min | `fix_checks` |
 | `conflict` | conflict with the base | new head | none in total | offered again |
-| `closing` | everything clean and green, and Ready is left to the session | its delivery | none | nothing |
+| `closing` | everything clean and green, with the condition of the step `closing` | its delivery | none | nothing |
 | `ask` | a limit is over, or at once for a cause only the session can clear (step `asked`) | new head, or the cause is gone | none | offered again |
 | `hand_back` | the hub cannot lead it | the hub can again | none | offered again |
-| `write_back` | the hub could not write the label `ci`, the closing comment or a review comment | once | none | nothing |
+| `write_back`, unused while records decide | the hub could not write the label `ci`, the closing comment or a review comment | once | none | nothing |
 
 A write the hub claimed and never finished is ended after 10 minutes (`CLAIM_WAIT`).
 That bounds the hub's write before the job `write_back`, not the job after its delivery.
@@ -173,7 +174,7 @@ The repairs that followed:
 | The hub starts light checks a controller owes | works for the platform's own CI | `cistart/test_owed.py` |
 
 All these tests are below `tests/platform/hub/coordinator/`, except `cistart/test_owed.py` in `tests/platform/hub/` and `test_lost_delivery.py` in `tests/platform/runner/notices/`.
-Except for `test_leads_machine.py` and most of `test_finish.py`, which test the pure machine, the hub's tests run the real step on PostgreSQL.
+Except for `test_leads_machine.py`, most of `test_finish.py` and several tests of `test_own_way.py`, which test the pure machine, the hub's tests run the real step on PostgreSQL.
 
 ## Disturbances
 
@@ -191,7 +192,8 @@ Except for `test_leads_machine.py` and most of `test_finish.py`, which test the 
   - Every push to the base makes the facts of all its pull requests stale (G9).
 - **A conflict between two pull requests of one task**: each is compared with the base alone, so the second one conflicts once more after the first is merged.
 - **Repeated findings**: the limit of 10 rounds bounds nothing (G5).
-- **A red check the pull request did not cause**: in `DFXswiss/agent` and `DFXswiss/backend` a second start only for a run that its time limit ended, else no exit (G1); elsewhere one new run first.
+- **A red check the pull request did not cause**: in `DFXswiss/agent` a second start only for a run that its time limit ended, else no exit (G1); elsewhere one new run first.
+  - For `DFXswiss/backend` the hub plans no second start: its CI controller repeats a check that an infrastructure error ended ([ADR-1467](adr/1467-coordinator-triage-of-red-checks.md) section 2).
 - **A repository outside the core list**: never led; a task already in the mode gets the job `hand_back`.
 - **A person who intervenes**: a push starts a new head, a close or merge ends the state, a hold stops only Ready and merge, and their prompt goes before every job.
 - **A second hub process**: the schedule has no lock between processes, but every claim has one, so no doubled write was found.
@@ -251,11 +253,12 @@ The other sections describe the state at the commit named at the top unless a se
 | G16 | #4711 | none merged |
 | G19 | #4711 | #4844 |
 | G21 | #4703 | #4833 |
-| G25 | #4742 | none merged |
+| G25 | #4742 | #4758 |
 
 - G3: the step `done` names a stopped, queued or running merge, and time with stale facts is none of the hub's hour ([ADR-3371](adr/3371-a-finished-pull-request-names-what-holds-it.md) points 2 and 6).
 - G14: the runner keeps the list of a prompt's jobs before the guest gets it, so a restart hands none a second time ([ADR-3486](adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)); a prompt the guest lost is handed again after 15 minutes of rest.
-- G16: the job `closing` comes only for a draft whose Ready is left to its session (ADR-3371 point 7).
+  Its limits - a link to the guest that was down, an older runner, a registration whose answer was lost - are named there.
+- G16: while the hub leads and its closing record alone counts, the job `closing` comes only for a draft whose Ready is left to its session (ADR-3371 point 7).
 - G19: the newest pull request of the ring that the hub leads gets the job to correct its text (ADR-3371 point 5).
 - G21: while the review records decide, one rule alone carries a review of an unchanged change, the record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md); approved screenshot baselines keep their own rule.
 
@@ -294,7 +297,9 @@ The other sections describe the state at the commit named at the top unless a se
 - **G10**: Nothing tests the whole way or many tasks at once.
   - Each test sets up its own start, and at most five pull requests of one task are tested together.
   - One test sweeps a hundred tasks with one pull request each and expects a job for every one (`test_coordinator_timing.py`), but no test measured the time of that pass.
-  - Repaired after this investigation by a repeatable trial of the whole way with disturbances, up to 100 tasks with 10 pull requests each, which judges the time of each pass against its interval (`scripts/coordinator_trial_all.sh`, #4695).
+  - Repaired after this investigation by a repeatable trial of the whole way with disturbances, up to 100 tasks with 10 pull requests each (`scripts/coordinator_trial_all.sh`, #4695).
+  - The time of each pass is judged against its interval in the trials `fast` (5 tasks), `timed` (13 tasks with every disturbance) and `wide` (100 tasks without the disturbances).
+    The set `full`, 100 tasks with every disturbance, only shows its times.
   - The trial stands only for what it simulates; its result is no part of this document.
 
 ### To repair next
