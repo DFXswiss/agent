@@ -196,11 +196,10 @@ DELETE = re.compile(r"\bDELETE\s+FROM\s+hub\.(\w+)", re.IGNORECASE)
 DYNAMIC_DELETE = re.compile(r"\bDELETE\s+FROM\s+hub\.\{", re.IGNORECASE)
 UPSERT = re.compile(
     r"\bINSERT\s+INTO\s+hub\.(\w+)\b(?:(?!\bINSERT\s+INTO\b).)*?\bON\s+CONFLICT\b"
-    r"(?:(?!\bDO\s+NOTHING\b|\bINSERT\s+INTO\b)[^;])*?\bDO\s+UPDATE\b",
+    r"(?:(?!\bINSERT\s+INTO\b)[^;])*?\bDO\s+UPDATE\b",
     re.IGNORECASE | re.DOTALL,
 )
-"""An insert with its own `DO UPDATE`: one statement may hold several inserts (`agent_hub.billing.charges.WRITE`), and
-the `DO UPDATE` of a later one is not the one of an insert before it that does nothing."""
+"""An insert with its own `DO UPDATE`; that of a later insert of the same statement belongs to the later one."""
 UPDATE = re.compile(
     r"\bUPDATE\s+hub\.(\w+)\b(?:\s+(?:AS\s+)?\w+)?\s+SET\b(.*?)(?=\bWHERE\b|\bRETURNING\b|\bFROM\b|$)",
     re.IGNORECASE | re.DOTALL,
@@ -225,6 +224,9 @@ UNWATCHED_ON_PURPOSE = {
     # `held`): they move with every judgement, every 3 s, and are cleared with the reason they belong to, which the
     # history keeps; a device's own figures over time are in the metric series
     ("work_start", "held"),
+    # when the hub looks at a ping again (migration 20261231071000_step_wake): it moves with every try and is cleared
+    # when the next main session took the step over; what became of the ping stays in its row (`EXEMPT`, `kept`)
+    ("session_ping", "next_at"),
 }
 """The columns the hub sets to NULL although the history trigger of their table does not watch them, each a decision of
 the data model with its reason; every other column stays in the guard."""
@@ -320,8 +322,8 @@ def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
         ),
         ("INSERT INTO hub.vm (id) VALUES (%s) ON CONFLICT DO NOTHING", set()),
         (
-            "WITH a AS (INSERT INTO hub.vm (id) VALUES (%s) ON CONFLICT (id) DO NOTHING RETURNING id)"
-            " INSERT INTO hub.agent (id) SELECT id FROM a ON CONFLICT (id) DO UPDATE SET n = 1",
+            "WITH added AS (INSERT INTO hub.vm (id) VALUES (%s) ON CONFLICT DO NOTHING) INSERT INTO hub.agent (id)"
+            " VALUES (%s) ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state",
             {("update", "agent", "")},
         ),
         ("UPDATE hub.vm v SET upgrade = NULL, state = %s WHERE id = %s", {("null", "vm", "upgrade")}),

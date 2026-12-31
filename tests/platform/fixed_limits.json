@@ -3693,7 +3693,7 @@
   },
   "src/agent_hub/records/outside_write.py": {
    "f'refused:revert_{refused.code}'[:64]": "size",
-   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
+   "f'{hold}:{code}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"

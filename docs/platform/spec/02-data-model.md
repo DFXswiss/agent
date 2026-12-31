@@ -971,12 +971,14 @@ A task works also while something of it runs whose end wakes it (ADR-4581, `agen
 A session whose device failed (`interrupted_at`) counts in neither, so its task shows the failure as before, also while an operation of it stays `executing`.
 An operation counts neither while the device of its session is offline or retired nor while a live main session of the task is interrupted.
 The hub derives the state at a write of a session or an operation of the task; a device that goes away, returns or is retired writes neither, so the subscriber of its signals (`device.presence`, `device.retired`; `agent_hub.sessions.signals`) derives the tasks with a running operation of a session on it at once.
-A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` too; only a connect through a hub process of an older release leaves such a time.
+A heartbeat emits no `device.presence`, also not one that clears an offline time left on the row of a device whose connection lives; only a connect through a hub process of an older release leaves such a time, and the comparison of the job follows the tasks of such a device.
 The job `operations.expire` compares beside that path every 30 seconds: it derives again at most ten tasks with a running operation whose stored state disagrees per pass and logs each one it corrected, once (`agent_hub.operations.jobs.settle_lagging`); more than ten take several passes.
+Its log line names both causes of a correction: a task the event path lost, or one whose device's offline time a heartbeat cleared, for which there is no event by decision.
 So `idle` without a reason means that no session of the task works and nothing pending on a device that is online wakes it.
 The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
 `GET /v1/tasks/{task}` names that time as `retry_at` whichever record wins, since a quota wait or a blocking operation outranks `working/model_retry`.
 A session row keeps the stop as its `state_reason` while the session is `idle`, `suspended` or `resuming` without a reason of that state; its next `working` or its end ends it, and a pause or a resume with a reason of its own names that reason while it lasts.
+Whether the last turn of a task's main session was refused is therefore no column: `GET /v1/tasks/{task}` reads it from the session's transitions over its whole history and serves it as `main_stop` (`agent_hub.sessions.derive.main_stop_sql`).
 The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
 The hub writes the state where a session changes and where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`); no reader derives it again.
 An `idle` task whose newest turn the model provider refused carries the stop as `state_reason` (`model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`; `contracts/common.json#/$defs/model_stop_reason`) and its time as `state_at`.
@@ -2869,6 +2871,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Since migration `20261224133446_pull_record_pull_recheck`, behind the same switch: `pull_record_pull_due` is made anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour, until `read_due_at` is `infinity` after a week without a change.
     Partial indexes `pull_record_pull_ready_claimed` (`updated_at`, `id`) of the Readies `claimed` or `reverting` and `pull_record_pull_light_claimed` (`updated_at`, `id`) of the starts `claimed`, which the jobs settle after a stop of the hub.
   - Since migration `20261224160514_pull_record_pull_merge_built` (#2598), behind the same switch: `pull_record_pull_merge_due` is made anew as (`org_id`, `merge_built_at` NULLS FIRST, `id`) over the same rows, so the reader builds a row never built first, then the oldest build.
+  - Since migration `20261231183000_pull_record_pull_hold` (#4788), all NULL without a default: `hold` text, `hold_at` timestamptz and `hold_by` text (CHECK `person` or `hub`), why the hub does not merge the pull request as its page shows it, since when and who can.
+    The trigger `pull_record_pull_shown` (BEFORE INSERT OR UPDATE, per row) derives the three in the write that changes what they follow from, and ignores what a writer sends for them.
+    Only a read that names the kept head counts; after one that failed or names another head the hold shown before stays while its own cause stands at that head, and none appears.
+    `merge_by` and `refused_by` text (CHECK `person` or `hub`): who can merge the held build, and who after a write GitHub or the hub's writer refused, judged when each is kept.
+    `hold_moved_at` timestamptz: the start of the transaction that changed the hold last, by which its writer finds the rows to announce (partial index `pull_record_pull_hold_moved`).
+    The history trigger keeps no version for a change of these six alone.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
