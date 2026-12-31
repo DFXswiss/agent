@@ -47,7 +47,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -82,7 +82,7 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
-from agent_hub.openpulls.wakes import limited
+from agent_hub.openpulls.wakes import LIMIT, limited
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
 from agent_hub.sessions.derive import RESUMING, STARTUP
@@ -205,18 +205,18 @@ _INPUTS = (
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
     # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
-    # delivery a device reports after the escalation never takes its place)
-    " COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
+    # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests used
+    # up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10)
+    " CASE WHEN COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
-    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
+    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false) THEN 'escalated'"
+    f" WHEN {limited('t.id', '{person}')} THEN '{LIMIT}' END,"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
     " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
-    # rule 6 (ADR-1517 section 10): the guard of open pull requests used up its wakes for one of the task's
-    f" {limited('t.id', '{person}')}"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -483,7 +483,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    escalated, order_waits, step_of, created_at, limited_wakes = row[25:30]
+    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -511,8 +511,10 @@ def _read(
         retry_until=retry_until or continuation_expected(state, reason, state_at, now),
         pull=pull,
         conflict_untold=state == "idle" and untold,
-        pulls_unfinished=bool(escalated) or (bool(limited_wakes) and pull not in LIMIT_ENDS),
+        pulls_unfinished=bool(pulls_unfinished),
     )
+    if pulls_unfinished == LIMIT and pull in LIMIT_ENDS:  # no agent has the next step any more
+        inputs = replace(inputs, pulls_unfinished=False)
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
 

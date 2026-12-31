@@ -640,9 +640,10 @@ class Inputs:
     """A link the task watches is in a stored conflict that no session was told of past the bound (ADR-608 amendment
     of 2026-12-12, rule 6, `agent_hub.contexts.watch.tasks_untold`)."""
     pulls_unfinished: bool = False
-    """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
-    a person (ADR-1490, rule 6), or the guard of open pull requests used up its wakes for one of the task's and an agent
-    still has the next step (`agent_hub.openpulls.wakes.limited`, `LIMIT_ENDS`)."""
+    """The guard of open pull requests used up its wakes for one of the task's and an agent still has the next step
+    (`agent_hub.openpulls.wakes.limited`, `LIMIT_ENDS`), or
+    the task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
+    a person (ADR-1490, rule 6)."""
 
 
 @dataclass(frozen=True)
