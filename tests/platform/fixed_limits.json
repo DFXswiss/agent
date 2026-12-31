@@ -730,6 +730,9 @@
    "LIMIT": "retry",
    "NAME_MAX": "size"
   },
+  "src/agent_hub/coordinator/finish.py": {
+   "RING_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
