@@ -1253,7 +1253,7 @@ def _woken(release: Release, monkeypatch: pytest.MonkeyPatch) -> Wakes:
 def _noted_once(release: Release, woken: Wakes, ident: str, state: str) -> None:
     """The end of the request woke the step once, after its commit, for exactly its pull request."""
     assert [(name, ended.get(ident)) for name, ended in woken] == [(noted.JOB, state)]
-    assert noted.NOTED.take() == ({(UUID(repo_id(release.checkpoints, name=AGENT)), NUMBER)}, set())
+    assert noted.NOTED.take() == ([(UUID(repo_id(release.checkpoints, name=AGENT)), NUMBER)], [])
 
 
 @pytest.mark.parametrize("ending", ["merged", "refused", "cancelled"])
@@ -1325,7 +1325,7 @@ def test_a_rolled_back_approval_wakes_no_step(checkpoints: Checkpoints, monkeypa
     assert reason(answer) == (409, "conflict", "request_ordered")
     assert [str(row[0]) for row in ends] == [mine]  # it ended inside the transaction that was rolled back
     assert _rows(release)[mine][0] == "queued"
-    assert (woken, noted.NOTED.take()) == ([], (set(), set()))
+    assert (woken, noted.NOTED.take()) == ([], ([], []))
 
 
 def test_a_rolled_back_settlement_wakes_no_step(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1343,7 +1343,7 @@ def test_a_rolled_back_settlement_wakes_no_step(checkpoints: Checkpoints, monkey
     with pytest.raises(RuntimeError, match="after the end"):
         release.settle()
     assert _rows(release)[mine][0] == "queued"
-    assert (woken, noted.NOTED.take()) == ([], (set(), set()))
+    assert (woken, noted.NOTED.take()) == ([], ([], []))
 
 
 def test_the_model_of_the_table_takes_nothing_from_the_code() -> None:

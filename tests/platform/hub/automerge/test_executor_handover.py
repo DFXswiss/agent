@@ -203,12 +203,12 @@ def test_an_outcome_a_report_takes_is_noted_for_the_coordinators_step(
     ready(checkpoints)
     core_repo(checkpoints)
     decided(checkpoints, merge_item(facts()))
-    assert notes.take()[0] == set()  # an order is no end
+    assert notes.take()[0] == []  # an order is no end
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.merge_request SET state = 'refused', reason = 'github_refused', ended_at = now()")
     assert decided(checkpoints, merge_item(facts()))[0]["reason"] == "refused"
     [(repo,)] = desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
-    assert notes.take()[0] == {(UUID(repo), NUMBER)}
+    assert notes.take()[0] == [(UUID(repo), NUMBER)]
 
 
 @pytest.mark.parametrize("reason", sorted(merge_requests.PASSING_ENDS))
