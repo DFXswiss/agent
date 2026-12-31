@@ -13,7 +13,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, light, light_begun, machine, store, texts
+from agent_hub.coordinator import enrol, jobs, light, light_begun, machine, noted, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
@@ -806,6 +806,34 @@ def test_light_checks_whose_start_and_recovery_were_lost_get_a_job_at_once(ops: 
     _sweep(ops, now + 23 * minute)
     runs = _state(ops, task)
     assert (runs.step, runs.order, runs.wait_reason) == ("checks", None, "checks_pending")
+
+
+def test_a_lost_start_the_flow_noted_gets_its_job_without_a_sweep(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the flow does after it recorded `ci_lost` (`prflow.jobs.sweep`): it notes the pull request, and the job
+    `coordinator.step` alone orders the job. No build and no pass of `coordinator.sweep` comes after the question."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now, minute = _now(ops), timedelta(minutes=1)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _start(ops, repo, "ci_dispatch", now, records="true")
+    _start(ops, repo, "ci_recover", now + 11 * minute, records="true", no_run="true")
+    _checks(ops, repo, "none", built=now + 20 * minute, light_missing=True)
+    _sweep(ops, now + 20 * minute)
+    assert _state(ops, task).order is None
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(jobs, "_stepped", {})
+    monkeypatch.setattr(jobs, "_waiting", {})
+    at = now + 21 * minute
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: at, config=ops.hub.app.state.hub.config)
+    _start(ops, repo, "ask", at, claimed=False, reason="ci_lost")
+    jobs.step_noted(context)
+    assert _state(ops, task).order is None  # the question alone wakes nothing
+    noted.note_pull((UUID(repo), NUMBER))
+    jobs.step_noted(context)
+    asked = _state(ops, task).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
 
 
 def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:

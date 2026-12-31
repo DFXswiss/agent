@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/ops-reports.response.json",
+  "title": "POST /v1/ops/reports response",
+  "description": "What became of the report (ADR-4755): stored, or superseded when the hub has a newer measurement of the source and kind.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "stored",
+        "superseded"
+      ]
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "additionalProperties": false
+}
