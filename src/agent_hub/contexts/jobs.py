@@ -40,6 +40,7 @@ from agent_hub.contexts import linkstates, watch
 from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, hub_outcomes
 
@@ -127,6 +128,7 @@ def pr_watch_outcomes(context: Any) -> int:
             booked += completion.settle_watched(connection, link, now, effects) is not None
         effects.flush()
     if booked:
+        created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
         LOG.info("contexts.pr_watch_outcomes booked=%d", booked)
     return booked
 
