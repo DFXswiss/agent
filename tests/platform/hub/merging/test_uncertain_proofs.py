@@ -43,7 +43,10 @@ approving holds the audit lock when its order reaches the rows of merge requests
 
 The follow-up of #4464 added three tests, each red at c250e541: one valid approval allows exactly one rollout, whatever
 text asks - a third text was ordered beside a valid text that referred to the merge -, the database refuses the same
-write of the previous hub code, and it refuses the second record of a merge that a rollout of that code inserts."""
+write of the previous hub code, and it refuses the second record of a merge that a rollout of that code inserts.
+
+Review 2 of #4614 added one test, red at 6557536f: where an older hub left two records of one merge, a valid text of
+the newer record holds a new rollout, in the approval and in the database, as it holds on the page."""
 
 from __future__ import annotations
 
@@ -827,6 +830,82 @@ def test_the_database_refuses_a_second_rollout_record_the_previous_hub_writes(ch
     with pytest.raises(psycopg.errors.UniqueViolation, match="has a record or a live request"):
         release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
     assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
+_RESTORED_RECORD = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+    " grant_id, idempotency_key, state, merge_sha, created_at, updated_at, ended_at, person_act)"
+    " SELECT %s, org_id, wg_id, coalesce(%s, repo), number, base, coalesce(%s, head_sha), actor_kind, actor_id, origin,"
+    " grant_id, %s, 'merged', merge_sha, created_at + interval '1 second', updated_at, ended_at, person_act"
+    " FROM hub.merge_request WHERE id = %s"
+)
+_RESTORED_OWNER = (
+    "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
+    " proposal_sig, issued, not_after, state, merge_request_id, merge_owner, created_by, created_at, updated_at)"
+    " SELECT %s, %s, org_id, wg_id, number, base, coalesce(%s, head), tree, target, seq + 1000, text, proposal_sig,"
+    " issued, %s, 'ordered', %s, true, created_by, created_at, updated_at FROM hub.release_request"
+    " WHERE merge_request_id = %s AND merge_owner"
+)
+"""A restore of rows an older hub wrote (`agent_hub.restoring`): a second `merged` record of the merge, one second newer
+than the first, and the text that owns it, valid until the time given."""
+
+
+def _restored_pair(release: Release, mine: str, valid: bool, *, repo: str | None, head: str | None) -> str:
+    """The second record of `mine`'s merge an older hub left (or one of another repository or head), owned by a text
+    that is valid or expired now; that text."""
+    record, text, now = str(uuid4()), uuid4(), release.hub.clock()
+    with transaction(release.hub.pool) as restoring:
+        restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        restoring.execute(_RESTORED_RECORD, (record, repo, head, f"restored-{uuid4()}", mine))
+        until = now + (timedelta(hours=12) if valid else -timedelta(minutes=1))
+        restoring.execute(_RESTORED_OWNER, (text, uuid4().hex * 2, head, until, record, mine))
+    return str(text)
+
+
+@pytest.mark.parametrize(
+    ("pair", "valid", "holds"),
+    [
+        ("same", True, True),
+        ("same", False, False),
+        ("none", True, False),
+        ("head", True, False),
+        ("repo", True, False),
+    ],
+    ids=["pair, newer valid", "pair, both expired", "one record", "another head", "another repository"],
+)
+def test_a_rollout_is_held_by_a_valid_text_of_every_record_of_the_merge(
+    checkpoints: Checkpoints, pair: str, valid: bool, holds: bool
+) -> None:
+    """Review 2 of #4614: an older hub left two records of one merge, the older owned by text A, which expired, the
+    newer by text B, restored as it was. While B is valid a fresh rollout approval with text C is refused
+    `request_ordered` and writes nothing, as the page says, and the database refuses the same write of the previous hub
+    code; once B expired too, C is ordered and refers to the oldest record. One record behaves as before, and a record
+    of another head or repository holds nothing. Red at 6557536f: the approval read the texts of the oldest record
+    alone, which `requests._MERGED_AT` answers, and ordered C beside the valid B."""
+    release = Release(checkpoints)
+    mine = _rolled_out_then_expired(release)
+    other = {"same": (None, None), "head": (None, OTHER), "repo": ("dfxswiss/elsewhere", None)}
+    newer = None
+    if pair != "none":
+        repo, head = other[pair]
+        newer = _restored_pair(release, mine, valid, repo=repo, head=head)
+    _proposed(release)
+    before = (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval"))
+    answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    if not holds:
+        status, body = answer
+        assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+        [(owner,)] = release.desk.rows("SELECT merge_owner FROM hub.release_request ORDER BY created_at DESC LIMIT 1")
+        assert owner is False  # C refers to the oldest record without owning it
+        return
+    assert reason(answer) == (409, "conflict", "request_ordered")
+    assert release.own()["refusal"] == "request_ordered"  # the page says the same
+    assert (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval")) == before
+    third, now = uuid4(), release.hub.clock()  # the previous hub code orders an open text of the same head
+    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=12), now, now, newer)
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_REFERS, mine, now, third)
+    release.desk.execute(_REFERS, mine, now + timedelta(hours=13), third)  # B expired by then
 
 
 @pytest.mark.parametrize("ending", ["proof", "window"])
