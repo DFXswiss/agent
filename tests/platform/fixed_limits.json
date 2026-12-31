@@ -6004,6 +6004,9 @@
    "/properties/starts/maxItems": "page",
    "/properties/total/maximum": "integer"
   },
+  "contracts/api/workgroup-coordinator-figures.request.json": {
+   "/properties/tasks/maxItems": "answer"
+  },
   "contracts/api/workgroup-device-candidates.response.json": {
    "/properties/candidates/maxItems": "answer",
    "/properties/total/maximum": "integer"
