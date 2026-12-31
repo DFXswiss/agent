@@ -97,6 +97,56 @@ def test_a_running_operation_of_a_session_on_a_failed_device_does_not_hide_the_f
     assert situation.kind(task) == ("blocked", "device_failed")
 
 
+def _derive(situation: Situation, task: str) -> None:
+    effects = Effects()
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, task)
+        assert row is not None
+        refresh_task(connection, row, situation.hub.clock(), HUB, effects)
+    effects.flush()
+
+
+def test_an_operation_of_a_resting_subagent_does_not_hide_the_interrupted_main_session(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    running, _answer = situation.ops.decide(child, "github.comment")
+    situation.ops.step(running, "executing")
+    situation.step(child, "idle")  # the subagent rests while its operation runs: the sweep never interrupts it
+    assert _state(situation, task) == ("working", None)
+    situation.hub.clock.advance(1)
+    now = situation.hub.clock()
+    situation.desk.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", now, session)
+    _derive(situation, task)
+    assert situation.ops.state(running) == "executing"
+    assert _state(situation, task) == ("scheduling", "device_failed")
+    assert situation.kind(task) == ("blocked", "device_failed")
+
+
+def test_an_operation_of_a_resting_session_on_a_device_that_is_away_does_not_count(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "github.comment")
+    situation.ops.step(operation, "executing")
+    situation.step(session, "idle")
+    assert _state(situation, task) == ("working", None)
+    # the device goes away: nothing reports the operation's end, and a resting session is never interrupted
+    situation.hub.clock.advance(1)
+    device = situation.scene.device.id
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", situation.hub.clock(), device)
+    _derive(situation, task)
+    assert situation.ops.state(operation) == "executing"
+    assert _state(situation, task) == ("idle", None)
+    # back online, the next step of the operation settles the task again
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
+    _derive(situation, task)
+    assert _state(situation, task) == ("working", None)
+
+
 def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(60)

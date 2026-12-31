@@ -104,7 +104,9 @@ def works_sql(task: str) -> str:
     of the partial index `operation_task_running`, whose predicate names the same literal states (one row in the
     order of an index, as `agent_hub.attention.store._RUNNING`: the plan reads only the task's running operations).
     A session whose device failed (`INTERRUPTED_SQL`) counts in neither: nothing of it runs, and its task shows the
-    failure (`device_failed`) as before."""
+    failure (`device_failed`) as before. An operation counts neither while the device of its session is offline or
+    retired - a resting session there is never interrupted, and nothing reports the operation's end - nor while a
+    live main session of the task is interrupted."""
     startup = _quoted((*STARTUP, RESUMING))
     return (
         f"(EXISTS (SELECT 1 FROM hub.session WHERE task_id = {task} AND NOT {INTERRUPTED_SQL}"
@@ -113,7 +115,14 @@ def works_sql(task: str) -> str:
         f" AND o.state IN ({', '.join(repr(state) for state in RUNNING_OPERATIONS)})"
         f" AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id AND r.state NOT IN ({_quoted(FINAL)})"
         " AND NOT (r.interrupted_at IS NOT NULL"
-        " AND (r.interruption_ended_at IS NULL OR r.interruption_ended_at < r.interrupted_at)))"
+        " AND (r.interruption_ended_at IS NULL OR r.interruption_ended_at < r.interrupted_at))"
+        # a resting session is never interrupted (`agent_hub.failover.sweep.ACTIVE`): its device says whether it is away
+        " AND NOT EXISTS (SELECT 1 FROM hub.device d WHERE d.id = r.device_id"
+        " AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL)))"
+        # an interrupted main session shows the failure, whatever a resting subagent still has open
+        f" AND NOT EXISTS (SELECT 1 FROM hub.session m WHERE m.task_id = {task} AND m.depth = 0"
+        f" AND m.state NOT IN ({_quoted(FINAL)}) AND m.interrupted_at IS NOT NULL"
+        " AND (m.interruption_ended_at IS NULL OR m.interruption_ended_at < m.interrupted_at))"
         " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL)"
     )
 
