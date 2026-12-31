@@ -23,6 +23,7 @@ from agent_runner.sync.ws import FEATURES_HEADER, VERSION_HEADER
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.stream.support import LiveHub, signed_headers
+from tests.platform.hub.stream import test_work_call_stream as calls
 from tests.platform.hub.stream.test_run_stream import _key, _next, _placement, _send, fleet, scene
 
 __all__ = ["fleet", "scene"]
@@ -182,3 +183,20 @@ def test_without_a_relay_nothing_changes(live: LiveHub, scene: Moves) -> None:
     _send(source_socket, "run.open", placement, "source")
     _send(target_socket, "run.open", placement, "target")
     assert _next(source_socket)["type"] == _next(target_socket)["type"] == "run.paired"
+
+
+@pytest.mark.parametrize("newer", [True, False], ids=["relay", "device-sockets"])
+def test_the_target_of_a_stream_of_calls_is_hinted_once(
+    live: LiveHub, scene: Moves, relay: server.Relay, newer: bool
+) -> None:
+    """A second hint would make the target join once more after the stream, where nobody waits for it."""
+    placement = calls._running(scene)
+    source_socket = _device(live, scene, scene.short)
+    target_socket = _device(live, scene, scene.room, relayed=newer)
+    _send(source_socket, "run.open", placement, "source", phase=calls.PHASE)
+    seen = calls._types_within(target_socket, 1.0)
+    assert seen.count(calls.workstream.HINT) == 1
+    _send(target_socket, "run.open", placement, "target", phase=calls.PHASE)
+    assert _next(target_socket)["type"] == ("run.relay" if newer else "run.paired")
+    _send(source_socket, "run.renew", placement, "source", phase=calls.PHASE)
+    assert calls.workstream.HINT not in calls._types_within(target_socket, 0.5)

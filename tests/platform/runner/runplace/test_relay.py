@@ -344,3 +344,20 @@ def test_a_connection_that_breaks_while_a_record_is_sent_breaks_the_end() -> Non
         assert wire.sent == 1
 
     run(body)
+
+
+def test_an_unknown_frame_changes_nothing_and_a_socket_that_fails_breaks_the_opening() -> None:
+    async def fails(_text: str) -> None:
+        raise OSError("the network is gone")
+
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        end = stream.End(channel, PLACEMENT, "calls", "source")
+        end.take({"type": "run.something_new"})
+        assert (end.broken, end.paired.is_set()) == (None, False)
+        channel.attach(fails)
+        with pytest.raises(stream.StreamBroken, match="OSError"):
+            async with hub.end("source"):
+                pass
+
+    run(body)

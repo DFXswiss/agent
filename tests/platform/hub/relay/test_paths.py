@@ -46,8 +46,9 @@ def test_a_choice_holds_while_the_other_device_is_away_and_until_it_ends() -> No
     clock.now += ticket.RUN_SECONDS
     assert not way.relayed(PLACEMENT, "calls", peer=None)
     way.frame(SOURCE, PLACEMENT, "calls", "source")
-    assert way.ended(PLACEMENT, "calls")
-    assert not way.ended(PLACEMENT, "calls")
+    assert not way.ended(TARGET, PLACEMENT, "calls")  # only the source of the stream says so
+    assert way.ended(SOURCE, PLACEMENT, "calls")
+    assert not way.ended(SOURCE, PLACEMENT, "calls")
     assert not way.relayed(PLACEMENT, "calls", peer=None)
 
 

@@ -28,8 +28,8 @@ from agent_hub.runplace.stream import text
 @dataclass
 class Choice:
     until: float
-    roles: set[str] = field(default_factory=set)
-    """The roles a ticket was issued for."""
+    devices: dict[str, UUID] = field(default_factory=dict)
+    """The device a ticket was issued for, by role."""
 
 
 class Paths:
@@ -53,16 +53,21 @@ class Paths:
         now = self.clock()
         choice = self.choices.setdefault((placement, phase), Choice(0.0))
         choice.until = now + ticket.RUN_SECONDS
-        joined = role not in choice.roles and len(choice.roles) == 1
-        choice.roles.add(role)
+        joined = role not in choice.devices and len(choice.devices) == 1
+        choice.devices[role] = device
         signed = ticket.issue(
             self.sign, relay=self.origin, device=device, placement=placement, phase=phase, role=role, now=now
         )
         return text("run.relay", placement, phase, role, url=self.origin + PATH, ticket=signed), joined
 
-    def ended(self, placement: UUID, phase: str) -> bool:
-        """The stream ended: the next end that opens the phase chooses again. False when it was not known."""
-        return self.choices.pop((placement, phase), None) is not None
+    def ended(self, device: UUID, placement: UUID, phase: str) -> bool:
+        """Its source says that the stream ended: the next end that opens the phase chooses again. False when the hub
+        knows no such stream of this device."""
+        choice = self.choices.get((placement, phase))
+        if choice is None or choice.devices.get("source") != device:
+            return False
+        del self.choices[placement, phase]
+        return True
 
 
 END_REASONS = frozenset({"source_left", "target_left", "expired"})

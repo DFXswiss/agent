@@ -706,7 +706,7 @@ class StreamService:
         kind, placement, phase, role = runstream.parse(frame, calls=calls)
         if kind == "run.ended":
             detail = relay_paths.ended(frame)
-            if self.relay is not None and role == "source" and self.relay.ended(placement, phase):
+            if self.relay is not None and self.relay.ended(socket.device_id, placement, phase):
                 await self._audit_run_stream("run_stream.close", socket.device_id, placement, detail)
             return True
         if kind == "run.renew":
@@ -720,10 +720,10 @@ class StreamService:
         self, relay: relay_paths.Paths, socket: DeviceSocket, placement: UUID, phase: str, role: str
     ) -> bool:
         """Admit an end that opens and send it to the relay; False when it joins on the device sockets, where it is
-        then admitted as before."""
+        then admitted and hinted as before."""
         if runstream.CHANNELS.holds(placement, phase):
             return False
-        peer = await self._admitted_peer(socket.device_id, placement, phase, role)
+        peer = await self._admitted_peer(socket.device_id, placement, phase, role, opening=False)
         if peer is None:
             runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
             return True
@@ -735,6 +735,8 @@ class StreamService:
             return False
         text, joined = relay.frame(socket.device_id, placement, phase, role)
         socket.offer_data(text)
+        if phase == runstream.CALLS and role == "source":
+            hint(peer, workstream.HINT, {"placement_id": str(placement)})
         if joined:
             await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
         return True
