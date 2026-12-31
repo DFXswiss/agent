@@ -1,6 +1,9 @@
 """The stream of a placed run between its two devices, over their device sockets (ADR-1776 section 4; rule E-67, rule
 E-92, ADR-1191).
 
+Two devices whose runners know the relay process of the hub use it instead (`agent_hub.relay.paths`): the hub then only
+admits their ends, and nothing below but the forms of the frames and the admission applies to them.
+
 No hub API call carries a transfer. The two ends are the devices' own sockets `GET /v1/device/ws` (03-api.md section
 6.2, an open call of ADR-1191 section 5 that this change does not make slower): each end sends text frames `run.*` on
 it, and the hub hands each frame of one end to the other as background work of the two sockets, never inside an HTTP
@@ -99,7 +102,7 @@ CALLS = "calls"
 PHASES = ("workspace", "result", CALLS)
 ROLES = ("source", "target")
 PEER = {"source": "target", "target": "source"}
-FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close"})
+FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close", "run.renew", "run.ended"})
 FRAGMENT_BYTES = 40 * 1024
 """The most raw bytes of one fragment: its base64url and the frame's fields stay under the device socket's own frame
 bound (`agent_hub.stream.ws.MAX_FRAME_BYTES`, 64 KiB), which this change leaves as it is."""
@@ -169,6 +172,8 @@ def parse(frame: Mapping[str, Any], *, calls: bool = False) -> tuple[str, UUID, 
         keys |= {"data", "more"}
     elif kind == "run.credit":
         keys |= {"n"}
+    elif kind == "run.ended":
+        keys |= {"reason", "seconds", "bytes"}
     elif kind not in FRAME_TYPES:
         raise FrameInvalid("type")
     if set(frame) != keys:
@@ -240,6 +245,14 @@ class Channels:
         self.transfers: dict[tuple[UUID, str], Transfer] = {}
         self.ends: list[End] = []
         """Every end that holds a place: joined, or with frames that still wait (`_full` drops the others)."""
+
+    def holds(self, placement: UUID, phase: str) -> bool:
+        """Whether an end of the phase is joined here, so that its peer has to join here as well."""
+        return (placement, phase) in self.transfers
+
+    def refuse(self, sink: Sink, placement: UUID, phase: str, role: str, reason: str) -> None:
+        """Refuse an end that was admitted nowhere (`agent_hub.stream.service`)."""
+        self._refuse(sink, placement, phase, role, reason)
 
     async def frame(
         self, sink: Sink, frame: Mapping[str, Any], *, admit: Admit, audit: Audit, calls: bool = False

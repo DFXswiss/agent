@@ -1,0 +1,287 @@
+"""The runner's end of a stream over the relay process of the hub (`agent_runner.runplace.relay`, `.stream`), with two
+channels, the hub's own way of choosing and signing (`agent_hub.relay.paths`) and the real relay on a loopback port."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+from uuid import UUID
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from agent_core.signing import HubSigner
+from agent_hub.relay import server
+from agent_hub.relay.paths import Paths
+from agent_runner.runplace import relay, stream
+
+PRIVATE = Ed25519PrivateKey.from_private_bytes(b"\x01" * 32)
+DEVICES = {
+    "source": UUID("0193002d-0000-7000-8000-0000000000a1"),
+    "target": UUID("0193002d-0000-7000-8000-0000000000b1"),
+}
+PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
+
+
+class Relay(server.Relay):
+    """The relay, which also counts the renewals it took."""
+
+    renewals = 0
+
+    def _renew(self, text: str, ticket: Any, pair: server.Pair) -> None:
+        super()._renew(text, ticket, pair)
+        self.renewals += not pair.ended.is_set()
+
+
+class Hub:
+    """The device sockets of two channels: every admitted `run.open` is answered with a ticket for the relay."""
+
+    def __init__(self, relay_: Relay, port: int) -> None:
+        self.relay = relay_
+        relay_.origin = f"ws://127.0.0.1:{port}"
+        self.paths = Paths(relay_.origin, HubSigner("hub-test", PRIVATE).sign)
+        self.channels = {role: stream.Channel(plain=True) for role in DEVICES}
+        self.frames: list[dict[str, Any]] = []
+        self.refuse = False
+        for role in DEVICES:
+            self.attach(role)
+
+    def attach(self, role: str) -> None:
+        self.channels[role].attach(lambda text: self._take(role, text))
+
+    async def _take(self, role: str, text: str) -> None:
+        frame = json.loads(text)
+        self.frames.append(frame)
+        if frame["type"] not in ("run.open", "run.renew"):
+            return
+        if self.refuse:
+            self.channels[role].deliver({**frame, "type": "run.closed", "reason": "not_found"})
+            return
+        answer, _ = self.paths.frame(DEVICES[role], UUID(frame["placement"]), frame["phase"], role)
+        self.channels[role].deliver(json.loads(answer))
+
+    def kinds(self) -> list[tuple[str, str]]:
+        return [(frame["type"], frame["role"]) for frame in self.frames]
+
+    def end(self, role: str, phase: str = "workspace") -> Any:
+        return stream.opened(self.channels[role], PLACEMENT, phase, role)
+
+    @asynccontextmanager
+    async def pair(self, phase: str = "workspace") -> AsyncIterator[tuple[Any, Any]]:
+        ends = {role: self.end(role, phase) for role in DEVICES}
+        source, target = await asyncio.gather(*(ends[role].__aenter__() for role in ("source", "target")))
+        try:
+            yield source, target
+        finally:
+            await asyncio.gather(*(end.__aexit__(None, None, None) for end in ends.values()))
+
+
+def run(body: Callable[[Hub], Awaitable[None]]) -> None:
+    async def bounded() -> None:
+        relay_ = Relay(key=PRIVATE.public_key(), origin="")
+        running = await server.start(relay_, "127.0.0.1", 0)
+        try:
+            await asyncio.wait_for(body(Hub(relay_, next(iter(running.sockets)).getsockname()[1])), 30)
+        finally:
+            running.close()
+            await running.wait_closed()
+
+    asyncio.run(bounded())
+
+
+def test_records_of_every_size_pass_both_ways_and_none_over_the_device_socket() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, target):
+            for size in (1, stream.FRAGMENT_BYTES, stream.FRAGMENT_BYTES + 1, stream.RECORD_MAX):
+                sent = os.urandom(size)
+                _, got = await asyncio.gather(source.send(sent), target.recv())
+                assert got == sent
+                _, back = await asyncio.gather(target.send(sent), source.recv())
+                assert back == sent
+        assert sorted(hub.kinds()) == [("run.ended", "source"), ("run.open", "source"), ("run.open", "target")]
+
+    run(body)
+
+
+def test_the_source_tells_the_hub_how_the_stream_ended_and_what_passed() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, target):
+            await source.send(b"12345")
+            assert await target.recv() == b"12345"
+            await target.send(b"123")
+            assert await source.recv() == b"123"
+        ended = next(frame for frame in hub.frames if frame["type"] == "run.ended")
+        assert (ended["bytes"], ended["seconds"]) == (8, 0)
+        assert ended["reason"] in ("source_left", "target_left")
+
+    run(body)
+
+
+def test_a_sender_waits_for_a_reader_that_takes_nothing() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, target):
+            record = bytes(stream.FRAGMENT_BYTES)
+            sending = asyncio.ensure_future(_send_all(source, [record] * 60))
+            await asyncio.sleep(0.5)
+            assert not sending.done()
+            assert len(target.raw.records) <= stream.WINDOW + stream.HELD_RECORDS
+            for _ in range(60):
+                assert await target.recv() == record
+            await sending
+
+    run(body)
+
+
+async def _send_all(end: Any, records: list[bytes]) -> None:
+    for record in records:
+        await end.send(record)
+
+
+def test_what_was_sent_last_arrives_before_the_end() -> None:
+    async def body(hub: Hub) -> None:
+        async def source() -> None:
+            async with hub.end("source") as end:
+                await _send_all(end, [b"first", bytes(100_000), b"last"])
+
+        async def target() -> list[bytes]:
+            async with hub.end("target") as end:
+                got = [await end.recv() for _ in range(3)]
+                with pytest.raises(stream.StreamBroken, match="source_left"):
+                    await end.recv()
+                return got
+
+        _, got = await asyncio.gather(source(), target())
+        assert got == [b"first", bytes(100_000), b"last"]
+
+    run(body)
+
+
+def test_a_paired_stream_goes_on_while_the_device_socket_is_away() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair("calls") as (source, target):
+            for channel in hub.channels.values():
+                channel.detach()
+            await source.send(b"still here")
+            assert await target.recv() == b"still here"
+
+    run(body)
+
+
+def test_an_end_that_is_not_paired_breaks_with_the_device_socket() -> None:
+    async def body(hub: Hub) -> None:
+        async def lose() -> None:
+            while not hub.relay.pairs:
+                await asyncio.sleep(0.01)
+            hub.channels["source"].detach()
+
+        losing = asyncio.ensure_future(lose())
+        with pytest.raises(stream.StreamBroken, match="socket_closed"):
+            async with hub.end("source"):
+                pass
+        await losing
+
+    run(body)
+
+
+def test_a_stream_of_calls_gets_fresh_tickets_and_a_run_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stream, "RENEW_SECONDS", 0.1)
+
+    async def body(hub: Hub) -> None:
+        async with hub.pair("calls") as (source, target):
+            while hub.relay.renewals < 2:
+                await asyncio.sleep(0.01)
+            await source.send(b"on")
+            assert await target.recv() == b"on"
+        hub.frames.clear()
+        async with hub.pair("workspace"):
+            await asyncio.sleep(0.4)
+        assert "run.renew" not in [kind for kind, _ in hub.kinds()]
+
+    run(body)
+
+
+def test_a_renewal_without_an_answer_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stream, "RENEW_SECONDS", 0.1)
+    monkeypatch.setattr(stream, "RENEW_AGAIN_SECONDS", 0.1)
+
+    async def body(hub: Hub) -> None:
+        async with hub.pair("calls"):
+            for channel in hub.channels.values():
+                channel.detach()
+            await asyncio.sleep(0.4)
+            assert hub.relay.renewals == 0
+            for role in DEVICES:
+                hub.attach(role)
+            while hub.relay.renewals < 2:
+                await asyncio.sleep(0.01)
+
+    run(body)
+
+
+def test_a_refused_renewal_ends_the_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stream, "RENEW_SECONDS", 0.1)
+
+    async def body(hub: Hub) -> None:
+        async with hub.pair("calls") as (source, _):
+            hub.refuse = True
+            with pytest.raises(stream.StreamBroken, match=r"not_found|target_left"):
+                await source.recv()
+
+    run(body)
+
+
+def test_a_relay_that_cannot_be_reached_or_refuses_breaks_the_end() -> None:
+    async def body(hub: Hub) -> None:
+        hub.paths.origin = "ws://127.0.0.1:1"
+        with pytest.raises(stream.StreamBroken, match="relay_unreachable"):
+            async with hub.end("source"):
+                pass
+        hub.paths.origin = hub.relay.origin
+        hub.relay.origin = "ws://another.example.test"
+        with pytest.raises(stream.StreamBroken, match="relay_refused_401"):
+            async with hub.end("source"):
+                pass
+        assert "run.ended" not in [kind for kind, _ in hub.kinds()]
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("url", "ticket", "plain", "good"),
+    [
+        ("wss://relay.example.test/v1/relay", "a.b", False, True),
+        ("ws://relay.example.test/v1/relay", "a.b", False, False),
+        ("ws://relay.example.test/v1/relay", "a.b", True, True),
+        ("https://relay.example.test/v1/relay", "a.b", True, False),
+        (None, "a.b", True, False),
+        ("wss://relay.example.test/v1/relay", "", True, False),
+        ("wss://relay.example.test/v1/relay", 1, True, False),
+    ],
+)
+def test_only_a_protected_address_is_used(url: Any, ticket: Any, plain: bool, good: bool) -> None:
+    assert relay.usable(url, ticket, plain=plain) is good
+
+
+def test_an_unusable_address_breaks_the_end() -> None:
+    async def body(hub: Hub) -> None:
+        hub.channels["source"].plain = False
+        with pytest.raises(stream.StreamBroken, match="relay_invalid"):
+            async with hub.end("source"):
+                pass
+
+    run(body)
+
+
+@pytest.mark.parametrize("message", [b"", b"\x09x", relay.CREDIT, relay.CREDIT + b"ab"])
+def test_a_message_of_another_form_breaks_the_end(message: bytes) -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, target):
+            await source.raw.wire.send(message)
+            with pytest.raises(stream.StreamBroken, match="record_invalid"):
+                await target.recv()
+
+    run(body)

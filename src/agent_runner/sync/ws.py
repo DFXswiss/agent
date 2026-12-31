@@ -160,6 +160,7 @@ def commit_headers(commit: str | None) -> dict[str, str]:
 
 FEATURES = (
     "run.placed",
+    "run.relay",
     "log.admit",
     "log.org_assign",
     "log.platform_join",
@@ -872,6 +873,7 @@ class WsClient:
     async def _session(self, socket: Socket, stopping: asyncio.Event) -> None:
         self.connected = True
         channel = channel_for(self.context)
+        channel.plain = self.url.startswith("ws://")
         channel.attach(socket.send)
         tasks = [
             asyncio.ensure_future(self._heartbeats(socket)),

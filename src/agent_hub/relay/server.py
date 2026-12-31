@@ -41,6 +41,7 @@ import signal
 import sys
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from weakref import WeakKeyDictionary
@@ -140,7 +141,7 @@ class Relay:
             self.devices[ticket.device] -= 1
             if not self.devices[ticket.device]:
                 del self.devices[ticket.device]
-            await connection.close(ENDED, pair.reason)
+            await _close(connection, pair.reason)
 
     def _refusal(self, ticket: Ticket) -> str | None:
         pair = self.pairs.get((ticket.placement, ticket.phase))
@@ -189,7 +190,9 @@ class Relay:
             try:
                 await peer.send(message)
             except ConnectionClosed:
-                return  # the peer's own handler names it as the one that left
+                # the peer left: its own handler still hands on what it sent before and then ends the pair, so this end
+                # stays, and what it sends meanwhile has no receiver
+                continue
 
     async def _paired(self, connection: ServerConnection, pair: Pair) -> bool:
         """Wait for the peer; False when it does not come in time or this end leaves first. Once paired, the end of
@@ -236,6 +239,15 @@ class Relay:
             self.clock() - pair.started,
             pair.bytes,
         )
+
+
+async def _close(connection: ServerConnection, reason: str) -> None:
+    """Close the connection and read away what the end still sends: unread messages would hold up its answer."""
+    closing = asyncio.ensure_future(connection.close(ENDED, reason))
+    with suppress(ConnectionClosed):
+        async for _ in connection:
+            pass
+    await closing
 
 
 class SettingInvalid(ValueError):

@@ -44,9 +44,11 @@ HINT = "work.call"
 ADMIT_SQL = "SELECT source, target, state, expires_at FROM hub.work_placement WHERE id = %s"
 
 
-def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> UUID:
-    """The target of the placement whose calls stream `device` may join in `role` (module docstring, "Who may join");
-    `not_found` otherwise. One statement over the primary key."""
+def admitted(
+    connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime
+) -> tuple[UUID, UUID]:
+    """The source and the target of the placement whose calls stream `device` may join in `role` (module docstring, "Who
+    may join"); `not_found` otherwise. One statement over the primary key."""
     if phase != CALLS or role not in ROLES:
         raise HubError("not_found")
     row = connection.execute(ADMIT_SQL, (placement,)).fetchone()
@@ -57,4 +59,4 @@ def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role
         raise HubError("not_found")
     if state != "running" or lapsed(expires_at, now):
         raise HubError("not_found")
-    return target
+    return source, target
