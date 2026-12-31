@@ -20,6 +20,7 @@ Faster handling of a frame moves that point but does not remove it, because the 
 
 1. **The relay is a part of the hub and a process of its own.**
    It is the module `agent_hub.relay.server` of the hub's image, started as `python -m agent_hub.relay.server`, with a processor limit of its own.
+   A release of the hub does not restart it: the environment names the commit it runs on its own, and changes it only when the relay itself changed.
    It is one way for data between two devices, not a second hub: it has no database, no file, no secret and no route of the Agent API.
 2. **Each end opens a connection of its own.**
    An end connects outward with WebSocket to `GET /v1/relay` of the relay's origin, so no device and no VM opens a listener.
@@ -61,7 +62,7 @@ It is no call of the Agent API and runs on no event loop that answers one.
 
 - Only faster handling of the frames in the main process: the data keeps competing with the coordination.
 - A connection straight between two devices: it needs a listener on a device, which D-2020-7 and D-2020-13 rule out.
-- A separate machine for the relay: the processor limit of its own already keeps the two apart, and one stack is released and rolled back as one.
+- A separate machine for the relay: the processor limit of its own already keeps the two apart, and one stack is easier to operate.
 - A shared secret between hub and relay: a signature needs none.
 
 ## Measured
@@ -84,6 +85,7 @@ The figures compare the two ways on that machine; they say nothing about the har
 
 ## Limits
 
+- The relay may run an older or newer commit than the hub, so a change to the ticket or to the messages between the ends must be understood by both.
 - A restart of the relay ends every stream on it; the callers open them again, as after a restart of the hub before.
 - A restart of the main process ends no stream on the relay, but it forgets which ones were open: the `run_stream.close` of a stream that ends before its next renewal is then missing from the audit log, while the relay's own log line has its reason, duration and size.
 - The seconds and bytes of `run_stream.close` are the source device's own count.

@@ -222,6 +222,20 @@ def test_a_renewal_without_an_answer_is_asked_again(monkeypatch: pytest.MonkeyPa
     run(body)
 
 
+def test_a_second_answer_to_a_renewal_is_not_used_for_the_next_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stream, "RENEW_SECONDS", 0.2)
+
+    async def body(hub: Hub) -> None:
+        async with hub.pair("calls") as (source, target):
+            source.raw.take({"type": "run.relay", "url": f"{hub.relay.origin}/v1/relay", "ticket": "a.b"})
+            while hub.relay.renewals < 4:
+                await asyncio.sleep(0.01)
+            await source.send(b"on")
+            assert await target.recv() == b"on"
+
+    run(body)
+
+
 def test_a_refused_renewal_ends_the_stream(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stream, "RENEW_SECONDS", 0.1)
 

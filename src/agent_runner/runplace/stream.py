@@ -226,7 +226,7 @@ class End:
 
     async def _renew(self, wire: relay.Wire) -> None:
         """Ask the hub for a fresh ticket in time and hand it to the relay (module docstring, "Through the relay")."""
-        await asyncio.sleep(RENEW_SECONDS)
+        await self._until_renewal()
         while True:
             with suppress(StreamBroken):
                 await self.channel.emit(self._frame("run.renew"))
@@ -235,7 +235,14 @@ class End:
             except TimeoutError:
                 continue
             await wire.send(ticket)
-            await asyncio.sleep(RENEW_SECONDS)
+            await self._until_renewal()
+
+    async def _until_renewal(self) -> None:
+        """Wait until the next renewal is due. A ticket that came meanwhile, such as a second answer to a renewal that
+        was asked again, has run out by then: the relay would end the stream with it."""
+        await asyncio.sleep(RENEW_SECONDS)
+        while not self.tickets.empty():
+            self.tickets.get_nowait()
 
     async def leave(self) -> None:
         """Close the connection to the relay after everything that was sent, and tell the hub as the source how the

@@ -498,6 +498,7 @@ None of them is a secret; a missing or malformed one ends the start with exit co
 - Order: start the relay and see `GET /health` answer over its public host, then set `AGENT_HUB_RELAY_ORIGIN` at the hub.
 - A new `SIGNING_KEY` of the hub needs the new `AGENT_RELAY_HUB_KEY` at the relay in the same step; until then the relay refuses every ticket (`relay.refused`).
 - `GET /health` answers `{"status","ends","pairs"}`; the log has `relay.started`, one `relay.closed` with reason, seconds and bytes for each stream, `relay.refused` and `relay.renewal_refused`.
+- Release: leave the relay running while the hub is released, so that its streams go on; give it a new image only when `src/agent_hub/relay/` changed or the image needs a security fix.
 - A restart ends the open streams, and the devices open them again.
 - Back to the device sockets: take `AGENT_HUB_RELAY_ORIGIN` from the hub and restart it.
 
