@@ -285,3 +285,62 @@ def test_a_message_of_another_form_breaks_the_end(message: bytes) -> None:
                 await target.recv()
 
     run(body)
+
+
+def test_a_peer_that_sends_more_than_it_may_ends_the_stream() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, target):
+            for _ in range(stream.WINDOW + stream.HELD_RECORDS + 1):
+                await source.raw.wire.send(relay.LAST + b"x")
+            while target.raw.broken is None:
+                await asyncio.sleep(0.01)
+            assert target.raw.broken == "flow"
+
+    run(body)
+
+
+def test_an_unknown_text_and_a_credit_that_is_no_number_change_nothing() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, _):
+            end = source.raw
+            credit = end.credit
+            end._message("something new")
+            end.take({"type": "run.credit", "n": "4"})
+            assert (end.credit, end.broken) == (credit, None)
+
+    run(body)
+
+
+def test_a_ticket_for_an_end_that_broke_opens_no_connection() -> None:
+    async def body(hub: Hub) -> None:
+        end = stream.End(hub.channels["source"], PLACEMENT, "calls", "source")
+        end.fail("left")
+        end.take({"type": "run.relay", "url": f"{hub.relay.origin}/v1/relay", "ticket": "a.b"})
+        assert end.relaying is None
+
+    run(body)
+
+
+def test_a_connection_that_breaks_while_a_record_is_sent_breaks_the_end() -> None:
+    class Broken:
+        sent = 0
+
+        async def send(self, _message: bytes | str) -> None:
+            self.sent += 1
+            raise OSError("the network is gone")
+
+        async def recv(self) -> bytes | str:
+            raise OSError("the network is gone")
+
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        end, wire = stream.End(channel, PLACEMENT, "workspace", "source"), Broken()
+        end.wire, end.credit = wire, 1
+        with pytest.raises(stream.StreamBroken, match="relay_unreachable"):
+            await end.send(b"x")
+        end.wire = None
+        channel.post_wire(end, wire, relay.CREDIT + b"\x01")  # the end left before its credit went out
+        await asyncio.sleep(0.05)
+        assert wire.sent == 1
+
+    run(body)

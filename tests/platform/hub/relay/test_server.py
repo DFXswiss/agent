@@ -376,3 +376,58 @@ def test_the_process_starts_and_stops_on_a_signal_and_refuses_a_bad_setting() ->
             assert running.wait(30) == 0
         finally:
             running.kill()
+
+
+def test_an_answer_to_an_end_that_left_does_not_hold_back_what_it_sent() -> None:
+    """The source sends and leaves at once; the target still answers it meanwhile and gets everything all the same."""
+
+    async def body() -> None:
+        async with scene() as here:
+            source, target = await here.pair()
+            sent = [bytes([index]) * 30_000 for index in range(40)]
+            leaving = asyncio.ensure_future(_send_and_leave(source, sent))
+            got = []
+            for _ in sent:
+                got.append(await target.recv())
+                await target.send(b"answer")
+            assert got == sent
+            started = time.monotonic()
+            assert await closed(target) == (server.ENDED, "source_left")
+            assert time.monotonic() - started < server.CLOSE_SECONDS / 2
+            await leaving
+            await empty(here.relay)
+
+    run(body)
+
+
+def test_a_fault_of_the_relay_itself_closes_the_end_and_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def fails(*_args: object) -> None:
+        raise RuntimeError("a fault")
+
+    async def body() -> None:
+        async with scene() as here:
+            monkeypatch.setattr(here.relay, "_pump", fails)
+            await closed(await here.end("source"))
+            await empty(here.relay)
+
+    run(body)
+    assert "a fault" in caplog.text
+
+
+def test_a_peer_that_is_gone_when_both_are_told_ends_the_pair() -> None:
+    class Gone:
+        async def send(self, _message: str) -> None:
+            raise ConnectionClosed(None, None)
+
+    async def body() -> None:
+        relay = server.Relay(key=PRIVATE.public_key(), origin=ORIGIN)
+        pair = server.Pair(0.0)
+        pair.ends = {"source": Gone(), "target": Gone()}  # type: ignore[dict-item]
+        text = Scene(relay, 0).ticket("target")
+        found = ticket.check(text, key=PRIVATE.public_key(), relay=ORIGIN, now=relay.clock())
+        await relay._pump(pair.ends["target"], found, pair)
+        assert (pair.reason, pair.paired.is_set()) == ("source_left", False)
+
+    run(body)

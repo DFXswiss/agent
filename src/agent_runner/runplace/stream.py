@@ -111,6 +111,8 @@ class End:
         self.credit = 0
         self.owed = 0
         """Fragments taken whose credit is not granted back yet (`HELD_RECORDS`)."""
+        self.granted = 0
+        """Fragments the other end may still send: one beyond ends the stream (`flow`), whoever carries it."""
         self.wire: relay.Wire | None = None
         """The connection to the relay, once the hub sent this end there."""
         self.relaying: asyncio.Task[None] | None = None
@@ -160,6 +162,10 @@ class End:
         if len(piece) > FRAGMENT_BYTES or len(self.partial) + len(piece) > RECORD_MAX:
             self.fail("record_too_large")
             return
+        if self.granted < 1:
+            self.fail("flow")
+            return
+        self.granted -= 1
         self.partial += piece
         self.owed += 1
         if not more:
@@ -171,6 +177,7 @@ class End:
     def _grant(self) -> None:
         if self.owed and self.broken is None:
             amount, self.owed = self.owed, 0
+            self.granted += amount
             if self.wire is not None:
                 self.channel.post_wire(self, self.wire, relay.CREDIT + bytes([amount]))
             else:

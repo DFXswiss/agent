@@ -223,10 +223,8 @@ class Relay:
         """End the pair when the ticket of one of its ends has run out."""
         while (left := min(pair.until.values()) - self.clock()) > 0:
             pair.renewed.clear()
-            try:
+            with suppress(TimeoutError):
                 await asyncio.wait_for(pair.renewed.wait(), left)
-            except TimeoutError:
-                continue
         pair.end("expired")
 
     def _report(self, ticket: Ticket, pair: Pair) -> None:
