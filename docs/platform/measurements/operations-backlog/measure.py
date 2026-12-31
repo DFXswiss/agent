@@ -80,10 +80,14 @@ HOLDERS = (
 
 
 def pair_as_before() -> None:
-    """The parts of a push as they were until 2026-12-31: an item that writes an audit row, and an event with one of
-    its own, never shared a transaction with the events of the operations (`agent_hub.outbox.process`, rule 2)."""
+    """The hub as it was until 2026-12-31: an item that writes an audit row, and an event with one of its own, never
+    shared a transaction with the events of the operations (`agent_hub.outbox.process`, rule 2), and the device calls
+    waited for the audit lock with a thread and a connection (`agent_hub.audit.turns`)."""
+    from agent_hub.audit import turns
     from agent_hub.audit.eventbatch import BATCHED_KINDS
     from agent_hub.outbox import process
+
+    turns.PUSHES.most = turns.REGISTRATIONS.most = 1000
 
     process.JOINING_KINDS = BATCHED_KINDS
     process.FREE_KINDS -= process.REPORTS

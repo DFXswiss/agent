@@ -1,6 +1,6 @@
 # ADR-048: Outbox pushes are paced start to start; the hub paces each device with a token bucket
 
-Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it")
+Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it"); amended 2026-12-31 (section "Amendment: events and reports share a part")
 
 - [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
@@ -115,3 +115,28 @@ Rejected:
 - More parts per push at the hub: eight parts took longer than the maximum of the request allows (`agent_hub.outbox.process.PARTS`).
 - A size the hub names in its answer: a new field of the contract for what `acked_through` says already.
 - Sending exactly what was stored: the parts of two pushes differ in length, so the hub would often store less than it can.
+
+## Amendment: events and reports share a part
+
+2026-12-31, the repair of the backlog of 2026-12-30 and 2026-12-31 (task 01a2cba7); it changes which items the hub stores in one part, not the number of parts.
+
+Context: a device registers an operation with a request of its own and reports its start, its result and its end through the outbox.
+A result is an event, the start and the end are not, so every operation ended two parts and a push stored few items.
+The devices with the most operations fell behind by up to ten minutes, and every operation waited at the hub for as long.
+Each of these pushes also waited for the one audit lock of the hub with a connection of the device pool, so every other device call waited behind them.
+
+Decision:
+
+1. A part may hold events together with operation steps, session transitions and audit rows (`agent_hub.outbox.process.REPORTS`, at most `REPORTS_MOST` of these).
+   It takes the audit lock before its first item and the scope heads last, the order of a registration.
+   So the rule of ADR-1191 stays: no transaction waits for the audit lock while it holds a scope head.
+2. An event with an audit row of its own shares a part when the device reports its own sessions with it (`JOINING_KINDS`).
+   A `ci.check`, a prompt, a task field and every unknown kind still stand only beside events.
+3. A step may name a result event that stands before it in the same part.
+4. A device call that takes the audit lock waits for its turn before it takes a thread or a connection (`agent_hub.audit.turns`).
+
+Rejected:
+
+- Storing the events in a part of their own behind the reports: a step would name an event that is not stored yet, and the order of the queue would be broken.
+- More connections for the device pool: the writers still wait for one lock, and the database runs at its limit of processors.
+- More threads: the hub is one process whose interpreter runs one thread at a time.

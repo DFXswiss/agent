@@ -1,0 +1,119 @@
+"""U-HUB-audit-turns (ADR-1191): a device call that takes the audit lock waits for its turn without a thread and
+without a connection (`agent_hub.audit.turns`)."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from agent_hub.audit import turns
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.db.pool import DEVICE_POOL_MAX
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.outbox.support import Outbox
+
+
+def test_no_more_than_the_turns_run_at_once_in_the_order_of_the_calls() -> None:
+    found = turns.Turns(2)
+    lock = threading.Lock()
+    begun: list[int] = []
+    running = most = 0
+    free = threading.Event()
+
+    def work(number: int) -> int:
+        nonlocal running, most
+        with lock:
+            begun.append(number)
+            running += 1
+            most = max(most, running)
+        free.wait(10)
+        with lock:
+            running -= 1
+        return number
+
+    async def scene() -> list[int]:
+        tasks = []
+        for number in range(6):
+            tasks.append(asyncio.create_task(found.run(lambda number=number: work(number))))  # type: ignore[misc]
+            await asyncio.sleep(0.02)
+        assert sorted(begun) == [0, 1]
+        free.set()
+        return await asyncio.gather(*tasks)
+
+    assert asyncio.run(scene()) == list(range(6))
+    assert most == 2
+    assert sorted(begun[:2]) == [0, 1]
+    assert sorted(begun[2:4]) == [2, 3]
+
+
+def test_a_cancelled_call_keeps_its_turn_until_its_work_ends() -> None:
+    found = turns.Turns(1)
+    begun, free = threading.Event(), threading.Event()
+    order: list[str] = []
+
+    def first() -> None:
+        begun.set()
+        free.wait(10)
+        order.append("first")
+
+    async def scene() -> None:
+        call = asyncio.create_task(found.run(first))
+        await asyncio.to_thread(begun.wait, 10)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        second = asyncio.create_task(found.run(lambda: order.append("second")))
+        await asyncio.sleep(0.05)
+        assert order == []
+        free.set()
+        await second
+
+    asyncio.run(scene())
+    assert order == ["first", "second"]
+
+
+def test_a_failure_is_the_calls_answer_and_ends_its_turn() -> None:
+    found = turns.Turns(1)
+
+    def fail() -> None:
+        raise ValueError("lost")
+
+    async def scene() -> str:
+        with pytest.raises(ValueError, match="lost"):
+            await found.run(fail)
+        return await found.run(lambda: "next")
+
+    assert asyncio.run(scene()) == "next"
+
+
+def test_the_turns_leave_half_of_the_device_pool() -> None:
+    assert turns.PUSHES.most + turns.REGISTRATIONS.most <= DEVICE_POOL_MAX // 2
+
+
+def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_calls(
+    outbox: Outbox, fleet: Fleet
+) -> None:
+    """Another writer holds the audit lock and more registrations arrive than the pool has connections: only their turns
+    wait in the database, and all of them are answered once the lock is free."""
+    ops = Ops(outbox, fleet)
+    session = ops.session()[1]
+    bodies = [ops.request(session) for _ in range(DEVICE_POOL_MAX + 2)]
+    pool = ops.hub.pool
+    with ThreadPoolExecutor(len(bodies)) as callers:
+        with pool.connection() as other, other.transaction():
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            answers = [callers.submit(ops.register, body) for body in bodies]
+            until_waiting(pool, what="the registrations (for the audit lock)")
+            threading.Event().wait(0.5)
+            waiting = other.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",
+                (AUDIT_LOCK,),
+            ).fetchone()
+        assert waiting is not None
+        assert 1 <= waiting[0] <= turns.REGISTRATIONS.most
+        assert [answer.result(30).json() for answer in answers] == [{"state": "accepted"}] * len(bodies)
