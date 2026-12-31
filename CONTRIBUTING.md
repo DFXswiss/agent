@@ -42,7 +42,8 @@ The points above say what has to hold; the built state does not meet them everyw
   Today many pages still read the hub again by an interval, some of them without any live frame for what they show; that is a defect.
 - The hub has to pass every event on at once.
   It receives GitHub's webhook deliveries, and its processes learn of stored events by database notifications.
-  Today the job `webhooks.relay` hands the stored deliveries on in a pass every second, the pull reader `pulls.read` works in such passes as well, and other jobs move a state the user sees by longer intervals; that is a defect.
+  The job `webhooks.relay` hands a stored delivery on when it is committed: the transaction that stores it announces it by a database notification that leaves with the commit, and the listener of every hub process wakes the relay (`agent_hub.webhooks.jobs`, ADR-4518 section 2); its pass every second is only the safety net of point 6.
+  Today the pull reader `pulls.read` still works in passes every second, and other jobs move a state the user sees by longer intervals; that is a defect.
 - For any other source, the pull request that connects it has to verify which events the source offers before it chooses the way; without events, point 7 holds.
 - External synchronization must run in the hub in the background, and the Agent API must serve its results ("Priority 1 owner rules" below).
 - A Reload has to order the comparison of point 4 without making the request wait for it: the hub must compare with the source at once in the background, for GitHub through the central synchronizer of [E-93](docs/platform/KONZEPT.md#e-93), while the page keeps the stored state, shows that the comparison runs and receives the result over the open connection.

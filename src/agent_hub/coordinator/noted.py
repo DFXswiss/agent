@@ -9,9 +9,11 @@ the few workers that build the facts wait for no step. The first note after a pa
 later; every further one until then joins the same pass, so the pull requests of a task whose facts one push to the base
 changes within that time are one decision of that task.
 
-The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until the next
-pass of `coordinator.sweep`, which decides every task, or of `openpulls.sweep`, which decides every pull request. Every
-function is called on any thread, after the commit of what the step is to read.
+The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until
+`coordinator.sweep` reaches its task: a pass of it decides at most `jobs.SWEEP_LIMIT` tasks, the first of a new process
+the first ones, and each further pass goes on after the last. A pull request the hub no longer leads waits until
+`openpulls.sweep` reaches it, which goes through the open pull requests in the same way. Every function is called on
+any thread, after the commit of what the step is to read.
 """
 
 from __future__ import annotations
@@ -26,7 +28,8 @@ JOB = "coordinator.step"
 """The job a note wakes (`agent_hub.coordinator.jobs.step_noted`)."""
 SETTLE_S = 0.3
 """How long the first note waits for others of the same event; with each further wait of the job
-(`agent_hub.coordinator.jobs.REST_S`, `HELD_S`) it stays below one second."""
+(`agent_hub.coordinator.jobs.REST_S`, `HELD_S`) it stays below one second. That is the delay of the job alone, not the
+time of its pass."""
 NOTES_MAX = 4096
 """The most pull requests and the most tasks kept (`tests/platform/fixed_limits.json`), the oldest dropped first."""
 Key = tuple[UUID, int]
@@ -53,6 +56,7 @@ class Noted:
         with self._lock:
             first = not self._called
             self._called = True
+            kept.pop(item, None)  # noted again it is the newest note, also when it was put back
             kept[item] = None
             _bounded(kept)
             return first
@@ -65,21 +69,22 @@ class Noted:
         """Note a task; whether it is the first note since the last `take`."""
         return self._put(self._tasks, task_id)
 
-    def take(self) -> tuple[set[Key], set[UUID]]:
-        """Every noted pull request and task, which are forgotten."""
+    def take(self) -> tuple[list[Key], list[UUID]]:
+        """Every noted pull request and task, each once and the oldest first, which are forgotten."""
         with self._lock:
-            found = set(self._pulls), set(self._tasks)
+            found = list(self._pulls), list(self._tasks)
             self._pulls.clear()
             self._tasks.clear()
             self._called = False
         return found
 
     def back(self, pulls: Iterable[Key], tasks: Iterable[UUID]) -> None:
-        """Note again what a pass took and could not read, as older than every note since. The pass wakes the job for
-        them itself, and the next new note still wakes it as the first one."""
+        """Note again what a pass took and could not read, in its order and as older than every note since; one noted
+        again since keeps the place of that newer note. The pass wakes the job for them itself, and the next new note
+        still wakes it as the first one."""
         with self._lock:
-            self._pulls = dict.fromkeys(pulls) | self._pulls
-            self._tasks = dict.fromkeys(tasks) | self._tasks
+            self._pulls = dict.fromkeys(key for key in pulls if key not in self._pulls) | self._pulls
+            self._tasks = dict.fromkeys(key for key in tasks if key not in self._tasks) | self._tasks
             _bounded(self._pulls)
             _bounded(self._tasks)
 
