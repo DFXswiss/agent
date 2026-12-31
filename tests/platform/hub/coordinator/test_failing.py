@@ -136,6 +136,7 @@ def test_an_unreadable_state_of_one_pull_request_stops_no_other(ops: Ops) -> Non
         "count": failing.LIMIT,
         "error": "KeyError",
         "since": format_time(store.in_ms(now + MINUTE)),
+        "unreadable_since": format_time(store.in_ms(now + MINUTE)),
     }
     # a failure that stays writes nothing more
     _sweep(ops, now + 4 * MINUTE)
@@ -343,6 +344,50 @@ def test_an_unreadable_state_is_given_up_and_no_review_is_ordered_twice(ops: Ops
     assert (again.order.kind, again.tries) == ("review_1", 2)
 
 
+def test_failures_of_another_kind_use_up_nothing_of_the_wait(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Statements ran into their limit for 16 minutes, then the state cannot be read. Red before: it was given up in the
+    first pass that could not read it, because the wait counted from the first failure of any kind."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    broken = _unreadable(_driver(ops, task))
+
+    def slow(*_args: Any, **_values: Any) -> Any:
+        raise psycopg.errors.QueryCanceled("an invented failure")
+
+    def kept() -> dict[str, Any]:
+        """The one entry; the state is as it was stored."""
+        driver = _driver(ops, task)
+        [entry] = driver.pop(failing.FAILED).values()
+        assert driver == broken
+        return cast(dict[str, Any], entry)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_facts_of", slow)
+        for minute in (1, 17):
+            _sweep(ops, now + minute * MINUTE)
+    failed = _driver(ops, task)[failing.FAILED]
+    since = format_time(store.in_ms(now + MINUTE))
+    assert failed == {OLDER_KEY: {"count": 2, "error": "QueryCanceled", "since": since}}
+    _keep(ops, task, {**broken, failing.FAILED: failed})
+    unread = now + 18 * MINUTE
+    entry = {"count": 3, "error": "KeyError", "since": since, "unreadable_since": format_time(store.in_ms(unread))}
+    for passed in (timedelta(), failing.UNREAD_WAIT):
+        _sweep(ops, unread + passed)
+        assert kept() == entry
+    # given up, but the pass fails for another reason: it stays given up
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_facts_of", slow)
+        _sweep(ops, unread + failing.UNREAD_WAIT + MINUTE)
+    assert kept() == {**entry, "error": "QueryCanceled"}
+    _sweep(ops, unread + failing.UNREAD_WAIT + 2 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.order, state.head, state.tries) == ("review_1", None, HEAD, 1)
+    assert _counts(ops, task) == {}
+
+
 def test_a_review_the_hub_holds_moves_a_pull_request_on_whose_state_was_given_up(ops: Ops) -> None:
     """The older pull request of two: its clean Review 1 came while its state was unreadable, so Review 2 is next."""
     task, session, _second = _two(ops)
@@ -401,6 +446,39 @@ def test_an_unreadable_hand_back_is_given_once_more(ops: Ops, core_org: CoreOrg)
     [again] = _jobs(ops)
     assert again["id"] != job["id"]
     assert _handed(ops, task)[key]["order"]["id"] == again["id"]
+    assert _counts(ops, task) == {}
+
+
+def test_a_hand_back_given_up_stays_so_while_it_waits_for_another_job(ops: Ops, core_org: CoreOrg) -> None:
+    """Its new job waits for the job of another pull request. Red before: its count was lost, so its wait of 15 minutes
+    began again with the next pass."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    _not_core(ops, task, session, "created")
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    [(key, handed)] = _handed(ops, task).items()
+    since = format_time(store.in_ms(now - failing.UNREAD_WAIT))
+    failed = {key: {"count": 1, "error": "KeyError", "since": since, "unreadable_since": since}}
+    others = {store.OTHERS: {key: _unreadable(handed)}}
+    _keep(ops, task, {**_driver(ops, task), **others, failing.FAILED: failed})
+    _pull(ops, task)
+    _sweep(ops, now + MINUTE)
+    [other] = _jobs(ops)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, str(order.id)) == ("review_1", other["id"])
+    assert _handed(ops, task) == others[store.OTHERS]
+    assert _driver(ops, task)[failing.FAILED] == failed
+    assert _post(ops, other["id"], session).status_code == 200
+    _turn(ops, session)
+    _sweep(ops, now + 2 * MINUTE)
+    again = _handed(ops, task)[key]
+    assert (again["order"]["kind"], again["order"]["id"] != job["id"]) == (machine.HAND_BACK, True)
     assert _counts(ops, task) == {}
 
 
@@ -613,10 +691,13 @@ def test_the_carry_over_and_the_scope_leave_out_an_unreadable_state(ops: Ops) ->
     broken = _unreadable(_driver(ops, task))
     _keep(ops, task, broken)
     found = machine.Scope("full", "b" * 40, 301, store.in_ms(now), reason="wide")
+    judged = machine.Carry(1, "carried", "b" * 40, 301, store.in_ms(now))
     with transaction(ops.hub.pool) as connection:
         assert carry.due(connection) == ([], store.FIRST)
         assert carry.due(connection, 1) == ([], UUID(task))  # it was looked at, so the pass goes on behind it
         assert not scope.keep(connection, UUID(task), HEAD, found, now)
+        # it became unreadable after `due`: red before, the error ended the whole pass of the reader
+        assert not carry.keep(connection, UUID(task), HEAD, [judged], now)
     assert _driver(ops, task) == broken
 
 
@@ -662,13 +743,19 @@ def test_a_failure_of_the_joint_run_alone_is_logged(caplog: pytest.LogCaptureFix
 
 def test_when_an_unreadable_state_is_given_up() -> None:
     since = parse_time("2026-12-31T08:00:00.000Z") - failing.UNREAD_WAIT
+    long = format_time(since - timedelta(milliseconds=1))
     kept = {
-        "bound": {"count": 3, "since": format_time(since)},
-        "over": {"count": 3, "since": format_time(since - timedelta(milliseconds=1))},
-        "no time": {"count": 1},
+        "bound": {"count": 3, "since": long, "unreadable_since": format_time(since)},
+        "over": {"count": 3, "since": long, "unreadable_since": long},
+        "no time": {"count": 1, "unreadable_since": None},
+        "before the key": {"count": 3, "error": "KeyError", "since": long},
     }
     failures = _failures(cast(Any, None), kept)
-    assert [failures.over(key) for key in ("bound", "over", "no time", "none")] == [False, True, True, False]
+    assert [failures.over(key) for key in (*kept, "none")] == [False, True, True, False, False]
+    # an entry of a hub before the key: the wait begins with this pass, and the count goes on
+    assert failures.read({"before the key": {"step": "checks"}}) == {}
+    now = format_time(failures.now)
+    assert failures.found == {"before the key": {**kept["before the key"], "unreadable_since": now}}
 
 
 def test_what_is_kept_of_a_failure_and_when_it_is_shown() -> None:

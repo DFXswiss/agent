@@ -815,15 +815,16 @@ This amends the addendum "The hub leads every pull request": what it says for th
   That failure ends the starts of the pass, because the start for another job of the task would mostly fail for the same reason; the next pass begins with the job whose start failed least often.
   A closing job whose record cannot be written is not kept, because the job names the record.
 - **The way back for a state the machine cannot read.**
-  Such a state does not recover by itself, so it stays as it is stored only for 15 minutes after its first failure (`failing.UNREAD_WAIT`), in which a repaired hub finds it whole.
+  Such a state does not recover by itself, so it stays as it is stored only for 15 minutes after the first pass that could not read it (`failing.UNREAD_WAIT`), in which a repaired hub finds it whole.
+  Failures of another kind before that pass, for example statements that ran into their time limit, use up nothing of this wait.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
   What reads by itself stays: the rounds, and for the same head its carried reviews, its scope and its closing step.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
-  A hand-back is given once more, because nothing else continues that pull request.
+  A hand-back is given once more, because nothing else continues that pull request; while it waits for another job it stays given up and its failures stay counted.
   Known limit: a session may get a job to fix the head or its conflict a second time.
 - **Counting and showing.**
-  The driver state keeps under `failed` the failures in a row per pull request, with the class of the error and since when, never the error's text, which may hold data.
+  The driver state keeps under `failed` the failures in a row per pull request, with the class of the error, since when, and for a state that cannot be read since when that is so (`unreadable_since`), never the error's text, which may hold data.
   From the third on, the next step of the pull request is `step_failed` with that class, and one audit row `task.mode_driver` with that reason is written.
   The count stops at three, so a failure that stays writes nothing more, and the first decision that works removes the entry.
 - **The whole decision.**

@@ -1972,8 +1972,8 @@ def _from(value: dict[str, Any] | None, *, over: bool) -> machine.State | None:
     """The kept state `value` to decide from; None for one the machine cannot read and gives up (`over`,
     `failing.Failures.over`), before that its error: the pull request keeps it as it is stored."""
     try:
-        return machine.State.of(value)
-    except Exception:
+        return failing.state_of(value)
+    except failing.Unread:
         if not over:
             raise
         return None
@@ -2156,6 +2156,15 @@ def _others_after(
     return found
 
 
+def _still_unread(failures: failing.Failures, kept: Kept) -> None:
+    """The states the pass keeps as they are stored (`kept`, by their key in `failures`) that cannot be read: one given
+    up stays given up (`failing.Failures.still`), for example a hand-back whose new job waits for another one's
+    (`_one_job`). Else its wait would begin again."""
+    for key, value in kept.items():
+        if failing.readable(value) is None:
+            failures.still(key)
+
+
 def step(
     connection: Connection,
     task_id: UUID,
@@ -2235,6 +2244,7 @@ def step(
     rows, told = _told(decisions + ended + held)
     others_after = _others_after(decisions + ended + held, stored_others, raw, now, failures=failures)
     own = next((item for item in decisions if item.key is None), None)
+    _still_unread(failures, others_after if own is not None else {**others_after, name: base})
     moved = swapped or (own is not None and (own.anew or own.after != own.before))
     if not moved and others_after == stored_others and failures.found == failures.kept:
         return None
