@@ -2243,7 +2243,7 @@ async def _check_facts(
         details = {
             "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
             "helpers": check_details.helpers(both[0], ignored or frozenset()),
-            "time_limit": await coordinator_checks.time_limited(read, repo, both[0], verdicts),
+            **await coordinator_checks.ended_outside(read, repo, both[0], verdicts),
         }
     facts: dict[str, Any] = {
         check_details.KEY: details,

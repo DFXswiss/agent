@@ -991,8 +991,9 @@ def _may_work(working: Working, pull: str, main: Newest) -> tuple[bool, datetime
 def timed_out_of(
     connection: Connection, repo_id: UUID, head: str, base: str, found: dict[str, Any] | None
 ) -> tuple[int, ...]:
-    """The red check runs of the head that only their time limit ended (`machine.Facts.timed_out`), from the usable
-    facts of a red head (`agent_hub.prflow.facts.time_limited`); none without them."""
+    """The red check runs of the head that only their time limit or a proven failure of a runner or of GitHub ended
+    (`machine.Facts.timed_out`), from the usable facts of a red head (`agent_hub.prflow.facts.time_limited`); none
+    without them."""
     from agent_hub.prflow.facts import time_limited  # noqa: PLC0415 - the flow reads the coordinator's light checks
 
     return () if found is None else time_limited(connection, repo_id, head, base, found)
@@ -1291,6 +1292,11 @@ def _facts_of(
         or (light.platform_runs(repo) and not light_begun.has_begun(connection, repo_id, number, now, records=records))
     ):
         found = replace(found, light_absent=True)
+        if found.wait[0] == machine.LIGHT_MISSING:
+            from agent_hub.prflow import live  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+            lost, tried = live.starts_of(connection, repo_id, number, head)
+            found = replace(found, light_lost=lost, light_tried=tried)
     return _held(connection, task_id, found, pull, kept), device
 
 
