@@ -507,18 +507,27 @@ def test_a_fault_of_the_relay_itself_closes_the_end_and_is_logged(
     assert "a fault" in caplog.text
 
 
-def test_a_peer_that_is_gone_when_both_are_told_ends_the_pair() -> None:
-    class Gone:
+@pytest.mark.parametrize("gone", ["target", "source"])
+def test_a_peer_that_is_gone_when_both_are_told_ends_the_pair(gone: str) -> None:
+    told: list[str] = []
+
+    class Told:
+        def __init__(self, role: str) -> None:
+            self.role = role
+
         async def send(self, _message: str) -> None:
-            raise ConnectionClosed(None, None)
+            if self.role == gone:
+                raise ConnectionClosed(None, None)
+            told.append(self.role)
 
     async def body() -> None:
         relay = server.Relay(key=PRIVATE.public_key(), origin=ORIGIN)
         pair = server.Pair(0.0)
-        pair.ends = {"source": Gone(), "target": Gone()}  # type: ignore[dict-item]
+        pair.ends = {"source": Told("source"), "target": Told("target")}  # type: ignore[dict-item]
         text = Scene(relay, 0).ticket("target")
         found = ticket.check(text, key=PRIVATE.public_key(), relay=ORIGIN, now=relay.clock())
         await relay._pump(pair.ends["target"], found, pair, second=True)
-        assert (pair.reason, pair.paired.is_set()) == ("source_left", False)
+        assert (pair.reason, pair.paired.is_set()) == (f"{gone}_left", False)
 
     run(body)
+    assert told == (["target"] if gone == "source" else [])  # a source that heard it would report a pairing

@@ -198,12 +198,12 @@ def _both_open(live: LiveHub, scene: Moves) -> tuple[dict[str, Actor], dict[str,
 def _heard(socket: ClientConnection) -> list[str]:
     """The types of all frames, hints too, until the socket is silent for half a second."""
     kinds: list[str] = []
-    while len(kinds) < 20:
+    while True:
         try:
             kinds.append(json.loads(socket.recv(timeout=0.5))["type"])
         except TimeoutError:
-            break
-    return kinds
+            return kinds
+        assert len(kinds) < 20, kinds
 
 
 def _gone(live: LiveHub, device: Actor) -> None:
@@ -283,6 +283,20 @@ def test_after_a_restart_a_decertified_device_loses_its_stream_before_it_renewed
     assert _next(sockets[renewing])["type"] == "run.relay"
     hint(UUID(devices[stream.PEER[renewing]].id), "decertified")
     assert _next(sockets[renewing])["reason"] == "not_found"
+
+
+@pytest.mark.parametrize("opening", ["source", "target"])
+def test_after_a_restart_an_end_that_opens_again_names_the_device_that_waits_at_the_relay(
+    live: LiveHub, scene: Moves, relay: server.Relay, opening: str
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    assert live.service.relay is not None
+    [(placement, phase)] = live.service.relay.choices
+    live.service.relay.choices.clear()  # a hub that restarted remembers none
+    _send(sockets[opening], "run.open", str(placement), opening, phase=phase)
+    assert _next(sockets[opening])["type"] == "run.relay"
+    hint(UUID(devices[stream.PEER[opening]].id), "decertified")
+    assert _next(sockets[opening])["reason"] == "not_found"
 
 
 def test_a_device_that_only_connects_again_keeps_its_stream(live: LiveHub, scene: Moves, relay: server.Relay) -> None:
