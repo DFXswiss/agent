@@ -351,10 +351,8 @@ def test_a_light_run_counts_as_it_stood_at_the_merge(
 
 def _mirrored(ops: Ops, kind: str, number: int, conclusion: str, at: datetime) -> None:
     """A run or status of the merged head in the mirror of GitHub."""
-    if kind == "status":
-        columns, values = "sha, context, state", ("ci", conclusion)
-    else:
-        columns, values = "head_sha, name, status, conclusion", ("ci", "completed", conclusion)
+    columns = "sha, context, state" if kind == "status" else "head_sha, name, status, conclusion"
+    values = ["ci", conclusion] if kind == "status" else ["ci", "completed", conclusion]
     digest = ("", "") if kind == "status" else (", fact_digest", ", sha256('x')")
     ops.desk.execute(
         f"INSERT INTO hub.gh_{kind} (id, repository_id, {columns}, as_of, written_at, source, seq, owner{digest[0]})"
@@ -442,17 +440,20 @@ def test_a_further_start_the_hub_carried_out_is_repeated(
 
 
 def test_waits_before_the_first_kept_hour_are_not_stored(ops: Ops) -> None:
-    since, _until = _period(ops)
+    """The same question each time, asked again once its answer is older than `KEPT`: the hub's clock stands still, so
+    without moving it two questions would carry the same time and neither would be the newest."""
+    since, until = _period(ops)
+    period = {"since": format_time(since), "until": format_time(until)}
     task, _repo = _led(ops, since)
     ops.desk.execute(
         "INSERT INTO hub.platform_role (user_id, role, granted_seq) VALUES (%s, 'operator', 1)", ops.scene.writer.id
     )
 
     def waits() -> tuple[Any, Any]:
-        ops.desk.execute("UPDATE hub.coordinator_figures SET computed_at = computed_at - interval '1 hour'")
-        _ask(ops, [task], actor=ops.scene.writer)
+        ops.hub.clock.advance(figurestore.KEPT.total_seconds() + 1)
+        _ask(ops, [task], actor=ops.scene.writer, **period)
         assert figurestore.run_pass(_context(ops)) == 1
-        answer = _ask(ops, [task], actor=ops.scene.writer)[1]
+        answer = _ask(ops, [task], actor=ops.scene.writer, **period)[1]
         own = answer["figures"]["all"]["figures"]["github_waits"]
         return (own["count"], own["not_measured"]), _hub_waits(answer)
 
@@ -461,6 +462,7 @@ def test_waits_before_the_first_kept_hour_are_not_stored(ops: Ops) -> None:
     assert waits() == ((None, "not_stored"), (None, None, "not_stored"))
     _hub_waited(ops, since)
     assert waits() == ((2, None), (6, 70, None))
+    assert ops.desk.rows("SELECT count(*), count(DISTINCT question) FROM hub.coordinator_figures") == [(3, 1)]
 
 
 @pytest.mark.parametrize(
