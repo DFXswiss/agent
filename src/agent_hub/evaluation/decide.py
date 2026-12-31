@@ -38,7 +38,9 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
-   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions),
+   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions)
+   with the condition that holds the head (`tree.HOLD`, `_hold`: no page and no command calls a pull request merge ready
+   while the decision holds it, `agent_hub.pulls.review_source.held_by`),
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). A
    verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as `unknown`
@@ -78,7 +80,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge import check_details, holds, review_columns
 from agent_hub.db.pool import transaction
 from agent_hub.features import (
     E93_AGENT_DB_AUTHORITY,
@@ -322,7 +324,8 @@ class Decision:
     request's current ones or a decision of newer inputs is stored (`_WRITE_GUARDED`, only while the switch
     `records_decide` is on), so this one is stale and nobody may act on it."""
     rules: dict[str, Any] | None = field(default=None, compare=False)
-    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`), None when it failed."""
+    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`) and, while it holds the head,
+    the condition that does (`tree.HOLD`); None when the assessment failed."""
     owned: bool = field(default=False, compare=False)
     """The assessment found the pull request to be a merge owner's and lifted that person's exemption (provenance
     `from_owner`); not stored, the merge executor reads it (`engine.judged`, `executor._owner_gone`)."""
@@ -356,6 +359,29 @@ def gates(switches: Switches) -> tuple[str, ...]:
     if not switches.enabled(MERGE_CRITERIA_HUB) or not engine.keeps_criteria():
         found.append(engine.CRITERIA)
     return tuple(found)
+
+
+def _hold(
+    rules: dict[str, Any],
+    blockers: Sequence[str],
+    repo: str,
+    base: str,
+    row: Sequence[Any],
+    now: datetime,
+    *,
+    classes: bool,
+) -> dict[str, Any] | None:
+    """The condition that holds the head, as every page and the command line name it (`tree.held`), from the same row
+    the decision is on. It is only the name of the first blocker: one that cannot be given is left out, a page then says
+    that the hub has not judged the head (`agent_hub.pulls.review_source.held_by`), and the decision stays."""
+    facts = row[4] if isinstance(row[4], dict) else {}
+    try:
+        details = tree.details_of(facts.get(check_details.KEY))
+        count = row[OPEN_BLOCKERS] if classes else None
+        return tree.held(rules, blockers, base=base, now=now, details=details, count=count)
+    except Exception as error:
+        LOG.warning("evaluation.decide hold repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
+        return None
 
 
 def decision_of(
@@ -408,6 +434,9 @@ def decision_of(
         blockers = (*hub_gates, *blockers)
         verdict = "blocked" if verdict in ("merge", "person") else verdict
     method = found.provenance.get("merge_method") if verdict in ("merge", "person") else None
+    hold = _hold(rules, blockers, repo, base, row, now, classes=classes)
+    if hold is not None:
+        rules[tree.HOLD] = hold
     return Decision(
         verdict,
         assessed,

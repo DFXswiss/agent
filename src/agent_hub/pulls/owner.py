@@ -12,9 +12,10 @@ everyone else, and for an owner without a listed and coordinated repository of t
   marker (`agent_hub.pulls.skips`), each with its file, line and kind (`marker`).
 
 **The open pull requests** are counted once each, by the first of `PULL_STATES` that holds: `conflict`, `red` (the CI of
-the head failed), `ready` (the stored `merge_ready` as `review_source.SHOWN` answers it), `review` (no draft, or a draft
-whose head has a Review 1) and `progress`. A draft comes last on purpose: a conflict or a red check of a draft counts as
-one. A release pull request (`hub.core_pull.release`) is none of them, it stands in `releases`.
+the head failed), `ready` (the stored `merge_ready` as `review_source.SHOWN` answers it, so never one the hub's merge
+decision holds), `review` (no draft, or a draft whose head has a Review 1; one the hub holds counts here) and
+`progress`. A draft comes last on purpose: a conflict or a red check of a draft counts as one. A release pull request
+(`hub.core_pull.release`) is none of them, it stands in `releases`.
 
 **A row of a list** (`JUDGED`) is judged at the time of the request, by the rules of the checks of the lists
 (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`): `reason` says why it does not pass, `failed`
@@ -582,7 +583,7 @@ def overview(
     """`GET /v1/orgs/{org}/github/{owner}` (module docstring) for the member `user`, `owner` in lower case; `records` is
     the switch `records_decide` (`review_source.params`), `limit` the rows of the table of the ignored, all without
     it."""
-    params = {**_params(org, owner, now), **review_source.params(records), "limit": IGNORED_MAX}
+    params = {**_params(org, owner, now), **review_source.params(records, now), "limit": IGNORED_MAX}
     rows = _repos(connection, params)
     lists = _lists_of(rows, connection.execute(LIST_COUNTS, params).fetchall())
     heads = _heads(connection, rows)
@@ -636,7 +637,7 @@ def entries(
         found = replace(found, list=TESTS, branch="develop")
     params = {
         **_params(org, owner, now),
-        **review_source.params(records),
+        **review_source.params(records, now),
         "branch": found.branch,
         "lists": list(LISTS) if found.list is None else [found.list],
         "repo": None if found.repo is None else f"{owner}/{found.repo}",

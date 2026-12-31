@@ -5997,7 +5997,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{pulls:[pull], more, next}` (read resource `org.pulls`)
   - A `pull` is `{id, repo, alias, number, title, author, draft, labels, state, base, head, head_sha, merged_by, created_at, updated_at, merged_at, closed_at, review_decision}`;
     with `{mergeable, mergeable_for, mergeable_current, mergeable_pending_since, ci, ci_counts, review1, review2, comments, comment}`;
-    and `{class, counted, merge_ready, release, read_at, written_by, delivery_seq, task, ignored}`.
+    and `{class, counted, merge_ready, merge_hold, release, read_at, written_by, delivery_seq, task, ignored}`.
+  - `merge_ready`, the class `merge_ready`, both filters and every count of them hold only while the hub's stored merge decision holds nothing (ADR-1869 section 7, contracts/changes/PULL-MERGE-HOLD.md).
+    `merge_hold` (`{kind, found:{code, values}}`) names the condition of the merge that holds a pull request whose reviews, checks and merge state are clean, as the tree of the merge conditions names it, else null; its class is `waiting`.
   - `limit` (1–50, without it 1000) makes a page shorter, and with it `total=true` adds `total` to the first page: the pull requests of the filter, at most 1,001, which says more than 1,000 (contracts/changes/LISTS-REPOSITORIES.md).
   - At most 1000 per page, newest repository row and number first; `more` true: the next page with `after` the ID `next`; an `after` that names no pull request of the organization is `400 request_invalid`.
     No pull request is on two pages; one that enters or leaves the filter between two pages can be on none of them.
@@ -6111,7 +6113,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Query, every one optional: `kind` `feature` (default), `release` or `all`; `repo` an entry of the setting (`owner/name`, any case); `state` and `next` one of the words below; `wg` a workgroup; `person` a user ID or `none`, the latter not with `wg` (`400 request_invalid` at `/person`); `age` `day`, `week` or `month`.
   - Its order and pages: `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
   - `limit`, optional as well: the pull requests of the page, 1 to 50 (default 50; contracts/changes/LISTS-OPEN-PULLS.md).
-  - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, age, task, task_hidden, person_id, next, work}], more, next, counted_at}` (read resource `org.pull_open_all`; histogram label `open_all`).
+  - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, merge_hold, age, task, task_hidden, person_id, next, work}], more, next, counted_at}` (read resource `org.pull_open_all`; histogram label `open_all`).
   - `work` (`{kind, step, unknown, by, since, until, overdue}`, ADR-3368, contracts/changes/PULLS-NEXT-STEP.md) says what happens next on the pull request, who has the step, since when and until when.
     - `kind` is `running`, `ordered`, `waiting`, `owner` (only the owner's merge is missing), `idle` (none of these: nothing works on it) or `hidden` (its task lies in a workgroup the caller does not read).
     - The job `coordinator.next_steps` works it out every five seconds and stores it with the row (`hub.core_pull_shown`); the request reads the stored answer.
@@ -6131,6 +6133,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `sort=state` orders by the same sequence, then newest first.
   - `waiting` needs Review 1 and Review 2 on the head without defects, for every author (ADR-1153); which reviews a merge needs is in `docs/a38.md`, "Which reviews Ready and a merge need".
     A superseded pull request, a release one as well, that is otherwise ready is `waiting`, too, since `superseded` keeps it from its merge.
+    So is one that only a condition of the hub's merge holds: `merge_hold` names it, stored by the job with the state, else null (contracts/changes/PULL-MERGE-HOLD.md).
   - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`.
   - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup.
   - `next` says who acts next, the same for every reader, derived with `work` by one function (`agent_hub.coordinator.nextstep.actor`):

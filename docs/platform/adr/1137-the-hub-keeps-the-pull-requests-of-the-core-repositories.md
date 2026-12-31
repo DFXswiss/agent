@@ -245,6 +245,7 @@ The stored flag is `merge_ready`, and its count is `merge_ready`; there is no ot
 Since [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) the waiver of `one_review_authors` lets no pull request merge: every merge needs Review 1 and a defect-free Review 2 of the merged head.
 Since #2451 `merge_ready` takes that same rule, so no page or answer shows a pull request ready to merge that the merge refuses for its reviews; the waiver stays the Ready rule's alone (ADR-1153 decision 1).
 Changed on 2026-12-30: which reviews Ready and a merge need, and who still reads `one_review_authors`, is in `docs/a38.md`, "Which reviews Ready and a merge need", alone; `merge_ready` keeps asking for both reviews.
+Changed by #4602: the column keeps these facts, and a read answers `merge_ready`, its class and its count only while the hub's stored merge decision holds nothing; `merge_hold` names the condition otherwise ([ADR-1869](1869-e93-agent-db-authority-implementation.md) section 7).
 A row the reader wrote under the waiver before differs from what its facts give and is read again at the next reconciliation (`agent_hub.pulls.reader._differs`).
 A `core_pull` row whose review counts nobody read after the merge (one written only from the merge's delivery) is written with `written_by` `delivery`, and the reader writes it again once it read the review comments of the merged head (ADR-1153, decision point 4).
 

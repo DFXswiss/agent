@@ -51,6 +51,7 @@
               ]
             }
           },
+          "merge_hold": { "$ref": "../common.json#/$defs/merge_hold" },
           "task": {
             "anyOf": [
               {
