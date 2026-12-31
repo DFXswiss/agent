@@ -270,8 +270,18 @@ def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop") -
     return format_time(built)
 
 
+def constrained(checkpoints: Checkpoints) -> None:
+    """The workgroup publishes its merge constraints: green checks and one approval."""
+    criteria = {"passed_verdicts": 0, "verdict_profile": "review", "checks_green": True, "github_approvals": 1}
+    kept = {"scope_seq": 0, "event_id": None, "separate_duties": False, "protected_branches": []}
+    route = f"/v1/workgroups/{checkpoints.scene.wg}/merge-constraints"
+    found = checkpoints.scene.writer.browser.put(route, json={**kept, "merge_criteria": criteria})
+    assert found.status_code == 200, found.text
+
+
 def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: Checkpoints) -> None:
     """Red before: every entry that rests on the facts was unknown while the hub kept the facts of this head."""
+    constrained(checkpoints)
     pull(checkpoints, NUMBER)
     facts(checkpoints)
     built = aged(checkpoints)
@@ -286,7 +296,13 @@ def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: 
     assert (entry(found, "no_draft")["state"], entry(found, "no_conflict")["state"]) == ("open", "met")
     assert entry(found, "review1_given")["found"]["code"] == "review_blocked"
     assert entry(found, "fresh_facts")["state"] == "running"
-    assert not {"unread", "never_read"} & {node["found"]["code"] for node in entries(found["points"])}
+    asked = [entry(found, tree.PLACES[code]) for code in (constraints.NOT_GREEN, constraints.APPROVALS)]
+    assert [(node["state"], node["found"]["code"], node["refreshing"]) for node in asked] == [
+        ("running", "checks_green", True),
+        ("open", "approvals_short", True),
+    ]
+    unread = [node["kind"] for node in entries(found["points"]) if node["found"]["code"] in ("unread", "never_read")]
+    assert unread == []
     assert found["done"] == sum(point["state"] in ("met", "not_needed") for point in found["points"])
     kept = checkpoints.outbox.desk.rows(
         "SELECT verdict, blockers FROM hub.core_pull_decision WHERE number = %s", NUMBER
