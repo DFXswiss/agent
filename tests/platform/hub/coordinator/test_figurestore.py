@@ -181,8 +181,9 @@ def test_the_figures_of_a_history_with_and_without_the_mode(ops: Ops) -> None:
     led, repo = _led(ops, since)
     alone = _alone(ops, repo, since)
     ops.desk.execute(
-        "INSERT INTO hub.github_budget_hour (identity, resource, hour, held_write, held_read, held_background,"
-        " longest_write, longest_read, longest_background) VALUES ('installation:1', 'core', %s, 1, 2, 0, 5, 70, 0)",
+        "INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min, held_write,"
+        " held_read, held_background, longest_write, longest_read, longest_background) VALUES ('installation:1',"
+        " 'core', %s, 5000, 0, 1, 2, 0, 5, 70, 0)",
         since.replace(minute=0, second=0),
     )
     status, asked = _ask(ops, [led, alone])
