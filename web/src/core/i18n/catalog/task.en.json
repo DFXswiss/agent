@@ -136,7 +136,7 @@
   "state.agent_starting": "Starting",
   "state.prompt_delivering": "Starting",
   "state.working": "Running",
-  "state.idle": "Waiting",
+  "state.idle": "Resting",
   "state.suspended": "Suspended",
   "state.resuming": "Resuming",
   "state.stopping": "Stopping",

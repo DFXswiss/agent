@@ -1936,7 +1936,8 @@ Task rows of a `scheduling` task carry
 `waiting_action` (`assign` for `no_device`, `automatic` for `placement_full` and `placement_offline` - no longer
 given, kept for tasks stored with them; absent otherwise): the step of the countdown panel (06-web.md §4.4).
 A task row also carries `waits` (ADR-4759): every part of the task that waits or that the hub cannot see, the oldest first and at most 20, each `{cause, since, until, session_id, operation_id}`, also while another part works; absent from an older hub.
-Its `state` is `pending` while nothing of the task works and something of it waits, and `unknown` while its device does not answer (02-data-model.md §2.4.1); the rows of the device API say `scheduling` for both, with the state itself in `task_state`.
+Every row of a session carries `meaning` (ADR-4759, `contracts/common.json#/$defs/session_meaning`): what the session does, `{kind, cause, since}`, while its `state` stays the one the device reported last; absent from an older hub.
+The `state` of a task is `pending` while nothing of the task works and something of it waits, and `unknown` while its device does not answer (02-data-model.md §2.4.1); the rows of the device API say `scheduling` for both, with the state itself in `task_state`.
 `wait_until` (time or null) only on the records of `pending` whose wait names a time (`pending/model_retry`, `pending/quota_wait` and `pending/github_wait`, HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2

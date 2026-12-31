@@ -4887,9 +4887,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
   Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
   Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
-- **Umsetzung:** teils – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) builds it for the tasks and gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+- **Umsetzung:** gebaut – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+  The hub stores it with the task and with each of its sessions, and every surface reads it there.
   The rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
-  What the row of a single session still shows differently stands under [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 
@@ -5260,13 +5260,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
-- Regel / Stelle: [E-106](#e-106) Waits shown as work
-  - Gebauter Stand heute: [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) stores each wait of a task as a wait with cause and beginning.
-    The row of a single session (`session_row` of the Agent API) still serves only the `state` its device reported last: it reads `working` while the device is silent or the model requests of the session are held.
-    The web client corrects it from the `waits` of the task (`web/src/core/sessions/shown.ts`), but not for a session whose task it does not hold or that stands beyond the 20 stored waits.
-    A program that reads only the session row learns nothing of the wait.
-    The word of a session that rests after its turn (`idle`) is "Waiting" in the web client, although it is no wait
-  - Schließt: the session row carries its meaning with cause and beginning from the hub, every surface reads it there, and the resting session gets a word of its own
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

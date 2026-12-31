@@ -143,7 +143,7 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
       session.sessionId,
       rowModel(session, t('consumption.model.none')),
       session.modelId ?? '',
-      t(`task.state.${shownState(session.sessionId, session.state, row.waits)}`),
+      t(`task.state.${shownState(session)}`),
     ].join(' ');
   const testId = 'task.consumption.sessions.page';
   return (

@@ -22,7 +22,7 @@ import { pullOnce } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
 import '../../../core/i18n/lazy/mainagent';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
-import { useShownState } from '../../hooks/useShownState';
+import { shownState } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -62,7 +62,7 @@ function NodeRow({ item }: RowProps<AgentNode>) {
   const session = node.entry.row;
   const origin = originOf(node.entry);
   const identity = ownIdentity(node, row.github_identity ?? null);
-  const shown = useShownState(session.session_id, session.state, session.task_id);
+  const shown = shownState(session);
   return (
     <div
       className={`flex flex-wrap items-center gap-2 text-sm ${INDENT[indentLevel(node.depth)]}`}

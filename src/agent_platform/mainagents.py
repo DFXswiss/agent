@@ -252,6 +252,8 @@ def agent_show(account: Account, task: str) -> dict[str, Any]:
                 "handle": handle(number) if depth == 0 else (handle(number, path) if isinstance(path, str) else None),
                 "parent_session_id": session.get("parent_session_id"),
                 "state": session.get("state"),
+                # what it does, as the hub stored it (ADR-4759; an older hub sends none)
+                **({"meaning": session["meaning"]} if isinstance(session.get("meaning"), dict) else {}),
                 "purpose": purposes.get(origin) if isinstance(origin, str) else None,
                 "github_identity": session.get("github_identity") or row.get("github_identity"),
                 "triggered_by": person,

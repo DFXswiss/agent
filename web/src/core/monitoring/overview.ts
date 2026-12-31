@@ -161,6 +161,8 @@ export interface MonitoredSession extends Sampled {
   readonly task_id: string;
   readonly wg_id: string;
   readonly state: string;
+  /** What the session does, stored by the hub (ADR-4759, `sessions/shown.ts`); absent from older hubs. */
+  readonly meaning?: unknown;
   /** The VM the session row names (the hub's `vm_id`), null without one. */
   readonly vm_id: string | null;
   readonly usage: Usage | null;
@@ -324,7 +326,8 @@ function session(item: unknown): MonitoredSession | null {
   const { session_id, task_id, wg_id, state, vm_id, usage, context_share } = item;
   const share = context_share as number | null;
   const total = isCount(item.workvms_total) && { workvms_total: item.workvms_total };
-  return { session_id, task_id, wg_id, state, vm_id, usage, context_share: share, ...total, ...part };
+  const does = item.meaning !== undefined && { meaning: item.meaning };
+  return { session_id, task_id, wg_id, state, ...does, vm_id, usage, context_share: share, ...total, ...part };
 }
 
 function workvm(item: unknown): MonitoredWorkvm | null {

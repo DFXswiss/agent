@@ -451,6 +451,9 @@ def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
     keys = ("session_id", "state", "running", "device_id", "vm_id")
     found = {key: session.get(key) for key in keys}
     shown = {**found, "model_id": model_of(session.get("model_id")), "binding": binding_of(session)}
+    # ADR-4759: what the session does, as the hub stored it (an older hub sends none)
+    if isinstance(session.get("meaning"), dict):
+        shown["meaning"] = session["meaning"]
     # ADR-1027 section 6: the missing part of the task's combination, as the hub names it (only while it is missing)
     detail = session.get("combination_detail")
     if isinstance(detail, str):

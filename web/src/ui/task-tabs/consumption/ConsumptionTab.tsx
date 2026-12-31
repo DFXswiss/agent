@@ -81,7 +81,7 @@ import { formatBytes, formatCores, formatDuration } from '../../../core/monitori
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
-import { useShownState } from '../../hooks/useShownState';
+import { shownState } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -229,7 +229,7 @@ export type SessionItem = Extract<Item, { kind: 'session' }>;
 export function SessionText({ item }: { readonly item: SessionItem }) {
   const { t, locale } = useI18n();
   const row = item.row;
-  const shown = useShownState(row.sessionId, row.state, item.task);
+  const shown = shownState(row);
   return (
     <span data-testid="consumption.session" data-session={row.sessionId} data-role={row.role}>
       {t('consumption.session.row', {
@@ -283,7 +283,7 @@ function sessionColumns(t: Translate, locale: Locale, open: (id: string) => void
       id: 'state',
       header: t('consumption.col.state'),
       kind: 'status',
-      cell: (item) => <SessionState session={item.row.sessionId} state={item.row.state} task={item.task} />,
+      cell: (item) => <SessionState row={item.row} />,
     },
     {
       id: 'tokens',

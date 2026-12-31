@@ -626,7 +626,9 @@ def named(account: Account, task: str, session: str) -> dict[str, Any]:
     row = sessions.session_row(account, session)["session"]
     if row.get("task_id") != task:
         raise PlatformError("invalid_argument", reason="session_not_in_task")
-    return {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
+    found = {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
+    # what the session does, as the hub stored it (ADR-4759; an older hub sends none)
+    return {**found, "meaning": row["meaning"]} if isinstance(row.get("meaning"), dict) else found
 
 
 ENDED_SESSION = (

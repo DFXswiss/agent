@@ -140,13 +140,15 @@ The first passes after the release bring the stored tasks to the new states, and
 - An installed command line client keeps waiting on a task state it does not know, which is right for both.
 - The hub's minimum runner version does not rise.
 - The migration `20261231131318_task_waits` only widens checks and adds a column with a default, so the previous hub version runs on the new schema.
+- The migration `20261231161500_session_meaning` adds a column without a value, so the previous hub version runs on it too.
 - The migration `20261231131418_task_active` replaces the partial index `task_working` by `task_active`, which holds every task that works, waits or is unknown.
 
 ## Consumers
 
 | Consumer | Result |
 |---|---|
-| `sessions/taskstate.py` | derives and writes the state, the reason, the beginning and `waits`; `settle` compares all four |
+| `sessions/taskstate.py` | derives and writes the state, the reason, the beginning, `waits` and the meaning of the sessions; `settle` compares all five |
+| `sessions/rows.py`, `monitoring/read.py`, `consumption/read.py`, `contexts/involvement.py`, `contexts/took_part.py`, `device/tasks.py` | serve the stored `meaning` with every row of a session |
 | `operations/jobs.py` | the comparison covers every open task with a live part, not only `idle` and `working` |
 | `sessions/signals.py` | also follows working sessions and test attempts on the device |
 | `attention/derive.py`, `attention/store.py`, `attention/read.py`, `attention/jobs.py` | categories, reasons and counters of section 5; the passed end of a wait is no matter of the record alone any more, the task is derived again |
@@ -168,15 +170,31 @@ The first passes after the release bring the stored tasks to the new states, and
 | Web client | reads the stored values and maps words only; a counter an older hub does not send reads as 0 |
 | Native menu bar app | counts running tasks from `open_working` and shows the waits beside them |
 
-The row of a single session (`session_row`) serves the `state` its device reported last.
-The web client shows it together with the entry of that session in the `waits` of its task (`web/src/core/sessions/shown.ts`): `unknown` on a silent device, `pending` while the session itself waits.
+### The rows of the sessions
 
-Not built: the row itself says nothing of it, so a program that reads only `session_row` still finds `working` there, and so does a page that does not hold the task of the session or shows a session beyond the 20 stored waits.
-The gap stands in [KONZEPT part D](../KONZEPT.md#d-offen).
+`hub.session.meaning` holds what each live session does by the table of section 2: `{kind, cause, since}` with `work`, `wait`, `rest`, `end` or `unknown`.
+The derivation of the task writes it in the statement that stores the waits of the task, and only for a session whose meaning changed.
+`state` stays the state the device reported last, because the start, the pause and the end of a session have words of their own.
+
+- Every row of a session of the browser API serves the field: `session_row`, the monitoring overview, the consumption of a task and the sessions of a pull request; so does the task answer of the device API.
+  Subagents are sessions, so their rows carry it as well.
+- An end is read from the state itself, so the sessions of a closed task need no write.
+- A row without a stored meaning, written by a hub of the version before, is served as resting in a state of rest and as `unknown` without a cause in every other state, never as working.
+- An operation of a resting session does not change the meaning of that session: its turn has ended, and the operation stands in the `waits` of the task.
+- The web client maps the field to a word (`web/src/core/sessions/shown.ts`) and derives nothing from the task.
+  A resting session is called "Resting" ("Ruht").
+- The command line shows the field with the main session of a task.
+- Not served: the usage report of a workgroup in the device API, a list of figures that names the reported state only.
 
 ## Bounds
 
 - One statement reads the parts of a task: its main session, the live sessions that work, start or wait by the partial index `session_task_live`, and its running operations by `operation_task_running`.
   It replaces the two statements of `refresh_task`.
-- No read endpoint gets a statement; `waits` is a column of the task row.
+  The stored meanings of the live sessions are one more column of that statement, read by `session_task_live`.
+- The write gains no statement: the meanings that changed are written in the statement that stores the waits, by the primary key of the session.
+  A session another transaction holds is skipped, never waited for, and the comparison of section 6 brings it along.
+- A transition has recorded the `session` frame already, and that frame takes the new meaning.
+  Only a meaning that changes without a transition (a device that goes silent or returns, a wait that begins or ends) reads the frame of its session: the three statements of `rows.session_frames`, by the session's ID.
+  They run in the background for a device, and in the device's own push for a reported wait.
+- No read endpoint gets a statement; `waits` is a column of the task row and `meaning` one of the session row.
 - The subscribers of the device and test signals run on the notification worker, outside every request.

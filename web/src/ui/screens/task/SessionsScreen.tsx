@@ -57,7 +57,7 @@ function SessionLine({ item }: RowProps<SessionItem>) {
         <StartedAt item={item} />
       </span>
       <span className="order-3 min-w-0 md:order-none">
-        <SessionState session={sessionKey(item)} state={item.node.entry.row.state} />
+        <SessionState row={item.node.entry.row} />
       </span>
       <span className="order-2 ml-auto shrink-0 md:order-none md:ml-0">
         <SessionMenu item={item} rows={rows} />
@@ -113,7 +113,7 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
         text={(item) =>
           [
             sessionName(t, item.node, item.handle),
-            t(`task.state.${shownState(sessionKey(item), item.node.entry.row.state, row.waits)}`),
+            t(`task.state.${shownState(item.node.entry.row)}`),
             sessionKey(item),
           ].join(' ')
         }
