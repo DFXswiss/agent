@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { type PullState, PULLS_MAX } from '../../../src/core/pulls/checks';
-import { STATES_PAGES_MAX } from '../../../src/core/pulls/hubState';
+import { STATES_PAGES_MAX, STATES_REPOS_MAX } from '../../../src/core/pulls/hubState';
 import {
   beingChecked,
   checkPulls,
@@ -343,6 +343,33 @@ describe('readStatuses of a repository outside the core ones', () => {
     const states = await readStatuses(w.context, target(w), [{ repo: 'x/y', number: 1 }]);
     expect(states.get('x/y#1')).toBe('unavailable');
     expect(w.client.of(path(w))).toHaveLength(STATES_PAGES_MAX);
+  });
+
+  it('does not take a repository a full list of repositories lacks for one the hub does not keep', async () => {
+    // review of #4615: the hub names at most STATES_REPOS_MAX repositories and leaves the last ones by name out, while
+    // their pull requests stay on the pages (red before: `not_kept` for both)
+    const { w } = await world();
+    const full = Array.from({ length: STATES_REPOS_MAX }, (_item, index) => named(`x/r${index}`));
+    w.client.on(path(w), (_body: unknown, address: string) =>
+      address.includes('after=') ? page([shown('x/zz', 1)], []) : page([shown('x/r0', 1)], full, 'id 1'),
+    );
+    const refs = [
+      { repo: 'x/zz', number: 1 },
+      { repo: 'x/zz', number: 2 },
+      { repo: 'x/r0', number: 2 },
+    ];
+    const states = await readStatuses(w.context, target(w), refs);
+    const found = states.get('x/zz#1') as PullState;
+    expect(found).toMatchObject({ found: true, head_repo: null });
+    expect(found.reader ?? null).toBeNull();
+    // no page lists it, and the hub's list does not say whether it reads the repository
+    expect(states.get('x/zz#2')).toBe('unavailable');
+    expect(states.get('x/r0#2')).toBe('not_open');
+    // a list below the bound is complete: a repository it lacks is none of the hub's, and no page is read for it
+    const { w: small } = await world();
+    small.client.on(path(small), () => page([], full.slice(1), 'id 1'));
+    expect((await readStatuses(small.context, target(small), [refs[0]!])).get('x/zz#1')).toBe('not_kept');
+    expect(small.client.of(path(small))).toHaveLength(1);
   });
 
   it('fails only its own pull requests when the route fails or answers in another form', async () => {

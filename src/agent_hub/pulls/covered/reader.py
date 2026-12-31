@@ -45,6 +45,7 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.pulls import shown
 from agent_hub.pulls.covered import repos as covered
 from agent_hub.pulls.covered import store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard
@@ -193,6 +194,10 @@ class Reader:
     scope: github_access.Scope
     waiting: dict[UUID, Waiting] = field(default_factory=dict)
     monotonic: Any = time.monotonic
+    held: frozenset[UUID] = frozenset()
+    """The repositories the budget held in the pass before."""
+    outside_due: bool = True
+    """Whether a pass changed which repositories are outside the figures since that was stored (`_keep_outside`)."""
 
     async def run(self, context: Any) -> int:
         """One pass (module docstring); how many requests of it GitHub answered in full."""
@@ -216,12 +221,28 @@ class Reader:
         held_back = {repo.id for repo in wanted if not budget.admits(repo.full_name, now)}
         with transaction(context.pool) as connection:
             store.write_paused(connection, self.scope.org_id, held_back)
+        if held_back != self.held:
+            self.held, self.outside_due = frozenset(held_back), True
         ready = [repo for repo in wanted if repo.id not in self.waiting and repo.id not in held_back]
         for repo in ready[:RECONCILE_MAX]:
             if goes(repo):
                 done += await self._guarded(context, repo, self.reconcile(context, repo, budget))
         done += await self._read_due(context, by_id, goes)
-        return done + await self._read_new(context, by_id, goes)
+        done += await self._read_new(context, by_id, goes)
+        self._keep_outside(context)
+        return done
+
+    def _keep_outside(self, context: Any) -> None:
+        """Store which repositories are outside the figures (`shown.keep_outside`) when this pass changed that of one:
+        it read one completely for the first time, GitHub refused one or a read failed, a list was answered again, or
+        the budget holds other ones than before. The job `pulls.covered_repos` stores the same row only every 60 s, so
+        without this an answer would name a repository pending that the same answer counts. The first pass of a process
+        stores it in any case, and a pass that changed nothing runs no statement for it."""
+        if not self.outside_due:
+            return
+        with transaction(context.pool) as connection:
+            shown.keep_outside(connection, UUID(str(self.scope.org_id)))
+        self.outside_due = False
 
     async def _read_due(self, context: Any, repos: dict[UUID, store.Repo], goes: Any) -> int:
         allowed = [repo.id for repo in repos.values() if goes(repo)]
@@ -252,6 +273,7 @@ class Reader:
         except Unread:
             return 0
         except Refused as refusal:
+            self.outside_due = True
             self.waiting.pop(repo.id, None)
             with transaction(context.pool) as connection:
                 store.write_refused(connection, repo, str(refusal), context.clock())
@@ -261,6 +283,7 @@ class Reader:
         if code is None:
             return 0
         LOG.warning("pulls.covered repo=%s failed: %s (%s)", repo.id, code, kind)
+        self.outside_due = True
         self.waiting.pop(repo.id, None)
         with transaction(context.pool) as connection:
             store.write_failed(connection, repo, code, context.clock())
@@ -320,6 +343,7 @@ class Reader:
                 store.write_incomplete(connection, repo, started)
             else:
                 store.write_reconciled(connection, repo, started, interval)
+        self.outside_due = True  # the answered list ends a refusal or a failure, and may be the first complete one
         if new:
             self.waiting[repo.id] = Waiting(started, interval, new, {number: nodes[number] for number in new})
 
@@ -358,6 +382,7 @@ class Reader:
         found.numbers.discard(number)
         if not found.numbers:
             store.write_reconciled(connection, repo, found.started, found.interval)
+            self.outside_due = True
             del self.waiting[repo.id]
 
     async def _pull(self, repo: store.Repo, number: int) -> Pull | None:

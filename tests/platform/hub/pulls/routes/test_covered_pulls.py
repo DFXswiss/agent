@@ -591,6 +591,25 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
     assert rows == whole["pulls"]
 
 
+def test_the_repositories_of_the_states_end_at_their_bound_with_the_core_ones_kept(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4615: `repos` holds at most `REPOS_MAX` repositories. Every coordinated core repository stays, the
+    last other ones by name are left out, the answer is by name, and the pull requests of a repository that is left out
+    are on the pages all the same."""
+    world(seed)
+    seed.pull(seed.repo("example-org/extra", read_at=seed.now, reconciled_at=seed.now, coordinated=False), 1)
+    named = [one["repo"] for one in ask(desk, "states")["repos"]]
+    assert named == ["example-org/core", "example-org/extra", "example-org/other", "example-org/tool", "second-org/zoo"]
+    monkeypatch.setattr(states, "REPOS_MAX", 3)
+    cut = ask(desk, "states")
+    # the two coordinated ones first, then the first other one by name; the answer itself is by name
+    assert [one["repo"] for one in cut["repos"]] == ["example-org/core", "example-org/extra", "example-org/other"]
+    assert {repo for repo, _number in names(cut["pulls"])} == {*named}
+    monkeypatch.setattr(states, "REPOS_MAX", 2)
+    assert [one["repo"] for one in ask(desk, "states")["repos"]] == ["example-org/core", "example-org/other"]
+
+
 def test_the_states_refuse_an_unknown_place_and_a_stranger(desk: Desk, seed: CoveredSeed) -> None:
     nothing: dict[str, object] = {"pulls": [], "repos": [], "next": None, "more": False, **NOBODY}
     assert ask(desk, "states") == {**nothing, "unreadable": None, "pending": None}

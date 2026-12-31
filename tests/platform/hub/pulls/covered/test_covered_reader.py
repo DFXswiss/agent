@@ -192,6 +192,32 @@ def test_the_count_waits_until_every_new_pull_request_is_read(scene: Scene, monk
     assert dict(scene.world.countable())[NAME]
 
 
+def test_the_reader_stores_what_is_outside_the_figures_in_the_pass_that_changed_it(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4615: only the job `pulls.covered_repos` stored that row, every 60 s, so an answer named a repository
+    pending that the same answer counted. Red before: both still pending after the pass that read them completely."""
+    org = UUID(ORG)
+    assert shown.outside(scene.world.writer, org, True)["pending_total"] == 2  # as the other job stored it
+    scene.run()
+    assert dict(scene.world.countable()) == {NAME: True, QUIET: True}
+    found = shown.outside(scene.world.writer, org, True)
+    assert (found["pending_total"], found["pending"]) == (0, [])
+    # a pass that changes no such state runs no statement for the row, and the next reconciliation stores it again
+    stored: list[UUID] = []
+    keep = shown.keep_outside
+
+    def counted(connection: Any, ident: UUID) -> None:
+        stored.append(ident)
+        keep(connection, ident)
+
+    monkeypatch.setattr(shown, "keep_outside", counted)
+    assert scene.run(5) == 0
+    assert stored == []
+    scene.run(300)
+    assert stored == [org]
+
+
 # --- what a reconciliation finds
 
 
