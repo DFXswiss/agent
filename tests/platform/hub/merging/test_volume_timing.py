@@ -190,7 +190,7 @@ def test_the_statements_without_a_bound_stay_below_100_ms_at_volume(
     statements: dict[str, tuple[str, Any]] = {
         "requests._MERGED_AT (1,000 requests of one pull)": (requests._MERGED_AT, (*pull, HEAD)),
         "approvals._HOLDING (every record of a head, 10,479 texts)": (approvals._HOLDING, holding),
-        "trigger release_request_one_rollout (the same texts)": (REFERS, {**holding, "now": NOW}),
+        "trigger release_request_one_rollout (the same texts)": (REFERS, {**holding, "now": NOW, "open": OPEN_TEXT}),
         "requests._LIVE_LOCK (1,000 requests of one pull)": (requests._LIVE_LOCK, pull),
         "requests._PROVEN_WAITING (1,000 requests of one pull)": (requests._PROVEN_WAITING, pull),
         "executor._TRIED_AFTER (start of 50,000 tried)": (
