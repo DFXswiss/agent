@@ -101,7 +101,7 @@ What existed before this decision:
   Judged (`constraints.judged`, section 5): kept, current, undisputed constraints without passed verdicts and without separate duties.
   The link's organization must also be one the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from memory once per report), since the executor claims only their requests (`executor._BASES`); a link of another organization, and every link while the provider is not ready, waits `executor_unavailable` (WP-29a).
   A repository outside the organization's authorized scope waits `out_of_scope`, a workgroup that is not judged `constraints_unjudged`; each is decided again at its next report, and no device gets the order.
-  Only a refusal of exactly the head and a person's cancel count as `refused`, and a refusal or end of the executor never gives the attempt to a device instead.
+  Only a refusal of exactly the head and a person's cancel count as `refused` (a request that gave way to a person's is `outdated`, section 4), and a refusal or end of the executor never gives the attempt to a device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
   One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
   A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
@@ -350,6 +350,11 @@ What existed before this decision:
   Other authors and the repositories outside the core list keep the rule of before.
   A request of a person is never held by it.
   It takes the place of every request the hub itself asked for that is `queued`, whatever that one waits for; the hub's ends `cancelled` with `superseded`.
+  That end says nothing about the head: the link's attempt is `outdated`, no refusal is counted, and the same facts may be ordered again (`automerge.store._executed`).
+  While the person's request lives the hub orders nothing beside it; once it ended without the merge, for example because its grant ended, the hub's next pass orders the head again.
+  A link is ordered again also after the person cancelled that request, as a link beside a person's cancelled request always was.
+  A pull request without a link (origin `owner`) is not: a person's cancel, or a refusal of exactly the head, leaves its head to a person, as before (`merging.requests.GAVE_WAY`, `automerge.unlinked.head_asked`).
+  A person's cancel of the hub's own request stays a refusal of the head, also where a person's own merge then ends that request `superseded`.
   Where the hub's request had an attempt, the person's begins with one too, so the executor first reads at GitHub whether that attempt merged the head.
   Three requests of the hub are not replaced, because a write of them may still take effect: one that runs, one in GitHub's merge queue, and one that waits with `merge_unconfirmed` or `merge_unconfirmed_workflows`.
   The person's request is then refused `duplicate`; such a request ends by itself, after 10 minutes at the latest where it waits for the facts.

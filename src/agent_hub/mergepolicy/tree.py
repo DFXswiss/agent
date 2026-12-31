@@ -155,7 +155,7 @@ PLACES: Mapping[str, str] = {
     "attempts_exhausted": "last_attempt",
     "unclear": "last_attempt",  # GitHub gave the merge no clear answer (`merging.executor.UNCLEAR`)
     "cancelled": "last_attempt",
-    "superseded": "last_attempt",  # ended for the merge of a person's own account (`merging.requests._end_stopped`)
+    "superseded": "last_attempt",  # ended for the merge a person asked for (`merging.requests.SUPERSEDED`)
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
@@ -1137,7 +1137,8 @@ class Tree:
     def last_attempt(self) -> Node:
         attempt = self.source.attempt
         if attempt is not None and attempt.head_sha == self.source.head_sha:
-            reason = "cancelled" if attempt.state == "cancelled" else attempt.reason
+            stopped = attempt.state == "cancelled" and attempt.reason != "superseded"  # which names its own reason
+            reason = "cancelled" if stopped else attempt.reason
             named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
             if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)

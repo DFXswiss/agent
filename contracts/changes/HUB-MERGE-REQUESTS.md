@@ -103,6 +103,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
     A request waits without a reason while the hub has no writer (ADR-1660 section 7).
     `superseded`: a cancel stopped the request while it waited with `merge_unconfirmed` or `merge_unconfirmed_workflows`, and the merge a person's own account writes ended it `cancelled` and took its place (ADR-1660 section 4).
     It also ends every `queued` request of the hub when a person asks for the merge, except one in GitHub's merge queue and one that waits with `merge_unconfirmed` or `merge_unconfirmed_workflows`.
+    Such an end refuses nothing about the head: the hub may ask again once the person's request ended without the merge.
     The hub takes the base in first (ADR-1660 section 4, "The base is taken in"), only for its own automatic requests.
     While it waits, `queued`: `base_taking` (the base is merged into this head), `base_place` (another pull request with a common file goes first), `base_session` (a session or a conflict order works on the branch), `base_unread` (what the base changed did not read) and `base_unconfirmed` (no new head came within 10 minutes).
     Its ends, `refused`: `base_rounds` (three base merges in a row), `base_unwritable` (the hub cannot write the branch), `base_unverified` (GitHub did not verify the merge commit) and `base_refused` (GitHub refused, for example for a conflict).

@@ -426,6 +426,13 @@ def test_what_the_base_holds_back_shows_its_one_reason(reason: str) -> None:
     )
 
 
+@pytest.mark.parametrize("reason", ["superseded", "cancelled", None])
+def test_a_cancelled_request_names_the_merge_that_took_its_place(reason: str | None) -> None:
+    attempt = tree.Attempt(HEAD, "auto_merge", "cancelled", reason, NOW)
+    entry = path_of(answer(source(attempt=attempt)), "last_attempt")[-1]
+    assert entry["found"] == {"code": "attempt_failed", "values": {"reason": reason or "cancelled"}}
+
+
 @pytest.mark.parametrize("code", constraints.REASONS)
 def test_a_constraint_of_the_workgroup_that_does_not_hold_opens_its_entry(code: str) -> None:
     clean = source()
