@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.controller import LEDGER, NEW_DEFINITION, NEWER_HEAD, NOT_CHECKED
+from agent_runner.ci.controller import LEDGER, NEWER_HEAD, NO_HEAVY, NOT_CHECKED
 from agent_runner.ci.github import GIVEN_UP_S, Pull
 from agent_runner.ci.link import LinkDown
 
@@ -608,7 +608,7 @@ UNIT_ONLY = json.dumps(
 
 
 @pytest.mark.parametrize(
-    ("how", "note"), [("definition", NEW_DEFINITION), ("new head", NEWER_HEAD), ("refused", NOT_CHECKED)]
+    ("how", "note"), [("definition", NO_HEAVY), ("new head", NEWER_HEAD), ("refused", NOT_CHECKED)]
 )
 @pytest.mark.parametrize("mode", ["statuses", "both"])
 def test_an_ordinary_waiting_decision_ends_as_before_beside_another_pull_request(
@@ -616,7 +616,8 @@ def test_an_ordinary_waiting_decision_ends_as_before_beside_another_pull_request
 ) -> None:
     """Review 1 of #4658 at `ca20539a`: no start of ADR-4463 is in this course. The decision of `lint` waits, 8 closed,
     and the definition drops the check while the controller is down. 7 goes on without it, so nobody else ever reports
-    the name; its end was left out because 8 had reported on the commit. The rule of a left decision is not its rule."""
+    the name; its end was left out because 8 had reported on the commit. The rule of a left decision is not its rule.
+    A followed head gives a check its definition does not name the text of `_end_heavy`, as before."""
     scene, link = Scene(tmp_path, mode), StartsLink(Hub())
     scene.link = scene.control.link = link
     scene.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]

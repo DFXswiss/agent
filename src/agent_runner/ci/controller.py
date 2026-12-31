@@ -3042,8 +3042,8 @@ class Controller:
                 for key, known in sorted(self.parties.items())
             ],
         }
-        if self.unproven:  # until the first list of the repository's pull requests (`_mark_unproven`)
-            data["unproven"] = sorted(self.unproven)
+        # until the first list of the repository's pull requests (`_mark_unproven`), absent while empty
+        data |= {"unproven": sorted(self.unproven)} if self.unproven else {}
         if self.gated:  # ADR-1145 (`_gate`); absent while empty, as in a ledger of an older start
             data["gated"] = [[repo, number, sha] for repo, number, sha in self.gated]
         if self.past_review:  # ADR-4463; absent while empty, as in a ledger of an older start
