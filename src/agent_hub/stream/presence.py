@@ -22,9 +22,10 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
   (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
   split into several, and an entry goes `NAMED_KEPT_SECONDS` after the last frame that named the session. A connect
-  keeps the entries. Beside them stand the time of the newest frame, of the first frame after a silence and since when
-  the device's contact is unsteady (`FRAME`, `BACK`, `UNSTEADY`): only frames move the first two, so a connection that
-  ends before its first heartbeat says nothing. `worked_at`
+  keeps the entries apart, as the words of an earlier connection (`BEFORE`). Beside them stand the time of the newest
+  frame, of the first frame after a silence and since when the device's contact is unsteady (`FRAME`, `BACK`,
+  `UNSTEADY`): only frames move the first two, so a connection that ends before its first heartbeat says nothing.
+  `worked_at`
   keeps for each session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; a connect
   keeps it), so the watchdog also sees a turn that ended again (`agent_hub.failover.watchdog.Heard`). Both hold at most
   `KEPT_SESSIONS` sessions. A heartbeat that carries a
@@ -98,7 +99,12 @@ FRAME, BACK, UNSTEADY = "frame", "back", "unsteady"
 """The entries of `reported_states` beside the sessions, each a time of the hub or null: of the device's newest
 heartbeat frame; of the first frame after `SILENT_SECONDS` without one; and since when its contact is unsteady: the
 first connect, or first frame after a silence, since its frames last came for `NAMED_KEPT_SECONDS` without a silence. A
-connect is no word of the device: its connection may end before a heartbeat, so it moves neither of the first two."""
+connect is no word of the device: its connection may end before a heartbeat, so it moves neither of the first two. A
+row without `UNSTEADY` was written by a hub process of the release before, whose connect empties the column."""
+BEFORE = "before"
+"""The entry of `reported_states` with what the frames of earlier connections named, by session ID as beside it: a
+connect moves the entries there. The watchdog of the release before looks for a session beside it alone, so during a
+rollout it takes no word from before a connect for one of the present connection."""
 SILENT_SECONDS = 30
 """How long without a heartbeat frame a device counts as silent: two heartbeats."""
 AWAY_SECONDS = 300
@@ -130,12 +136,15 @@ def last_frame(row: str = "") -> str:
     )
 
 
+def _words(row: str = "") -> str:
+    """SQL: the entries of `reported_states` that are sessions the present connection named."""
+    return f"(COALESCE({row}reported_states, '{{}}'::jsonb) - '{FRAME}' - '{BACK}' - '{UNSTEADY}' - '{BEFORE}')"
+
+
 # an entry without a time (of a hub of `develop` from before the times, never of a release) goes
+_NAMED_AT = "CASE WHEN jsonb_typeof(e.value) = 'array' THEN (e.value ->> 1)::float8 END"
 _NAMED = (
-    _kept(
-        f"(reported_states - '{FRAME}' - '{BACK}' - '{UNSTEADY}')",
-        "CASE WHEN jsonb_typeof(e.value) = 'array' THEN (e.value ->> 1)::float8 END",
-    )
+    _kept(_words(), _NAMED_AT)
     + f" || (SELECT jsonb_build_object('{FRAME}', n.at,"
     f" '{BACK}', CASE WHEN {last_frame()} > n.at - {SILENT_SECONDS} THEN (reported_states ->> '{BACK}')::float8"
     " ELSE n.at END,"
@@ -143,8 +152,20 @@ _NAMED = (
     f" CASE WHEN (reported_states ->> '{BACK}')::float8 > n.at - {NAMED_KEPT_SECONDS}"
     f" THEN (reported_states ->> '{UNSTEADY}')::float8 END"
     f" ELSE COALESCE((reported_states ->> '{UNSTEADY}')::float8, n.at) END) FROM (SELECT %s::float8 AS at) n)"
+    f" || jsonb_build_object('{BEFORE}', " + _kept(f"(reported_states -> '{BEFORE}')", _NAMED_AT) + ")"
 )
-"""What a frame leaves in `reported_states`: the sessions, and its time as the three entries beside them take it."""
+"""What a frame leaves in `reported_states`: the sessions, its time as the three entries beside them take it, and the
+words from before the connection that are not too old yet."""
+_MOVED = (
+    f"jsonb_strip_nulls(jsonb_build_object('{FRAME}', p.reported_states -> '{FRAME}',"
+    f" '{BACK}', p.reported_states -> '{BACK}'))"
+    f" || jsonb_build_object('{UNSTEADY}', CASE WHEN p.last_heartbeat_at > %s"
+    f" AND p.reported_states ->> '{UNSTEADY}' IS NOT NULL THEN p.reported_states -> '{UNSTEADY}'"
+    f" ELSE EXCLUDED.reported_states -> '{UNSTEADY}' END,"
+    f" '{BEFORE}', COALESCE(p.reported_states -> '{BEFORE}', '{{}}'::jsonb) || {_words('p.')})"
+)
+"""What a connect leaves in `reported_states` of the row `p`: every word, as one from before the connection. The next
+frame bounds them (`KEPT_SESSIONS`), and further connects without a frame add none."""
 _WORKED = _kept("worked_at", "e.value::float8")
 
 
@@ -237,16 +258,14 @@ def connect(
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
         " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
         " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported,"
-        " reported_states = COALESCE(p.reported_states, '{}'::jsonb) || CASE"
-        f" WHEN p.last_heartbeat_at > %s AND p.reported_states ->> '{UNSTEADY}' IS NOT NULL THEN '{{}}'::jsonb"
-        " ELSE EXCLUDED.reported_states END",
+        f" reported_states = {_MOVED}",
         (
             device_id,
             instance,
             now,
             now,
             runner is not None,
-            Jsonb({UNSTEADY: now.timestamp()}),
+            Jsonb({UNSTEADY: now.timestamp(), BEFORE: {}}),
             now - timedelta(seconds=AWAY_SECONDS),
         ),
     )
@@ -335,6 +354,9 @@ def heartbeat(
             at - NAMED_KEPT_SECONDS,
             KEPT_SESSIONS,
             at,
+            Jsonb({}),
+            at - NAMED_KEPT_SECONDS,
+            KEPT_SESSIONS,
             Jsonb(worked),
             at - WORKED_KEPT_SECONDS,
             KEPT_SESSIONS,

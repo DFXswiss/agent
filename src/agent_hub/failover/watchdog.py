@@ -159,7 +159,7 @@ from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
-from agent_hub.stream.presence import BACK, SILENT_SECONDS, UNSTEADY, last_frame
+from agent_hub.stream.presence import BACK, BEFORE, SILENT_SECONDS, UNSTEADY, last_frame
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -378,10 +378,14 @@ three heartbeats. The first frame of a split heartbeat names only a part of the 
 
 def _heard_sql(session: str, device: str) -> str:
     """SQL: what the heartbeats of the device's connection say of a session (`Heard.of`), by the primary key of the
-    row; NULL for a device without a connection."""
+    row; NULL for a device without a connection. A row a hub process of the release before wrote (`UNSTEADY`) says
+    nothing of silences: its connect counts as `BACK`, as that release itself judges it."""
     return (
-        f"(SELECT jsonb_build_array(p.reported_states -> {session}, p.worked_at -> {session},"
-        f" extract(epoch FROM p.connected_at), {last_frame('p.')}, p.reported_states -> '{BACK}',"
+        f"(SELECT jsonb_build_array(COALESCE(p.reported_states -> {session},"
+        f" p.reported_states -> '{BEFORE}' -> {session}), p.worked_at -> {session},"
+        f" extract(epoch FROM p.connected_at), {last_frame('p.')},"
+        f" CASE WHEN p.reported_states ? '{UNSTEADY}' THEN p.reported_states -> '{BACK}'"
+        " ELSE to_jsonb(extract(epoch FROM p.connected_at)) END,"
         f" p.reported_states -> '{UNSTEADY}') FROM hub.device_presence p"
         f" WHERE p.device_id = {device} AND p.disconnected_at IS NULL)"
     )
@@ -440,7 +444,8 @@ class Heard:
         frame, so its state may have changed unheard; or none names it, and one said `working` within `HEARD_SECONDS` or
         the device's first frame after a silence came within that time, so the frame that names it may still come. A
         device whose heartbeats arrive without a silence and leave the session out ends each of them within
-        `HEARD_SECONDS`, and one whose contact stays unsteady within `HELD_SECONDS`, however often it connects."""
+        `HEARD_SECONDS`. One whose contact stays unsteady ends them within `HELD_SECONDS`, or within that time after
+        the last frame that named the session, however often it connects."""
         if self.silent:
             return True
         if self.named is not None:
@@ -451,7 +456,7 @@ class Heard:
 
 def heard(connection: Connection, device_id: UUID, session_id: UUID, now: datetime) -> Heard:
     """What the heartbeats of the device's connection say of the session."""
-    found = connection.execute(HEARD_SQL, (str(session_id), str(session_id), device_id)).fetchone()
+    found = connection.execute(HEARD_SQL, (*[str(session_id)] * 3, device_id)).fetchone()
     return Heard.of(None if found is None else found[0], now)
 
 

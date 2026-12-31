@@ -12,7 +12,8 @@ device with a load measurement and `NAMED_SESSIONS` sessions (`presence.heartbea
 what the frame names of the sessions, the history row with the free figure and its copy in one transaction), its
 `record_load` alone and the read of the reservations it adds
 (`diskroom.reservations` of one device), what the watchdog reads of a waiting session beside the heartbeats
-(`_watchdog`), the first heartbeat on columns a hub without their bound filled (`_first_trim`), and the five
+(`_watchdog`), the first heartbeat on columns a hub without their bound filled (`_first_trim`), a
+reconnect with full columns and the heartbeat after it (`_reconnect`), and the five
 device lists that serve the figure at the hub: `GET /v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and
 `GET /v1/workgroups/{wg}/device-candidates` (`agent_hub.workgroups.read`),
 `GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
@@ -88,6 +89,8 @@ BOUNDED = frozenset(
     {
         "presence.heartbeat (measured)",
         "presence.heartbeat (first trim)",
+        "presence.heartbeat (after a reconnect)",
+        "presence.connect (full columns)",
         "presence.record_load",
         "watchdog.ENDED_SQL",
         "watchdog.judged (waiting session)",
@@ -248,7 +251,7 @@ def _watchdog(
         for state in ("working", "idle"):
             _beat(connection, device, desk.hub.clock.advance(1), {session: state})
         now = desk.hub.clock()
-        assert _held(connection, device) == (presence.KEPT_SESSIONS, presence.KEPT_SESSIONS + 3)
+        assert _held(connection, device) == (presence.KEPT_SESSIONS, presence.KEPT_SESSIONS + 4)
         assert watchdog.judged(connection, own, device, "idle", now, now=now).ended is not None
         figures["watchdog.ENDED_SQL"] = _slowest(lambda: connection.execute(watchdog.ENDED_SQL, (own,)).fetchone())
         figures["watchdog.judged (waiting session)"] = _slowest(
@@ -266,8 +269,8 @@ def _watchdog(
 
 
 def _held(connection: Any, device: UUID) -> Any:
-    """How many entries the row of the device holds in `worked_at` and in `reported_states`: there three beside the
-    sessions, `presence.FRAME`, `BACK` and `UNSTEADY`."""
+    """How many entries the row of the device holds in `worked_at` and in `reported_states`: there four beside the
+    sessions, `presence.FRAME`, `BACK`, `UNSTEADY` and `BEFORE`."""
     return connection.execute(
         "SELECT (SELECT count(*) FROM jsonb_object_keys(worked_at)),"
         " (SELECT count(*) FROM jsonb_object_keys(reported_states)) FROM hub.device_presence WHERE device_id = %s",
@@ -288,6 +291,37 @@ def _beat(connection: Any, device: UUID, now: datetime, states: dict[str, str]) 
     assert beat.current
 
 
+def _reconnect(desk: Desk, figures: dict[str, list[float]]) -> None:
+    """A connect of a device whose columns are full, with as many words from before its last connect (Review 2 of
+    #4663), and the first heartbeat after it, which reads twice `presence.KEPT_SESSIONS` of them."""
+    device, window = UUID(desk.scene.device.id), desk.hub.config.device_online_seconds
+    connects, beats = list[float](), list[float]()
+    with desk.hub.pool.connection() as connection:
+        connection.autocommit = True
+        for turn in range(TRIES + 1):
+            for frame in range(presence.KEPT_SESSIONS // NAMED_SESSIONS):
+                now, states = desk.hub.clock.advance(1), {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}
+                started = time.perf_counter()
+                _beat(connection, device, now, states)
+                if turn and not frame:
+                    beats.append(time.perf_counter() - started)
+            now = desk.hub.clock.advance(1)
+            started = time.perf_counter()
+            with connection.transaction():
+                assert presence.connect(connection, device, "hub-reconnect", now, window) is not None
+            if turn:  # the first one has no words from before yet
+                connects.append(time.perf_counter() - started)
+            assert _held(connection, device) == (presence.KEPT_SESSIONS, 4)
+        ((before,),) = connection.execute(
+            "SELECT count(*) FROM hub.device_presence, jsonb_object_keys(reported_states -> %s::text)"
+            " WHERE device_id = %s",
+            (presence.BEFORE, device),
+        ).fetchall()
+        assert before == 2 * presence.KEPT_SESSIONS
+    figures["presence.connect (full columns)"] = connects
+    figures["presence.heartbeat (after a reconnect)"] = beats
+
+
 def _first_trim(desk: Desk, owner: psycopg.Connection[Any], figures: dict[str, list[float]]) -> None:
     """The first heartbeat on a row whose two columns a hub without the bound filled with `UNBOUNDED` sessions each
     (Review 2 of #4633): it reads them all once and leaves `presence.KEPT_SESSIONS`."""
@@ -305,7 +339,7 @@ def _first_trim(desk: Desk, owner: psycopg.Connection[Any], figures: dict[str, l
             started = time.perf_counter()
             _beat(connection, device, now, states)
             found.append(time.perf_counter() - started)
-            assert _held(connection, device) == (presence.KEPT_SESSIONS, NAMED_SESSIONS + 3)
+            assert _held(connection, device) == (presence.KEPT_SESSIONS, NAMED_SESSIONS + 4)
     figures["presence.heartbeat (first trim)"] = found
 
 
@@ -345,6 +379,7 @@ def test_the_free_figure_answers_within_100_ms_at_production_volume(
     browser = scene.writer.browser
     if not BASE:
         _watchdog(desk, owner, task, session, figures)
+        _reconnect(desk, figures)
         _first_trim(desk, owner, figures)
         built(browser)  # the stored answer of the fleet (`agent_hub.platform.fleet_store`)
     stack = hub.app.middleware_stack

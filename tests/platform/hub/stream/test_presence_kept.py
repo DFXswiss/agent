@@ -29,7 +29,7 @@ from tests.platform.hub.stream.support import CAPACITY
 
 ONE = "hub-one"
 TWO = "hub-two"
-BESIDE = {presence.FRAME, presence.BACK, presence.UNSTEADY}
+BESIDE = {presence.FRAME, presence.BACK, presence.UNSTEADY, presence.BEFORE}
 
 
 @pytest.fixture(autouse=True)
@@ -152,8 +152,8 @@ def test_the_last_heartbeat_survives_a_disconnect(hub: HubHarness, scene: Scene)
 def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, scene: Scene) -> None:
     """ADR-371, addenda of 2026-12-31: the row keeps the session states the heartbeats name for the watchdog, each until
     a later frame names the session again and `NAMED_KEPT_SECONDS` at most; a heartbeat writes no history row for them,
-    and a connect keeps them. Beside them stand the times of the newest frame, of the first after a silence and since
-    when the device's contact is unsteady."""
+    and a connect keeps them as words from before it. Beside them stand the times of the newest frame, of the first
+    after a silence and since when the device's contact is unsteady."""
     device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000004")
     other = UUID("01a20000-0000-7000-8000-000000000005")
 
@@ -168,10 +168,10 @@ def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, 
             return int(row.fetchone()[0])  # type: ignore[index]
 
     connected, _ = _connect(hub, device, ONE)
-    unsteady = {presence.UNSTEADY: connected.timestamp()}
+    unsteady: dict[str, Any] = {presence.UNSTEADY: connected.timestamp(), presence.BEFORE: {}}
     assert named() == unsteady
 
-    def beside(frame: datetime, back: datetime) -> dict[str, float]:
+    def beside(frame: datetime, back: datetime) -> dict[str, Any]:
         return {presence.FRAME: frame.timestamp(), presence.BACK: back.timestamp()} | unsteady
 
     first = connected + timedelta(seconds=1)
@@ -200,9 +200,11 @@ def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, 
         # of an ended connection nothing counts
         assert watchdog.heard(connection, device, session, hub.clock()) == watchdog.Heard()
     last = named()
+    words = {key: value for key, value in last.items() if key not in BESIDE}
+    assert set(words) == {str(session), str(other)}
+    last = {key: value for key, value in last.items() if key in BESIDE} | {presence.BEFORE: words}
     connected, _ = _connect(hub, device, TWO)
     assert named() == last
-    assert str(session) in last
     assert _do(hub, presence.disconnect, device, TWO, connected, hub.clock.advance(1)) is True
     hub.clock.advance(_window(hub))
     connected, _ = _connect(hub, device, ONE)
@@ -246,6 +248,62 @@ def test_a_heartbeat_through_a_hub_of_the_release_before_is_a_word_of_the_device
     beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
     assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(15), **beat).current
     assert not _works(hub, device, session)
+
+
+def test_a_watchdog_of_the_release_before_reads_no_word_from_before_a_connect(hub: HubHarness, scene: Scene) -> None:
+    """Review 2 of #4663: during a rollout it took the state a session had before the connect for one of the present
+    connection, judged it at once and could end a session at work. Without a word it waits 45 s from the connect."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-00000000000e")
+
+    def read() -> Any:
+        with hub.pool.connection() as connection:
+            row = connection.execute(
+                "SELECT p.reported_states -> %s::text FROM hub.device_presence p WHERE p.device_id = %s",
+                (str(session), device),
+            )
+            return row.fetchone()[0]  # type: ignore[index]
+
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    named = hub.clock()
+    assert _do(hub, presence.heartbeat, device, now=named, states={str(session): "idle"}, **beat).current
+    assert read() == ["idle", named.timestamp()]
+    hub.clock.advance(5)
+    connected, _ = _connect(hub, device, TWO)
+    beat |= {"instance": TWO, "connected_at": connected}
+    assert read() is None
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), **beat).current  # names a part only
+    assert read() is None
+    with hub.pool.connection() as connection:  # the present one knows the word and that it is from before
+        heard = watchdog.heard(connection, device, session, hub.clock())
+    assert (heard.named, heard.before) == ("idle", True)
+
+
+def test_a_connection_to_a_hub_of_the_release_before_protects_as_there(hub: HubHarness, scene: Scene) -> None:
+    """Review 2 of #4663: that release writes no first frame after a silence, so after its first, partial frame the
+    session at work the second one names was judged. Its connect protects for 45 s, as its own watchdog has it."""
+    device = UUID(scene.device.id)
+    session, other = (UUID(f"01a20000-0000-7000-8000-00000000001{n}") for n in "ab")
+    _connect(hub, device, ONE)
+    connected = hub.clock.advance(60)
+    connect = (
+        "UPDATE hub.device_presence SET hub_instance = %s, connected_at = %s, last_heartbeat_at = %s,"
+        " reported_states = NULL WHERE device_id = %s"
+    )
+    assert _old_code(hub, connect, TWO, connected, connected, device) == 1
+    assert _works(hub, device, session)
+    frame = (
+        "UPDATE hub.device_presence SET last_heartbeat_at = %s,"
+        " reported_states = jsonb_build_object(%s::text, jsonb_build_array('idle', %s::float8)) WHERE device_id = %s"
+    )
+    now = hub.clock.advance(1)
+    assert _old_code(hub, frame, now, str(other), now.timestamp(), device) == 1
+    assert _works(hub, device, session)
+    assert not _works(hub, device, other)
+    now = hub.clock.advance(watchdog.HEARD_SECONDS - 2)
+    assert _old_code(hub, frame, now, str(other), now.timestamp(), device) == 1
+    assert _works(hub, device, session)
+    assert not _works(hub, device, session, 1)
 
 
 def test_the_hub_keeps_when_a_heartbeat_last_named_a_session_at_work(hub: HubHarness, scene: Scene) -> None:
