@@ -206,11 +206,9 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept", "found_again", "opened_at")
+DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept")
 """The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
-immutable ID of the repository of the head, whether the response cache gave it (`github.ops.confirmed`), that a
-creation found the session's own pull request again, which an earlier operation opened, and GitHub's time of the
-creation of that pull request (`github.pulls`). The
+immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`). The
 session's answer, the `operation.result` event and the sealed result
 never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
 rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
@@ -364,10 +362,7 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     ),
     # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`)
     "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept"),
-    "github.create_pull_request": (
-        *("number", "url", "id", "draft", "existing", "fork"),
-        *("head_repo_id", "found_again", "opened_at"),
-    ),
+    "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork", "head_repo_id"),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
     "github.checkout": ("commit_sha", "repo"),

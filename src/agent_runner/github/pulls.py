@@ -448,16 +448,7 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
     }
     if existing:
         found["existing"] = True
-    return {**found, **head_repo(pull), **opened_at(pull)}
-
-
-def opened_at(pull: Mapping[str, Any]) -> dict[str, str]:
-    """`{opened_at}`, GitHub's `created_at` of the pull request (UTC, as `YYYY-MM-DDTHH:MM:SSZ`), where the answer names
-    a valid one, else `{}`. Only this device's plain `result` column keeps it (`records.DEVICE_ONLY`): it tells when a
-    pull request the session found again after a lost answer (`found_again`) was opened, by GitHub's clock, which the
-    row of the operation that found it does not (`contexts.store.pull_of_branch`, follow-up of #4532)."""
-    created = _time(pull.get("created_at"))
-    return {} if created is None else {"opened_at": created.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    return {**found, **head_repo(pull)}
 
 
 def _time(value: object) -> datetime | None:
@@ -498,19 +489,17 @@ async def _earlier_span(ctx: OperationContext, created: datetime) -> bool:
         return await cursor.fetchone() is not None
 
 
-async def _own(ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], *, posted: bool) -> str | None:
-    """Who of the session opened `pull` (module docstring): `posted` where this operation may have sent its `POST`
-    (`posted`), `earlier` where an earlier operation of the session did, whose answer was lost; None: not the
-    session."""
+async def _own(ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], *, posted: bool) -> bool:
+    """The session opened `pull` itself (module docstring); `posted`: this operation may have sent its `POST`."""
     user, created = pull.get("user"), _time(pull.get("created_at"))
     author = user.get("id") if isinstance(user, dict) else None
     if client.account is None or author != client.account or created is None:
-        return None
+        return False
     started = getattr(ctx.operation, "created_at", None)
     skew = timedelta(seconds=OWN_SKEW_S)
     if posted and isinstance(started, datetime) and started - skew <= created <= datetime.now(UTC) + skew:
-        return "posted"
-    return "earlier" if await _earlier_span(ctx, created) else None
+        return True
+    return await _earlier_span(ctx, created)
 
 
 async def _open_pull(
@@ -520,11 +509,7 @@ async def _open_pull(
     unless the session opened it itself (`posted`: this operation may have sent its `POST`). The session's own creation
     found again (an earlier attempt's answer was lost) gets the page line its creation would have written (`page_line`,
     PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - the hub's job
-    `pulls.page_link` (#2319) writes its line. One an earlier operation of the session opened also names
-    `found_again` (`records.DEVICE_ONLY`, follow-up of #4532): it was opened before this operation's row, so
-    `contexts.store.pull_of_branch` takes the row for no opening of its number - else the rows of the pull request from
-    its opening up to this row would be another pull request than the rows after it - and places its opening by GitHub's
-    `created_at` (`opened_at`, which every creation's result names where GitHub's answer does), never by this row."""
+    `pulls.page_link` (#2319) writes its line."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
@@ -533,13 +518,12 @@ async def _open_pull(
     if not answer.data:
         return None
     pull = ops.obj(answer.data[0])
-    own = await _own(ctx, client, pull, posted=posted)
-    found = _created(pull, own is None)
-    if own is not None:
+    found = _created(pull, not await _own(ctx, client, pull, posted=posted))
+    if "existing" not in found:
         patched = await page_line(ctx, client, repo, found["number"], pull.get("body"))
         if patched is not None:
             found = _created(patched, False)  # the second write's own answer is the result, as for a creation
-    return {**found, "found_again": True} if own == "earlier" else found
+    return found
 
 
 async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:

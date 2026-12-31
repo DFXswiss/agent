@@ -13,7 +13,6 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.contexts import involvement, store
 from agent_runner.crypto import context as crypto
-from agent_runner.github import pulls
 from agent_runner.operations import records
 from agent_runner.sync.http import HubRefusal
 
@@ -1208,9 +1207,7 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
     same pull request took the push after the merge: no link now. (b) A third pull request of a number ended only the
     one next to it: #1 of `a` in 5, read between two reads of #1 of `b` in 7 (they interleave), then #1 of `c` in 9;
     the push to `a` in 5 after it took the first one, which the third ended - none now; and a push to `c` in 9 between
-    the reads of `a` went to the third one, though it began only after the last read of `a` - none now. (c) The
-    session's own pull request found again after a lost answer (`found_again`, no `existing`) counted as opened by that
-    row, so the read before it was another pull request: both rows prove the one pull request now."""
+    the reads of `a` went to the third one, though it began only after the last read of `a` - none now."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -1284,41 +1281,32 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
         ]
         third = [seen(1, "a", 5), seen(1, "b", 7), seen(1, "a", 5), seen(1, "c", 9), push("a", 5)]
         third_begun = [seen(1, "a", 5), seen(1, "b", 7), push("c", 9), seen(1, "a", 5), seen(1, "c", 9)]
-        found_again: list[Step] = [
-            seen(7, "h", 5),
-            (CREATE, {"head": "h"}, {"number": 7, "id": 70, "found_again": True}, 5),
-            push("h", 5),
-        ]
         assert (await answer("owner/case-merged-half", "b", 7, merged_half))[0] is None
         assert (await answer("owner/case-third", "a", 5, third))[0] is None
         assert (await answer("owner/case-third-begun", "c", 9, third_begun))[0] is None
-        proof, made = await answer("owner/case-found-again", "h", 5, found_again)
-        assert proof is not None
-        assert proof[:2] == (7, tuple(sorted(made[:2])))
 
     run(rig, body)
 
 
 Timed = tuple[int, str, dict[str, Any], dict[str, Any] | None, str]
-"""A row of `test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it`: its second after the start, type,
+"""A row of `test_a_pull_request_found_again_opened_it_at_its_row_as_on_develop`: its second after the start, type,
 params, result (None: an operation that ended without one) and state."""
 
 
 @pytest.mark.parametrize(
     "case", ["opened_after", "opened_before", "no_time", "within_skew", "two_clocks", "stored_by_develop"]
 )
-def test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it(rig: Rig, case: str) -> None:
-    """Review 2 of #4598 at 5984e923 (`opened_after` red there, green with the rule of develop): a task pushes `a` at
-    100, opens #1 at 200, closes it at 210, asks to open #2 at 400 (the answer is lost, the operation fails) and finds
-    #2 again in another operation at 600 (`found_again`). Taken as possibly open at the push, #2 got the push; #1, the
-    first one opened after it, does - #2 was opened at 401 by GitHub's clock (`opened_at`). `opened_before`: #1 and the
-    lost creation of #2 come before the push, so #2 was open at it and takes it. `no_time`: GitHub's time of #2 is not
-    known, so whether it was open at the push is not either: no link rather than a wrong one. `within_skew`: GitHub
-    opened #2 closer to the push than the two clocks may differ (`store.GITHUB_SKEW_S`): no link. `two_clocks`: #1 was
-    stored without GitHub's time (by this device's clock, at 410) and #2 opened at 401 by GitHub's: closer than the
-    allowance, so their order is not known: no link. `stored_by_develop`: the rows as develop stores them, the creation
-    at 600 without `found_again` (an opening by this device's clock, GitHub's earlier time contradicting it): #1, as
-    develop links it."""
+def test_a_pull_request_found_again_opened_it_at_its_row_as_on_develop(rig: Rig, case: str) -> None:
+    """Review 2 of #4598 at 5984e923 (`opened_after` red there) and at de3a2718: a task pushes `a` at 100, opens #1 at
+    200, closes it at 210, asks to open #2 at 400 (the answer is lost, the operation fails) and finds #2 again in
+    another operation at 600. That creation opened #2 at its row, as on develop (ADR-650, addendum of 2026-12-31),
+    whatever its result names besides - `found_again` and GitHub's `opened_at`, keys the rule does not read, or
+    neither (`stored_by_develop`): #1, the first one opened after the push, takes it; where #1 and
+    the lost creation of #2 come before the push (`opened_before`), #1 is closed at it and #2, opened at 600 by its
+    row, takes it. GitHub's time of #2 missing (`no_time`) or #1 stored without one (`two_clocks`) change nothing:
+    the rule reads no time of GitHub. In `within_skew` the lost creation of #2 came at 105 and GitHub opened #2 at 110,
+    before #1 at 200: #2 is the truth, and like develop the rule gives #1, the first one its rows show opened - the
+    one case the device's rows cannot tell, kept as on develop (ADR-650, addendum of 2026-12-31)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -1328,7 +1316,7 @@ def test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it(rig: 
         def github(second: int) -> str:
             return (start + timedelta(seconds=second)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        lost = 30 if case == "opened_before" else 400
+        lost = {"opened_before": 30, "within_skew": 105}.get(case, 400)
         first = {"opened_before": 10, "two_clocks": 410}.get(case, 200)
         one: dict[str, Any] = {"number": 1, "id": 101, "head_repo_id": 5}
         if case != "two_clocks":
@@ -1366,25 +1354,71 @@ def test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it(rig: 
             found = await store.pull_of_branch(
                 conn, TASK, repo, "a", at=start + timedelta(seconds=100), others=False, head_repo=repo, head_repo_id=5
             )
-        assert found == {"opened_after": 1, "opened_before": 2, "stored_by_develop": 1}.get(case), (case, found)
+        assert found == (2 if case == "opened_before" else 1), (case, found)
 
     run(rig, body)
 
 
-def test_the_allowance_of_the_two_clocks_is_the_one_of_the_own_creation() -> None:
-    """`store.GITHUB_SKEW_S` compares GitHub's `opened_at` with this device's rows by the allowance
-    `github.pulls.OWN_SKEW_S` holds for the same two clocks."""
-    assert store.GITHUB_SKEW_S == pulls.OWN_SKEW_S
+@pytest.mark.parametrize("opened", [95, 105])
+def test_a_sole_pull_request_found_again_near_the_push_keeps_the_push_of_its_task(rig: Rig, opened: int) -> None:
+    """Review 1 of #4598 at de3a2718: task A pushes `a` at 100 and asks to open #1, which GitHub opens 5 s before or
+    after the push (`opened`); the answer is lost, and A finds #1 again at 160 (GitHub's time of it in the result).
+    A closes #1 at 300, and task B opens #2 of `a` at 500. The doubt of 30 s gave no link there, and after the two days
+    of the delayed resolution B's #2 took A's push. Now A's own rows give #1, so the push never asks other tasks
+    (`involvement._branched`), as on develop."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=3)
+        repo = f"owner/case-sole-{opened}"
+        github = (start + timedelta(seconds=opened)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        create = {"head": "a", "base": "develop"}
+        # the keys of the head under review besides the number; the rule reads neither
+        found: dict[str, Any] = {"number": 1, "id": 101, "head_repo_id": 5, "opened_at": github, "found_again": True}
+        steps: list[tuple[int, str, str, dict[str, Any], dict[str, Any] | None, str]] = [
+            (100, TASK, "github.push", {"branch": "a"}, {"sha": "d" * 40, "head_repo_id": 5}, "succeeded"),
+            (opened - 1, TASK, CREATE, create, None, "failed"),
+            (160, TASK, CREATE, create, found, "succeeded"),
+            (300, TASK, "github.update_issue", {"number": 1, "state": "closed"}, {}, "succeeded"),
+            (500, OTHER_TASK, CREATE, create, {"number": 2, "id": 102, "head_repo_id": 5}, "succeeded"),
+        ]
+        async with ck.contexts.sessions.transaction() as conn:
+            for second, task, op_type, params, result, state in steps:
+                await conn.execute(
+                    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+                    " created_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        session_id(1),
+                        task,
+                        WG,
+                        ORG,
+                        op_type,
+                        state,
+                        Jsonb({"repo": repo, **params}),
+                        None if result is None else Jsonb(result),
+                        start + timedelta(seconds=second),
+                    ),
+                )
+        at = start + timedelta(seconds=100)
+        head: dict[str, Any] = {"head_repo": repo, "head_repo_id": 5}
+        async with ck.contexts.sessions.transaction() as conn:
+            own = await store.pull_of_branch(conn, TASK, repo, "a", at=at, others=False, **head)
+            others = await store.pull_of_branch(conn, TASK, repo, "a", at=at, others=True, **head)
+        assert own == 1, (opened, own)
+        assert others == 2, (opened, others)  # what the push would have taken had A's rows named none
+
+    run(rig, body)
 
 
 TaskStep = tuple[str, str, dict[str, Any], dict[str, Any], int | None]
-"""A row of `test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_request`: task, type,
+"""A row of `test_a_shared_row_proves_neither_and_a_recovery_opens_as_on_develop`: task, type,
 params, result and the ID of the head's repository it names."""
 
 
 @pytest.mark.parametrize("case", ["shared", "recovered"])
-def test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_request(rig: Rig, case: str) -> None:
-    """Findings A (`shared`) and D (`recovered`) of the review of #4532, each red at develop 7e0b2964.
+def test_a_shared_row_proves_neither_and_a_recovery_opens_as_on_develop(rig: Rig, case: str) -> None:
+    """Findings A (`shared`, red at develop 7e0b2964) and D (`recovered`, develop's behaviour kept) of the review of
+    #4532.
 
     (A) Task X read the old #1 of `a` in 5, task Y read #1 of `a` through the hub (no ID of the head's repository), X
     read the new #1 of `a` in 7 (the repository made anew, its creation not on this device); Y pushed to `a` in 7 and
@@ -1392,8 +1426,8 @@ def test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_
     it takes #2 now, which Y opened after it.
 
     (D) Two creations of #7 that name the same ID of the pull request (the session's own one found again after a lost
-    answer, stored before `found_again`): the second one cut the rows of the pull request in two, so the push proved
-    only the second; both creations and the read between them prove the one pull request now."""
+    answer): the second one opened it at its row, as on develop (ADR-650, addendum of 2026-12-31: the rows found again
+    are judged by develop's rule), so the push after it takes #7 by that creation alone."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -1454,7 +1488,7 @@ def test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_
         ]
         found, made = await answer("owner/case-recovered", "h", 5, recovered)
         assert found is not None
-        assert found[:2] == (7, tuple(sorted(made[:3])))
+        assert found[:2] == (7, (made[2],))
 
     run(rig, body)
 

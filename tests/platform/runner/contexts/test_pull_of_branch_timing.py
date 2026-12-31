@@ -348,12 +348,15 @@ def counting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "_picked", batched)
 
 
-def _batches(timed: Explaining, found: set[int | None]) -> None:
+def _batches(timed: Explaining, found: set[int | None], *, several: bool = False) -> None:
     """Every call ran `_CANDIDATES`, then, where the scope names a candidate, `_KNOWN` and, for a number with more than
     `store.ENOUGH` rows, `_CLASSES` and the batches of its two reads of the stretches (`counting`), each at least one
     and the same in every call; at `PLANNED` exactly one each (five statements). Without a candidate (no link) the
-    call ends after `_CANDIDATES`."""
+    call ends after `_CANDIDATES`. `several`: the shape needs more pairs of a class and a stretch than one statement
+    of `store._BATCH` asks (Review 2 of #4598: the shapes of `OPENINGS` at the measured volume), so the reads of the
+    stretches take more than two statements in every call."""
     calls = len(timed.calls)
+    assert not several or (timed.batches and sum(timed.batches[:2]) > 2), (timed.batches, calls)
     if not timed.batches:
         alone = {calls} if found == {None} else set()
         assert len(timed.took) in alone | {2 * calls}, (len(timed.took), calls, found)
@@ -443,7 +446,7 @@ def _found(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[fl
                     found, timed = await measure(ck, now, others=others, branch=branch)
                     wanted = None if others and tasks == 1 else first + index
                     assert found == {wanted}, (branch, others, found)
-                    _batches(timed, found)
+                    _batches(timed, found, several=opened and STATEMENTS is None)
                     # every creation of `OPENINGS` an opening of its own, of `SPREAD` the first one alone
                     assert OPENED[str(first + index)] == (creations if opened else 1), (branch, OPENED)
                     times[f"{branch} {'others' if others else 'own'}"] = timed.took

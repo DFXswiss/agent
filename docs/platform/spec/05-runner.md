@@ -2958,12 +2958,11 @@ A hub that went back to a version from before them gets none: what waits is writ
   operation counts, by the same rule (ADR-650, addendum of 2026-12-30): in and outside the core repositories, with
   the hub's switch on or off, the pull request of the push's own time - never one merged by then or known closed then
   (unless the device itself opened it again later), first one that could be open at the push (the newest row at or
-  before it), else the one opened (or opened again) first after it, by that moment alone (GitHub's `opened_at` where
-  the creation names it, the only time of opening of the session's own pull request found again after a lost answer;
-  without it, or closer to the push than 30 s, no link); rows of one number whose
+  before it), else the one opened (or opened again) first after it, by that moment alone; rows of one number whose
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
-  find it open (the session's own pull request found again after a lost answer, `found_again`, is no such creation,
-  nor one that names the pull request ID of an earlier opening), are never one pull request, and they follow each
+  find it open (also the session's own pull request found again after a lost answer, as on develop: ADR-650, addendum
+  of 2026-12-31; no candidate is refused for an unknown order of openings, so after the wait other tasks are asked
+  only where no row of the task's own names a candidate), are never one pull request, and they follow each
   other: from the first row that proves a newer one begun after the older one's last proof the older one is over,
   whichever pull requests of the number lie between (follow-up of #4532), a newer one not known opened takes no push
   before the last proof of the ones before it, a row without an ID that names no branch (or one both name) belongs to
@@ -2978,8 +2977,10 @@ A hub that went back to a version from before them gets none: what waits is writ
   index `operation_pull_unnamed`; the rows placed by time are cut only at the openings (never at an adoption), the push
   and when each pull request begins and is last proven): at most two steps per class and stretch, 2K + 3 stretches for
   K openings and 2(K + 2P) + 3 for the classes placed by time with P pull requests of the number by their facts, so
-  the steps grow with the classes times the openings and with the reads that name a branch without a head repository
-  ID times the pull requests of the number, never with the tasks of the rows that name neither, a pair of a class and
+  the steps of these reads grow with the classes times the openings and with the reads that name a branch without a
+  head repository ID times the pull requests of the number, never with the tasks of the rows that name neither, while
+  `_CLASSES` finds every class with its task, two steps each, so its steps grow with the tasks that made such rows (up
+  to ten classes each), a pair of a class and
   a stretch is asked only where the stretch overlaps the time of the class's first to last row, and the pairs are read
   in statements of at most `store._BATCH`, which bounds each statement while the work grows with the distinct spans
   of the number (ADR-650, addendum of 2026-12-31); the head's repository only excludes, and one of which nothing is

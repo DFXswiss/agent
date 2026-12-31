@@ -1327,6 +1327,367 @@ def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) ->
     run(rig, body)
 
 
+HISTORIES = 240
+"""The seeds of `test_recovered_rows_never_give_a_link_develop_did_not_give`, each one history of one branch."""
+SKEW = 30
+"""The seconds by which pushes are drawn on purpose before and after an opening or a recovery: the allowance of the
+two clocks of `github.pulls.OWN_SKEW_S`."""
+LATE = 2400
+"""The seconds of a history; a pull request open at its end has `LATE` as its end."""
+OWN = TASK
+"""The task of every push asked of a history."""
+OTHER = str(uuid.uuid5(uuid.UUID(TASK), "recovered/other"))
+UPDATE = "github.update_issue"
+PURPOSES = (
+    "recovered_with_opened_at",
+    "recovered_without_opened_at",
+    "push_at_skew_of_a_recovery",
+    "push_at_skew_of_an_opening",
+    "reopened",
+    "made_anew_with_an_old_closing",
+    "another_task",
+)
+"""What the histories must reach (`_purposes`), each at least five times."""
+STATED = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+)
+
+
+@dataclass
+class Opened:
+    """A pull request of a history (`_history`): its number in the life of its repository (0: the repository, 1: the one
+    made anew under its name), the task that works it, the times it was open `[start, end)`, and how the device stored
+    its creation (`stored`: `normal` at its opening, `recovered` at `row` after the answer of the creation at its
+    opening was lost, `unseen` not at all) with the keys of that result beyond its number."""
+
+    number: int
+    life: int
+    task: str
+    spans: list[tuple[int, int]]
+    stored: str = "normal"
+    row: int = 0
+    keys: dict[str, Any] = field(default_factory=dict)
+
+    def open_at(self, at: int) -> bool:
+        return any(start <= at < end for start, end in self.spans)
+
+
+@dataclass
+class Kept:
+    """A row the device stored of a history: its second, task, type, state (`succeeded` or `failed`), pull request, the
+    state it names (`open`, `closed` or none), params and result."""
+
+    at: int
+    task: str
+    kind: str
+    outcome: str
+    pull: Opened
+    state: str | None
+    params: dict[str, Any]
+    result: dict[str, Any] | None
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+
+
+@dataclass
+class History:
+    """One branch `b` of one repository (`repo`), made anew under its name at `gone` (None: never), its pull requests,
+    the rows the device stored of them and the moments of the pushes of `OWN` asked."""
+
+    repo: str
+    gone: int | None
+    pulls: list[Opened]
+    rows: list[Kept] = field(default_factory=list)
+    pushes: list[int] = field(default_factory=list)
+
+
+def _free(taken: set[int], at: int) -> int:
+    """The first second from `at` on that no row of the history holds yet: two rows never share a moment."""
+    while at in taken:
+        at += 1
+    taken.add(at)
+    return at
+
+
+def _kept_rows(rng: random.Random, history: History, pull: Opened, taken: set[int]) -> None:
+    """The rows of `pull` (`History.rows`): its creation as `pull.stored` says (a recovery also keeps the failed
+    creation at the opening), most of its closings and reopenings (`github.update_issue`, no branch) and reads of it as
+    an issue that state its state, by either task."""
+    named = {"repo": history.repo, "number": pull.number}
+    create = {"repo": history.repo, "head": "b", "base": "develop"}
+    made = {"number": pull.number, **pull.keys}
+    opened, died = pull.spans[0][0], pull.spans[-1][1]
+    if pull.stored == "normal":
+        history.rows.append(Kept(_free(taken, opened), pull.task, CREATE, "succeeded", pull, "open", create, made))
+    elif pull.stored == "recovered":
+        history.rows.append(Kept(_free(taken, opened), pull.task, CREATE, "failed", pull, None, create, None))
+        history.rows.append(Kept(_free(taken, pull.row), pull.task, CREATE, "succeeded", pull, "open", create, made))
+    gone = LATE if pull.life == 1 or history.gone is None else history.gone
+    changes = [(end, "closed") for _start, end in pull.spans if end < gone]
+    changes += [(start, "open") for start, _end in pull.spans[1:]]
+    for at, state in changes:
+        if rng.random() < 0.85:
+            row = Kept(_free(taken, at), pull.task, UPDATE, "succeeded", pull, state, {**named, "state": state}, {})
+            history.rows.append(row)
+    for _read in range(rng.randint(0, 2)):
+        at = _free(taken, rng.randint(opened, min(died, gone) - 1))
+        state = "open" if pull.open_at(at) else "closed"
+        result = {"state": state, "pull_request": True}
+        reader = rng.choice((OWN, OTHER))
+        history.rows.append(Kept(at, reader, "github.get_issue", "succeeded", pull, state, named, result))
+
+
+def _open_spans(rng: random.Random, start: int, died: int) -> list[tuple[int, int]]:
+    """The times one pull request is open from `start` on: closed and opened again, closed at `died` at the latest
+    (its repository deleted, or the end of the history)."""
+    spans: list[tuple[int, int]] = []
+    while True:
+        end = start + rng.randint(40, 500)
+        if end >= died:
+            spans.append((start, died))
+            return spans
+        spans.append((start, end))
+        start = end + rng.randint(1, 200)
+        if rng.random() < 0.6 or start >= died - 10:
+            return spans
+
+
+def _drawn(rng: random.Random, number: int, life: int, spans: list[tuple[int, int]]) -> Opened:
+    """A pull request of a history and how the device stored its creation: at its opening, recovered after a lost
+    answer up to 200 s later - also exactly `SKEW` s and one second around it - or not at all; with and without
+    GitHub's ID of it, `opened_at` and `found_again`, keys the rule does not read."""
+    pull = Opened(number, life, rng.choice((OWN, OWN, OTHER)), spans)
+    first = spans[0]
+    chance = rng.random()
+    if chance < 0.1:
+        pull.stored = "unseen"
+    elif chance < 0.55:
+        pull.row = first[0] + rng.choice((1, SKEW - 1, SKEW, SKEW + 1, rng.randint(2, 200)))
+        pull.stored = "recovered" if pull.row < first[1] else "normal"
+    if rng.random() < 0.8:
+        pull.keys["id"] = 1000 * (life + 1) + number
+    if rng.random() < 0.5:
+        pull.keys["opened_at"] = first[0]
+    if pull.stored == "recovered" and rng.random() < 0.5:
+        pull.keys["found_again"] = True
+    return pull
+
+
+def _history(rng: random.Random, index: int) -> History:
+    """A history of one branch: the repository, made anew under its name in four of ten; in each life up to three pull
+    requests of the branch one after another (at most one open at a time, as GitHub keeps it), each worked by `OWN` or
+    `OTHER`, closed and opened again, its creation stored as `_drawn` says; four pushes of `OWN`, one at random and
+    three at an opening or a recovery, exactly `SKEW` s or one second more or less before or after it, or at it."""
+    gone = rng.randint(600, 1600) if rng.random() < 0.4 else None
+    lives = [(0, LATE if gone is None else gone)] + ([] if gone is None else [(gone + 1, LATE)])
+    history = History(f"owner/recovered-{index}", gone, [])
+    for life, (born, died) in enumerate(lives):
+        at, number = born + rng.randint(1, 120), 0
+        while at < died - 60 and number < 3:
+            number += 1
+            pull = _drawn(rng, number, life, _open_spans(rng, at, died))
+            history.pulls.append(pull)
+            at = pull.spans[-1][1] + rng.randint(1, 200)
+    taken: set[int] = set()
+    for pull in history.pulls:
+        _kept_rows(rng, history, pull, taken)
+    marks = [pull.spans[0][0] for pull in history.pulls] + [pull.row for pull in history.pulls if pull.row]
+    around = (-SKEW - 1, -SKEW, -SKEW + 1, 0, SKEW - 1, SKEW, SKEW + 1)
+    pushes = [rng.randint(1, LATE - 1), *(rng.choice(marks) + rng.choice(around) for _push in range(3) if marks)]
+    history.pushes = [push for push in pushes if 0 < push < LATE and push != gone]
+    return history
+
+
+def _examples() -> list[tuple[History, int]]:
+    """The two examples of Review 2 of #4598 at de3a2718, each with the index of its true pull request in
+    `History.pulls`. (1) The old repository's #1, opened at 2, closed at 10 (a closing that names no branch); the
+    repository made anew at 50; the push at 100; the new #1 opened at 201, recovered at 300 and closed at 400; #2
+    opened at 500. (2) `OWN` pushes at 100, opens #1 at 110, recovers it at 200 and closes it at 300; `OTHER` opens #2
+    at 500. The truth of both is the #1 opened after the push."""
+    first = History("owner/recovered-example-1", 50, [])
+    first.pulls = [
+        Opened(1, 0, OWN, [(2, 10)], keys={"id": 1001}),
+        Opened(1, 1, OWN, [(201, 400)], "recovered", 300, {"id": 2001, "opened_at": 201, "found_again": True}),
+        Opened(2, 1, OWN, [(500, LATE)], keys={"id": 2002}),
+    ]
+    second = History("owner/recovered-example-2", None, [])
+    second.pulls = [
+        Opened(1, 0, OWN, [(110, 300)], "recovered", 200, {"id": 1001, "opened_at": 110, "found_again": True}),
+        Opened(2, 0, OTHER, [(500, LATE)], keys={"id": 1002}),
+    ]
+    for history in (first, second):
+        for pull in history.pulls:
+            create = {"repo": history.repo, "head": "b", "base": "develop"}
+            made = {"number": pull.number, **pull.keys}
+            row = pull.row or pull.spans[0][0]
+            history.rows.append(Kept(row, pull.task, CREATE, "succeeded", pull, "open", create, made))
+            if pull.spans[0][1] < LATE:
+                closed = {"repo": history.repo, "number": pull.number, "state": "closed"}
+                history.rows.append(Kept(pull.spans[0][1], pull.task, UPDATE, "succeeded", pull, "closed", closed, {}))
+        history.pushes = [100]
+    return [(first, 1), (second, 0)]
+
+
+def _true_pull(history: History, at: int) -> Opened | None:
+    """The pull request of the push at `at` (`truth`): of the repository alive then, the one open at it, else the one
+    opened or opened again first after it."""
+    life = 0 if history.gone is None or at < history.gone else 1
+    mine = [pull for pull in history.pulls if pull.life == life]
+    for pull in mine:
+        if pull.open_at(at):
+            return pull
+    later = [(start, pull.number, pull) for pull in mine for start, _end in pull.spans if start > at]
+    return min(later, key=lambda item: item[:2])[2] if later else None
+
+
+def _develop_rule(history: History, at: int, *, own: bool) -> Opened | None:
+    """Develop's rule (`store.pull_of_branch` of c592324a, the base of #4598) for these histories, by the task's rows
+    (`own`) or by the others': every creation stored as succeeded opened its pull request at its row - a recovered one
+    too, since develop reads neither `found_again` nor `opened_at` -, so the rows of a number from one creation to the
+    next are one pull request (no two of these rows name two IDs, branches or repositories, and the rows before the
+    first creation name no branch: no candidate). One of the scope is none where the next creation of its number came
+    at or before the push (over), or where its newest state at or before the push is closed (at the same moment open
+    over closed) and the device did not open it again after the push; else it is placed by that reopening, by its
+    opening after the push, or, open at it, by its creation (the newest first). The first by place, then by number."""
+    best: tuple[tuple[bool, int], int, Opened] | None = None
+    kept = [row for row in history.rows if row.outcome == "succeeded"]
+    for number in sorted({row.pull.number for row in kept}):
+        rows = sorted((row for row in kept if row.pull.number == number), key=lambda row: row.at)
+        made = [row for row in rows if row.kind == CREATE]
+        for place, creation in enumerate(made):
+            following = made[place + 1].at if place + 1 < len(made) else math.inf
+            if (creation.task == OWN) != own or following <= at:
+                continue
+            part = [row for row in rows if creation.at <= row.at < following]
+            before = [(row.at, row.state == "open") for row in part if row.state is not None and row.at <= at]
+            key: tuple[bool, int]
+            if before and not max(before)[1]:
+                again = [row.at for row in part if row.kind == UPDATE and row.state == "open" and row.at > at]
+                if not again:
+                    continue
+                key = (True, min(again))
+            else:
+                key = (True, creation.at) if creation.at > at else (False, -creation.at)
+            if best is None or (key, number) < best[:2]:
+                best = (key, number, creation.pull)
+    return None if best is None else best[2]
+
+
+async def _rule(
+    conn: AsyncConnection[Any], history: History, start: datetime, at: int, *, others: bool
+) -> Opened | None:
+    """The rule's answer (`store.proof_of_branch`) for the push of `OWN` at `at`: the pull request of the creation
+    among the rows it judged (one creation only: no two pull requests share them, `_history`)."""
+    found = await store.proof_of_branch(
+        conn, OWN, history.repo, "b", at=start + timedelta(seconds=at), others=others, head_repo=history.repo
+    )
+    if found is None:
+        return None
+    by_id = {row.id: row for row in history.rows}
+    made = [by_id[operation] for operation in found[1] if by_id[operation].kind == CREATE]
+    assert len({id(row.pull) for row in made}) == 1, (history.repo, at, found)
+    return made[0].pull
+
+
+def _named(pull: Opened | None) -> str:
+    if pull is None:
+        return "none"
+    return f"#{pull.number} of life {pull.life} by {pull.task[:8]}, {pull.stored}, open {pull.spans}"
+
+
+def _purposes(history: History, at: int) -> set[str]:
+    """What of the purpose of these histories (`PURPOSES`) the push at `at` reaches, besides `another_task`."""
+    found: set[str] = set()
+    for pull in history.pulls:
+        if pull.stored == "recovered":
+            found.add("recovered_with_opened_at" if "opened_at" in pull.keys else "recovered_without_opened_at")
+            if abs(at - pull.row) == SKEW:
+                found.add("push_at_skew_of_a_recovery")
+        if abs(at - pull.spans[0][0]) == SKEW:
+            found.add("push_at_skew_of_an_opening")
+    if any(row.kind == UPDATE and row.state == "open" for row in history.rows):
+        found.add("reopened")
+    old = any(row.pull.life == 0 and row.kind == UPDATE for row in history.rows)
+    recovered = any(pull.life == 1 and pull.stored == "recovered" for pull in history.pulls)
+    if history.gone is not None and old and recovered:
+        found.add("made_anew_with_an_old_closing")
+    return found
+
+
+async def _compared(conn: AsyncConnection[Any], histories: list[History], start: datetime) -> tuple[list[str], str]:
+    """Every push of every history, the rule against develop's and the truth (the test below): the failures and what
+    the pushes reached."""
+    failures: list[str] = []
+    reached: Counter[str] = Counter()
+    asked = equal = linked = 0
+    for history in histories:
+        for at in history.pushes:
+            right = _true_pull(history, at)
+            own = await _rule(conn, history, start, at, others=False)
+            head = own if own is not None else await _rule(conn, history, start, at, others=True)
+            old_own = _develop_rule(history, at, own=True)
+            old = old_own if old_own is not None else _develop_rule(history, at, own=False)
+            asked, equal, linked = asked + 1, equal + (head is old), linked + (head is not None)
+            reached.update(_purposes(history, at) | ({"another_task"} if own is None and head is not None else set()))
+            seen = f"{history.repo} at {at}: right {_named(right)}; develop {_named(old)}; rule {_named(head)}"
+            if right is not None and old is right and head is not right:
+                failures.append("develop right, the rule not: " + seen)
+            if head is not None and head is not right and head is not old:
+                failures.append("a wrong link develop did not give: " + seen)
+            if own is None and head is not None and old_own is not None:
+                failures.append("another task's pull request where develop's own rows gave one: " + seen)
+    if asked <= 600 or any(reached[purpose] < 5 for purpose in PURPOSES):
+        failures.append(f"too few pushes or purposes reached: {asked} pushes, {dict(reached)}")
+    return failures, f"{asked} pushes, {linked} linked, {equal} as develop, reached {dict(reached)}"
+
+
+def test_recovered_rows_never_give_a_link_develop_did_not_give(rig: Rig) -> None:
+    """Review 2 of #4598 at de3a2718: the rule against develop's (`_develop_rule`) over generated histories (`_history`,
+    fixed seeds): recoveries of a creation whose answer was lost, with and without `opened_at`, a repository made anew
+    whose old pull request of the number has a closing that names no branch, two tasks, closings and reopenings, the
+    resolution delayed past the task's own wait (the others' rows where the task's own name none) and pushes exactly
+    `SKEW` s and one second around an opening or a recovery; and the two examples of the review (`_examples`). Where
+    develop gives the true pull request, the rule gives the same; it gives no wrong one develop did not give; and where
+    the task's own rows give none, it takes no other task's pull request where develop's own rows gave one. A recovered
+    creation is the opening of its pull request at its row, as on develop (ADR-650, addendum of 2026-12-31)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        examples = _examples()
+        histories = [_history(random.Random(9000 + seed), seed) for seed in range(HISTORIES)]
+        histories += [history for history, _right in examples]
+        inserts = [
+            (
+                *(row.id, session_id(1), row.task, WG, ORG, row.kind, row.outcome, Jsonb(row.params)),
+                None if row.result is None else Jsonb(_github_times(row.result, start)),
+                start + timedelta(seconds=row.at),
+            )
+            for history in histories
+            for row in history.rows
+        ]
+        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+            await cur.executemany(STATED, inserts)
+        async with ck.contexts.sessions.transaction() as conn:
+            failures, stats = await _compared(conn, histories, start)
+            for history, right in examples:
+                own = await _rule(conn, history, start, 100, others=False)
+                if own is not history.pulls[right]:
+                    failures.append(f"{history.repo}: the rule names {_named(own)}")
+        print(stats)
+        assert failures == [], failures[:5]
+
+    run(rig, body)
+
+
+def _github_times(result: dict[str, Any], start: datetime) -> dict[str, Any]:
+    """A result with `opened_at` as GitHub names it (`YYYY-MM-DDTHH:MM:SSZ`) instead of the second of the history."""
+    if "opened_at" not in result:
+        return result
+    opened = start + timedelta(seconds=result["opened_at"])
+    return {**result, "opened_at": opened.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
 class Recording:
     """A connection that keeps every statement and answers no row."""
 
