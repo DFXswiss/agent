@@ -101,6 +101,10 @@ class Principal:
     alongside: bool = False
     """Agents: added next to the user's other agents (ADR-432); False: its addition replaced every earlier agent of
     the user (ADR-082 section 1), in this log and - through a higher generation - in every other log."""
+    access: str | None = None
+    """Agents: the kind of access its user signed (ADR-4880), `full` or `session`: in the certificate the agent was
+    added with, or in a later `agent_access`. None: the log proves no kind (an agent added before ADR-4880); nobody
+    may read it as `full`."""
     self_joined: bool = False
     """Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
     platform log gives the org no platform access (`PlatformState.excluded`)."""
@@ -333,6 +337,7 @@ class OrgState:
                             "removed_with_user": p.removed_with_user,
                             "removed_by_owner": p.removed_by_owner,
                             **({"alongside": True} if p.alongside else {}),
+                            **({"access": p.access} if p.access is not None else {}),
                         }
                         if p.parent is not None
                         else {}

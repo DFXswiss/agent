@@ -48,6 +48,11 @@ valid under the user's signing key in the state before the entry. The generation
 - an entry the agent writes itself (`agent_add` with `by == subject`, or the `agent` member of `genesis`/`accept`,
   signed by the agent's key) with `alongside`: `gen` is in addition greater than the generation of every agent of the
   user in the log; an older agent is added only by its user.
+- the kind of access (ADR-4880): an entry with `alongside` may state `access` (`full` or `session`); `cert` must then
+  be the certificate of that kind (`v: 3`), which is valid in no other entry. `agent_access {subject, access}`, signed
+  by the user's own key, states or changes the kind of an active agent (`log_rights` for anybody else, `log_agent` for
+  the kind it already has); an agent that comes back needs the kind its user signed last. Without either the log proves
+  no kind (`Principal.access` None).
 
 An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes all its
 active agents at the same `seq`; an agent is removed by itself (leaving), its user (or one of the user's agents) or an
@@ -122,10 +127,15 @@ def _signer(body: Body, own: str) -> str:
 
 def _cert_valid(user_sig: str, agent: Body, user: str, *, alongside: bool) -> bool:
     """The user's certificate of the agent: a certificate of the current form (`v: 2`, ADR-432) only in an entry that
-    adds its agent `alongside`, one of the form of ADR-082 (`v: 1`) in either form of the entry."""
-    versions = agent_format.CERT_VERSIONS if alongside else (agent_format.CERT_VERSION_REPLACING,)
-    agent_id, pub, gen = cast(str, agent["id"]), agent["pub"], agent["gen"]
-    texts = [agent_format.cert_text(agent_id, pub, user, gen, version) for version in versions]
+    adds its agent `alongside`, one of the form of ADR-082 (`v: 1`) in either form of the entry. An entry that states
+    a kind of access (ADR-4880) needs the certificate of exactly that kind (`v: 3`), and such a certificate is valid
+    only there, so no entry can hide or change the kind the user signed."""
+    agent_id, pub, gen, access = cast(str, agent["id"]), agent["pub"], agent["gen"], agent.get("access")
+    if access is not None:
+        texts = [agent_format.cert_text(agent_id, pub, user, gen, agent_format.CERT_VERSION_ACCESS, access)]
+    else:
+        versions = agent_format.CERT_VERSIONS if alongside else (agent_format.CERT_VERSION_REPLACING,)
+        texts = [agent_format.cert_text(agent_id, pub, user, gen, version) for version in versions]
     return any(signature_valid(b64u_decode(user_sig), agent["cert"], text) for text in texts)
 
 
@@ -143,6 +153,9 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: b
     allowed = former is None or (
         former.removed_with_user and former.parent == user and former.gen == gen and (former.kem, former.sig) == keys
     )
+    # the kind its user last signed stays (ADR-4880): an older certificate of another kind never brings it back
+    access = cast(str | None, agent.get("access"))
+    allowed = allowed and (former is None or former.access in (None, access))
     others = [p for p in state.principals.values() if p.parent == user and p.id != agent_id]
     if alongside and not by_agent:  # a generation is never reused and never older than a replacing agent
         ordered = all(gen != p.gen and (p.alongside or gen > cast(int, p.gen)) for p in others)
@@ -165,7 +178,7 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: b
     # below it, and its return `alongside` does not take that back (ADR-432 section 1, `wraps.revoked_agents`)
     marked = alongside and (former is None or former.alongside)
     principals[agent_id] = Principal(
-        agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen, alongside=marked
+        agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen, alongside=marked, access=access
     )
     after = replace(state, principals=principals)
     owed = frozenset(scope for found in replaced for scope in rotation.required_set(state, after, found.id))
@@ -586,7 +599,7 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     return _add_agent(
         state,
         user,
-        {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside") if k in body}},
+        {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside", "access") if k in body}},
         seq,
         by_agent=by == subject,
     )
@@ -607,6 +620,21 @@ def _trust(state: OrgState, body: Body) -> OrgState:
         return state
     confirmed = replace(cast(Principal, member), anchors=(*anchors, by))
     return replace(state, principals={**state.principals, subject: confirmed})
+
+
+def _agent_access(state: OrgState, body: Body) -> OrgState:
+    """`agent_access {subject, access}` (ADR-4880): the user states the kind of access of its active agent, for one
+    added before the certificate named it, or to change it. Only the user's own key writes it: an agent never sets the
+    kind of itself or of another agent, and an admin never that of a member's agent (`log_rights`). A kind the agent
+    already has is `log_agent`."""
+    subject = cast(str, body["subject"])
+    found = state.member(subject)
+    if found is None or found.kind != AGENT or found.parent != body["by"]:
+        fail("log_rights")
+    if found.access == body["access"]:
+        fail("log_agent")
+    stated = replace(found, access=cast(str, body["access"]))
+    return replace(state, principals={**state.principals, subject: stated})
 
 
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]
@@ -630,6 +658,7 @@ _OTHERS: dict[str, Transition] = {
     "support_grant": lambda state, body, seq, _c: _support_grant(state, body, seq),
     "support_revoke": lambda state, body, _s, _c: _support_revoke(state, body),
     "trust": lambda state, body, _s, _c: _trust(state, body),
+    "agent_access": lambda state, body, _s, _c: _agent_access(state, body),
 }
 
 
