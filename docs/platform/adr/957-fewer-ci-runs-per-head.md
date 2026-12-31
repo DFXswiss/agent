@@ -142,6 +142,8 @@ the merge, before the next release pull request `staging` -> `main` can pass.
   Their six paths
   stay in `ignored_workflows` of `.github/pr-guard.json` until no such branch is left, so a run of them on such a
   branch's head never counts as its CI.
+  A deleted canceller may leave the list at once: the hub leaves out a skipped run of a workflow the base no longer has ([ADR-695](695-auto-merge-per-task-and-pull-request.md), its addendum on such runs).
+  A repository that still runs the guard itself keeps the paths listed, since the guard reads only the list.
 - Verified on GitHub in the pull request of this ADR: the gate dispatched `platform-static` (run 48825246002) for its
   head, and the push of the next commit started one canceller run (48825388287), which cancelled that running
   `platform-static` run after 50 seconds: the job-level group of a job that calls a workflow cancels the workflow-level

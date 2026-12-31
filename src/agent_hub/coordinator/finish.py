@@ -120,12 +120,14 @@ link's state names (`requests.OWNER`, `requests.COORDINATOR`), which only a pers
 auto-merge alone (`automerge.store._stopped`). After the hub's own stop the link keeps no facts and is ordered
 again."""
 RING_MAX = 200
-"""The most pull requests one read of `_NAMED_BY` follows."""
+"""The most pull requests one page of `_NAMED_BY` reads; `_named_by` reads on until it has all of them."""
 _NAMED_BY = (
-    "WITH RECURSIVE named(number) AS (SELECT %(number)s::integer UNION SELECT e.number FROM named d"
+    "WITH RECURSIVE named(number) AS (SELECT s.number FROM hub.core_pull s WHERE s.repo_id = %(repo)s"
+    " AND s.number = ANY(%(start)s::integer[]) AND s.state = 'open' UNION SELECT e.number FROM named d"
     " JOIN hub.core_pull_facts f ON f.repo_id = %(repo)s AND f.number = d.number"
     " CROSS JOIN LATERAL jsonb_array_elements_text(" + holds.NAMED + ") n"
-    " JOIN hub.core_pull e ON e.repo_id = f.repo_id AND e.number = n::integer AND e.state = 'open')"
+    " JOIN hub.core_pull e ON e.repo_id = f.repo_id AND e.number = n::integer AND e.state = 'open'"
+    " AND e.number <> ALL(%(seen)s::integer[]))"
     " SELECT d.number, ARRAY(SELECT n::integer FROM jsonb_array_elements_text("
     + holds.NAMED
     + ") n), "
@@ -137,10 +139,11 @@ _NAMED_BY = (
     " JOIN hub.core_pull p ON p.repo_id = %(repo)s AND p.number = d.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
 )
-"""The open pull requests the text of one names as earlier ones, those these name, and so on, each once: its number, the
-numbers its own text names, whether the hub leads it, and whether nothing may keep its steps from `done` for ever: a
-head without a change gets no job (`unchanged.known`), and a fork's waits for light checks the hub does not start
-(`machine.FORK_HEAD`). By the unique keys `(repo_id, number)`."""
+"""One page of the open pull requests of `start`, those their texts name as earlier ones, those these name, and so on,
+each once and none of those `seen` in a page before: its number, the numbers its own text names, whether the hub leads
+it, and whether nothing may keep its steps from `done` for ever: a head without a change gets no job
+(`unchanged.known`), and a fork's waits for light checks the hub does not start (`machine.FORK_HEAD`). By the unique
+keys `(repo_id, number)`."""
 
 
 class Held(NamedTuple):
@@ -254,18 +257,40 @@ def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) 
     return {"merge_ended": at, "merge_code": code}
 
 
+def _named_by(
+    connection: psycopg.Connection[Any], repo_id: UUID, number: int
+) -> dict[int, tuple[list[int], bool, bool]]:
+    """Every pull request `_NAMED_BY` finds from `number` on, whatever their count: the numbers its text names, whether
+    the hub leads it and whether nothing may keep it from `done`. Each page starts at the named ones no page read."""
+    found: dict[int, tuple[list[int], bool, bool]] = {}
+    start = {number}
+    while start:
+        page = {"repo": repo_id, "start": sorted(start), "seen": sorted(found)}
+        rows = connection.execute(_NAMED_BY, page).fetchall()
+        found.update({one: (names, leads, ends) for one, names, leads, ends in rows})
+        if len(rows) < RING_MAX:
+            break
+        start = {name for names, _leads, _ends in found.values() for name in names} - found.keys()
+    return found
+
+
 def in_ring(connection: psycopg.Connection[Any], repo_id: UUID, number: int) -> bool:
     """Whether the pull request `number`, which waits for an earlier one, is the one that ends a ring of open pull
     requests naming each other as earlier ones: the newest of the ring the hub leads (module docstring), one that may
     never reach `done` only where every other may not either, since the job comes in that step. Each of them finds the
     same one, so no two correct their texts at once. The facts of every one are those the hold `earlier_open` is
     decided by (`holds.FACTS`)."""
-    rows = connection.execute(_NAMED_BY, {"repo": repo_id, "number": number}).fetchall()
-    ring, size = {number}, 0
-    while size < len(ring):  # every one of them is named by `number` in the end: those that name it back are the ring
-        size = len(ring)
-        ring |= {one for one, names, _led, _ends in rows if ring & set(names)}
-    led = [(ends, one) for one, _names, leads, ends in rows if one in ring and (leads or one == number)]
+    found = _named_by(connection, repo_id, number)
+    namers: dict[int, list[int]] = {}
+    for one, (names, _leads, _ends) in found.items():
+        for name in names:
+            namers.setdefault(name, []).append(one)
+    ring, left = {number}, [number]
+    while left:  # every one of them is named by `number` in the end: those that name it back are the ring
+        more = set(namers.get(left.pop(), ())) - ring
+        ring |= more
+        left.extend(more)
+    led = [(ends, one) for one, (_names, leads, ends) in found.items() if one in ring and (leads or one == number)]
     return len(ring) > 1 and number == max(led)[1]
 
 

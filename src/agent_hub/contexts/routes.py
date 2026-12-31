@@ -65,7 +65,7 @@ from agent_hub.db.whole import whole_results
 from agent_hub.device.access import DeviceView, device_view, device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.events.routes import parse_count
 from agent_hub.http import writelog
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -617,15 +617,25 @@ def _named_count(text: str | None, name: str, default: int, maximum: int) -> int
         raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
 
 
+def _run_place(before: str | None) -> UUID | None:
+    """The run a page newest first goes on behind: its ID alone (`400 request_invalid` at `/before` for other text)."""
+    if before is not None and UUID7_RE.fullmatch(before) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    return None if before is None else UUID(before)
+
+
 def _task_ci_runs(
-    context: HubContext, user: UUID, task: UUID, before: UUID | None, *, limit: int, events: int
+    context: HubContext, user: UUID, task: UUID, before: str | None, *, limit: int, events: int, asked: views.View
 ) -> dict[str, Any]:
+    after, oldest = views.id_after(asked, before, _run_place), asked.sort == views.OLDEST
+
     def work(connection: Any) -> dict[str, Any]:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return ci_runs.task_runs(connection, task, found[0], before=before, limit=limit, events=events)
+        page = ci_runs.task_runs(connection, task, found[0], before=after, limit=limit, events=events, oldest=oldest)
+        return {**page, "next_before": asked.id_cursor(page["next_before"])}
 
     return snapshot.read(context.pool, work)
 
@@ -639,16 +649,16 @@ async def get_task_ci_runs(
     before: str | None = None,
     limit: str | None = None,
     events: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     """One page of the runs of the platform's own CI of a task (`agent_hub.contexts.ci_runs`)."""
-    if before is not None and UUID7_RE.fullmatch(before) is None:
-        raise HubError("request_invalid", detail={"pointers": ["/before"]})
     return await asyncio.to_thread(
         _task_ci_runs,
         context,
         cast(UUID, principal.principal_id),
         path_id(task),
-        None if before is None else UUID(before),
+        before,
+        asked=views.view(sort),
         limit=_named_count(limit, "limit", ci_runs.PAGE_DEFAULT, ci_runs.PAGE_MAX),
         events=_named_count(events, "events", ci_runs.EVENTS_DEFAULT, ci_runs.EVENTS_MAX),
     )
@@ -809,7 +819,8 @@ async def get_pr_links(
     keeps the links of one responsible person; `age` (the feature `pulls_age_filter`, likewise, one of
     `agent_hub.pulls.age.AGES`) those whose pull request is open for longer than that (ADR-1516 section 11). Both and
     `sort` belong to a workgroup's lists by state, `need`, `kept`, `auto` and `people` to its open list, `reason` to its
-    list of unknown links, `total` to every list."""
+    list of unknown links, `total` to every list; `sort` by time also belongs to the list of every link of a task
+    (contracts/changes/LISTS-VIEWS-TIMES.md)."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
     found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
@@ -841,6 +852,8 @@ async def get_pr_links(
         "people": people,
         "reason": reason,
     }
+    if found_task is not None and found_state is None and sort in store.TIME_SORTS:
+        del given["sort"]  # every link of a task stands by the time of the link, in either order
     for name, value in given.items():
         if value is not None and (found_task is not None or found_state not in belongs[name]):
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})

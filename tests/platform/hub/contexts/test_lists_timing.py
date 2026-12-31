@@ -162,6 +162,8 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
     quiet(migrated_db, "hub.task", "hub.event")
     base = f"/v1/tasks/{source}/ci-runs"
     first = ops.scene.reader.browser.get(base, params={"limit": "20"}, extensions=NOT_CONTRACT).json()
+    turned = {"limit": "20", "sort": "oldest"}
+    oldest = ops.scene.reader.browser.get(base, params=turned, extensions=NOT_CONTRACT).json()
     largest = f"{base}?limit={ci_runs.PAGE_MAX}&events={ci_runs.EVENTS_MAX}"
     found = measure(
         ops,
@@ -170,6 +172,8 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
             "the default page": base,
             "the largest page": largest,
             "the next page": f"{largest}&before={first['next_before']}",
+            "the oldest first": f"{largest}&sort=oldest",
+            "the next page, the oldest first": f"{largest}&sort=oldest&before={oldest['next_before']}",
         },
         "ci-runs",
     )
@@ -177,3 +181,5 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
         assert answer["total"] == ci_runs.RUNS_COUNTED + 1
         assert all(run["events_total"] == volume.EVENTS_PER_RUN for run in answer["runs"])
     assert found["the next page"]["runs"][0]["run"] < first["runs"][-1]["run"]
+    assert found["the oldest first"]["runs"][0]["run"] < found["the next page"]["runs"][-1]["run"]
+    assert found["the next page, the oldest first"]["runs"][0]["run"] > oldest["runs"][-1]["run"]

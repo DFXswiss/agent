@@ -2,11 +2,12 @@
 
 A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request, and so
 do the end of a merge request (`agent_hub.merging.requests.note_ended`) and a decision that took the outcome of an
-attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The
-end of a session's turn notes its task (`agent_hub.coordinator.signals`). A note is one entry in memory: it reads and
-decides nothing, so the few workers that build the facts wait for no step. The first note after a pass took them wakes
-the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests of a task whose facts
-one push to the base changes within that time are one decision of that task.
+attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The end of a session's turn notes its task
+(`agent_hub.coordinator.signals`). The flow notes a pull request whose start of the light checks is lost for good, once
+it recorded the question `ci_lost` (`agent_hub.prflow.jobs`): no build follows that record. A note is one entry in
+memory: it reads and decides nothing, so the few workers that build the facts wait for no step. The first note after a
+pass took them wakes the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests
+of a task whose facts one push to the base changes within that time are one decision of that task.
 
 The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until the next
 pass of `coordinator.sweep`, which decides every task. Every function is called on any thread, after the commit of what
@@ -88,7 +89,8 @@ NOTED = Noted()
 
 
 def note_pull(key: Key) -> None:
-    """The facts of the pull request changed or a merge of it ended: the tasks that drive it are due."""
+    """The facts of the pull request changed, a merge of it ended or its start was lost: the tasks that drive it are
+    due."""
     if NOTED.pull(key):
         wake(JOB, after=SETTLE_S)
 

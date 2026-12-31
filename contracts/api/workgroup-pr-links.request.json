@@ -38,7 +38,7 @@
       "enum": ["24h", "3d", "7d"]
     },
     "sort": {
-      "description": "contracts/changes/LISTS-LINKED-PULLS.md, only with a state and without task, need only with state open (else 400 request_invalid): the order of the rows; newest (the order without it, by opened_at), oldest, or need: what needs a person first - a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet, then the clean ones, newest first within each",
+      "description": "contracts/changes/LISTS-LINKED-PULLS.md, with a state and without task, need only with state open (else 400 request_invalid): the order of the rows; newest (the order without it, by opened_at), oldest, or need: what needs a person first - a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet, then the clean ones, newest first within each; newest and oldest also with task and without state, by the time of the link, the cursor of oldest then belongs to the task (LISTS-VIEWS-TIMES)",
       "type": "string",
       "enum": ["newest", "oldest", "need"]
     },

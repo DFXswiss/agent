@@ -496,17 +496,18 @@ def _insert(
     # the live request first, so no settlement ends it between this decision and the insert
     live = None if act is None else connection.execute(_LIVE_LOCK, (org, repo, number)).fetchone()
     proven = None if act is None else _end_proven(connection, org, repo, number, now=now)
+    if merged is not None and live is not None and live[1] == head and (proven is None or proven[0] != live[0]):
+        # a live request of this head the facts do not let end now (a worker runs it): it is the one candidate for the
+        # record, so the rollout waits for its end instead of writing a second one (`merge_request_live` does not hold a
+        # `merged` row back) - also where an older `merged` record of the head exists, which `_MERGED_AT` would answer
+        # while the live request still ends `merged` beside it (follow-up of #4614 and #4730, point 1)
+        raise HubError("conflict", detail={"reason": "duplicate"})
     if proven is None and act is not None:  # a settlement that committed before the lock recorded the merge already
         proven = connection.execute(_MERGED_AT, (org, repo, number, head)).fetchone()
     if proven is not None:  # the hub's facts already prove the live request merged: exactly one record of it
         if merged is not None and proven[6] == head:
             return proven
         raise HubError("conflict", detail={"reason": "not_open"})
-    if merged is not None and live is not None and live[1] == head:
-        # a live request of this head the facts do not let end now (a worker runs it): it is the one candidate for the
-        # record, so the rollout waits for its end instead of writing a second one (`merge_request_live` does not hold a
-        # `merged` row back)
-        raise HubError("conflict", detail={"reason": "duplicate"})
     # the person's next own merge never waits for the facts of one before it that GitHub refused (`_end_refused`)
     hides = None if act is None else _end_refused(connection, org, repo, number, now=now, actor=actor)
     row = connection.execute(_INSERT, values).fetchone()

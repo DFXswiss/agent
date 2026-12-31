@@ -85,6 +85,10 @@
         {
           "type": "org",
           "data": "ws/sse/org.json"
+        },
+        {
+          "type": "platform_ops_sources",
+          "data": "ws/sse/platform_ops_sources.json"
         }
       ],
       "from_client": []

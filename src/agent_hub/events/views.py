@@ -36,6 +36,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import psycopg
 from pydantic import Field, field_validator
@@ -121,6 +122,32 @@ class View:
             return parse_key(text[len(mark) :])
 
         return parse
+
+    def after(self, before: str | None) -> tuple[datetime, UUID] | None:
+        """The place a page of this view goes on behind in a list by a time and an ID, None on the first page; the
+        cursor of another view is `400 request_invalid` at `/before`, as any other text."""
+        return None if before is None else paging.decode_cursor(before, self.key(exact_id))
+
+    def id_cursor(self, last: str | None) -> str | None:
+        """`next_before` of a list that stands by its rows' IDs, whose cursor in its own order is the last ID itself:
+        in any other view the cursor of this module without a time, which `after` reads."""
+        return last if last is None or not self.mark else paging.encode_cursor(paging.EPOCH, f"{self.mark}{last}")
+
+
+def id_after(asked: View, before: str | None, own: Callable[[str | None], UUID | None]) -> UUID | None:
+    """The ID a page goes on behind of a cursor of `View.id_cursor`; `own` reads the one of the list's own order."""
+    if not asked.mark:
+        return own(before)
+    place = asked.after(before)
+    return None if place is None else place[1]
+
+
+def exact_id(text: str) -> UUID:
+    """The ID a cursor names, in the one form the hub writes it (`ValueError` for any other)."""
+    found = UUID(text)
+    if str(found) != text:
+        raise ValueError("not an ID")
+    return found
 
 
 PLAIN = View()
