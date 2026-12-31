@@ -79,8 +79,8 @@ def test_the_workflows_are_those_a_session_may_start() -> None:
 
 
 def test_the_removed_baseline_workflow_of_the_app_is_nowhere_on_offer() -> None:
-    """The app makes its visual baselines outside the CI (ADR-1259, amendment of 2026-12-31). A branch may hold the file
-    until it takes the removal over; a run of it from before is shown with its name and no kind."""
+    """The app makes its visual baselines outside the CI (ADR-1259, amendment of 2026-12-31). A branch may hold
+    the file until it takes the removal over; a run of it from before is shown with its name and no kind."""
     app, file = "dfxswiss/app", "visual-update.yml"
     assert catalog.find(app, file) is None
     assert [entry.kind for entry in catalog.of_repo(app)] == [catalog.LIGHT]
