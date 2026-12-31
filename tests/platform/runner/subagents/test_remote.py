@@ -1206,8 +1206,8 @@ def test_a_daemon_that_ends_leaves_a_child_placed_here_to_the_next_one(rig: Rig)
 def test_a_child_placed_here_is_left_when_the_end_is_decided_while_its_request_is_read(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The request may come from the hub, which takes a while: the start is given up right before it would begin, nothing
-    is recorded, and the next daemon starts the child."""
+    """The request may come from the hub, which takes a while: the start is given up right before it would begin,
+    nothing is recorded, and the next daemon starts the child."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
