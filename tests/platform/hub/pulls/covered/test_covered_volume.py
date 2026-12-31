@@ -81,6 +81,20 @@ def hook_of(world: World) -> UUID:
     return found
 
 
+def longest_read_of_bodies(world: World, now: Any) -> None:
+    """The longest read of stored bodies: `repos.READ` deliveries of `repos.BODY_MAX` bytes each in one statement."""
+    seqs = [DELIVERIES + number for number in range(1, repos.READ + 1)]
+    for seq in seqs:
+        body = big_body(seq)
+        assert len(body) == repos.BODY_MAX
+        named = {"seq": seq, "id": f"big-{seq}", "hook": hook_of(world), "body": body, "size": len(body), "now": now}
+        world.writer.execute(BIG, {**named, "repository": f"second-org/big-{seq}"})
+    with world.pool.connection() as connection:
+        connection.autocommit = True
+        for _call in range(3):
+            assert repos._ids(connection, seqs) == {seq: seq for seq in seqs}
+
+
 @pytest.fixture
 def full(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> World:
     hook = world.hook("second-org")
@@ -142,17 +156,7 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
     full.pass_(60)
     assert full.one("SELECT seq FROM hub.covered_cursor") == (DELIVERIES,)
     assert len(full.unreadable()) == REPOS
-    # the longest read of stored bodies: `repos.READ` deliveries of `repos.BODY_MAX` bytes each in one statement
-    seqs = [DELIVERIES + number for number in range(1, repos.READ + 1)]
-    for seq in seqs:
-        body = big_body(seq)
-        assert len(body) == repos.BODY_MAX
-        named = {"seq": seq, "id": f"big-{seq}", "hook": hook_of(full), "body": body, "size": len(body), "now": now}
-        full.writer.execute(BIG, {**named, "repository": f"second-org/big-{seq}"})
-    with full.pool.connection() as connection:
-        connection.autocommit = True
-        for _call in range(3):
-            assert repos._ids(connection, seqs) == {seq: seq for seq in seqs}
+    longest_read_of_bodies(full, now)
     full.reach(HOME, *(f"second-org/app-{number}" for number in range(REPOS, 2 * REPOS)))
     assert full.pass_(60) == 2 * REPOS
     # the pass read the same bodies for the names no installation reaches

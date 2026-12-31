@@ -20,9 +20,10 @@ for the core repositories of its organization and keeps every pull request of th
   `Hub` alone). `ShownStates.without_task` names the open pull requests no task is recorded for,
   `ShownStates.with_task` those whose row names a task the caller reads (a list of links misses one the hub recorded
   from the title alone), and `ShownStates.unread` the repositories the hub cannot read (GitHub refuses it, or the
-  repository is archived), whose newest read failed (the reader `failing`) or that it has not read completely yet (`READ_ERROR_WORDS`). That route
-  holds open pull requests alone, so an ended one of a covered repository is `no_row` unless its link has an
-  `outcome`. `not_kept` is left for a repository that is neither; the hub names a covered one it cannot read, or not
+  repository is archived), whose newest read failed (the reader `failing`) or that it has not read completely yet
+  (`READ_ERROR_WORDS`). That route holds open pull requests alone, so an ended one of a covered repository is
+  `no_row` unless its link has an `outcome`.
+  `not_kept` is left for a repository that is neither; the hub names a covered one it cannot read, or not
   yet, to an admin of the organization only, so for anybody else it is `not_kept` too, and `ShownStates.totals` says
   how many there are.
 - A read the hub cannot answer fully is loud, never an opaque error: `status_error` names it and `state_line` its reason

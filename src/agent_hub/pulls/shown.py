@@ -671,8 +671,8 @@ COUNTED_ORGS: LiteralString = "SELECT c.org_id FROM hub.core_pull_counted c ORDE
 def keep_outside(connection: Connection, org_id: UUID) -> None:
     """Work out which repositories are in none of the figures and store it for `outside`: how many the hub cannot read
     and how many covered ones it has not read completely yet (`covered.repos.totals`), and the first of each by name
-    with its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no request counts
-    or lists repositories."""
+    with its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no
+    request counts or lists repositories."""
     from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
 
     refused = connection.execute(REFUSED_TOTAL, {"org": org_id}).fetchone() or (0,)
