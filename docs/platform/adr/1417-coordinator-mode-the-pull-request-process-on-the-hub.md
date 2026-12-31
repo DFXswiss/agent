@@ -580,6 +580,8 @@ Everything below holds only where the hub leads: since 2026-12-28 for the tasks 
   `CHECKS_WAIT` counts from the first time the head waited for its checks, not anew with every return to the step (`State.checks_since`).
   - Where nothing makes the checks green by itself, the job `ask` comes after `LIGHT_WAIT` (15 minutes) and not after 6 hours: they are held (`checks_held`), or light checks the hub owes have no run.
     For missing light checks those 15 minutes count from the hub's newest start of them.
+  - A head whose job `fix_checks` a session already got stays with that job for up to `CHECKS_WAIT` (6 hours) after its delivery, also while its checks are held or missing, so no `ask` comes after 15 minutes there.
+    After that the job's own wait goes on (`machine._unpushed`); only where that wait would order the rows of the heavy runs at a head whose light checks are not green does the head wait for its checks instead (`machine._rows_over`).
   - When the recovery of a lost start brought no run either (`ci_lost`), the job comes at once.
   - The job is over as soon as a check of the head runs, and the head's steps go on.
   - Without the hub leading, the waits stay as they are.
