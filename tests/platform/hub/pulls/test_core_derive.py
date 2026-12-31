@@ -177,7 +177,9 @@ def run(github_id: int, conclusion: str | None, workflow: str = "", name: str = 
         ("success", [], False),
     ],
 )
-def test_a_superseded_run_stands_behind_no_ci(ci: str, rows: list[tuple[derive.CheckRow, object]], stands: bool) -> None:
+def test_a_superseded_run_stands_behind_no_ci(
+    ci: str, rows: list[tuple[derive.CheckRow, object]], stands: bool
+) -> None:
     """Review 2 of #4599."""
     assert derive.behind(ci, rows) is stands
 

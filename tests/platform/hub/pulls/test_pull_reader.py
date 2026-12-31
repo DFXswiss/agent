@@ -1167,19 +1167,20 @@ FAILED, PASSED = ("FAILURE", "failure"), ("SUCCESS", "success")
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "both", "after", "reads"),
+    ("runs", "both", "after", "reads"),
     [
-        (FAILED, PASSED, False, "success", 1),  # the re-run passed: the CI is read again and turns green
-        (PASSED, FAILED, False, "failure", 0),  # the re-run failed: it stands behind the red CI
-        (FAILED, PASSED, True, "failure", 1),  # another App's run of the name: GitHub lists both, one failed
+        ((FAILED, PASSED), False, "success", 1),  # the re-run passed: the CI is read again and turns green
+        ((PASSED, FAILED), False, "failure", 0),  # the re-run failed: it stands behind the red CI
+        ((FAILED, PASSED), True, "failure", 1),  # another App's run of the name: GitHub lists both, one failed
     ],
     ids=["failed_then_passed", "passed_then_failed", "two_apps"],
 )
 def test_a_superseded_run_beside_what_a_heavy_check_left(
-    scene: Scene, first: tuple[str, str], second: tuple[str, str], both: bool, after: str, reads: int
+    scene: Scene, runs: tuple[tuple[str, str], tuple[str, str]], both: bool, after: str, reads: int
 ) -> None:
     """Review 2 of #4599: with the red status of a heavy check on the head, a failed run a newer one superseded passed
     for evidence of the red CI, so no reconciliation read the pull request and its stored CI stayed red for good."""
+    first, second = runs
     pull = scene.github.repos[NAME].pulls[11]
     left = status("agent/coverage", "ERROR", node_id="S1")
     old = check_run("test", 21, conclusion=first[0], workflow="CI")
