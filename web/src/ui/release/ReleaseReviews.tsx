@@ -6,12 +6,15 @@
 // - The page of every pull request mounts it: a release opened by the automation has no task, so nothing the page reads
 //   before says what it is. The hub's answer does.
 // - It asks every organization of the person, whatever workgroup links the pull request and whether the hub merges by
-//   itself; an organization that keeps no such release answers `404` and shows nothing. It is asked again with every read,
-//   because the hub may learn of a release after the page opened. Several that keep it are told apart by their name.
+//   itself; an organization that keeps no such release answers `404` and shows nothing. Several that keep it are told apart by
+//   their name.
 // - It reads on mount, on every live frame `pulls` of these organizations (a new release, a new head: the page shows it
-//   at once), on every reconnect and after a start; every `EVERY_MS` while the page is visible only as a safety net. A
-//   failed read drops the older answer: the section says so and offers nothing until the next one. It says so only where
-//   the page knows that it is a release, from the hub's row (`release`) or from an earlier answer; else it shows nothing.
+//   at once), on every reconnect, when the page becomes visible again and after a start. Every `EVERY_MS` while visible it
+//   also reads the organizations that did not answer `404`: a new release comes by the frame alone, so the timer never
+//   hides that one was lost.
+// - A failed read drops the older answer: the section says so and offers nothing until the next one. It says so only
+//   where the page knows that it is a release, from the hub's row (`release`) or from an earlier answer; else it shows
+//   nothing.
 // - A row shows the state in words, the number of blocking findings, the time, the older head of an outdated result, and
 //   the links to the task and the report. A finding itself is never shown.
 // - A start that failed says its reason beside the button, which tries again; `exists` is no failure (another person was
@@ -118,32 +121,47 @@ function useReviews(pull: PullRef, orgs: string | null) {
   // never takes away the answer that is on its way
   const asked = useRef(0);
   const shown = useRef(0);
-  const reload = useCallback(async () => {
-    if (orgs === null) return NO_READS;
-    asked.current += 1;
-    const mine = asked.current;
-    const found: Read[] = [];
-    await Promise.all(
-      orgs.split(' ').map(async (org) => {
-        if (org === '') return;
-        try {
-          const answer = await loadReviews(app.tasks, org, pull);
-          if (answer === null) return;
-          kept.current.add(org);
-          found.push({ org, answer, kept: true });
-        } catch {
-          found.push({ org, answer: null, kept: kept.current.has(org) });
-        }
-      }),
-    );
-    if (mine > shown.current) {
-      shown.current = mine;
-      // in the order of the organizations, whichever answered first
-      setReads(found.sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org)));
-      setActions((old) => unanswered(old, found));
-    }
-    return found;
-  }, [app, pull, orgs]);
+  // the organizations whose newest answer was a `404`, which the timer leaves out (module comment), and the reads under
+  // way: the timer starts none beside one, so its smaller answer never takes the place of a whole one
+  const absent = useRef<ReadonlySet<string>>(new Set());
+  const running = useRef(0);
+  const read = useCallback(
+    async (timed: boolean) => {
+      if (orgs === null || (timed && running.current > 0)) return NO_READS;
+      asked.current += 1;
+      const mine = asked.current;
+      const none = new Set(timed ? absent.current : []);
+      const asks = orgs.split(' ').filter((org) => org !== '' && !none.has(org));
+      const found: Read[] = [];
+      running.current += 1;
+      await Promise.all(
+        asks.map(async (org) => {
+          try {
+            const answer = await loadReviews(app.tasks, org, pull);
+            if (answer === null) {
+              none.add(org);
+              return;
+            }
+            kept.current.add(org);
+            found.push({ org, answer, kept: true });
+          } catch {
+            found.push({ org, answer: null, kept: kept.current.has(org) });
+          }
+        }),
+      );
+      running.current -= 1;
+      if (mine > shown.current) {
+        shown.current = mine;
+        absent.current = none;
+        // in the order of the organizations, whichever answered first
+        setReads(found.sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org)));
+        setActions((old) => unanswered(old, found));
+      }
+      return found;
+    },
+    [app, pull, orgs],
+  );
+  const reload = useCallback(() => read(false), [read]);
   // no answer for another pull request or other organizations counts any more
   useEffect(
     () => () => {
@@ -152,7 +170,7 @@ function useReviews(pull: PullRef, orgs: string | null) {
     [reload],
   );
   useEffect(() => void reload(), [reload, changes]);
-  useFreshReload(app.store, () => void reload(), EVERY_MS);
+  useFreshReload(app.store, () => void reload(), EVERY_MS, { timed: () => void read(true) });
   return { reads, reload, actions, setActions };
 }
 

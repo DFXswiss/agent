@@ -3,7 +3,7 @@
 // answer, the refresh, several organizations and a failed read. What the page of a pull request shows of them, linked by
 // a task or not, is tested with the page (`github-pull.test.tsx`). Every call is one of the hub's routes - never GitHub.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
@@ -78,6 +78,8 @@ const again = () => act(() => void document.dispatchEvent(new Event('visibilityc
 /** The hub's live frame `pulls`: a pull request of `org` changed. */
 const frame = (t: TaskWorld, org = t.org) => act(() => frames.pulls(t.store, { org_id: org }));
 const settled = (t: TaskWorld, reads: number) => waitFor(() => expect(t.client.of(route(t.org))).toHaveLength(reads));
+
+afterEach(() => void vi.useRealTimers());
 
 describe('the reviews of a release', () => {
   it('shows each state in words, with its findings, time, head and task', async () => {
@@ -356,7 +358,7 @@ describe('the reviews of a release', () => {
     expect(none.t.client.calls).toEqual([]);
     const { t } = await section((w) => answer(w.wg), { orgs: () => [OTHER_ORG] });
     await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(1));
-    // it is asked again with every read, and still shows nothing; a frame of another organization asks for nothing
+    // it is asked again when the page becomes visible and on its own frame, and still shows nothing; a frame of another organization asks for nothing
     again();
     await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(2));
     frame(t, OTHER_ORG);
@@ -382,6 +384,29 @@ describe('the reviews of a release', () => {
     expect(await rows()).toHaveLength(2);
     expect(t.client.of(route(t.org))).toHaveLength(2);
     expect(told).toEqual([[], [{ org: t.org, wg: t.wg }]]);
+  });
+
+  it('leaves an organization without the release out of the timer, which starts no read beside another', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, given } = await section((w) => answer(w.wg), { orgs: (w) => [OTHER_ORG, w.org] });
+    const [row] = await rows();
+    const reads = () => [t.client.of(route(OTHER_ORG)).length, t.client.of(route(t.org)).length];
+    const tick = () => act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(reads()).toEqual([1, 1]);
+    let end: (value: unknown) => void = () => undefined;
+    given.now = () => new Promise((resolve) => (end = resolve));
+    await tick();
+    expect(reads()).toEqual([1, 2]);
+    // that read still runs: the timer starts no other
+    await tick();
+    expect(reads()).toEqual([1, 2]);
+    await act(async () => end(answer(t.wg, {}, { state: 'running', can_start: false })));
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
+    // only the frame brings the release of the other one
+    given.now = () => answer(t.wg);
+    t.client.on(route(OTHER_ORG), () => answer(t.wg));
+    frame(t, OTHER_ORG);
+    await waitFor(() => expect(screen.getAllByTestId('release.reviews.org')).toHaveLength(2));
   });
 
   it('tells several organizations apart by their name, in their order', async () => {

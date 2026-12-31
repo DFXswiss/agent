@@ -781,6 +781,47 @@ describe('the reviews of a release', () => {
     expect(screen.getByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
   });
 
+  it('keep an own workgroup an older read found while the newer one failed, and try only failed reads again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = await taskWorld();
+      profile(t);
+      base(t, [t.wg]);
+      act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+      const reviews = answer(t.wg, { number: EXAMPLE.number, start_in: [] });
+      t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => reviews);
+      const acts = `GET ${actsRoute(t)}`;
+      const named = actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg });
+      const frame = () => act(() => frames.pulls(t.store, { org_id: t.org }));
+      const tick = () => act(async () => vi.advanceTimersByTimeAsync(30_000));
+      let first: (value: unknown) => void = () => undefined;
+      t.client.on(acts, () => new Promise((resolve) => (first = resolve)));
+      mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
+      await waitFor(() => expect(t.client.of(acts)).toHaveLength(1));
+      let second: (error: HubError) => void = () => undefined;
+      t.client.on(acts, () => new Promise((_, reject) => (second = reject)));
+      frame();
+      await waitFor(() => expect(t.client.of(acts)).toHaveLength(2));
+      await act(async () => first(named));
+      expect(await screen.findByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
+      // the timer starts no read beside the one under way
+      await tick();
+      expect(t.client.of(acts)).toHaveLength(2);
+      await act(async () => second(new HubError('unavailable', 503)));
+      expect(await screen.findByTestId('release.all.failed')).toBeVisible();
+      expect(screen.getByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
+      // the failed read is tried again, a good one waits for the next frame
+      t.client.on(acts, () => named);
+      await tick();
+      await waitFor(() => expect(screen.queryByTestId('release.all.failed')).toBeNull());
+      expect(t.client.of(acts)).toHaveLength(3);
+      await tick();
+      expect(t.client.of(acts)).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('show nothing on every other pull request, however often the page reads', async () => {
     const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
     for (const options of [{}, UNLINKED]) {

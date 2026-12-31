@@ -4380,7 +4380,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   It lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with a search over the names of organization and workgroup, and says that there is none only when both reads of every organization succeeded.
   An organization that answers `404` shows nothing.
   The page reads all of them again at once on every live frame `pulls` of one of them, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page follow the same frame.
-  It also reads after a reconnect and, as a safety net, every 30 seconds while visible.
+  It also reads all of them after a reconnect and when it becomes visible again.
+  Every 30 seconds while visible it reads only the organizations that did not answer `404`, and of the own acts only those whose read failed: a new release comes by the frame alone, so no timer hides a lost one.
   Several organizations that keep the release are told apart by their name.
   The page shows the first ten of them (`release.reviews.orgs`), and with more "Show all" to the sub-page `…/all?list=reviews` (`release.reviews.all`), without a number, because the hub names no total of them.
   Only the drawing is limited: the page reads every organization, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
