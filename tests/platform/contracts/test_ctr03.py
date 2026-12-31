@@ -32,7 +32,7 @@ SPEC_HINTS = (
 # 03-api.md section 6.2 (ADR-1776): the frames of a placed run's stream from the hub - no hints, sealed fragments only
 SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed run.relay"
 # 03-api.md section 6.2: the frames from the device (the heartbeat; ADR-1776: the frames of a placed run's stream)
-SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close run.renew run.ended"
+SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close run.renew run.began run.ended"
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
 # (KOR-39).
@@ -255,7 +255,7 @@ def test_hints_carry_no_content(contracts: Contracts, hint: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close", "run.renew", "run.ended"})
+    "frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close", "run.renew", "run.began", "run.ended"})
 )
 def test_run_frames_carry_only_ids_and_sealed_fragments(contracts: Contracts, frame: str) -> None:
     """03-api.md section 6.2, ADR-1776: a frame of a placed run's stream carries the attempt, its phase and role, and

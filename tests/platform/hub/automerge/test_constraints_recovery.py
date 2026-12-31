@@ -177,16 +177,38 @@ def test_a_merge_that_first_waits_right_after_the_save_tells_the_admins_later_wi
 ) -> None:
     """The first decision falls into the time a publication may still take (`constraints.GRACE`), and then nothing
     happens any more: no report, no build, no other merge. The hub's own pass decides the waiting link again; it keeps
-    no waiting state of its own (`hubdecide._decide_one`), and the admins learn of it all the same."""
+    only why the link waits (`store.name_wait`), with the cause and its repair and one audit row, and the admins learn
+    of it all the same."""
     ready(checkpoints)
     core_repo(checkpoints)
     seq, _event = saved(checkpoints, checkpoints.scene.writer)
     finished(checkpoints, facts())
     assert hub_pass(checkpoints) == 0
+    assert (shown(checkpoints)["reason"], shown(checkpoints)["detail"]) == (UNJUDGED, told("stale"))
+    audited = events(checkpoints)
+    assert audited[-1] == ("waiting", UNJUDGED, "stale")
     assert alarms(checkpoints) == []
     checkpoints.outbox.hub.clock.advance(hubdecide.TRIED_SECONDS + 1)
     assert hub_pass(checkpoints) == 0
     assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
+    waits(checkpoints)  # a device's report finds the cause named already
+    assert events(checkpoints) == audited
+
+
+def test_the_hubs_own_pass_names_a_new_cause_of_the_same_wait(checkpoints: Checkpoints) -> None:
+    """A lost publication, then a dispute: the link shows the repair of the dispute without a device's report."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
+    finished(checkpoints, facts())
+    assert hub_pass(checkpoints) == 0
+    assert shown(checkpoints)["detail"] == told("stale")
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    assert publish(checkpoints, body(seq, event, separate_duties=True)) == MISMATCH
+    checkpoints.outbox.hub.clock.advance(hubdecide.TRIED_SECONDS + 1)
+    assert hub_pass(checkpoints) == 0
+    assert shown(checkpoints)["detail"] == told("disputed")
+    assert events(checkpoints)[-2:] == [("waiting", UNJUDGED, "stale"), ("waiting", UNJUDGED, "disputed")]
 
 
 def test_disputed_constraints_hold_the_merges_until_the_next_save(checkpoints: Checkpoints) -> None:

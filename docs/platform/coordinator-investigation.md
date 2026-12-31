@@ -18,7 +18,7 @@ The times hold while the hub leads the pull request (`Facts.leads`); a task that
 ## How one pull request is led
 
 1. A push, a review record, a check result or the end of a turn changes the facts the hub keeps.
-2. The hub decides the pull request directly after it rebuilt its facts (`step_pull`), and the job `coordinator.sweep` decides every task again 60 seconds after its last pass ended.
+2. The job `coordinator.step` decides the pull request's task within a second after the hub rebuilt its facts, and the job `coordinator.sweep` decides every task again 60 seconds after its last pass ended.
 3. One transaction per task holds the row of its mode, reads the facts of every pull request and asks the pure machine (`machine.py`) for the next step.
 4. A job is stored as an order and offered to the device of the main session, which hands it over as a prompt.
 5. The session does the work or starts a subagent for it, and the result comes back as a record or a new head, never as text the hub interprets.
@@ -118,7 +118,8 @@ A resting session is replaced after 1 hour when it was able to take the job for 
 | `fix_running`, `person_asked` | 6 h per repeat, none in total | the same job |
 | `ready_pending`, `merge_pending` | 1 h | `ask` |
 | `person_wait`, `person_merge`, `earlier_open` | none, by design | nothing |
-| `fork_head`, `no_change_yet`, `other_job` | none | nothing |
+| `fork_head` | 15 min | `person_merge`, without a job |
+| `no_change_yet`, `other_job` | none | nothing |
 | `silent` | none, an error in the log after 2 min | nothing |
 
 ## How long it takes
@@ -231,6 +232,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
   - A pull request that never converges runs reviews without an end, and nothing shows it.
 - **G6**: An error in one pull request stops every pull request of its task.
   - They share one transaction, so an exception takes back every decision in every pass, with only a line in the log.
+  - Repaired after this investigation by a savepoint around each part of the decision and a count of the failures that is shown and audited ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "One failing pull request stops no other").
 - **G7**: Switching off is no clean way back.
   - The setting of the workgroup leaves every enrolled task in the mode, where abandoned jobs are no longer repeated and the guard of open pull requests stays away.
 - **G8**: An open pull request of a closed task in the mode is worked on by nobody.
@@ -238,6 +240,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G9**: The step costs too much beside the work of the whole platform.
   - One push to the base decides every pull request of a task once per pull request, inside the workers that build the facts.
   - Closed pull requests are read again in every pass, and the time of a pass is recorded nowhere.
+  - Repaired after this investigation by the job `coordinator.step` and the figures of `passes.py` ([ADR-3487](adr/3487-a-finished-pull-request-is-decided-at-once.md) point 5); the effect under load is not measured yet.
 - **G10**: Nothing tests the whole way or many tasks at once.
   - Each test sets up its own start, at most five pull requests of one task are tested together, and no test measures the time of a pass over a hundred tasks.
 
@@ -260,7 +263,8 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 
 - **G23**: A job held back behind an open turn is audited as `undelivered`.
 - **G24**: The reason `person_asked` is shown although a session got the job.
-- **G25**: The head of a fork waits for its checks without a limit or a signal.
+- **G25**: The head of a fork waited for its checks without a limit or a signal.
+  - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
 - **G27**: No alert was found that uses the late and silent steps.
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.

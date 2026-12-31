@@ -217,6 +217,10 @@
           "data": "ws/device/run.renew.json"
         },
         {
+          "type": "run.began",
+          "data": "ws/device/run.began.json"
+        },
+        {
           "type": "run.ended",
           "data": "ws/device/run.ended.json"
         }

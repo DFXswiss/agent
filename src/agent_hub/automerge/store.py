@@ -14,9 +14,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   working mode `auto_merge` of its task (owner decision of 2026-12-14, "merge by default": "du musst sicherstellen dass
   das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"); the workgroup switch is on and names a
   merge account that is still a company GitHub record of the organization enabled for the workgroup (ADR-681); the
-  task is open; the pull request has no outcome; and the hub has not ended auto-merge of the link (`merged`,
-  `stopped`). Only a candidate's assignment item, and that of a link whose outcome is pending, carries `auto_merge`
-  (`assignments`). The workgroup switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
+  task is open; the pull request has no outcome; and the hub has not ended auto-merge of the link (`merged`, or
+  `stopped` at the head the pull request still has: a new head is decided anew, `Link.moved`). Only a candidate's
+  assignment item, and that of a link whose outcome is pending, carries `auto_merge` (`assignments`). The workgroup
+  switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
 - **Classes** (ADR-695 addendum of 2026-12-14, ADR-1276, rule of the owner of 2026-12-15 and its correction of
   2026-12-16): only a head in a class of its repository merges automatically (`conditions.CLASSES`: tests only and the
   Markdown records of tests, a bug fix, and a feature behind a switch that stays off on staging and production),
@@ -126,7 +127,8 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   link is decided again at its next report. The answer names no
   attempt, and the link's
   assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
-  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; `refused`
+  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, or after attempts
+  GitHub gave no clear answer to; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
   every other end of the hub's side; the end of a request the hub stopped is its own stop, `outdated`. A
   freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is
@@ -204,9 +206,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -218,21 +221,27 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_withi
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, owners, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
+    CONFLICT,
+    DRAFT_NAMED,
     HAND_OVER,
+    NO_READY_WRITER,
     NOT_ADMIN,
+    READY_ENDED,
+    READY_UNREAD,
     Conditions,
     Facts,
     author_alone,
     beside_author,
     class_reason,
     dispatch_wanted,
+    draft_reason,
     first_missing,
     method_of,
     ready_wanted,
     review2_holds,
 )
 from agent_hub.automerge.reads import READ_REASONS
-from agent_hub.automerge.rules import policy
+from agent_hub.automerge.rules import draft_hold, policy
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -257,6 +266,8 @@ ON, OFF, INHERIT = "on", "off", "inherit"
 WAITING, MERGING, MERGED, STOPPED = "waiting", "merging", "merged", "stopped"
 NOT_ELIGIBLE = "not_eligible"
 """The reason of a head in no class (`conditions.first_missing`, ADR-1276); `class_reason` says why."""
+DRAFT = "draft"
+"""The reason of a draft the hub marks ready itself (`conditions.draft_reason`), unless it cannot (`_not_marked`)."""
 ENDED = (MERGED, STOPPED)
 MAX_REFUSALS = 3
 LACKING_FACTS = "workflows_permission_missing" + "_" * 14 + "A"
@@ -418,6 +429,12 @@ class State:
     the task yet: the next report of a device that opens the link (`Report.unopened`) hands it over as its `tell` and
     clears it (`_handed_tell`), so it reaches
     the session exactly once (amendment of 2026-12-28 to ADR-695 section 10 point 9)."""
+    noted: list[str] | None = None
+    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes one audit row per
+    head and reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of `reads.READ_REASONS` in
+    it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time.
+    `OUTDATED` in it marks that the pass named a reason in place of an order taken back, or the other way round, so the
+    next decision rests on what the last one left (`_taken_back`)."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -439,6 +456,7 @@ class State:
             self.class_reason,
             self.handed,
             self.untold,
+            self.noted,
         )
 
 
@@ -471,6 +489,9 @@ class Link:
     handed: bool = False
     """The open attempt went to the hub's merge executor (module docstring, "Executed by the hub"): the device never
     carries it out, and its outcome is the executor's (`_executed`)."""
+    moved: bool = False
+    """The hub stopped auto-merge of the link at an older head than the pull request has now
+    (`merging.requests.HEAD_MOVED`; only with the state `stopped`): that end is the old head's (`done`)."""
 
     @property
     def wanted(self) -> bool:
@@ -488,8 +509,12 @@ class Link:
 
     @property
     def done(self) -> bool:
-        """The hub ended auto-merge of the link (`merged`, `stopped`)."""
-        return self.state is not None and self.state.state in ENDED
+        """The hub ended auto-merge of the link: `merged`, or `stopped` at the head the pull request still has. The hub
+        stops a link for the refusals of one head, so a new head is decided anew (`moved`); a person's `off` is a
+        setting (`setting`), which no head changes."""
+        if self.state is None or (self.state.state == STOPPED and self.moved):
+            return False
+        return self.state.state in ENDED
 
     @property
     def by_class(self) -> bool:
@@ -519,17 +544,23 @@ class Link:
 
 
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM ("
+    "(EXISTS (SELECT 1 FROM ("
     + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
     + ") mp WHERE "
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
-    + ")"
+    + ") OR EXISTS (SELECT 1 FROM hub.pr_link_pull na JOIN hub.pr_link_pull nb ON nb.repo = na.repo"
+    " AND nb.number = na.number AND nb.org_id = na.org_id JOIN hub.pr_link_auto_merge ns ON ns.wg_id = nb.wg_id"
+    " AND ns.epoch = nb.epoch AND ns.tag = nb.tag AND ns.setting = 'off' JOIN hub.pr_link nl ON nl.wg_id = nb.wg_id"
+    " AND nl.epoch = nb.epoch AND nl.tag = nb.tag AND nl.outcome IS DISTINCT FROM 'merged'"
+    " WHERE na.wg_id = {link}.wg_id AND na.epoch = {link}.epoch AND na.tag = {link}.tag))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
 the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
-`merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
+`merging.requests.PULL_OFF`), or a link named as the same pull request (`hub.pr_link_pull`, one range of
+`pr_link_pull_number`), which is how the links of a repository outside the core list are found
+(`merging.requests.OUTSIDE_OFF`); false for a link with neither a core pull request nor a name. An opt-out
 holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
 merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
@@ -541,11 +572,15 @@ _LINKS = (
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
     " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed,"
-    " a.untold, "
+    " a.untold, a.noted, "
     + orders.COVERING.format(link="l", task="t")
     + ", "
     + PULL_OFF.format(link="l")
-    + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    + ", CASE WHEN a.state = 'stopped' THEN EXISTS (SELECT 1 FROM ("
+    + merge_requests.NEWEST_ROW.format(alias="h", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
+    + ") hn WHERE "
+    + merge_requests.HEAD_MOVED.format(repo="hn.repo_id", number="hn.number", state="a")
+    + ") ELSE false END FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " LEFT JOIN hub.auto_merge_release r ON r.wg_id = l.wg_id"
@@ -585,10 +620,11 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, handed, untold,
-     merge_order, pull_off) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, handed, untold, noted,
+     merge_order, pull_off, moved) = row  # fmt: skip
     own = INHERIT if setting is None else cast(str, setting)
     return Link(
+        moved=bool(moved),
         merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -626,6 +662,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             why,
             handed,
             untold,
+            noted,
         ),
         handed=attempt is not None and handed == attempt,
     )
@@ -651,7 +688,9 @@ def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
 
 def view(link: Link) -> dict[str, Any]:
     """The `auto_merge` of a link answer (`api/objects.json#/$defs/pr_link_auto_merge`, module docstring)."""
-    state = link.state
+    # the hub stopped an older head: nothing of that state says anything about the present one (`Link.done`), which
+    # waits for its first decision
+    state = None if link.moved else link.state
     shown: dict[str, Any] = {
         "state": None if state is None else state.state,
         "reason": None if state is None else state.reason,
@@ -666,7 +705,7 @@ def view(link: Link) -> dict[str, Any]:
     elif gone and (state is None or state.state != MERGED):
         shown = {"state": None, "reason": None, "detail": None}
     elif link.candidate:
-        # before the hub's first decision of the link: no report has reached it yet
+        # before the hub's first decision of the link or of its new head: no report has reached it yet
         shown = {"state": WAITING, "reason": "not_read_yet", "detail": None} if state is None else shown
     elif not link.done:  # wanted, task open, not ended (above) and no candidate: the workgroup holds it (`blocker`)
         shown = {"state": WAITING, "reason": link.blocker, "detail": None}
@@ -815,12 +854,19 @@ class Decision:
     """The waiting reason of the report's head the task is to be told of now (`_told`, and not told for this head
     yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
     facts")."""
+    missing: str | None = None
+    """The first missing condition of the decision, on which everything after it is decided (`_ready_failed`): the shown
+    reason of a held draft (`State.reason`) names its hold instead of `draft`. None where the two are the same."""
+
+
+Drafted = Callable[[Facts, State | None], str]
+"""The reason a draft shows, by its facts and the state before the decision (`_draft_shown`)."""
 
 
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold"
+        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted"
         " FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
@@ -852,9 +898,10 @@ def _merged(decision: Decision, outcome: Outcome, *, ordered: bool) -> bool:
 
 
 def _against_head(decision: Decision, state: State, outcome: Outcome) -> bool:
-    """A refusal, or an `outdated` after a merge call without a clear answer (`UNCLEAR`: GitHub answered 5xx or nothing
-    and then reported no merge of the head), counted against the head (`_outcome`): after `MAX_REFUSALS` of one head the
-    link is `stopped` and the task told, so a GitHub that keeps failing gets no order every round; True when it stops.
+    """A refusal, or an `outdated` with the code `UNCLEAR` (a device's merge call without a clear answer, or an end of
+    the hub's executor that is neither a refusal of the head nor GitHub's missing answer, `_executed`), counted against
+    the head (`_outcome`): after `MAX_REFUSALS` of one head the link is `stopped` for that head and the task told, so
+    a head that keeps failing gets no order every round; True when it stops.
     The facts of a refused attempt stay - the hub orders again only on new facts (ADR-695 section 7) -, while the same
     facts may be ordered again after an unclear answer: GitHub refused nothing about the head. A refusal for the missing
     permission `workflows` (`Outcome.workflows`) is not counted: it says something about the installation, not the head,
@@ -914,6 +961,108 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
     return False
 
 
+REFUSED = "refused"
+OUTDATED = "outdated"
+"""The reason of an attempt the hub took back or that ended without a word on the head. In `State.noted` it is the mark
+of `name_wait` that the shown reason says something else about an order taken back than the last decision did
+(`_taken_back`); every decision drops it."""
+RESUMED = frozenset({*READ_REASONS, REFUSED, OUTDATED})
+"""The reasons after which a report names a wait once more, although the head named it before (`_repeats`): the hub
+could not read the head, or an attempt ended, in between."""
+
+
+def _wait_key(reason: str, why: str | None) -> str:
+    """A waiting reason in `State.noted`: the reason, for a head in no class with why (`State.class_reason`) and for a
+    wait for the workgroup's constraints with its cause (`_cause`), since another cause names another repair."""
+    return reason if why is None else f"{reason}:{why}"
+
+
+def _cause_shown(state: State) -> str | None:
+    """The cause the row shows with a wait for the workgroup's constraints (`mergepolicy.kept.told`), else None."""
+    return state.detail["code"] if state.reason == CONSTRAINTS_UNJUDGED and state.detail else None
+
+
+def _noted(state: State | None, head_key: str | None) -> list[str]:
+    """The waits of the head audited so far, the shown one among them (`State.noted`; a row of a hub before the column
+    names only that one). A refused and an outdated attempt are audited as such and are no wait, nor is the mark
+    `OUTDATED`. Of another head only the marks of `reads.READ_REASONS` stay, which speak of no head."""
+    if state is None:
+        return []
+    kept = _audited(state.noted) or []
+    if state.state == WAITING and state.reason not in (None, REFUSED, OUTDATED):
+        kept = _with(kept, _wait_key(state.reason, state.class_reason or _cause_shown(state)))
+    return kept if state.head_key == head_key else [key for key in kept if key in READ_REASONS]
+
+
+def _with(noted: list[str], key: str) -> list[str]:
+    """`noted` with `key` among them."""
+    return noted if key in noted else [*noted, key]
+
+
+def _audited(noted: list[str] | None) -> list[str] | None:
+    """`noted` without the mark `OUTDATED`: what a decision leaves."""
+    return [key for key in noted or () if key != OUTDATED] or None
+
+
+def _unmarked(noted: list[str]) -> list[str]:
+    """`noted` without the marks of the hub's own pass (`State.noted`)."""
+    return [key for key in noted if key not in READ_REASONS and key != OUTDATED]
+
+
+def _repeats(before: State | None, head_key: str | None, key: str) -> bool:
+    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and nothing of
+    `RESUMED` came in between. An `outdated` the hub's own pass named ended no attempt."""
+    if before is None or key not in _noted(before, head_key):
+        return False
+    return before.reason not in RESUMED or (before.reason == OUTDATED and OUTDATED in (before.noted or ()))
+
+
+def _at_head(state: State, facts: Facts) -> State:
+    """The state moved to the head of the facts. For a new head no refusal of the old one counts, its waits are named
+    anew, and the placeholder of a refusal for the missing permission `workflows` (the same for every head) goes with
+    it, so the new head is never kept waiting by it."""
+    if facts.head_key != state.head_key:
+        kept = None if state.facts_key == LACKING_FACTS else state.facts_key
+        noted = _noted(state, facts.head_key) or None
+        state = replace(state, head_key=facts.head_key, refusals=0, facts_key=kept, noted=noted)
+    return replace(state, head_sha=facts.head_sha, class_reason=None)  # the head in the clear for orders and notices
+
+
+def _refused_on(state: State, facts: Facts) -> bool:
+    """Whether the head's last attempt was refused on these facts, so the hub orders nothing before new ones; `state` as
+    `_at_head` leaves it. Refused for the missing permission `workflows` it waits for a new head or the grant
+    (`LACKING_FACTS`), whatever facts of the head follow, but only while the hub watches the grant - a placeholder kept
+    before an upgrade or before the move to the organization's own installation waits for no watcher, so the facts of
+    the head order it again (Review 2 of #4332 at ac68ad7f, finding 4)."""
+    if state.facts_key == LACKING_FACTS:
+        return merging_policy.grant_watched()
+    return state.facts_key == facts.facts_key
+
+
+def _without_facts(decision: Decision, state: State, reason: str, detail: dict[str, Any]) -> None:
+    """The decision of a report without facts (`_facts`): `reason` and `detail` of `reads.reason_of`."""
+    same = state.state == WAITING and state.reason == reason
+    if reason not in READ_REASONS:
+        # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide and
+        # tell it; audited here once it changed, since the facts audit only what differs from the shown reason
+        noted = _unmarked(state.noted or []) or None
+        if not same:
+            noted = _with(_unmarked(_noted(state, state.head_key)), reason)
+            if not _repeats(state, state.head_key, reason):
+                decision.events.append((WAITING_EVENT, None, reason, None))
+        decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None, noted=noted)
+        return
+    noted = _audited(state.noted)
+    if same or reason not in (noted or ()):  # else the hub's pass named a hold in its place meanwhile
+        if not (same and state.detail == detail):
+            # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
+            decision.events.append((WAITING_EVENT, None, reason, None))
+        if not same:
+            decision.waiting = reason  # the task is told once per new reason (module docstring, "Without facts")
+            noted = _unmarked(noted or []) or None  # another reason was told: an earlier one is news again
+    decision.state = replace(state, state=WAITING, reason=reason, detail=detail, class_reason=None, noted=noted)
+
+
 def _facts(
     decision: Decision,
     link: Link,
@@ -922,38 +1071,23 @@ def _facts(
     unread: tuple[str, dict[str, Any]] | None = None,
     *,
     records: bool = False,
+    drafted: Drafted | None = None,
 ) -> None:
-    """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
+    """The decision of a candidate without an open attempt on the facts of the report (module docstring); `drafted`
+    says what a draft shows (`_draft_shown`; every report with facts names it), for the shown reason alone; `unread` is
     the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch). With `records` (the
     switch `records_decide`, a pull request in its scope) no start of the CI gate is ordered: the gate reads the
     Review 1 comment and starts nothing then; the hub's flow starts the light checks on the Review 1 record
     (`agent_hub.prflow.plan.record_dispatch`)."""
-    state = replace(decision.state or State(WAITING), classed=link.by_class)
+    before = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
-        reason, found = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
-        if reason not in READ_REASONS:
-            # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide
-            # and tell it; audited here once it changed, since the facts audit only what differs from the shown reason
-            if not (state.state == WAITING and state.reason == reason):
-                decision.events.append((WAITING_EVENT, None, reason, None))
-            decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None)
-            return
-        detail = found
-        if not (state.state == WAITING and state.reason == reason and state.detail == detail):
-            # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
-            decision.events.append((WAITING_EVENT, None, reason, None))
-        if not (state.state == WAITING and state.reason == reason):
-            decision.waiting = reason  # the task is told once per new reason (module docstring, "Without facts")
-        decision.state = replace(state, state=WAITING, reason=reason, detail=detail, class_reason=None)
+        # `decide` reads the reason of every report without facts
+        _without_facts(decision, before, *cast(tuple[str, dict[str, Any]], unread))
         return
-    waited = (state.head_key, state.reason, state.class_reason)
-    renewed = facts.head_key != state.head_key
-    if renewed:
-        # a new head: no refusal of the old one counts, and the placeholder of a refusal for the missing permission
-        # `workflows` (the same for every head) goes with it, so the new head is never kept waiting by it
-        kept = None if state.facts_key == LACKING_FACTS else state.facts_key
-        state = replace(state, head_key=facts.head_key, refusals=0, facts_key=kept)
-    state = replace(state, head_sha=facts.head_sha, class_reason=None)  # the head in the clear for orders and notices
+    waited = (before.head_key, before.reason, before.class_reason)
+    state = _at_head(before, facts)
+    if state.noted is not None:  # a report with facts moved the link on: the marks of the hub's pass are used up
+        state = replace(state, noted=_unmarked(state.noted) or None)
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None  # ADR-1276
@@ -970,27 +1104,29 @@ def _facts(
             state = replace(state, readied=facts.head_key)
             decision.ready = facts.head_key
             decision.events.append((READIED, None, missing, None))
-        decision.state = replace(state, state=WAITING, reason=missing, class_reason=why)
-        if (facts.head_key, missing, why) != waited:
+        # what holds a draft is stored and shown in place of `draft`; everything above and below is decided on `missing`
+        decision.missing = missing
+        shown = missing
+        if drafted is not None and missing == DRAFT:
+            shown = drafted(facts, before)
+        if (facts.head_key, shown, why) != waited:
             # a condition the head misses that was not audited yet (a new head, another first condition, or another
             # reason it is in no class): audited on the task with the facts, so nobody waits without knowing why (#1028)
-            decision.events.append((WAITING_EVENT, None, missing, None))
+            named_wait = _wait_key(shown, why)
+            state = replace(state, noted=_with(_unmarked(_noted(before, facts.head_key)), named_wait))
+            if not _repeats(before, facts.head_key, named_wait):
+                decision.events.append((WAITING_EVENT, None, shown, None))
+        decision.state = replace(state, state=WAITING, reason=shown, class_reason=why)
         named = _to_tell(missing, beside, facts, link.conditions, now)
         if named is not None and state.told_key != told_key_of(facts.head_key, named):
             # told once per head and reason, whenever the facts make the reason one to tell - also when the reason
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = named
         return
-    if state.facts_key == facts.facts_key or (
-        state.facts_key == LACKING_FACTS and not renewed and merging_policy.grant_watched()
-    ):
-        # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
-        # missed a condition (its reason would stay shown although every condition holds now); refused for the missing
-        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow,
-        # but only while the hub watches the grant - a placeholder kept before an upgrade or before the move to the
-        # organization's own installation waits for no watcher, so the facts of the head order it again (Review 2 of
-        # #4332 at ac68ad7f, finding 4)
-        decision.state = replace(state, state=WAITING, reason="refused")
+    if _refused_on(state, facts):
+        # wait for new facts, and say so - also after a report in between that was unread or missed a condition (its
+        # reason would stay shown although every condition holds now)
+        decision.state = replace(state, state=WAITING, reason=REFUSED)
         return
     attempt = UUID(uuid7(int(now.timestamp() * 1000)))
     # every condition holds, `merge_method` among them: GitHub allows the method on the base
@@ -1076,19 +1212,19 @@ def _write(
         after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
         return None if before is None else before.updated_at
-    *values, detail, why, handed, untold = after.values()
+    *values, detail, why, handed, untold, noted = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
         " restarted, classed, dispatched, method, readied, told_key, ordered, head_sha, reason_detail, class_reason,"
-        " handed, untold, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " %s, %s, %s, %s)"
+        " handed, untold, noted, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
         " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, head_sha = EXCLUDED.head_sha,"
         " reason_detail = EXCLUDED.reason_detail, class_reason = EXCLUDED.class_reason,"
-        " handed = EXCLUDED.handed, untold = EXCLUDED.untold, updated_at = EXCLUDED.updated_at",
+        " handed = EXCLUDED.handed, untold = EXCLUDED.untold, noted = EXCLUDED.noted, updated_at = EXCLUDED.updated_at",
         (
             *key,
             *values,
@@ -1096,6 +1232,7 @@ def _write(
             why,
             handed,
             None if untold is None else Jsonb(untold),
+            noted,
             now,
         ),
     )
@@ -1302,7 +1439,7 @@ def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]
 
 _STATE_COLUMNS = (
     "state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched, method,"
-    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold"
+    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted"
 )
 """The columns of `State`, in its order (`_locked`, `_locked_many`)."""
 _LOCKED_MANY = (
@@ -1392,7 +1529,9 @@ def _executed(
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`); `refused`
+    or after attempts GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate
+    limit); `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
+    side (`UNCLEAR`); `refused`
     (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
     (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel. A cancel while the attempt's ground
     went (`gone`, `_gone`) is the hub's own stop (`_stopped`) and `outdated` like it, and so is the executor's
@@ -1410,6 +1549,9 @@ def _executed(
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
     if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
+        return Outcome(attempt, "outdated", None)
+    if ended == "failed" and reason in merge_requests.PASSING_ENDS:
+        # GitHub did not answer: the executor waited between its writes, and the next request does so again
         return Outcome(attempt, "outdated", None)
     if ended == "cancelled" or reason in HEAD_REFUSALS:
         # waiting for the grant only where the hub watches it (`merging_policy.grant_watched`): elsewhere nothing would
@@ -1516,33 +1658,40 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
 
 
 def _taken_back(state: State | None) -> bool:
-    """Whether the hub took the link's last order back (`_not_ordered`): waiting `outdated`, no attempt, no facts."""
-    return state is not None and (state.state, state.reason, state.attempt, state.facts_key) == (
-        WAITING,
-        "outdated",
-        None,
-        None,
+    """Whether the hub took the link's last order back (`_not_ordered`): waiting `outdated`, no attempt, no facts. The
+    reason the hub's own pass named since says nothing of it (`name_wait`): the mark `OUTDATED` in `State.noted` turns
+    the answer round, so it is always that of the last decision."""
+    if state is None or (state.state, state.attempt, state.facts_key) != (WAITING, None, None):
+        return False
+    return (state.reason == OUTDATED) is not (OUTDATED in (state.noted or ()))
+
+
+def _rests(connection: Connection, link: Link, state: State | None, found: hubfacts.Kept, memo: Prefetched) -> bool:
+    """Whether the link stays as it is during a freeze: the hub took the order of exactly this head back (`_taken_back`)
+    and the organization's merges are still frozen (`_frozen`, the only statement, asked last)."""
+    return (
+        merging_policy.hands_over()
+        and found.in_scope
+        and _taken_back(state)
+        and cast(State, state).head_key == hubfacts.head_key(found.repo_id, found.number, found.head_sha)
+        and _frozen(connection, link.org_id, memo.frozen)
     )
 
 
 def _not_ordered(decision: Decision, before: State | None, ordered: State, attempt: UUID) -> None:
     """Take back an attempt the hub could not hand over now (a freeze, a busy pull request, any other live request on
     it): no attempt, no event, and the link is decided again at its next report. A link this took back at its
-    last report already keeps its row as it was (`before`), so repeated rounds write nothing; the attempt the hub last
-    ordered (`State.ordered`) stays either way."""
+    last report already keeps its row as it was (`before`), so repeated rounds write nothing, unless the hub's own pass
+    named another reason since; the attempt the hub last ordered (`State.ordered`) stays either way."""
     decision.ordered = None
     decision.events = [event for event in decision.events if event[1] != attempt]
-    if (
-        before is not None
-        and (before.state, before.reason, before.attempt, before.facts_key) == (WAITING, "outdated", None, None)
-        and before.head_key == ordered.head_key
-    ):
+    if before is not None and before.reason == OUTDATED and _taken_back(before) and before.head_key == ordered.head_key:
         decision.state = before
         return
     decision.state = replace(
         ordered,
         state=WAITING,
-        reason="outdated",
+        reason=OUTDATED,
         attempt=None,
         method=None,
         facts_key=None,
@@ -1561,8 +1710,8 @@ def _not_handed(
     the link changes (`HAND_OVER`, WP-29a, RG-04): it is never handed to a device. The link waits with the reason, no
     attempt and no facts of one, so it is decided again at its next report; the attempt's own event goes, and the
     event `waiting` is audited only when the head, the reason or its `cause` (`_cause`, only with
-    `constraints_unjudged`) is new, so a link that keeps waiting writes nothing (`_write` compares the row). The
-    attempt the hub last ordered (`State.ordered`) stays as it was."""
+    `constraints_unjudged`) is new to the head (`_repeats`), so a link that keeps waiting writes nothing (`_write`
+    compares the row). The attempt the hub last ordered (`State.ordered`) stays as it was."""
     detail = None if cause is None else wg_kept.told(cause)
     attempt = ordered.attempt
     decision.ordered = None
@@ -1579,7 +1728,11 @@ def _not_handed(
     )
     waited = None if before is None else (before.state, before.reason, before.head_key, before.detail)
     if waited != (WAITING, reason, ordered.head_key, detail):
-        decision.events.append((WAITING_EVENT, None, reason, cause))
+        named = _wait_key(reason, cause)
+        noted = _with(_unmarked(_noted(before, ordered.head_key)), named)
+        decision.state = replace(decision.state, noted=noted)
+        if not _repeats(before, ordered.head_key, named):  # the hub's own pass may have named a hold in between
+            decision.events.append((WAITING_EVENT, None, reason, cause))
 
 
 def _unhandable(connection: Connection, link: Link, found: hubfacts.Kept, memo: Prefetched) -> str | None:
@@ -1770,7 +1923,8 @@ def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, f
     if state is None or state.state != WAITING or state.reason not in HAND_OVER or stamp is None:
         SETTLED.pop(key, None)
         return
-    if found is None or found.built_at is None:
+    # a reason the hub's pass named over an order taken back is no decision yet (`State.noted`)
+    if found is None or found.built_at is None or OUTDATED in (state.noted or ()):
         SETTLED.pop(key, None)
         return
     if len(SETTLED) >= SETTLED_MAX and key not in SETTLED:
@@ -1812,6 +1966,149 @@ def _settled(
     return state.detail == (None if cause is None else wg_kept.told(cause))
 
 
+def _holds_draft(state: State | None, read: reads.Read) -> bool:
+    """Whether the state names what holds the draft (`conditions.DRAFT_NAMED`) of exactly the head the reader shows; a
+    conflict only while the reader's row still shows one."""
+    if state is None or state.state != WAITING or state.reason not in DRAFT_NAMED:
+        return False
+    if state.reason == CONFLICT and read.conflict is not True:
+        return False
+    return state.head_sha is not None and state.head_sha == read.head_sha
+
+
+def _seen(facts: Facts, read: reads.Read | None) -> Facts:
+    """The facts with what the reader's row says of a conflict now (`Facts.conflict`, shown only): it knows of one
+    before the facts are built again."""
+    return replace(facts, conflict=read is not None and read.conflict is True)
+
+
+def _not_marked(
+    connection: Connection,
+    org: UUID,
+    kept: hubfacts.Kept,
+    facts: Facts,
+    before: State | None,
+    *,
+    now: datetime,
+    looks: readying.Looks | None,
+) -> str | None:
+    """Why the hub does not mark a finished draft ready although nothing on the head holds it
+    (`conditions.ready_wanted`), in place of the shown reason `draft`, which promises that it does: a person's hold as
+    the Ready rule reads it (`readying.HELD`, ADR-1905: no review comment ends it), a draft hold or an approval policy
+    the hub could not read, on which that rule refuses (`readying.refusal_of`: `facts_unavailable`,
+    `review_unreadable`), no writer for the organization now (`readying.writes_for`, memory only), or every try of the
+    head ended without the write (`readying.MAX_ATTEMPTS`; the last one that still runs or wrote is no end, whichever
+    link of the pull request asked for it). None while the hub does mark it ready. `before` is the state the decision
+    began with. Shown only: `_readied` and `_ready_failed` decide with the same reads. One statement, the attempts of
+    the head; those of `_ready_failed`, which `looks` keeps, for a head marked readied and once the tries are used
+    up."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    hold = draft_hold.hold_for(kept.facts.get(hubfacts.READY_HOLD))
+    if hold == "held":
+        return READY_HELD
+    read = hold == "none" and facts.draft_hold == "none" and kept.facts.get(hubfacts.REVIEW2_MODEL_READ) is True
+    if not read:
+        return READY_UNREAD
+    if not readying.writes_for(org):
+        return NO_READY_WRITER
+    pull = (kept.repo_id, kept.number, kept.head_sha)
+    marked = before is not None and before.readied == facts.head_key
+    if not marked and readying.attempts(connection, *pull, looks=looks) < readying.MAX_ATTEMPTS:
+        return None
+    # the last try may still run, also one another link of the pull request asked for: this link is not marked then
+    if readying.failed(connection, *pull, now, looks=looks) in (None, readying.ORPHANED):
+        return None
+    return READY_ENDED if readying.attempts(connection, *pull, looks=looks) >= readying.MAX_ATTEMPTS else None
+
+
+def _draft_shown(
+    connection: Connection,
+    link: Link,
+    kept: hubfacts.Kept,
+    facts: Facts,
+    before: State | None,
+    *,
+    now: datetime,
+    looks: readying.Looks | None,
+) -> str:
+    """The reason a draft shows: what holds it (`conditions.draft_reason`), else why the hub does not mark it ready all
+    the same (`_not_marked`), else `draft`. What the hub could not read is no hold by itself: a draft hold it could not
+    read names no person, and while the approval policy does not load every base counts as one of a release rule, which
+    names no release. Then what else holds the draft is shown first, and `READY_UNREAD` without any. Shown only: every
+    decision takes `facts` as they are."""
+    known = facts
+    if facts.draft_hold == "unavailable":
+        known = replace(known, draft_hold="none")
+    if kept.facts.get(hubfacts.REVIEW2_MODEL_READ) is False:
+        known = replace(known, base_release_rule=False)
+    shown = draft_reason(known, link.conditions, now)
+    if shown != DRAFT:
+        return shown
+    return _not_marked(connection, link.org_id, kept, facts, before, now=now, looks=looks) or DRAFT
+
+
+def name_wait(
+    connection: Connection, key: Key, before: State | None, *, now: datetime, known: Prefetched, tried: bool = False
+) -> bool:
+    """Name why the link waits, without a device's report (ADR-695, addendum of 2026-12-31): the hub's own pass keeps no
+    decision that is only a wait (`hubdecide._decide_one`), so the reason it would show was lost with it. Stores the
+    reason (with `constraints_unjudged` its cause as well, `_cause`), the head and nothing else of `before`, the state
+    the caller locked: no mark that a task was told, no Ready, no start of the checks and no attempt; the facts of a
+    refused attempt stay. One audit row per head and reason, with its cause (`State.noted`); a refused attempt is audited as such already, an order taken back never is. Nothing without
+    fresh facts, for a link that is no candidate or awaits an outcome, for one at rest during a freeze (`_rests`), which
+    no report decides either, and nothing is written while the reason stays. For a head that misses nothing the caller
+    says whether its pass just tried it and ordered nothing (`tried`): then the reason is why the hub cannot hand it
+    over, else `outdated` as a report leaves it (`_not_ordered`); without a try the pass is about to decide it.
+    What the next decision rests on never changes: `State.noted` marks where the shown reason says something else about
+    an order taken back than the row did (`_taken_back`). `known`: what the hub keeps of the link (`prefetch`). Whether
+    something was written."""
+    kept, found = known.kept.get(key), known.links.get(key)
+    if kept is None or found is None:
+        return False
+    link = _of_pull(replace(found, state=before), kept)
+    if not link.candidate or link.outcome_pending:
+        return False
+    if before is not None and before.reason == OUTDATED and _rests(connection, link, before, kept, known):
+        return False
+    facts = hubfacts.facts_of(kept, link.conditions, records=kept.in_scope and review_columns.records())
+    facts = _seen(facts, known.reads.get(key))
+    state = replace(before or State(WAITING), classed=link.by_class)
+    after = _at_head(state, facts)
+    missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
+    why = None
+    if missing == DRAFT:
+        reason = _draft_shown(connection, link, kept, facts, before, now=now, looks=known.looks)
+    elif missing is not None:
+        reason = missing
+        why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None
+    elif _refused_on(after, facts):
+        reason = REFUSED
+    elif tried:
+        reason = _unhandable(connection, link, kept, known) or OUTDATED
+    else:
+        return False
+    # the cause of a wait for the workgroup's constraints is part of the wait, as a report leaves it (`_not_handed`)
+    cause = _cause(connection, link, known, now) if reason == CONSTRAINTS_UNJUDGED else None
+    detail = None if cause is None else wg_kept.told(cause)
+    shown = (state.head_key, state.reason, state.class_reason)
+    if shown == (facts.head_key, reason, why) and (reason != CONSTRAINTS_UNJUDGED or state.detail == detail):
+        return False
+    noted = _noted(state, facts.head_key)
+    wait = _wait_key(reason, why or cause)
+    named = reason in (REFUSED, OUTDATED) or wait in noted
+    if not named:
+        noted = _with(noted, wait)
+    if (reason == OUTDATED) is not (_taken_back(before) and state.head_key == facts.head_key):
+        noted = [*noted, OUTDATED]
+    after = replace(after, state=WAITING, reason=reason, class_reason=why, detail=detail, noted=noted or None)
+    _write(connection, key, before, after, now)
+    SETTLED.pop(key, None)  # the pass's decision just undone has the same stamp: the next report decides in full
+    if not named:
+        _audit(connection, link, Scope(None, None), (WAITING_EVENT, None, reason, cause), facts=facts, now=now)
+    return True
+
+
 def _decided(
     connection: Connection,
     key: Key,
@@ -1826,14 +2123,7 @@ def _decided(
     reports), and hand an ordered attempt to the hub's executor (`_hand_over`); the facts decided on, None without."""
     found = prefetched.kept.get(key)
     memo = prefetched
-    if (
-        found is not None
-        and merging_policy.hands_over()
-        and found.in_scope
-        and _taken_back(decision.state)
-        and cast(State, decision.state).head_key == hubfacts.head_key(found.repo_id, found.number, found.head_sha)
-        and _frozen(connection, link.org_id, memo.frozen)
-    ):
+    if found is not None and _rests(connection, link, decision.state, found, memo):
         # the hub took the order of this head back and the organization's merges are still frozen: the link stays as
         # it is, without deciding its facts again at every report (ADR-1191, the report route); a new head is decided
         return None
@@ -1846,10 +2136,22 @@ def _decided(
     records = found is not None and found.in_scope and review_columns.records()
     facts = None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
     unread = None
-    if facts is None:
+    drafted: Drafted | None = None
+    if found is None or facts is None:
         read = prefetched.reads.get(key, reads.NOT_TIED)
         unread = reads.reason_of(read, ordered=link.merge_order is not None)
-    _facts(decision, link, facts, now, unread, records=records)
+        if unread[0] == DRAFT and _holds_draft(decision.state, read):
+            # the reader's row knows only that it is a draft: what held this head by its last facts stays shown until
+            # the facts are built again. The hub reads the pull request, so the marks of the hub's pass are used up: a
+            # reason without facts is news again (`_without_facts`)
+            held = cast(State, decision.state)
+            decision.state = replace(held, noted=_unmarked(held.noted or []) or None)
+            decision.missing = DRAFT
+            return None
+    else:
+        facts = _seen(facts, prefetched.reads.get(key))
+        drafted = partial(_draft_shown, connection, link, found, now=now, looks=prefetched.looks)
+    _facts(decision, link, facts, now, unread, records=records, drafted=drafted)
     if decision.ordered is not None:
         # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on
         # facts, so `found` is there
@@ -1961,7 +2263,7 @@ def decide(
         link = replace(link, state=decision.state)
     stamp = _write(connection, key, before, decision.state, now)
     # a wait for the hand-over is remembered with what it rests on (`_settled`); a stamp of a write this transaction
-    # rolls back matches no row read later, so it only costs a full decision
+    # rolls back matches no row read later (`name_wait` forgets it), so it only costs a full decision
     _settle(key, decision.state, stamp, link, prefetched.kept.get(key))
     detail = None if decision.state is None else decision.state.detail
     for event in decision.events:
@@ -2082,7 +2384,7 @@ pull request or the hub's facts no longer allowed it, `upstream_error` for every
 READY_STOPPED = STOPPED
 """The reason of the `not_ready` tell after `readying.MAX_ATTEMPTS` hub Ready intents of one head ended without the
 write: auto-merge wants no further one for the head, a person marks it ready (`_ready_failed`)."""
-WRITER_UNAVAILABLE = "ready_writer_unavailable"
+WRITER_UNAVAILABLE = NO_READY_WRITER
 """The reason of the `not_ready` tell of a finished draft whose watching device announced `ready.hub`, or runs a runner
 below `policy.GATE_WORK_MINIMUM` (`orders_ready`), while the hub has no writer for the organization: audited once per
 head (told only to a device that announced `ready.hub`), a person marks it ready, and the hub writes it itself once it
@@ -2150,8 +2452,8 @@ def _ready_failed(
       auto-merge. The hub's own decision without a device (`hubdecide`) has nobody who tells the task: before the
       bound it wants the Ready again at once, but only while the facts still want it (`conditions.ready_wanted`;
       otherwise the mark stays and a later pass looks again), and its audited `READIED` names the code of the attempt
-      before; the last failure it leaves to a device's report. A Ready whose write provably never left the hub
-      (`readying.never_left`) is no attempt: once its wait ended it is wanted again in the same way, also in a device's
+      before; the last failure it leaves to a device's report. A Ready that failed for a reason that passes by itself
+      (`readying.passes`) is no attempt: once its wait ended it is wanted again in the same way, also in a device's
       report, whose task is told of the new attempt but of no failure, unless the facts no longer want it;
     - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
       write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
@@ -2174,6 +2476,7 @@ def _ready_failed(
     found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now, looks=looks)
     if found is None:
         return
+    missing = decision.missing or state.reason  # never the hold a draft shows in its place
     if found == readying.ORPHANED:
         hub_ready, version = _runner(connection, device, prefetched)
         if device is None or (not hub_ready and orders_ready(version)):
@@ -2181,16 +2484,16 @@ def _ready_failed(
             # untouched, nothing is wanted again for that head (Review 2 of #1939, item 3)
             return
         decision.ready = state.head_key
-        decision.events.append((READIED, None, state.reason, None))
+        decision.events.append((READIED, None, missing, None))
         return
     attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
     exhausted = attempted >= readying.MAX_ATTEMPTS
     code = READY_CODES.get(found, "upstream_error")
-    if not exhausted and (device is None or readying.never_left(found)):
-        wanted = facts is not None and ready_wanted(facts, conditions, now, state.reason)
+    if not exhausted and (device is None or readying.passes(found)):
+        wanted = facts is not None and ready_wanted(facts, conditions, now, missing)
         if wanted:
             decision.ready = state.head_key
-            decision.events.append((READIED, None, state.reason, code))
+            decision.events.append((READIED, None, missing, code))
         if wanted or device is None:
             return
     decision.state = replace(state, readied=None)
@@ -2372,17 +2675,46 @@ the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link,
 held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
 one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
 probe of the partial index `pr_link_auto_merge_off`."""
+_TAKE_BACK_NAMED = (
+    # `mine`: the links marked same with the link, itself among them
+    "WITH mine AS (SELECT g.wg_id, g.epoch, g.tag FROM hub.pr_link me JOIN hub.pr_link g ON g.wg_id = me.wg_id"
+    " AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag))"
+    " = (coalesce(me.same_epoch, me.epoch), coalesce(me.same_tag, me.tag))"
+    " WHERE me.wg_id = %(wg)s AND me.epoch = %(epoch)s AND me.tag = %(tag)s),"
+    # `pull`: the pull request the link is named as, without a name of its own the one of a link marked same
+    " pull AS (SELECT DISTINCT n.org_id, n.repo, n.number FROM mine JOIN hub.pr_link_pull n USING (wg_id, epoch, tag)"
+    " WHERE (n.epoch, n.tag) = (%(epoch)s, %(tag)s) OR NOT EXISTS (SELECT 1 FROM hub.pr_link_pull own"
+    " WHERE own.wg_id = %(wg)s AND own.epoch = %(epoch)s AND own.tag = %(tag)s)),"
+    " named AS (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb ON nb.repo = pull.repo"
+    " AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s)"
+    " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
+    " FROM (SELECT epoch, tag FROM named UNION SELECT u.epoch, u.tag FROM (SELECT wg_id, epoch, tag FROM mine"
+    " UNION SELECT g.wg_id, g.epoch, g.tag FROM named JOIN hub.pr_link nl USING (wg_id, epoch, tag)"
+    " JOIN hub.pr_link g ON g.wg_id = nl.wg_id AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag))"
+    " = (coalesce(nl.same_epoch, nl.epoch), coalesce(nl.same_tag, nl.tag))) u WHERE NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull gn WHERE gn.wg_id = u.wg_id AND gn.epoch = u.epoch AND gn.tag = u.tag)) k"
+    " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
+    " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
+    " AND os.repo_id IS NULL AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
+)
+"""`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list): those
+named as the same pull request (`pr_link_pull_number`) - a link without a name is that of the links marked same with
+it - and the unnamed ones marked same with the link or with one of those (`pr_link_root`). An unnamed link that only
+shares the task keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets
+that link itself, or names it first."""
 
 
 def _take_back_offs(
     connection: Connection, key: Key, user: UUID, setting: str, now: datetime
 ) -> list[tuple[int, str, UUID, Any]]:
-    """Take back the `off` of the other links of the pull request in the workgroup (`_TAKE_BACK`): `(epoch, tag, task,
-    conditions)` of each."""
+    """Take back the `off` of the other links of the pull request in the workgroup (`_TAKE_BACK`, then
+    `_TAKE_BACK_NAMED`): `(epoch, tag, task, conditions)` of each."""
     wg, epoch, tag = key
-    rows = connection.execute(
-        _TAKE_BACK, {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
-    ).fetchall()
+    params = {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
+    rows = [
+        row for statement in (_TAKE_BACK, _TAKE_BACK_NAMED) for row in connection.execute(statement, params).fetchall()
+    ]
     return [(int(row[0]), str(row[1]), cast(UUID, row[2]), row[3]) for row in rows]
 
 

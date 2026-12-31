@@ -149,6 +149,7 @@ def test_a_session_that_moved_on_since_the_evidence_was_read_is_left_to_the_next
     device = placed_on(desk, first)
     task = UUID(started)
     desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    keep_online(desk)
     read = watchdog._evidence
 
     def moved(connection: Any, session_id: UUID, now: Any) -> Any:
@@ -705,8 +706,9 @@ def test_a_start_its_device_names_further_on_is_not_placed_again_for_reports_38_
     assert [row[0] for row in mains(desk, task)] == [first]
 
 
-def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
-    """One frame of a heartbeat of the session's device, as its live channel stores it."""
+def beats(desk: Desk, session: str, states: dict[str, str], *, first: bool = True) -> None:
+    """One frame of a heartbeat of the session's device, as its live channel stores it: the first one of a regular
+    heartbeat, which alone carries the load measurement, or a later one."""
     device = UUID(str(desk.session(session)["device_id"]))
     # a heartbeat counts only for a device bound to its organization, as an enrollment stores it
     desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, device)
@@ -722,10 +724,42 @@ def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
             instance=instance,
             connected_at=connected_at,
             now=desk.hub.clock(),
-            capacity=capacity,
+            capacity={**capacity, "cpu_use_pct": 20, "memory_use_pct": 30} if first else capacity,
             states=states,
         )
     assert beat.current
+
+
+def comes_back(desk: Desk, session: str) -> None:
+    """The session's device connects, as `presence.connect` writes it: the heartbeat time moves, and no frame came."""
+    now, back = desk.hub.clock(), "UPDATE hub.device_presence SET connected_at = %s, last_heartbeat_at = %s"
+    desk.execute(f"{back} WHERE device_id = %s", now, now, desk.session(session)["device_id"])
+
+
+def reconnects(desk: Desk, session: str) -> None:
+    """The session's device connects through this hub process."""
+    device = UUID(str(desk.session(session)["device_id"]))
+    now, window = desk.hub.clock(), desk.hub.config.device_online_seconds
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert presence.connect(connection, device, "hub-two", now, window) is not None
+
+
+def test_connections_that_end_before_a_heartbeat_do_not_end_a_session_at_work(desk: Desk) -> None:
+    """Review 1 of #4663: a frame named the start `working`, then connections of 13 to 20 s ended before their first
+    heartbeat. Each connect counted as contact, so 45 s after the frame the start was ended and its prompt ran again."""
+    task, first = desk.started()
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    keep_online(desk)
+    beats(desk, first, {first: "working"})
+    for seconds in (20, 13, 14):
+        desk.hub.clock.advance(seconds)
+        comes_back(desk, first)
+        assert run(desk) == 0
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    beats(desk, first, {})  # the first frame after the silence names a part of the sessions only
+    assert run(desk) == 0
+    assert [row[0] for row in mains(desk, task)] == [first]
 
 
 def test_a_split_heartbeat_does_not_hide_that_a_start_moved_on(desk: Desk) -> None:
@@ -735,16 +769,63 @@ def test_a_split_heartbeat_does_not_hide_that_a_start_moved_on(desk: Desk) -> No
     desk.hub.clock.advance(2280)
     keep_online(desk)
     beats(desk, first, {first: "idle"})
-    beats(desk, first, {})
+    beats(desk, first, {}, first=False)
     assert run(desk) == 0
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
     assert [row[0] for row in mains(desk, task)] == [first]
-    # its device names it no more: judged by the other rules again
-    desk.hub.clock.advance(presence.NAMED_KEPT_SECONDS)
+    # two complete heartbeats leave it out: judged by the other rules again, and the read with the locked row says so
+    for said in ("idle", "idle", None):
+        desk.hub.clock.advance(15)
+        keep_online(desk)
+        beats(desk, first, {})
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            locked = watchdog._locked(connection, UUID(task), UUID(first), desk.hub.clock())
+        assert locked is not None
+        assert locked[1].heard is not None
+        assert locked[1].heard.named == said
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_session_no_frame_names_is_judged_as_of_the_newest_complete_heartbeat(desk: Desk) -> None:
+    """Review 2 of #4663: what the device said last is as old as its newest complete heartbeat. The limit of a start it
+    does not name stands still until the next one, also over a reconnect, so a frame that was cut off ends nothing."""
+    task, first = desk.started()
+    desk.transition(first, "agent_starting")
+    limit = watchdog.MAX_SECONDS["agent_starting"]
+    desk.hub.clock.advance(limit - 15)
+    # the newest complete heartbeat is 15 s before the limit, also over the reconnect, and 15 s past it at the end
+    for seconds, connects, ended in ((0, False, 0), (10, False, 0), (15, True, 0), (5, False, 0), (15, False, 1)):
+        desk.hub.clock.advance(seconds)
+        keep_online(desk)
+        if connects:
+            reconnects(desk, first)
+        else:
+            beats(desk, first, {})
+        assert run(desk) == ended
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_the_limit_from_an_operation_stands_still_without_a_complete_heartbeat(desk: Desk) -> None:
+    """Review 1 of #4764: the age of the newest complete heartbeat moved the limit of a state's start alone. A session
+    that requested an operation after that heartbeat was ended while its device connected without one."""
+    task, first = desk.started()
+    desk.transition(first, "agent_starting")
+    # past its limit before the first heartbeat, so only the operation holds the start back
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"] + 15)
     keep_online(desk)
     beats(desk, first, {})
-    assert run(desk) == 1
+    desk.hub.clock.advance(15)
+    beats(desk, first, {})  # the heartbeat before it was complete, and it did not name the start yet
+    requests_an_operation(desk, first)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"] + 10)
+    reconnects(desk, first)
+    assert run(desk) == 0
+    for ended in (0, 1):  # the second heartbeat proves the first one complete: the session is not on the device
+        beats(desk, first, {})
+        assert run(desk) == ended
+        desk.hub.clock.advance(15)
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
@@ -754,21 +835,21 @@ def test_a_pass_between_the_first_frames_of_a_connection_ends_no_session(desk: D
     task, first, _follow = waiting_with_a_prompt(desk, "idle")
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
     keep_online(desk)
-    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
-    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    comes_back(desk, first)
     beats(desk, first, {new_id(): "working"})
     assert run(desk) == 0
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
-    beats(desk, first, {first: "working"})
+    beats(desk, first, {first: "working"}, first=False)
     assert run(desk) == 0
     assert [row[0] for row in mains(desk, task)] == [first]
-    # no frame ever names it: the connection holds it back `HEARD_SECONDS` only
+    # no frame ever names it: it is held back until a second heartbeat proves the first one complete
     desk.execute("UPDATE hub.device_presence SET reported_states = NULL, worked_at = NULL")
-    desk.hub.clock.advance(watchdog.HEARD_SECONDS)
-    keep_online(desk)
-    beats(desk, first, {})
-    assert run(desk) == 1
+    for ended in (0, 1):
+        desk.hub.clock.advance(15)
+        keep_online(desk)
+        beats(desk, first, {})
+        assert run(desk) == ended
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
@@ -790,12 +871,11 @@ def test_a_device_that_reconnected_is_not_judged_before_its_first_heartbeat(desk
     task, first, _follow = waiting_with_a_prompt(desk, "idle")
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
     keep_online(desk)
-    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
-    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    comes_back(desk, first)
     assert run(desk) == 0
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
-    heartbeat_names(desk, first, "idle")  # it waits, and its prompt was lost
+    beats(desk, first, {first: "idle"})  # it waits, and its prompt was lost
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
@@ -959,6 +1039,7 @@ def test_an_operation_registered_while_the_end_is_prepared_still_counts(
     locks is seen with the locked row: the session works and is not ended."""
     started, first = desk.started()
     desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    keep_online(desk)
     read = watchdog._evidence
 
     def works(connection: Any, session_id: UUID, now: Any) -> Any:
@@ -972,6 +1053,7 @@ def test_an_operation_registered_while_the_end_is_prepared_still_counts(
     assert desk.session(first)["state"] == "requested"
     monkeypatch.setattr(watchdog, "_evidence", read)
     desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    keep_online(desk)
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert watchdog.handle(connection, UUID(started), UUID(first), desk.hub.clock(), Effects())
 

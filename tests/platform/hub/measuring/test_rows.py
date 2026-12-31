@@ -43,7 +43,98 @@ def test_a_line_with_the_maximum_is_carried_as_it_is() -> None:
     assert (carried.text, carried.newer) == (text.replace(held, f"{renewed.becomes}\n{new.becomes}"), ())
 
 
-def test_a_line_that_is_no_csv_names_no_row() -> None:
+@pytest.mark.parametrize(
+    ("fixed", "taken"),
+    [
+        ("500,", True),
+        ("50,", True),
+        (",", False),  # the checks of the lists are red for a row without a maximum
+        (",It waits.", False),
+        ("501,", False),
+        ("9000,", False),
+        ("9000,It waits.", False),
+        ("500,It waits.", False),
+        ('"400",', False),
+        ('500,""', False),
+        ("0500,", False),
+        ("1e2,", False),
+        ("-1,", False),
+        (" 500,", False),
+        ("\u0665\u0660,", False),  # digits, but not the ones a script reads
+    ],
+)
+def test_a_new_line_brings_a_maximum_up_to_the_default_and_no_reason(fixed: str, taken: bool) -> None:
+    """The VM says itself what a row without a line in the file was, so what is there no person gave."""
+    text = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,9,x,,500,\n"
+    new = Change("response-times", "GET /b", f"GET /b,0,0,,{fixed}", f"GET /b,7,y,,{fixed}")
+    carried = carry(text, [new], entries=True)
+    assert carried.text == (f"{text}{new.becomes}\n" if taken else text)
+    assert (carried.newer, carried.refused) == ((), () if taken else (new,))
+
+
+@pytest.mark.parametrize(("columns", "taken"), [("", True), (",max_ms,max_reason", False)])
+def test_a_new_line_without_a_maximum_enters_only_a_list_without_that_column(columns: str, taken: bool) -> None:
+    text = f"endpoint,duration_ms,measured_at,ignored_until{columns}\nGET /a,9,x,\n"
+    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
+    carried = carry(text, [new], entries=True)
+    assert carried.text == (f"{text}{new.becomes}\n" if taken else text)
+    assert (carried.newer, carried.refused) == ((), () if taken else (new,))
+
+
+@pytest.mark.parametrize("was", ["GET /a,9,x,", "GET /b,0,0,"])
+def test_a_line_with_more_columns_than_the_header_stays_out(was: str) -> None:
+    text = "endpoint,duration_ms,measured_at,ignored_until\nGET /a,9,x,\n"
+    entry = was.partition(",")[0]
+    wide = Change("response-times", entry, was, f"{entry},7,y,,,")
+    carried = carry(text, [wide], entries=True)
+    assert (carried.text, carried.newer, carried.refused) == (text, (), (wide,))
+
+
+def test_a_row_renewed_on_develop_is_newer_whatever_its_line_brings() -> None:
+    text = "endpoint,duration_ms,measured_at,ignored_until\nGET /a,9,x,\n"
+    carried = carry(text, [Change("response-times", "GET /a", "GET /a,8,w,", "GET /a,7,y,,,")], entries=True)
+    assert (carried.text, carried.newer, carried.refused) == (text, ("GET /a",), ())
+
+
+@pytest.mark.parametrize("becomes", ["\rGET /a,7,y,,900,", "\nGET /a,7,y,,900,", "", '"GET /a"b,7,y,', '"GET /a,7'])
+@pytest.mark.parametrize("columns", ["", ",max_ms,max_reason"])
+def test_a_line_that_is_not_one_readable_record_stays_out(becomes: str, columns: str) -> None:
+    text = f"endpoint,duration_ms,measured_at,ignored_until{columns}\nGET /a,9,x,\n"
+    for was in ("GET /a,9,x,", "GET /b,0,0,"):
+        odd = Change("response-times", was.partition(",")[0], was, becomes)
+        carried = carry(text, [odd], entries=True)
+        assert (carried.text, carried.newer, carried.refused) == (text, (), (odd,))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "GET /b,9,x,\r",
+        "\rGET /b,9,x,",
+        "GET /b,9,x,\x0b",
+        "GET\x0b/b,9,x,",
+        "GET\u2028/b,9,x,",
+        '"GET /b,9,x,',
+        '"GET /b",9,"x,',
+        '"GET  /b" ,9,x,',
+    ],
+)
+def test_a_line_nobody_can_read_names_the_row_whose_name_is_in_it(line: str) -> None:
+    """Else the list would get a second line for the row."""
+    text = f"endpoint,duration_ms,measured_at,ignored_until\nGET /a,9,x,\n{line}\n"
+    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
+    carried = carry(text, [new], entries=True)
+    assert (carried.text, carried.newer, carried.refused) == (text, ("GET /b",), ())
+
+
+def test_a_readable_line_names_only_the_row_of_its_first_field() -> None:
+    text = "endpoint,duration_ms,measured_at,ignored_until\nGET /bc,9,x,\n"
+    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
+    carried = carry(text, [new], entries=True)
+    assert (carried.text, carried.newer) == (text.replace("GET /bc", f"{new.becomes}\nGET /bc"), ())
+
+
+def test_a_line_nobody_can_read_leaves_the_rows_it_does_not_name_alone() -> None:
     odd = "x\ry,1\n"
     new = Change("test-results", "d", "d,0,0,", "d,1,2,pass")
     with_odd = LIST + odd
