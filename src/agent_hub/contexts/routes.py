@@ -1214,7 +1214,7 @@ async def get_pr_involvement(
 def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        return involvement.ask(
+        created, row = involvement.ask(
             connection,
             user,
             wg,
@@ -1226,6 +1226,9 @@ def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datet
             role=body.role,
             now=now,
         )
+    if created:
+        linkstates.wake()  # after the commit: the asked task may watch the link of a closed task from now on
+    return created, row
 
 
 @router.post("/v1/workgroups/{wg}/pr-involvement", auth="browser", right="wg:write")

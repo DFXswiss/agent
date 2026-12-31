@@ -52,6 +52,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
 from agent_hub.audit.recorder import unchanged
+from agent_hub.contexts import linkstates
 from agent_hub.credentials import notices, records
 from agent_hub.credentials.eligibility import holds, is_eligible, org_device_ids
 from agent_hub.credentials.routes import user_author
@@ -332,13 +333,17 @@ async def put_enablement(
     if len(set(wanted)) != len(wanted):
         raise HubError("request_invalid", detail={"pointers": ["/wg_ids"]})
 
-    def work(connection: Any) -> list[UUID]:
+    def work(connection: Any) -> list[UUID] | None:
         org = identities.set_enablement(
             connection, identity_id=record_id, wg_ids=wanted, user=user, now=now, root_key=root_key
         )
-        return [] if org is None else sorted(org_device_ids(connection, org, root_key), key=str)
+        return None if org is None else sorted(org_device_ids(connection, org, root_key), key=str)
 
-    for device in await _in_transaction(context, work):
+    devices = await _in_transaction(context, work)
+    if devices is None:  # an unchanged list
+        return {}
+    linkstates.wake()  # after the commit: the record may be the merge account the links of a workgroup show
+    for device in devices:
         hint(device, "reconcile", {})
     return {}
 

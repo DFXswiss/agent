@@ -1,6 +1,6 @@
 """U-HUB-contexts (contracts/changes/PULLS-LINKS-FRAME.md): the live frame `pr_links` says to the readers of a
-workgroup that its stored lists or figures changed, after the commit that changed them and only then; and what changes
-an input of a link begins the pass of the job `contexts.link_states` at once, without its interval (KONZEPT E-105)."""
+workgroup that its stored lists or figures changed, after the commit that changed them and only then; and the events the
+contract names begin the pass of the job `contexts.link_states` at once, without its interval (KONZEPT E-105)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import pytest
 from agent_hub.contexts import jobs, linkstates, watch
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.device.features import GITHUB_ENABLEMENT
 from agent_hub.pulls import handoff, linked
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -23,6 +24,7 @@ from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.automerge import test_merge_orders as merge_orders
 from tests.platform.hub.contexts import test_hub_booking as booking
 from tests.platform.hub.contexts import test_merge_obligations as owed
+from tests.platform.hub.contexts import test_pr_involvement as involved
 from tests.platform.hub.contexts import test_pr_link_same as rotated
 from tests.platform.hub.contexts import test_pr_watch
 from tests.platform.hub.contexts import test_pr_watch_bound as watch_bound
@@ -46,6 +48,7 @@ from tests.platform.hub.contexts.test_pr_stale_people import linked as made
 from tests.platform.hub.contexts.test_pr_watch_pull import CoreOrg, bound, core_org
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
 
 __all__ = ["core_org"]
 
@@ -245,6 +248,64 @@ def test_a_task_closed_or_opened_again_begins_the_pass(checkpoints: Checkpoints,
     assert woken == [linkstates.JOB] * 2  # never before the commit's effects are sent
     effects.flush()
     assert woken == [linkstates.JOB] * 3
+
+
+def test_a_task_asked_to_work_on_a_pull_request_begins_the_pass(
+    checkpoints: Checkpoints, fleet: Fleet, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The asked task watches the link of a closed one from then on, so its list holds it; the same row once more
+    begins nothing."""
+    desk = checkpoints.outbox.desk
+    closed, _session = checkpoints.outbox.session()
+    asked, _other = checkpoints.outbox.session()
+    link = made(checkpoints, closed, 1)
+    assert checkpoints.scene.writer.browser.post(f"/v1/tasks/{closed}/close", json={}).status_code == 200
+    stored_states(checkpoints)
+    assert tags(page(checkpoints, task=asked)) == []
+    told(published)
+    committed: list[int] = []
+
+    def begun(name: str) -> None:
+        """The rows another connection sees when the pass begins: those of a commit."""
+        assert name == linkstates.JOB
+        committed.append(desk.rows("SELECT count(*) FROM hub.pr_involvement")[0][0])
+
+    monkeypatch.setattr(linkstates, "wake_job", begun)
+    row = new_id()
+    for status in (201, 200):
+        assert involved.ask(Ops(checkpoints.outbox, fleet), asked, id=row, tag=link)[0] == status
+        assert committed == [1]
+    link_pass(checkpoints)
+    assert told(published) == one(checkpoints)
+    assert tags(page(checkpoints, task=asked)) == [link]
+
+
+def test_the_workgroups_of_the_merge_account_begin_the_pass(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
+) -> None:
+    """Without the account the hub merges nothing there, so the link no longer waits for the hub; an unchanged list
+    begins nothing."""
+    task, _session = checkpoints.outbox.session()
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    desk.execute("UPDATE hub.device SET features = %s", [GITHUB_ENABLEMENT])
+    merge_account(checkpoints)
+    link = made(checkpoints, task, 1)
+    tied(checkpoints, link)
+    auto_state(checkpoints, link, "waiting", "checks")
+    stored_states(checkpoints)
+    assert page(checkpoints, state="open")["counts"]["waiting"] == 1
+    [(account,)] = desk.rows("SELECT identity_id::text FROM hub.auto_merge_release WHERE wg_id = %s", scene.wg)
+    place = f"/v1/github-identities/{account}/workgroups"
+    told(published)
+    woken.clear()
+    for wgs, waiting in (([], 0), ([str(scene.wg)], 1)):
+        for begun in (True, False):
+            assert error(scene.admin.browser.put(place, json={"wg_ids": wgs})) == (200, {})
+            assert woken == ([linkstates.JOB] if begun else [])
+            woken.clear()
+        link_pass(checkpoints)
+        assert told(published) == one(checkpoints)
+        assert page(checkpoints, state="open")["counts"]["waiting"] == waiting
 
 
 def test_an_obligation_a_report_opens_or_settles_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:

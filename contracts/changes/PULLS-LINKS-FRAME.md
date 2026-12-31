@@ -2,7 +2,7 @@
 
 A follow-up of PULLS-LINK-STATES.md.
 The hub stores the states and figures of a workgroup's linked pull requests, and a client learned of a stored change only by a time of its own.
-By KONZEPT E-105 no path of an event may wait for an interval, so the hub now says when it has stored something new.
+The hub now says when it has stored something new, and the events named below begin the pass that stores it at once (KONZEPT E-105).
 
 There is no feature switch.
 
@@ -24,11 +24,13 @@ The kept state of the watch and `untold` of a row reach the client in the frame 
 
 ## What begins a pass
 
-These events begin a pass at once, after their own commit, and no reader waits for the interval of the job for them:
+These events begin a pass at once, after their own commit:
 
 - a link made or removed, its person, links marked same, a named pull request, a link's auto-merge setting, and the auto-merge switch and merge account of the workgroup;
 - a device's report of an outcome, of a conflict watch, of who took part or of an auto-merge attempt, where it changed something of a link;
 - a task closed or opened again, by whomever, and another responsible person of a task;
+- a person who asks a task to work on a pull request (`POST /v1/workgroups/{wg}/pr-involvement`), once the row is stored: an open task may watch the link of a closed one from then on;
+- another list of the workgroups a company account of GitHub is enabled for (`PUT /v1/github-identities/{id}/workgroups`): the account may be the merge account of one of them;
 - a merge obligation opened, moved on or settled, by a device's report or by the hub;
 - an outcome the hub books itself;
 - a merge order given or ended;
@@ -38,13 +40,16 @@ These events begin a pass at once, after their own commit, and no reader waits f
 - a kept decision of the hub about an auto-merge.
 
 A pass works out every link that goes on or owes an obligation.
-What such an event changes of an ended link follows within the walk over the ended links, 1,000 of them in a pass.
 
-The interval of 10 s stays for:
+Every other input of a link's stored row follows at the next pass of the interval of 10 s, whether it is named here or not.
+Known ones are:
 
-- what time alone changes: an age class, the bound after which a conflict counts as not told, a device that is no longer online;
-- a repository the hub begins or ceases to read, or whose reader fails or works again;
-- a pass that failed or could not run.
+- what time alone changes, such as an age class and the bound after which a conflict counts as not told;
+- a repository that is listed or no longer listed, or whose reader fails or works again;
+- what a pass left that failed or could not run;
+- the main session of the watching task and the presence of its device, which decide the reason of `untold`: they change too often to begin a pass.
+
+A change on a link that is stored as ended follows in the walk over the ended links, 1,000 of them in a pass, also when one of the events above made it.
 
 ## Clients
 

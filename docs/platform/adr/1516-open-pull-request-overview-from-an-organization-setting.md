@@ -467,9 +467,10 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; in every other list the field `total` is absent, never null.
   The list of a task and its total read the same stored watching task, so they change together.
 - The lists by state have the order of the organization's list, newest first by GitHub's opening.
-- Every commit that changed a stored list or figure is followed by the live frame `pr_links` of the workgroup, so no reader waits for a time of its own ([E-105](../KONZEPT.md#e-105)).
-  The events that begin a pass at once are the closed list of `contracts/changes/PULLS-LINKS-FRAME.md`: every change of a link, of its task's person or of the task's end, of a merge obligation, of an outcome, of a watch, of an auto-merge or a merge order, and a pull request GitHub opened or ended.
-  The interval of the job stays for what time alone changes, for a repository the hub begins or ceases to read or whose reader fails or works again, and for a pass that failed.
+- Every commit that changed a stored list or figure is followed by the live frame `pr_links` of the workgroup, so a client needs no timer of its own to learn of it ([E-105](../KONZEPT.md#e-105)).
+  The events `contracts/changes/PULLS-LINKS-FRAME.md` names begin a pass at once, among them a member's change of a link, another person or the end of its task, a task asked to work on it, the workgroups a company account of GitHub is enabled for, a merge obligation, an outcome, a report of a watch, an auto-merge decision, a merge order, and a pull request GitHub opened or ended.
+  Every other input of a link's stored row follows at the next pass of the job's interval, such as what time alone changes, a repository that is listed or no longer listed or whose reader fails or works again, what a failed pass left, and the main session and the device presence behind the reason of `untold`, which change too often to begin a pass.
+  A change on a link that is stored as ended follows in the walk over the ended links.
 - There is no new feature switch.
 
 Rejected: the frame `pulls` of the organization for this: every reader of the organization would then read the figures of the repositories again for each change of a link, and a client could not tell which workgroup changed.

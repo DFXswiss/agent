@@ -103,15 +103,18 @@ and shows follows in that pass as well.
 
 **What a reader learns** (`tell`; contracts/changes/PULLS-LINKS-FRAME.md, KONZEPT E-105): after the commit that stored
 another state, membership of a list or figure of a workgroup, the readers of that workgroup get the content-free live
-frame `pr_links` and read their lists and figures again, so none of them waits for a time to pass. The job sends it for
+frame `pr_links` and read their lists and figures again, so a client needs no timer of its own. The job sends it for
 every transaction that changed one of these (`_keep`), a request and a report after their own commit. A row that only
 shows a newer read of the same watch sends none: the watch and `untold` of a link reach its readers in the frame
-`pr_watch`. What changes an input of a link wakes the pass (`wake`) after its commit: a member's request, a device's
-report, a task closed or opened again, another person of it and an obligation that opened or moved on
-(`agent_hub.contexts.signals`, `tasks.obligations.sweep_job`), an outcome the hub books, a merge order, the webhook
-hand-off and the readers when a pull request opened or ended, a decision of the auto-merge, and the jobs that write a
-watch row. The interval finds what is due by time alone (an age class, the bound of `untold`, a device gone offline), a
-repository that is listed or not any more or whose reader fails or works again, and what a failed pass left.
+`pr_watch`. These events wake the pass (`wake`) after their commit: a member's change of a link, a device's report, a
+task closed or opened again, another person of it and an obligation that opened or moved on
+(`agent_hub.contexts.signals`, `tasks.obligations.sweep_job`), a person who asks a task to work on a pull request, the
+workgroups a company account of GitHub is enabled for, an outcome the hub books, a merge order, the webhook hand-off
+and the readers when a pull request opened or ended, a decision of the auto-merge, and the jobs that write a watch row.
+Every other input of a stored row follows at the next pass of the interval, such as what is due by time alone (an age
+class, the bound of `untold`), a repository that is listed or not any more or whose reader fails or works again, what a
+failed pass left, and the main session and the device presence behind the reason of `untold`, which change too often to
+wake a pass. A change of a link stored as ended follows in the walk.
 
 **What is left to the pass** is asked of it by its keys (`ASKED`): a pass looks by itself at the links whose stored
 state goes on, not at one just stored as ended, nor at one reported as open again, whose stored state is still the end.
@@ -190,7 +193,7 @@ Key = tuple[int, str]
 """A link of the workgroup of the pass: `(epoch, tag)`."""
 JOB = "contexts.link_states"
 SECONDS = 10.0
-"""The interval of the job, for what no event says; an event wakes it (`wake`; module docstring, "What a reader
+"""The interval of the job, for every input whose change does not wake it (`wake`; module docstring, "What a reader
 learns")."""
 FRAME = "pr_links"
 """The live frame of a workgroup whose stored lists or figures changed (`tell`): `{org_id, wg_id}`, content-free."""
