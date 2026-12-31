@@ -27,7 +27,7 @@ import pytest
 
 from agent_hub.audit import chain
 from agent_hub.automerge import hubfacts
-from agent_hub.coordinator import checks, failing, machine, noted, texts
+from agent_hub.coordinator import checks, failing, light, machine, noted, texts
 from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.http import timing
 from agent_hub.jobs import Job, runner
@@ -1205,15 +1205,31 @@ def test_a_rerun_names_exactly_the_runs_of_its_job() -> None:
     order, _text = _job("rerun")
 
     def told(*runs: int) -> jobtext.Told:
-        each = ", ".join(f'{{"repo": "{REPO}", "run_id": {run}}}' for run in runs)
+        each = ", ".join(f'{{"repo": "{OUTSIDE}", "run_id": {run}}}' for run in runs)
         asks = f"1. Re-run: re-run its run once with github.rerun, each of: {each}."
-        return jobtext.Told(str(order.id), order.kind, REPO, 5001, "b" * 12, asks)
+        return jobtext.Told(str(order.id), order.kind, OUTSIDE, 5001, "b" * 12, asks)
 
-    assert (told(11).runs, jobtext.wrong(told(11), order, REPO, 5001)) == ((11,), None)
-    assert jobtext.wrong(told(12), order, REPO, 5001) == "the text asks for the runs [12]"
+    assert (told(11).runs, jobtext.wrong(told(11), order, OUTSIDE, 5001)) == ((11,), None)
+    assert jobtext.wrong(told(12), order, OUTSIDE, 5001) == "the text asks for the runs [12]"
     # red before: the runs were compared as sets, so a run named twice passed
-    assert jobtext.wrong(told(11, 11), order, REPO, 5001) == "the text asks for the runs [11, 11]"
-    assert jobtext.wrong(None, order, REPO, 5001) == "the text does not have the job"
+    assert jobtext.wrong(told(11, 11), order, OUTSIDE, 5001) == "the text asks for the runs [11, 11]"
+    assert jobtext.wrong(None, order, OUTSIDE, 5001) == "the text does not have the job"
+
+
+@pytest.mark.parametrize("name", ["rerun", "fix_checks"])
+def test_a_job_that_asks_for_a_retry_the_repository_forbids_is_wrong(name: str) -> None:
+    """Red before: exactly the right runs were enough, though no session may start one of this repository again."""
+    order, _text = _job(name)
+    text = texts.text(order, OUTSIDE, 5001)  # what the hub writes where a session may
+    [allowed] = jobtext.read(text)
+    assert jobtext.wrong(allowed, order, OUTSIDE, 5001) is None
+    [forbidden] = jobtext.read(text.replace(OUTSIDE, REPO))
+    assert jobtext.wrong(forbidden, order, REPO, 5001) == "the text asks for a retry the repository forbids"
+
+
+def test_the_trial_knows_which_of_its_repositories_forbid_a_retry() -> None:
+    for repo in (REPO, OUTSIDE):
+        assert (repo.lower() in jobtext.NO_RETRY) == (light.manual_retry(repo) or light.platform_runs(repo))
 
 
 def _offered(name: str = "fix_review") -> tuple[_Alone, Work, machine.Order, dict[str, Any]]:

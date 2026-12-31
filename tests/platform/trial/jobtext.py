@@ -22,6 +22,10 @@ _PULL = re.compile(r"pull request (?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)(?: a
 _RUN_ID = re.compile(r'"run_id": (\d+)')
 _RERUN = "re-run its run once with github.rerun, each of"
 _NO_RERUN = "Do not re-run this"
+_RETRY = "github.rerun"
+NO_RETRY = frozenset({"dfxswiss/agent"})
+"""The simulated repositories (lower case) that leave no session a retry of a red run: the hub alone starts again what a
+runner or a time limit ended. No job for them, of whatever kind, may ask for one."""
 _PUSH = "push to the same branch"
 _REVIEWS = {machine.REVIEW_1: 1, machine.REVIEW_2: 2}
 _STOPPED = "The coordinator stopped at this head: "
@@ -140,6 +144,8 @@ def _faults(told: Told, order: machine.Order, repo: str | None, number: int | No
             yield f"the text lacks {words.strip()[:60]!r}"
     if order.kind == machine.ASK and order.reason not in _ASKED:
         yield f"the trial does not know what the question {order.reason} asks for"
+    if (repo or "").lower() in NO_RETRY and _RETRY in told.text:
+        yield "the text asks for a retry the repository forbids"
     if order.kind == machine.RERUN and not _reruns(told, order):
         yield f"the text asks for the runs {list(told.runs)}"
 
