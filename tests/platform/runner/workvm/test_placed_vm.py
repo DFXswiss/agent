@@ -1242,9 +1242,41 @@ def test_the_source_hears_why_the_volume_of_a_placed_vm_did_not_open(world: Worl
         world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
         result = await shell(jobs.crypt_argv(vm.disk_gib), stdin=bytes(64), timeout=10.0, limit=4096)
         assert (result.returncode, result.stdout, result.truncated) == (code, b"", False)
+        assert result.lost is None  # the answer came: the code is the target's own call, not a broken stream
         await shell.close()
         target.follow([])
         await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("code", [jobs.CRYPT_FAILED, EXIT_TIMEOUT])
+def test_a_volume_that_does_not_open_at_the_start_is_heard_by_the_session(world: World, code: int) -> None:
+    """The placement is not refused, which the hub would answer with another start that nobody hears of: it goes on, the
+    session's first call hears the code of this device's own call, and the next one opens the volume of the same VM."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
+        vm = await started(target, reports)
+        del world.helper_fail["crypt"]
+        assert (reports.life(), world.volumes) == ([("accepted", None), ("started", None)], [])
+        shell = source_shell(link)
+
+        async def crypt() -> jobs.ShellResult:
+            return await shell(jobs.crypt_argv(vm.disk_gib), stdin=bytes(64), timeout=10.0, limit=4096)
+
+        heard = await crypt()
+        assert (heard.returncode, heard.stdout, heard.lost) == (code, b"", None)
+        assert world.volumes == []
+        assert (await crypt()).returncode == 0
+        assert {opened for opened, *_ in world.volumes} == {vm.id}  # opening an open volume again changes nothing
+        await shell.close()
+        target.follow([])
+        await over(target)
+        assert reports.life()[2:] == [("ended", "withdrawn")]
         await nothing_left(world, target, vm)
 
     world.run(body)

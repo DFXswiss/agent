@@ -85,6 +85,12 @@ placement `placed` or `accepted` and leaves this device out for a while, `agent_
 the VM of a first start goes. Once `started` was sent the hub may count the placement as running: without its answer the
 VM stops with its disk, `refused` is reported, and the next list decides (`begun`).
 
+**A task volume that does not open is no refusal**, neither at the first start nor at a resume: the hub would answer one
+with another start, and nobody would hear of the failure. The placement goes on, and the first thing its session asks of
+the VM, to open the volume (`crypt`), is answered with the code of this device's own call (`_opened`, `_shell`). So the
+session reads which VM on which device failed and whether to ask again, as for a VM of its own device
+(`manager.volume_failure`, `manager.volume_message`). No call runs in the VM while its volume is closed (`_ready`).
+
 **No VM without an owner**: `owned` names what each carried placement holds. Before the last report of a placement and
 in every pass every other VM of scope `placed` but those of the listed placements (`kept`) is deleted (`_clear`), so one
 whose start failed after it ran goes before that report, and one whose deletion failed is tried again at every pass; the
@@ -159,7 +165,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, pieces, records, remote, work_cap
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.calls import Calls, call_fields
-from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, VolumeFailed, WorkVms
+from agent_runner.workvm.manager import CRYPT_TIMEOUT, PLACED_SCOPE, START_WITHIN, VolumeFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import workvms_for
 from agent_runner.workvm.shell import EXIT_REFUSED
@@ -186,6 +192,10 @@ UNKNOWN = "unknown"
 says nothing about the placement (`PlacedTarget._report`)."""
 RESTART = "restart"
 """The reason of a placement that ends because a daemon that no longer serves it left its VM."""
+REOPEN_SECONDS = 60.0
+"""How long a resume waits for the VM to open its task volume. The volume exists already, so this takes seconds; the
+session's device waits `placed_source.RESUME_SECONDS` for the whole resume, and a longer wait here would end that one
+before anybody hears of the volume."""
 
 
 @dataclass
@@ -503,11 +513,12 @@ class PlacedTarget:
                     hub_placed=True,
                     placed_as=scope,
                     placed_unnamed=order.get("scope") is None,
+                    volume_later=True,
                 )
                 # before the hub hears of the VM: a disk the hub keeps is found again after a restart
                 await records.update(self.workvms.deps.db, vm.id, placement=placement, disk_proof=records.UNSTARTED)
             self.owned[placement] = vm.id
-            await self._serve(placement, order, holder, vm)
+            await self._serve(placement, order, holder, vm, closed=await self._opened(vm, holder, again=again))
         except OperationFailed as refused:
             reason = _reason(refused.code)
         except Exception as error:
@@ -624,15 +635,15 @@ class PlacedTarget:
         return judged()
 
     async def _again(self, placement: str, holder: LocalSession, scope: str | None, *, unnamed: bool = False) -> WorkVm:
-        """The kept disk of the placement runs again with its task volume open, never without the organization's credit
-        and never past the checks of its order's `scope` (`WorkVms.placed_within`: a cap that came while it was stopped
-        refuses the resume, and the disk stays, `carry`), made here and last right before `limactl start`, after the
-        queue and the admission (`WorkVms._boots_within`); one that is no longer here ends the placement (`DISK_GONE`).
-        Its samples name the purpose of that scope from the resume on (`WorkVms.placed_scopes`), none for an order that
-        names no scope (`unnamed`, `WorkVms.placed_unnamed`). A VM that runs before
-        this attempt started it was not stopped - its stop failed, or a restart found it running -, so its jobs still
-        run although its session counts them as lost: it stops first, and while its end is not confirmed the start is
-        refused."""
+        """The kept disk of the placement runs again, its task volume still closed (`_opened` opens it), never without
+        the organization's credit and never past the checks of its order's `scope` (`WorkVms.placed_within`: a cap that
+        came while it was stopped refuses the resume, and the disk stays, `carry`), made here and last right before
+        `limactl start`, after the queue and the admission (`WorkVms._boots_within`); one that is no longer here ends
+        the placement (`DISK_GONE`). Its samples name the purpose of that scope from the resume on
+        (`WorkVms.placed_scopes`), none for an order that names no scope (`unnamed`, `WorkVms.placed_unnamed`). A VM
+        that runs before this attempt started it was not stopped - its stop failed, or a restart found it running -, so
+        its jobs still run although its session counts them as lost: it stops first, and while its end is not confirmed
+        the start is refused."""
         workvms = self.workvms
         if not await self._taken_up(placement):
             raise OperationFailed("workvm_unavailable")  # stopped or withdrawn: `carry` goes by that
@@ -661,9 +672,17 @@ class PlacedTarget:
         if vm is None or vm.state == "deleting":
             self._end(placement, DISK_GONE)
             raise OperationFailed("workvm_unavailable")
-        running = await workvms.ensure_running(vm)
-        await workvms.volume_ready(running, holder.task_id)
-        return running
+        return await workvms.ensure_running(vm)
+
+    async def _opened(self, vm: WorkVm, holder: LocalSession, *, again: bool) -> int | None:
+        """Open the task volume of a VM before its session hears of it; the code of the call when it did not open, for
+        the session (module docstring, "A task volume that does not open is no refusal"). `again`: a resume, which
+        waits `REOPEN_SECONDS` for the VM at most."""
+        try:
+            await self.workvms.volume_ready(vm, holder.task_id, timeout=REOPEN_SECONDS if again else CRYPT_TIMEOUT)
+        except VolumeFailed as error:
+            return error.returncode
+        return None
 
     def _holder(self, order: Mapping[str, Any]) -> LocalSession:
         """The session the VM belongs to as the hub's order names it: this device bills and samples the VM under it,
@@ -686,9 +705,11 @@ class PlacedTarget:
             ended_at=None,
         )
 
-    async def _serve(self, placement: str, order: Mapping[str, Any], holder: LocalSession, vm: WorkVm) -> None:
+    async def _serve(
+        self, placement: str, order: Mapping[str, Any], holder: LocalSession, vm: WorkVm, *, closed: int | None
+    ) -> None:
         """The obtained VM serves its placement's calls until the placement is to end (`stops`); a failure of this
-        device is raised."""
+        device is raised. `closed`: the code of the call that did not open its task volume (`_opened`)."""
         if self.stops[placement].done():
             return
         state = await self._report(placement, "accepted")
@@ -703,7 +724,7 @@ class PlacedTarget:
         scratch = await bulkio.run(bulkio.make_scratch, self.workvms.deps.scratch, holder.task_id)
         contents: pieces.Task | None = None
         try:
-            shell, spawn = self._shell(vm, holder)
+            shell, spawn = self._shell(vm, holder, closed)
             held = functools.partial(self._held, vm)
             moved = functools.partial(self._moved, vm)
             if holder.task_id is not None:
@@ -846,7 +867,7 @@ class PlacedTarget:
         except Exception as error:
             self.log(f"runner.workvm placed_use_unwritten workvm_id={vm.id} error={type(error).__name__}")
 
-    def _shell(self, vm: WorkVm, holder: LocalSession) -> tuple[jobs.Shell, remote.Spawn]:
+    def _shell(self, vm: WorkVm, holder: LocalSession, closed: int | None = None) -> tuple[jobs.Shell, remote.Spawn]:
         """The VM's own shell for its placement's calls and the start of its long-lived processes, each a use of the VM
         (`_use`). A call that started a job marks the VM as one in which a job runs (`WorkVms.placed_jobs`), a browser's
         call as one that belongs to a browser session (`WorkVms.placed_browsers`); a process that runs keeps the VM in
@@ -854,7 +875,8 @@ class PlacedTarget:
         (`_volume`). A start of a job that did not reach its ready VM `START_WITHIN` seconds after the call came
         (`jobs.CAME`: before its scratch files were opened) is refused, as one no process was started for: its source
         waits no longer and forgets it at `manager.START_SETTLED`, so it must not run after that. For the same reason
-        the start itself, with its wait for a process of this device, ends within as long again."""
+        the start itself, with its wait for a process of this device, ends within as long again. `closed` answers the
+        first `crypt` (`_opened`) unless another call opened the volume meanwhile; the next one opens it anew."""
         turn = asyncio.Lock()
 
         async def call(
@@ -865,7 +887,12 @@ class PlacedTarget:
             limit: int,
             out: Path | BinaryIO | None = None,
         ) -> jobs.ShellResult:
+            nonlocal closed
             came, kind = jobs.CAME.get() or self.workvms.deps.now(), remote.classify(argv)
+            if kind == "crypt" and closed is not None:
+                code, closed = closed, None
+                if vm.id not in self.workvms.volumes.opened:  # another call may have opened it since
+                    return jobs.ShellResult(code, b"", False)
             if kind == "list" and await self._stopped(vm):
                 return jobs.ShellResult(0, b"[]", False)
             try:

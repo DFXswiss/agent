@@ -16,6 +16,11 @@ installations reach (`hub.installation_reach`):
 Only a complete answer of this process takes a repository away (`Reach.complete`): a failed ask, an answer that may lack
 an installation and an empty one take nothing. No row is ever deleted. A row that is `retired` or `not_installed` is
 covered again only by an answer of GitHub newer than what took it out (`_state`).
+
+4. **Outside the figures** (`shown.keep_outside`): for every organization with a pull requests page the pass stores how
+   many repositories the hub cannot read and how many covered ones it has not read completely yet, and the first of each
+   by name with the reason, on the organization's row of `hub.covered_cursor`. A request reads that one row and counts
+   and lists no repository itself (ADR-1191).
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.pulls import shown
 from agent_hub.pulls.covered import store
 from agent_hub.pulls.sync import new_id
 from agent_hub.webhooks.deliveries import MAX_BIGINT
@@ -56,21 +62,26 @@ UNLISTED: LiteralString = (
 """That the covered repository `c` is no listed core repository: one that became a core repository is counted by its own
 rows at once, also before the next pass retires it here."""
 COUNTABLE: LiteralString = (
-    "SELECT c.full_name, c.id, c.reconciled_at IS NOT NULL AND c.read_error IS NULL AND c.read_failure IS NULL"
-    " AND c.read_at IS NOT NULL"
-    " AND c.read_at >= %(now)s - make_interval(secs => GREATEST(%(stale)s, 2 * c.interval_seconds))"
+    "SELECT c.full_name, c.id, c.reconciled_at IS NOT NULL AND c.incomplete_since IS NULL AND c.read_error IS NULL"
+    " AND c.read_failure IS NULL"
+    " AND c.reconciled_at >= %(now)s - make_interval(secs => GREATEST(%(stale)s, 2 * c.interval_seconds))"
     " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND "
     + UNLISTED
     + " ORDER BY c.full_name"
 )
+"""Its age is that of the newest complete reconciliation (`reconciled_at`), never that of a read GitHub answered
+(`read_at`): an answered list or one answered pull request says nothing of the pull requests still to read."""
+UNREADABLE_MAX = 500
+"""The repositories `unreadable` names at most: `maxItems` of `unreadable` in the contracts of `open-counts` and
+`states`."""
 NOT_READ: LiteralString = (
     "SELECT c.full_name, c.state FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s) AND "
     + UNLISTED
-    + " ORDER BY c.full_name"
+    + " ORDER BY c.full_name LIMIT %(limit)s"
 )
 NOT_READ_YET, READ_FAILING, BUDGET_PAUSE = "not_read_yet", "read_failing", "budget_pause"
 PENDING_MAX = 1000
-"""The repositories `pending` names at most."""
+"""The repositories `pending` names at most: `maxItems` of `pending` in the same contracts."""
 PENDING: LiteralString = (
     "SELECT c.full_name, CASE WHEN c.read_failure IS NULL THEN 'not_read_yet'"
     " WHEN c.read_failure = 'rate_limited' THEN 'budget_pause' ELSE 'read_failing' END"
@@ -78,28 +89,43 @@ PENDING: LiteralString = (
     + UNLISTED
     + " ORDER BY c.full_name LIMIT %(limit)s"
 )
+TOTALS: LiteralString = (
+    "SELECT count(*) FILTER (WHERE c.state = ANY(%(states)s)),"
+    " count(*) FILTER (WHERE c.state = 'covered' AND c.reconciled_at IS NULL) FROM hub.covered_repo c"
+    " WHERE c.org_id = %(org)s AND c.state <> 'retired' AND " + UNLISTED
+)
+"""How many repositories `NOT_READ` and `PENDING` would name without their bounds."""
 
 
 def countable(connection: Any, org_id: UUID, now: datetime) -> list[tuple[str, UUID, bool]]:
     """The covered repositories of the organization whose pull requests count, by name: the name, the row's ID and
-    whether its read is current - read without an error, its first reconciliation completed, and not older than
-    `STALE_SECONDS` or twice its interval."""
+    whether its count is current - read without an error, no pull request of GitHub's list still to store
+    (`store.write_incomplete`), and its newest complete reconciliation not older than `STALE_SECONDS` or twice its
+    interval."""
     rows = connection.execute(COUNTABLE, {"org": org_id, "now": now, "stale": STALE_SECONDS}).fetchall()
     return [(str(name), cast(UUID, repo), bool(current)) for name, repo, current in rows]
 
 
 def unreadable(connection: Any, org_id: UUID) -> list[tuple[str, str]]:
-    """The repositories of the covered owners the hub does not read, by name, each with its reason (`UNREADABLE`)."""
-    rows = connection.execute(NOT_READ, {"org": org_id, "states": list(UNREADABLE)}).fetchall()
-    return [(str(name), str(reason)) for name, reason in rows]
+    """The first `UNREADABLE_MAX` repositories of the covered owners the hub does not read, by name, each with its
+    reason (`UNREADABLE`); `totals` says how many there are."""
+    asked = {"org": org_id, "states": list(UNREADABLE), "limit": UNREADABLE_MAX}
+    return [(str(name), str(reason)) for name, reason in connection.execute(NOT_READ, asked).fetchall()]
 
 
 def pending(connection: Any, org_id: UUID) -> list[tuple[str, str]]:
-    """The covered repositories of which the hub never read every open pull request yet, by name, each with its reason:
-    `READ_FAILING` while the newest read failed, `BUDGET_PAUSE` while the budget of its installation holds the reader
-    (`store.write_paused`), else `NOT_READ_YET`."""
+    """The first `PENDING_MAX` covered repositories of which the hub never read every open pull request yet, by name,
+    each with its reason: `READ_FAILING` while the newest read failed, `BUDGET_PAUSE` while the budget of its
+    installation holds the reader (`store.write_paused`), else `NOT_READ_YET`; `totals` says how many there are."""
     rows = connection.execute(PENDING, {"org": org_id, "limit": PENDING_MAX}).fetchall()
     return [(str(name), str(reason)) for name, reason in rows]
+
+
+def totals(connection: Any, org_id: UUID) -> tuple[int, int]:
+    """How many repositories of the covered owners the hub does not read, and how many covered ones it never read
+    completely yet: the numbers of all of them, whatever `unreadable` and `pending` name."""
+    unread, waiting = connection.execute(TOTALS, {"org": org_id, "states": list(UNREADABLE)}).fetchone()
+    return int(unread), int(waiting)
 
 
 @dataclass(frozen=True)
@@ -292,6 +318,7 @@ KEEP: LiteralString = (
     " state = EXCLUDED.state,"
     " due_at = CASE WHEN c.state = EXCLUDED.state THEN c.due_at ELSE EXCLUDED.due_at END,"
     " reconciled_at = CASE WHEN c.state = EXCLUDED.state THEN c.reconciled_at END,"
+    " incomplete_since = CASE WHEN c.state = EXCLUDED.state THEN c.incomplete_since END,"
     " read_error = CASE WHEN c.state = EXCLUDED.state THEN c.read_error END,"
     " read_failure = CASE WHEN c.state = EXCLUDED.state THEN c.read_failure END"
 )
@@ -376,12 +403,17 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
 
 
 def facts_of() -> Mapping[str, Any]:
-    """GitHub's facts of the reached repositories by name, as this process's provider last read them; empty before its
-    first answer and with the reader App, whose rows get their facts from the reader."""
+    """GitHub's facts of the reached repositories by name, as this process last read them with the list of what its
+    installation reaches: from the provider of the one App, else from the scope of the reader App
+    (`github_access.InstalledRepositories.facts`). Either way the archive flag is among them, so an archived repository
+    is named `archived` and never read. Empty before the first answer."""
     from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports the access module
 
     provider = shared.current()
-    return {} if provider is None else provider.repository_facts()
+    if provider is not None:
+        return cast(Mapping[str, Any], provider.repository_facts())
+    scope = github_access.process_scope()
+    return {} if scope is None else scope.facts()
 
 
 def _complete(scope: github_access.Scope | None, org_id: UUID, repos: Collection[str]) -> bool:
@@ -418,4 +450,9 @@ def run_job(context: Any) -> int:
                 if not note(connection, cover, now):
                     break
         store.refresh(context, reach.org_id)
+    with transaction(context.pool) as connection:
+        counted = [cast(UUID, row[0]) for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
+    for org_id in sorted({*counted, *(reach.org_id for reach in reaches)}):
+        with transaction(context.pool) as connection:
+            shown.keep_outside(connection, org_id)
     return changed

@@ -6,13 +6,19 @@ session transitions, the registration of an operation, its reported steps and th
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
+import pytest
+
+from agent_hub import signals
 from agent_hub.attention import jobs as attention_jobs
 from agent_hub.attention.derive import STOP_REPORT_WAIT, agent_state
+from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
+from agent_hub.stream import presence
 from tests.platform.hub.attention.support import Situation
 
 
@@ -127,24 +133,91 @@ def test_an_operation_of_a_resting_subagent_does_not_hide_the_interrupted_main_s
     assert situation.kind(task) == ("blocked", "device_failed")
 
 
-def test_an_operation_of_a_resting_session_on_a_device_that_is_away_does_not_count(situation: Situation) -> None:
+def _resting_with_operation(situation: Situation) -> tuple[str, str]:
     task, session = situation.working()
     situation.hub.clock.advance(1)
     operation, _answer = situation.ops.decide(session, "github.comment")
     situation.ops.step(operation, "executing")
     situation.step(session, "idle")
     assert _state(situation, task) == ("working", None)
-    # the device goes away: nothing reports the operation's end, and a resting session is never interrupted
     situation.hub.clock.advance(1)
+    return task, operation
+
+
+def test_the_task_follows_its_device_by_the_signal_of_the_change(situation: Situation, bound: None) -> None:
+    task, operation = _resting_with_operation(situation)
     device = situation.scene.device.id
+    context = situation.hub.app.state.hub
+    # the device goes away: nothing reports the operation's end, and a resting session is never interrupted; the
+    # signal of the change makes the task follow at once, without a pass of a job
     situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", situation.hub.clock(), device)
-    _derive(situation, task)
+    presence.announce_presence(device, False)
+    notification_signals.wait()
     assert situation.ops.state(operation) == "executing"
     assert _state(situation, task) == ("idle", None)
-    # back online, the next step of the operation settles the task again
+    assert situation.kind(task) == ("done", "idle")
+    assert operation_jobs.settle_lagging(context) == 0  # the comparison finds nothing the event path lost
+    # back online, the task works again without a step of the operation
     situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
-    _derive(situation, task)
+    presence.announce_presence(device, True)
+    notification_signals.wait()
     assert _state(situation, task) == ("working", None)
+    assert situation.kind(task) == ("working", "operation")
+    # the signal of a retired device has the same subscriber (the row's change stands for the retirement here)
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", situation.hub.clock(), device)
+    signals.emit("device.retired", device_id=device)
+    notification_signals.wait()
+    assert _state(situation, task) == ("idle", None)
+    assert operation_jobs.settle_lagging(context) == 0
+
+
+def test_the_comparison_logs_and_corrects_a_task_the_event_path_lost(
+    situation: Situation, caplog: pytest.LogCaptureFixture
+) -> None:
+    task, operation = _resting_with_operation(situation)
+    device = situation.scene.device.id
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", situation.hub.clock(), device)
+    # no signal reached a subscriber (the hub process ended first): the job of the operations finds the task
+    context = situation.hub.app.state.hub
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        assert operation_jobs.settle_lagging(context) == 1
+    assert operation_jobs.LAGGING_METRIC in caplog.text
+    assert str(task) in caplog.text
+    assert situation.ops.state(operation) == "executing"
+    assert _state(situation, task) == ("idle", None)
+    assert situation.kind(task) == ("done", "idle")
+    assert operation_jobs.settle_lagging(context) == 0
+    # back online, the job makes the task work again without a step of the operation
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
+    assert operation_jobs.settle_lagging(context) == 1
+    assert _state(situation, task) == ("working", None)
+    assert situation.kind(task) == ("working", "operation")
+    assert operation_jobs.settle_lagging(context) == 0
+
+
+def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    situation.step(session, "idle", "model_billing_error")
+    older = situation.hub.clock()
+    situation.hub.clock.advance(300)
+    situation.step(child, "idle", "model_billing_error")
+    newer = situation.hub.clock()
+    assert _state(situation, task) == ("idle", "model_billing_error")
+    assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(newer,)]
+    # the subagent with the newer stop ends: the main session's older stop of the same class still holds
+    situation.hub.clock.advance(60)
+    situation.step(child, "stopped")
+    assert _state(situation, task) == ("idle", "model_billing_error")
+    assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(older,)]
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("blocked", "model_refused"), older)
 
 
 def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situation: Situation) -> None:

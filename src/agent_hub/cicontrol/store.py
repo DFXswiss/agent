@@ -399,13 +399,14 @@ def follow(connection: Connection, now: datetime) -> list[str] | None:
         end = _end_of(placement, reason, result)
         connection.execute(
             "UPDATE hub.ci_check SET state = %s, reason = %s, exit_code = %s, duration_ms = %s, counts = %s,"
-            " ended_at = %s, url = NULL, url_at = NULL WHERE id = %s",
+            " started_at = COALESCE(%s, started_at), ended_at = %s, url = NULL, url_at = NULL WHERE id = %s",
             (
                 end.state,
                 end.reason,
                 end.exit_code,
                 end.duration_ms,
                 None if end.counts is None else Jsonb(dict(end.counts)),
+                started,
                 now,
                 check,
             ),

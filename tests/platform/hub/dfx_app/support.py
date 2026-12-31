@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS
+from agent_hub.dfx_app.pending import Pending
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
 
 APP_ID = 6080269
@@ -230,6 +231,7 @@ def provider(
     tenant: str = TENANT,
     binding: Callable[[str, int], Binding | None] | None = None,
     transport: httpx.BaseTransport | None = None,
+    pending: Pending | None = None,
 ) -> DfxAppProvider:
     """A provider of `github`'s double; `transport` in its place (a test that wraps the double's answers)."""
     return DfxAppProvider(
@@ -238,6 +240,7 @@ def provider(
         tenant=tenant,
         origin=PRD,
         binding=binding if binding is not None else Bindings(),
+        pending=pending,
         transport=transport if transport is not None else httpx.MockTransport(github.handler),
         clock=lambda: github.clock[0],
     )

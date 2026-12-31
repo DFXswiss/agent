@@ -166,7 +166,7 @@ class TestBuild:
     def test_a_build_holds_a_planned_restart_back(
         self, run: Any, fake_limactl: FakeLimactl, control_server: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The daemon sees the build until its record is written (`vm.building`, `selfcheck.tasks.work`)."""
+        """The daemon sees the build until its record is written (`vm.building`, `selfcheck.tasks.ask`)."""
         fake_limactl.fixed_dir = control_server
         run.env.fake.save(run.env.state)
         home = Path(run.env.values["AGENT_RUNNER_HOME"])

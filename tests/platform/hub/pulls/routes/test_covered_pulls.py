@@ -13,11 +13,13 @@ from __future__ import annotations
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.pulls import every, history, shown, states
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -32,6 +34,13 @@ NOT_CORE = {"kind": "idle", "step": "not_core", "unknown": None, "by": None, "si
 @pytest.fixture
 def seed(desk: Desk) -> CoveredSeed:
     return CoveredSeed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+def outside_pass(desk: Desk) -> None:
+    """What a pass of the job `pulls.covered_repos` stores of the repositories outside the figures
+    (`shown.keep_outside`): the requests read that row and work nothing of it out."""
+    with transaction(desk.hub.pool) as connection:
+        shown.keep_outside(connection, UUID(str(desk.scene.org)))
 
 
 def pulls_path(desk: Desk, route: str) -> str:
@@ -216,6 +225,7 @@ def test_a_repository_that_becomes_a_core_one_counts_once(desk: Desk, seed: Cove
             assert [one["repo"] for one in answer["repos"]] == ["example-org/lost", "example-org/tool"], state
         count(desk)
         shows(3)
+        outside_pass(desk)
         unreadable = get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable"]
         assert unreadable == [{"name": "example-org/lost", "reason": "not_installed"}], state
         seed.run("UPDATE hub.covered_repo SET state = 'retired' WHERE id = %(id)s", {"id": lost})
@@ -298,7 +308,7 @@ def test_a_covered_repository_the_hub_cannot_work_out_keeps_its_count_only_for_a
 
     def after(seconds: float) -> Any:
         desk.hub.clock.advance(seconds)
-        seed.run("UPDATE hub.covered_repo SET read_at = %(at)s", {"at": desk.hub.clock()})
+        seed.run("UPDATE hub.covered_repo SET read_at = %(at)s, reconciled_at = %(at)s", {"at": desk.hub.clock()})
         count(desk)
         return get(desk, counts_path(desk))["repos"][0]["open"]
 
@@ -317,6 +327,10 @@ def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_on
     seed.pull(seed.repo("example-org/refused", read_at=seed.now, reconciled_at=seed.now, read_error="forbidden"), 1)
     seed.pull(seed.repo("example-org/starting", read_at=seed.now), 1)
     count(desk)
+    # before the job's first pass the answer names none: the request itself counts and lists no repository
+    first = get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert {field: first[field] for field in shown.OUTSIDE} == {**NOBODY, "unreadable": [], "pending": []}
+    outside_pass(desk)
     member, admin = get(desk, counts_path(desk)), get(desk, counts_path(desk), actor=desk.scene.admin)
     assert (member["total"], member["uncounted"], len(member["repos"])) == (1, 0, 1)
     assert (member["unreadable_total"], member["unreadable"]) == (4, None)
@@ -359,6 +373,7 @@ def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reas
     for name, values in (("new", started), ("broken", failed), ("held", {**started, "read_failure": "rate_limited"})):
         seed.covered_pull(seed.covered(f"example-org/{name}", **values), 1)
     count(desk)
+    outside_pass(desk)
     reasons = [
         {"name": "example-org/broken", "reason": "read_failing"},
         {"name": "example-org/held", "reason": "budget_pause"},
@@ -375,6 +390,7 @@ def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reas
     # read completely, it counts, and nothing is pending any more
     seed.run("UPDATE hub.covered_repo SET reconciled_at = %(at)s, read_failure = NULL", {"at": seed.now})
     count(desk)
+    outside_pass(desk)
     found = get(desk, counts_path(desk), actor=desk.scene.admin)
     assert (found["total"], found["pending_total"], found["pending"]) == (4, 0, [])
 
@@ -412,20 +428,28 @@ def pass_of(desk: Desk) -> int:
     return history.run_job(SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock))
 
 
+READ_NOW = (
+    "UPDATE hub.core_repo SET read_at = %(at)s",
+    "UPDATE hub.covered_repo SET read_at = %(at)s, reconciled_at = CASE WHEN reconciled_at IS NOT NULL THEN %(at)s END",
+)
+"""Every repository is read now; a covered one that was reconciled is reconciled again, which is what its count's age
+goes by."""
+
+
 def next_slot(desk: Desk, seed: CoveredSeed) -> None:
     """The hub's clock into the next slot, every repository read there."""
     target = history.slot_of(desk.hub.clock()) + history.SLOT + timedelta(seconds=5)
     desk.hub.clock.advance((target - desk.hub.clock()).total_seconds())
-    for table in ("core_repo", "covered_repo"):
-        seed.run(f"UPDATE hub.{table} SET read_at = %(at)s", {"at": desk.hub.clock()})
+    for statement in READ_NOW:
+        seed.run(statement, {"at": desk.hub.clock()})
 
 
 def last_minutes(desk: Desk, seed: CoveredSeed) -> None:
     """The hub's clock into the last minutes of the next slot, every repository read there."""
     next_slot(desk, seed)
     desk.hub.clock.advance(history.SLOT_SECONDS - history.LAST_TRY_SECONDS + 60)
-    for table in ("core_repo", "covered_repo"):
-        seed.run(f"UPDATE hub.{table} SET read_at = %(at)s", {"at": desk.hub.clock()})
+    for statement in READ_NOW:
+        seed.run(statement, {"at": desk.hub.clock()})
 
 
 def drawn(desk: Desk) -> tuple[list[tuple[Any, str]], list[tuple[int, int]]]:

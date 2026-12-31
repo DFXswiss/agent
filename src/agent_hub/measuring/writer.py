@@ -50,7 +50,9 @@ class Client(Protocol):
         self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
     ) -> Any: ...
 
-    def kept(self, commit: str, number: int) -> None: ...
+    def record(self, commit: str, keep: Callable[[str], None]) -> None: ...
+
+    def recover(self, commit: str, number: int) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -78,12 +80,15 @@ Text = Callable[[Mapping[str, tuple[str, ...]]], tuple[str, str]]
 class Proposal:
     """What a run says of its rows, and the commit an earlier pass of it wrote (`commit`). `keep` takes the ID of a new
     commit and the text of its pull request before the branch moves to it, so that a later pass knows it as the hub's
-    own, whoever else could write one that looks the same, and can say what it holds."""
+    own, whoever else could write one that looks the same, and can say what it holds. `refreshes` is the open pull
+    request of a run that has ended: its new commit is then in the hub's record of pending refreshes, and is brought
+    there as one that broke off is (`Repository.finish`), so the record is asked again before both writes."""
 
     message: str
     text: Text
     commit: str | None
     keep: Callable[[str, str], None]
+    refreshes: int | None = None
 
 
 def _verified(commit: Mapping[str, Any]) -> bool:
@@ -147,6 +152,9 @@ class Repository:
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
         title, body = proposal.text(newer)
         commit = self._commit(standing, tree, proposal, body)
+        if proposal.refreshes is not None:
+            self.finish(proposal.refreshes, commit, title, body)
+            return Written(commit, proposal.refreshes)
         said = {"title": title, "body": body}
         if standing.number is not None:
             self._ask("pull", "PATCH", f"pulls/{standing.number}", json=said)
@@ -157,8 +165,9 @@ class Repository:
     def finish(self, number: int, commit: str, title: str, body: str) -> None:
         """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then
         write the text of the open pull request `number`. GitHub refuses the first step when somebody else's commit is
-        the head or the branch is gone, so no text is ever written for another head, and nothing is read for it."""
-        self.client.kept(commit, number)
+        the head or the branch is gone, so no text is ever written for another head, and nothing is read for it. The
+        provider looks at the hub's record before each step and refuses it when no such refresh is pending."""
+        self.client.recover(commit, number)
         self._move(commit)
         self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
 
@@ -189,7 +198,9 @@ class Repository:
         if not _verified(made):
             raise NotWritten("commit_unverified")
         commit = str(made["sha"])
-        proposal.keep(commit, body)
+        self.client.record(commit, lambda checked: proposal.keep(checked, body))
+        if proposal.refreshes is not None:  # `finish` moves the branch
+            return commit
         if standing.branch is None:
             self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
         else:

@@ -12,7 +12,7 @@ import psycopg
 import pytest
 
 from agent_hub.device.decisions import PRESSURE_IDLE_SECONDS
-from agent_hub.device.features import CAPACITY_MOVE, START_CONFIRMED, SUBAGENT_BESIDE, SUBAGENT_RETRY
+from agent_hub.device.features import CAPACITY_MOVE, IDLE_LIVE, START_CONFIRMED, SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.failover import watchdog
 from agent_hub.scheduler import health, jobs, occupancy, reschedule, settings
 from agent_hub.sessions import child_retry, prompts, recovery
@@ -408,7 +408,8 @@ def idle_times(ops: Ops) -> tuple[int, int, int]:
 @pytest.mark.parametrize("kind", ["main", "attempt", "first_child"])
 def test_resting_sessions_give_their_vm_back_sooner_while_others_wait_for_room(ops: Ops, kind: str) -> None:
     """2026-12-30: more than half of the running session VMs belonged to sessions that rested, some for over an hour,
-    while others waited. While one waits for room the hub names shorter idle times, afterwards the stored ones."""
+    while others waited. While one waits for room the hub names shorter idle times, afterwards the stored ones. A runner
+    that did not announce `idle.live` keeps the stored ones: it would restart itself for each change (2026-12-31)."""
     pressed = (PRESSURE_IDLE_SECONDS, PRESSURE_IDLE_SECONDS, 600)
     if kind == "main":
         announce(ops.desk, *RUNNER)
@@ -422,6 +423,8 @@ def test_resting_sessions_give_their_vm_back_sooner_while_others_wait_for_room(o
         waiting = waiting_attempt(ops)
         if kind == "first_child":
             ops.desk.execute("UPDATE hub.session SET retry_of = NULL WHERE id = %s", waiting)
+    assert idle_times(ops) == (1800, 1800, 600)
+    announce(ops.desk, IDLE_LIVE)
     assert idle_times(ops) == pressed
     # one that waits for another reason needs no room
     table, key = ("hub.task", task) if kind == "main" else ("hub.session", waiting)

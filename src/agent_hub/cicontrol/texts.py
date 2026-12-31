@@ -24,8 +24,18 @@ STATES = {"passed": "success", "failed": "failure", "timed_out": "failure", "can
 QUEUED, IN_PROGRESS, COMPLETED = "queued", "in_progress", "completed"
 """What a check run says: the check waits, it runs, it ended."""
 CANCELLED = "cancelled"
-TITLES = {QUEUED: "queued", IN_PROGRESS: "running", "success": "passed", "failure": "failed", CANCELLED: "cancelled"}
+NEUTRAL = "neutral"
+"""The end of a check the definition of the head no longer names: no check of the head any more."""
+TITLES = {
+    QUEUED: "queued",
+    IN_PROGRESS: "running",
+    "success": "passed",
+    "failure": "failed",
+    CANCELLED: "cancelled",
+    NEUTRAL: "removed",
+}
 """The word of a check run's title by its conclusion, or its phase while it has none."""
+REMOVED = "no check of this head any more: the definition does not name it"
 REPLACED = "no result of its own: the newer report of this name counts"
 LEFT = "no result: the controller that reported this check stopped"
 STAMP = re.compile(r"\[[0-9a-f]{12}\] ")

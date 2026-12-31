@@ -252,6 +252,11 @@ RERUN_HEAVY = "rerun.heavy"
 """The runner reads the reason `heavy_workflow` of a refused `github.rerun` (contracts/changes/RERUN-HEAVY.md): the hub
 names it (`agent_hub.operations.rerun.answered`) only to such a device; an older runner's parser refuses a reason it
 does not know, so it gets the same refusal without one and reads the general sentence."""
+IDLE_LIVE = "idle.live"
+"""The runner takes a new `idle.session_s` and `idle.vm_s` of `decisions` without a restart of its daemon
+(contracts/changes/IDLE-LIVE.md): the hub shortens the two while sessions wait for room (`agent_hub.device.decisions`,
+ADR-4588) only for such a device. An older runner restarts itself for every changed value, which ends the sessions that
+start there, so it keeps the stored idle times."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
@@ -405,6 +410,10 @@ target and sent as `run.*` frames on the device socket, which the hub hands on a
 a run only on a device that announced it - a certified platform device or an own device of the task's organization,
 the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
 runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
+RUN_RELAY = "run.relay"
+"""The runner carries the stream of a placed run or work VM over the relay process of the hub (`agent_hub.relay`): it
+follows the frame `run.relay` that answers its `run.open`. The hub sends that frame only when both devices announced it
+on their present connection (`agent_hub.relay.paths`); otherwise the frames pass over the device sockets as before."""
 SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
 so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
@@ -584,8 +593,12 @@ Since `child.refusal` (ADR-4487) every runner announces one more, so the largest
 leaves room for seven. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
 
+Since `idle.live` (contracts/changes/IDLE-LIVE.md) every runner announces one more, so the largest valid announcement is
+74 tokens and 80 leaves room for six. The token sorts early and stays; a hub of 72 or less cuts one more token for it,
+only of a fully configured central executor.
+
 Since `rerun.heavy` (contracts/changes/RERUN-HEAVY.md) every runner announces one more, so the largest valid
-announcement is 74 tokens and 80 leaves room for six. A hub of 72 or less cuts one more token for it, only of a fully
+announcement is 75 tokens and 80 leaves room for five. A hub of 72 or less cuts one more token for it, only of a fully
 configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

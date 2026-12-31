@@ -533,7 +533,7 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
-    # the starts of heavy checks as a platform action (20261223180000_ci_start)
+    # the starts of checks as a platform action (20261223180000_ci_start)
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
     TableRule("workflow_run_request", "org_id = %(org)s"),
@@ -965,7 +965,9 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "covered_cursor": (
         "up to which stored delivery the job pulls.covered_repos took over the names of repositories (migration"
-        " 20261230120622_covered_pulls): no export carries github_delivery_raw, so a restored hub begins at its first"
+        " 20261230120622_covered_pulls): no export carries github_delivery_raw, so a restored hub begins at its first;"
+        " the repositories outside the figures it also holds (migration 20261231013000_covered_follow_up) are derived,"
+        " and the job's first pass stores them again within a minute"
     ),
     "core_pull_counted": (
         "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"

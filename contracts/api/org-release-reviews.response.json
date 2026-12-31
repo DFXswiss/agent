@@ -40,7 +40,7 @@
         "$ref": "../common.json#/$defs/uuid"
       },
       "maxItems": 10,
-      "description": "the workgroups in which the caller may start a review: it may write them and has a live grant to merge this repository into main there"
+      "description": "the workgroups in which the caller may start a review: it may write them and has a live grant to merge this repository into main there; the one of the bound production target first, then those with another live deploy target"
     },
     "reviews": {
       "type": "array",

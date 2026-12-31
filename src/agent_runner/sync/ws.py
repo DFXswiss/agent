@@ -74,7 +74,7 @@ from typing import Any, Protocol, TextIO
 from urllib.parse import quote
 
 from websockets.asyncio.client import connect as _ws_connect
-from websockets.exceptions import ConnectionClosedOK, WebSocketException
+from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, WebSocketException
 
 from agent_runner import config as runner_config
 from agent_runner import hardware
@@ -160,6 +160,7 @@ def commit_headers(commit: str | None) -> dict[str, str]:
 
 FEATURES = (
     "run.placed",
+    "run.relay",
     "log.admit",
     "log.org_assign",
     "log.platform_join",
@@ -213,6 +214,7 @@ FEATURES = (
     "login.program_options",
     "subscriptions.own_words",
     "child.refusal",
+    "idle.live",
     "rerun.heavy",
     "ci.central_build",
     "ci.placed_check",
@@ -344,8 +346,12 @@ that record its first name or note only while every device of the owner announce
 a device;
 `child.refusal` - it reads `child_refused` of a registration answer (`operations.child_refusal`,
 contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent.request` and which models are allowed
-only to such a device; `rerun.heavy` - it reads the reason `heavy_workflow` of a refused `github.rerun`
-(`github.rerun_facts`, contracts/changes/RERUN-HEAVY.md), so the hub names it only to such a device; `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
+only to such a device;
+`idle.live` - it takes new idle times of sessions and session VMs without a restart (`decisions.READ_AT_USE`,
+contracts/changes/IDLE-LIVE.md), so the hub shortens them while sessions wait for room only for such a device;
+`rerun.heavy` - it reads the reason `heavy_workflow` of a refused `github.rerun` (`github.rerun_facts`,
+contracts/changes/RERUN-HEAVY.md), so the hub names it only to such a device;
+`ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
 places (`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
@@ -662,6 +668,16 @@ def websocket_connect(url: str, headers: Mapping[str, str]) -> AbstractAsyncCont
     )
 
 
+REFUSED_CODE = 1008
+"""The close code of a hub that got a frame it does not take (`agent_hub.stream.ws.POLICY`)."""
+
+
+def _refused(task: asyncio.Future[Any]) -> bool:
+    """Whether the task of a socket ended because the hub closed it with `REFUSED_CODE`."""
+    error = task.exception() if task.done() and not task.cancelled() else None
+    return isinstance(error, ConnectionClosed) and error.rcvd is not None and error.rcvd.code == REFUSED_CODE
+
+
 class WsClient:
     def __init__(
         self,
@@ -870,6 +886,7 @@ class WsClient:
     async def _session(self, socket: Socket, stopping: asyncio.Event) -> None:
         self.connected = True
         channel = channel_for(self.context)
+        channel.plain = self.url.startswith("ws://")
         channel.attach(socket.send)
         tasks = [
             asyncio.ensure_future(self._heartbeats(socket)),
@@ -880,7 +897,7 @@ class WsClient:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             self.connected = False
-            channel.detach()
+            channel.detach(refused=any(_refused(task) for task in tasks))
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

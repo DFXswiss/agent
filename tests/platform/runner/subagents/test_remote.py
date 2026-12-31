@@ -1189,12 +1189,51 @@ def test_a_daemon_that_ends_leaves_a_child_placed_here_to_the_next_one(rig: Rig)
 
     async def body(env: Any) -> None:
         found = await setup(env)
-        child = uuid7()
+        state(found)  # a hub that places children: without the daemon's end this one would be placed
+        child, other = uuid7(), uuid7()
         stopping = asyncio.Event()
-        stopping.set()
         found.controller.env.context = SimpleNamespace(stopping=stopping)
+        assert found.controller._placed(placed_desired(other), {other: []}, set()) is True
+        assert other in found.controller.remote.placing
+        await asyncio.wait([found.controller.remote.placing[other]])
+        stopping.set()
         assert found.controller._placed(placed_desired(child), {child: []}, set()) is True  # no orphan either
         assert child not in found.controller.remote.placing
+
+    run(rig, body)
+
+
+def test_a_child_placed_here_is_left_when_the_end_is_decided_while_its_request_is_read(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request may come from the hub, which takes a while: the start is given up right before it would begin,
+    nothing is recorded, and the next daemon starts the child."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        child, request = uuid7(), uuid7()
+        state(found)
+        event = await events.params(
+            request, "subagent.request", {"purpose": PURPOSE, "prompt": PROMPT}, parent=ELSEWHERE_PARENT
+        )
+        before = found.controller.env.context
+        stopping = asyncio.Event()
+        params = found.controller.remote._params
+
+        async def read(*args: Any, **kwargs: Any) -> Any:
+            answer = await params(*args, **kwargs)
+            stopping.set()  # the restart is decided while the request is read
+            monkeypatch.setattr(before, "stopping", stopping, raising=False)
+            return answer
+
+        monkeypatch.setattr(found.controller.remote, "_params", read)
+        prompts = [{"operation_id": request, "params_event_id": event, "triggered_by": OWNER}]
+        await found.controller.reconcile(placed_state(found, child, prompts), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert child not in found.service.tasks
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+        assert any(f"start_left child_session_id={child} reason=daemon_ends" in line for line in found.lines)
 
     run(rig, body)
 

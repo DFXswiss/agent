@@ -15,9 +15,10 @@ stream (`agent_hub.runplace.stream`, ADR-1776: handed to the other end's socket,
 hints, one frame of each end in turn); any other frame, a binary frame or a frame over `MAX_FRAME_BYTES`
 closes the socket with 1008/1003/1009. Each heartbeat refreshes `device_presence` and
 `device.capacity`, and one that carries a load measurement adds a row to `device_load` and sets the device's load
-score (ADR-819, `agent_hub.stream.presence.heartbeat`). The session list is kept as `device_presence.reported_states`
-for the watchdog alone (`agent_hub.failover.watchdog`); the VM list is checked but not stored. The session and VM
-states the hub shows and acts on reach it through the outbox. A socket without a heartbeat for
+score (ADR-819, `agent_hub.stream.presence.heartbeat`). What it names of the sessions is kept in
+`device_presence.reported_states` for the watchdog alone (`agent_hub.failover.watchdog`); the VM list is checked but
+not stored. The session and VM states the hub shows and acts on reach it through the outbox. A socket without a
+heartbeat for
 `AGENT_HUB_DEVICE_ONLINE_SECONDS` is closed (1008): the device is offline. A newer socket of the same
 device replaces an older one (closed with 1008 in this process; in another process its next heartbeat finds the presence
 row taken over and closes it).
@@ -213,6 +214,8 @@ class DeviceSocket:
     self_pull: bool = False
     """The device announced `agent_hub.device.features.SELF_PULL` on this connection, kept in memory so a hint's
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
+    run_relay: bool = False
+    """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
     states: dict[str, str] = field(default_factory=dict)
     """The states of the device's sessions as its newest heartbeat frame names them (`receive_loop`)."""
     _hints: deque[str] = field(default_factory=deque)
