@@ -2665,7 +2665,7 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
    Time in which the hub was down itself does not count, and a hub that leads goes on leading after its own restart.
    A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so none of its check runs stays unfinished.
    That holds at once, also in the middle of a pass: the hub takes each head and each start only while it still leads, and a controller's question waits for that one step.
-   Those a device's controller left when it stopped the hub ends once it leads (`cicontrol.checkruns.close`), as `cancelled`, never as passed.
+   Those a device's controller left when it stopped the hub ends once it leads (`cicontrol.checkruns.close`), as `cancelled`, never as passed; one of `agent/migrations` ends `neutral`.
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.

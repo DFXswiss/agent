@@ -13,8 +13,8 @@ from agent_hub.dfx_app import display
 from agent_hub.ghmirror import ci, cireports, projector
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops
-from tests.platform.hub.contexts.test_mirror_session_checks import Checks, Database
-from tests.platform.hub.contexts.test_mirror_session_read import NAME
+from tests.platform.hub.contexts.test_mirror_session_checks import Checks
+from tests.platform.hub.contexts.test_mirror_session_read import NAME, Database
 from tests.platform.hub.ghmirror.support import HEAD, NEXT_HEAD, Sent, stored
 from tests.platform.hub.ghmirror.test_checks import run, status
 from tests.platform.hub.operations.support import Ops
@@ -90,7 +90,8 @@ def test_the_app_s_own_reports_of_a_commit_newest_first(scene: Reports) -> None:
 
 
 def lost(scene: Reports, event: str, at: datetime, repository: int | None = None, reason: str = "failed") -> None:
-    scene.write(GAP.replace("'failed'", f"'{reason}'"), f"lost-{event}-{at:%H%M%S}", event, at, repository)
+    ident = f"lost-{event}-{at:%H%M%S}".replace("_", "-")
+    scene.write(GAP.replace("'failed'", f"'{reason}'"), ident, event, at, repository)
 
 
 def test_a_delivery_not_projected_yet_is_no_proof_that_a_run_is_missing(scene: Reports) -> None:

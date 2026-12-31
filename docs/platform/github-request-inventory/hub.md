@@ -139,6 +139,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   - `cicontrol.statuses` (5 s) and `cicontrol.migrations` (15 s) write commit statuses (H-121 and H-122, role `coordinator`, operation `status.hub`);
   - `cicontrol.releases` (30 s) opens a release pull request (H-123, role `coordinator`, operation `pull.release`).
 - Amended on 2026-12-30: ADR-4550 lets `cicontrol.statuses` write check runs (H-125, role `coordinator`, operation `ci.checks`); H-121 is left for a name of which a commit status stands on the head already.
+- Amended on 2026-12-31: #4629 wakes `cicontrol.statuses` and `cicontrol.plan` by the event, so a check that ended before its start was written costs two writes instead of one, and lets a facts build read the lists of a name in two more cases (note 8).
   Both take their room, as H-122 does, from the shared budget of note 11.
   The device's controller sent the same writes with a key of its own and polled every open pull request; the hub reads those from its records.
   For a private repository it sends `GET /repos/{o}/{r}/tarball/{sha}` once per read; a public one needs no request of the API.

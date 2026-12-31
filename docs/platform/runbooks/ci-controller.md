@@ -776,8 +776,9 @@ What to expect and to look for:
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
   Look at the space and the rights of the spool.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
-- **`ci.github_failed call=check_run error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits until the hub's record of GitHub's deliveries names the run or proves it missing.
+- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits until the hub's record of GitHub's deliveries names the run or proves it missing.
   That takes up to about two minutes, and ten where the hub cannot tell; the check itself goes on.
+  After ten minutes it logs `ci.check_run_given_up` and creates the run once more; the first one is ended if it turns up within a day.
 - **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release); it is asked again after 5 minutes.
 - **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again.
 - **A check run that ended as `neutral`**, "no check of this head any more": the definition on the base branch no longer names the check, or the hub closed a migration check a stopped controller left.

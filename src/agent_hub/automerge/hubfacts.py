@@ -2178,9 +2178,13 @@ async def _check_facts(
             None
             if head_lists is None
             else await rules["migrations"].state(
-                read, repo, base_ref, checks.with_own_run(MIGRATIONS, *head_lists), files,
+                read,
+                repo,
+                base_ref,
+                checks.with_own_run(MIGRATIONS, *head_lists),
+                files,
                 proven=partial(_own_success, read, repo, head, MIGRATIONS, head_lists[0]),
-            )  # fmt: skip
+            )
         )
     except GitHubAppError as error:
         _swallow(error)

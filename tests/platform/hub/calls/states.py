@@ -45,6 +45,7 @@ from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.costs.support import OPUS, Costs
 from tests.platform.hub.credentials.support import Desk as CredentialDesk
 from tests.platform.hub.deploy.support import Bench as DeployBench
+from tests.platform.hub.ghmirror.support import HEAD as MIRRORED_HEAD
 from tests.platform.hub.ghmirror.test_checks import status as check_status
 from tests.platform.hub.ghmirror.test_reviews import review as pull_review
 from tests.platform.hub.github.support import Studio
@@ -160,7 +161,7 @@ def mirrored_checks(stage: Stage) -> None:
     owner, name = mirror_read.NAME.split("/")
     values = {
         "number": str(mirror_read.NUMBER),
-        "head": mirror_read.HEAD,
+        "head": MIRRORED_HEAD,
         "session": found.session,
         "operation": found.asking["checks"],
         "listing": found.asking["runs"],

@@ -371,7 +371,7 @@ async def get_mirror_checks(
     return await _commit_read(context, principal, of, (ref, number), runs=False)
 
 
-@router.get(MIRROR + "/ci-reports", auth="device", right="device:wg", read_resource="device.github_mirror_checks")
+@router.get(MIRROR + "/ci-reports", auth="device", right="device:wg", read_resource="device.github_mirror_ci_reports")
 async def get_mirror_ci_reports(
     context: Context, principal: ActiveDevice, owner: str, name: str, *, head_sha: str | None = None
 ) -> dict[str, Any]:

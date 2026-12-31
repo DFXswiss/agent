@@ -64,7 +64,8 @@ _TRIED: dict[int, datetime] = {}
 RUNS = (
     "SELECT r.head_id, r.id, r.name, r.n, r.check_run_id, r.phase, r.said, r.asked_at, r.failure, r.ended_at"
     " FROM hub.ci_report r WHERE r.head_id = ANY(%s::uuid[])"
-    " AND (r.ended_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.ci_report l WHERE l.head_id = r.head_id AND l.name = r.name AND l.n > r.n)) ORDER BY r.head_id, r.name, r.n DESC"
+    " AND (r.ended_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.ci_report l"
+    " WHERE l.head_id = r.head_id AND l.name = r.name AND l.n > r.n)) ORDER BY r.head_id, r.name, r.n DESC"
 )
 """The newest check run of each name on the heads, and every other one that has not ended."""
 _ASK = (

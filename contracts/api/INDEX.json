@@ -8480,7 +8480,7 @@
       "request_kind": "query",
       "request": "api/device-github-mirror-ci-reports.request.json",
       "response": "api/device-github-mirror-ci-reports.response.json",
-      "read_resource": "device.github_mirror_checks",
+      "read_resource": "device.github_mirror_ci_reports",
       "streaming": false,
       "owner": "ADR-4550"
     },

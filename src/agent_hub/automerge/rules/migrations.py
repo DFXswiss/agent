@@ -550,6 +550,7 @@ async def state(
     base_ref: str,
     statuses: list[dict[str, Any]],
     files: Collection[Mapping[str, Any]] | None,
+    *,
     proven: Callable[[], Awaitable[bool]] | None = None,
 ) -> str:
     """The fact `migrations` of the head's `statuses` and its changed `files` (None: a list that may be cut), judged by
