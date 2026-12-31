@@ -72,7 +72,9 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
     requests = crew.github.requests
     return {
         "job_pass_ms": {name: jobs[name] for name in order},
-        "routes_ms": {name: spread(s * 1000 for s in taken) for name, taken in crew.routes.items()},
+        # the first call of a route in a fresh process loads what the later ones find: it stands apart
+        "routes_ms": {name: spread(s * 1000 for s in taken[1:]) for name, taken in crew.routes.items()},
+        "routes_first_ms": {name: round(taken[0] * 1000, 1) for name, taken in crew.routes.items()},
         "statements_over_100_ms": len(process.notes.slow),
         "slowest_statements": process.notes.slow[:10],
         "github_requests": sum(requests.values()),

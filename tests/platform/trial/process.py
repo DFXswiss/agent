@@ -240,7 +240,7 @@ class HubProcess:
         put(told, "_monotonic", self.clock.monotonic)
         put(pull_queue.QUEUE, "_clock", self.clock.monotonic)
         put(pull_ready, "GATHER_SECONDS", 0.0)  # a real pause, in which nothing arrives in virtual time
-        archive = httpx.MockTransport(lambda _request: httpx.Response(200, content=_no_files()))
+        archive = httpx.MockTransport(lambda _request: httpx.Response(200, stream=httpx.ByteStream(_no_files())))
         put(skips, "SOURCE", [skips.Source(archive)])
         put(merging_jobs, "AppWriter", functools.partial(AppWriter, transport=self.github.transport()))
         build = functools.partial(

@@ -58,6 +58,18 @@ def test_a_conflict_follows_from_the_history_and_ends_with_a_merge_of_the_base()
     assert [file["filename"] for file in repo.files_of(two)] == ["src/trial/shared.py", "src/two.py"]
 
 
+def test_the_checks_of_the_test_merge_of_an_open_pull_request_can_be_read() -> None:
+    """Red before: the stand-in named a merge commit it answered 404 for, so the hub never started a light check."""
+    _clock, github, repo = _world()
+    _branch(repo, "one", {"a.py": "1\n"})
+    github.open_pull(repo, "one", "One", "", "dev-one")
+    path = f"/repos/{REPO}/pulls/5001"
+    merge = _ask(github, "GET", path).json()["merge_commit_sha"]
+    assert _ask(github, "GET", path).json()["merge_commit_sha"] == merge
+    answer = _ask(github, "GET", f"/repos/{REPO}/commits/{merge}/check-runs")
+    assert (answer.status_code, answer.json()["check_runs"]) == (200, [])
+
+
 def test_the_walk_finds_the_merge_base_and_what_each_side_has() -> None:
     _clock, _github, repo = _world()
     start = repo.branches[DEFAULT]

@@ -116,7 +116,7 @@ def table(found: dict[str, Any]) -> str:
         f"  per pull request: {found['main_turns_per_pull']} turns of the main session,"
         f" {found['sessions_per_pull']} sessions, {load['github_requests_per_pull']} requests to GitHub",
         f"  writes: {found['writes']}",
-        f"  routes (ms): {load['routes_ms']}",
+        f"  routes (ms): {load['routes_ms']}; the first call of each: {load['routes_first_ms']}",
         f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}",
         f"broken limits: {len(found['broken'])}",
         *(f"  {line[:300]}" for line in found["broken"][:40]),

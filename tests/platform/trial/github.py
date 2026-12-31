@@ -196,6 +196,7 @@ class Repo:
     trees: dict[str, tuple[Mapping[str, str], str]] = field(default_factory=dict)
     _diffs: dict[tuple[str, str], list[dict[str, Any]]] = field(default_factory=dict)
     _merges: dict[tuple[str, str], dict[str, str] | None] = field(default_factory=dict)
+    _tests: dict[tuple[str, str], str] = field(default_factory=dict)
 
     # --- history ---
 
@@ -293,6 +294,16 @@ class Repo:
                     files[name] = other
             self._merges[key] = files
         return self._merges[key]
+
+    def test_merge(self, pull: Pull) -> str | None:
+        """The merge commit GitHub makes of an open pull request to test it; None on a conflict."""
+        key = (self.branches[pull.base], self.branches[pull.head])
+        files = self.merged(*key)
+        if files is None:
+            return None
+        if key not in self._tests:
+            self._tests[key] = self.commit(files, key, f"Merge {key[1]} into {key[0]}", pull.author).sha
+        return self._tests[key]
 
     def take_base(self, pull: Pull, author: str, resolved: Mapping[str, str] | None = None) -> str:
         """Merge the base into the head of `pull`; a conflict needs the resolved texts of its files."""
@@ -976,7 +987,7 @@ def _rest_pull(github: GitHub, repo: Repo, pull: Pull) -> dict[str, Any]:
         "additions": sum(file["additions"] for file in files),
         "deletions": sum(file["deletions"] for file in files),
         "commits": len(repo.walk(pull.base_sha, head)[1]),
-        "merge_commit_sha": pull.merge_sha or sha_of("test merge", repo.branches[pull.base], head),
+        "merge_commit_sha": repo.test_merge(pull) if open_now else pull.merge_sha,
         "title": pull.title,
         "body": pull.body,
         "user": _user(pull.author),
