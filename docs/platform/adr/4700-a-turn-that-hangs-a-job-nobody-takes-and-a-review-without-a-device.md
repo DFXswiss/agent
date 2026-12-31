@@ -67,6 +67,14 @@ There is no feature switch.
    - A job for the heavy runs in a turn that hangs is judged as after the end of that turn (point 1), so it keeps the queue no longer than any job nobody works on.
    - A job that is parked (point 6) keeps its turn in the queue for 15 minutes, then the next pull request goes first.
    - The job for migrations does not overtake a review that waits for a device (point 3): the four hours of that review begin with its first turn here too.
+10. **A job lost with its session comes again within minutes** (`store._lost`, `machine.Facts.lost`; added on 2027-01-01).
+    A delivered job whose session ended came again at once only while no other main session of the task existed.
+    With a successor nothing saw the loss, and a review job waited its four hours behind any work the hub can tie to no pull request.
+    - The successor may go on with what it took over, so the job is left to it for the first 15 minutes of its first turn (`DELIVERY_BOUND`).
+    - After that the job is offered again as an interrupted one: at most twice (`REOFFERS`), without a new round and without a try of the review.
+    - A review that may be its answer still holds a review job, and 15 minutes after its end: one the hub ties to the pull request, or one it can tie to none that was created before those first 15 minutes were over.
+    - A job that writes the head waits for the work of its pull request, for a subagent started for it and for a turn of the successor that may be on it.
+    - All other work of the task holds nothing, and a conflict that is over is not ordered again.
 
 ## Consequences
 

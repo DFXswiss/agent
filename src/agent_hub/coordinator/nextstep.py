@@ -203,6 +203,8 @@ class Around:
     """Until when work that ended still holds such a job."""
     quiet: datetime | None = None
     """The newest state change of the task's work that counts for the pull request (`store.Work.quiet_since`)."""
+    lost: datetime | None = None
+    """From when the delivered job counts as lost with its session (`store.Work.lost_at`): nothing works on it."""
 
     @property
     def ended(self) -> datetime | None:
@@ -234,6 +236,8 @@ class Session:
     moved: datetime | None = None
     began: datetime | None = None
     """When the hub received its newest `working` transition."""
+    worked: datetime | None = None
+    """When it first worked (`store.first_worked`)."""
     lane: bool = False
     """A review started it (`store.Subagent.lane`)."""
 
@@ -444,6 +448,12 @@ class Kept:
         return found if isinstance(found, int) else 0
 
     @property
+    def offered_again(self) -> bool:
+        """The machine offers the job again at once when it is lost with its session (`machine._interrupted`)."""
+        found = None if self.order is None else self.order.get("reoffered")
+        return self.kind in machine.REOFFER_KINDS and (found if isinstance(found, int) else 0) < machine.REOFFERS
+
+    @property
     def repeats(self) -> tuple[str, int] | None:
         """What the machine says repeats without an end, and how often (`machine.State.repeats`,
         `machine.State.repeated`); None for a word this module does not know."""
@@ -594,8 +604,10 @@ def _finished(kept: Kept, reason: str | None, around: Around) -> Next:
 def _resting(kept: Kept, around: Around) -> Next:
     """The delivered fix, conflict or ask job of the step while no work is tied to the pull request: it waits for work
     that may be for it or for a check run, at the latest until the machine orders it again whatever still counts, else
-    nothing works on it until then (`machine._rested`)."""
+    nothing works on it until then (`machine._rested`). One lost with its session waits for neither."""
     began = kept.began
+    if around.lost is not None and kept.offered_again:
+        return Next(IDLE, kept.job, since=began, until=around.lost)
     latest = _after(began, machine.CHECKS_WAIT)
     if around.live is not None:
         return Next(WAITING, machine.WORK_RUNNING, around.live.by, around.live.id, around.live.since, latest)
@@ -613,7 +625,9 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if kept.until is None and kept.reviews and began is not None:
+        if around.lost is not None and kept.reviews:
+            until = around.lost
+        elif kept.until is None and kept.reviews and began is not None:
             until = machine.review_again_at(began, around.quiet, kept.rested)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
@@ -863,12 +877,15 @@ _OPERATIONS = (
 `operation_task_running` serves it: a task keeps thousands of ended ones. Of the tasks with a delivered job also
 those that ended within `DELIVERY_BOUND` (`store._WORK`), among the ones requested since `began`, by the index
 `operation_task`."""
-_OF_SESSION = "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile, x.parent_session_id"
+_OF_SESSION = (
+    "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile, x.parent_session_id, x.first_working_at"
+)
 _SESSIONS = (
     "SELECT s.task_id, s.id, s.depth = 0, s.state, s.created_at,"
     " coalesce(s.agent_profile ->> 'name' = 'review', false),"
     " (SELECT t.at FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC LIMIT 1),"
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'),"
+    " s.first_working_at,"
     " CASE WHEN s.depth > 1 AND s.agent_profile ->> 'name' = 'review' THEN coalesce((SELECT p.agent_profile ->> 'name'"
     " = 'review' FROM hub.session p WHERE p.id = s.parent_session_id), false) ELSE false END"
     f" FROM (SELECT {_OF_SESSION} FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
@@ -1080,7 +1097,10 @@ class Task:
         if not (rests or reviews) or self.working is None:
             return Around(untied, checks[0], tuple(at for at in checks[1:] if at is not None))
         main = self.newest()
-        work = store.work_on(self.working, key, main)
+        work = store.work_on(self.working, key, main, None if main is None else self.sessions[main[0]].worked)
+        if work.lost_at is not None:  # what else the task works on holds nothing (`machine.Facts.lost`)
+            operated = _after(work.operated_at, DELIVERY_BOUND)
+            return Around(None, checks[0], (work.rested_since, checks[1]), operated, work.quiet_since, work.lost_at)
         if reviews:
             if untied is None and self.main() is not None:
                 untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
