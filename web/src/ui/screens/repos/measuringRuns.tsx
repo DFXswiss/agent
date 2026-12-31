@@ -52,7 +52,9 @@ function Facts({ item }: { readonly item: Item }) {
       {t(key)} <TimeLabel at={Date.parse(at)} />
     </span>
   );
-  const start = item.night !== null ? t('measuring.run.night') : t('measuring.run.hand');
+  // neither a night nor a person: the hub renews the rows that would soon be too old
+  const byDay = item.startedBy === null ? t('measuring.run.renewal') : t('measuring.run.hand');
+  const start = item.night !== null ? t('measuring.run.night') : byDay;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
       <span>{item.by === undefined ? start : t('measuring.run.hand.by', { name: item.by })}</span>

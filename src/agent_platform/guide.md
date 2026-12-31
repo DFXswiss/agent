@@ -1598,11 +1598,14 @@ While a check of a pull request or a `test.run` waits for a device, no measuring
 Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 12 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
+A row gets three such runs at most; then `measure list` names it in `given_up` with the reason of the last one, and no further run starts for it by itself.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
+agent-platform measure setting --org <org_id> --task <task_id> --renew-hours 12   # how many hours before a row of develop is too old the hub renews it
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten

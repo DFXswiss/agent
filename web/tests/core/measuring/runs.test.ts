@@ -15,7 +15,7 @@ import {
 } from '../../../src/core/measuring/runs';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { taskWorld } from '../tasks/world';
-import { nightRow, OLDER, OLDEST, RUN, runPage, runRow, TASK } from './answers';
+import { givenUpRow, nightRow, OLDER, OLDEST, RUN, runPage, runRow, TASK } from './answers';
 
 const OLDEST_FIRST = { sort: 'oldest', text: '', filters: {} } as const;
 
@@ -37,7 +37,7 @@ describe('the reads of the measuring runs', () => {
     expect(page.setting).toEqual({
       taskId: TASK,
       freePercent: 30,
-      bounds: { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 },
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16, renew_hours: 24 },
     });
     expect(page.repositories.map(nameOf)).toEqual(['dfxswiss/front-api', 'api']);
     expect(page.runs[0]).toMatchObject({ id: RUN, state: 'done', number: 141, rows: { total: 24, failed: 2 } });
@@ -80,13 +80,29 @@ describe('the reads of the measuring runs', () => {
 
   it('reads an answer of a hub from before the nights', async () => {
     const { read } = await served(runPage([]));
-    expect(await read()).toMatchObject({ nights: [], moreNights: false });
+    expect(await read()).toMatchObject({ nights: [], moreNights: false, givenUp: { total: 0, rows: [] } });
+  });
+
+  it('reads the rows the hub starts no further run for', async () => {
+    const { read } = await served(runPage([], { given_up: { total: 12, rows: [givenUpRow('repository/contracts')] } }));
+    const row = {
+      repo: 'dfxswiss/front-api',
+      alias: null,
+      list: 'test-results',
+      entry: 'repository/contracts',
+      dueAt: '2026-12-27T00:20:48.000Z',
+      tries: 3,
+      reason: 'no_room',
+    };
+    expect((await read()).givenUp).toEqual({ total: 12, rows: [row] });
   });
 
   it.each([
     ['no object', null],
     ['a night that is no day', runPage([], { nights: [nightRow(RUN, { night: '2026-02-31' })] })],
     ['a night without a reason', runPage([], { nights: [nightRow(RUN, { reason: null })] })],
+    ['a row given up of no list', runPage([], { given_up: { total: 1, rows: [givenUpRow('x', { list: 'y' })] } })],
+    ['rows given up without their number', runPage([], { given_up: { rows: [] } })],
     ['no runs', { ...runPage([]), runs: null }],
     ['an unknown state', runPage([runRow(RUN, { state: 'odd' })])],
     ['no name at all', runPage([runRow(RUN, { repo: null })])],
@@ -174,7 +190,8 @@ describe('the writes of the measuring runs', () => {
     expect(await saveSetting(t.context, t.org, TASK, { free_percent: 40, total_vms: 3 })).toEqual({
       taskId: TASK,
       freePercent: 40,
-      bounds: { device_vms: 1, device_cores: 2, total_vms: 3, total_cores: 16 },
+      // this hub is from before the renewal and names no hours
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 3, total_cores: 16, renew_hours: 12 },
     });
     expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40, total_vms: 3 }]);
   });

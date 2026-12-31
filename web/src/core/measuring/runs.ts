@@ -4,7 +4,8 @@
 //
 // - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
 // - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
-//   started for, the setting, without which no run starts, and the newest nights without a run.
+//   started for, the setting, without which no run starts, the newest nights without a run, and the rows of develop the
+//   hub starts no further run for although they are about to be too old.
 // - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason,
 //   the newest or the oldest first.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
@@ -24,14 +25,16 @@ export const UNDER_WAY: ReadonlySet<RunState> = new Set(['listing', 'measuring',
 /** Free memory of every device while nobody chose another share, as in the agent tool. */
 export const FREE_PERCENT = 30;
 export const FREE_PERCENT_MAX = 90;
-/** How many of the runs' VMs run at the same time, and with how many cores: by the hub's name of each bound the value it
- *  begins with, as the hub sets it by itself, and the least and the largest one it takes. A run may need a VM of 16
- *  cores, so fewer in all would leave its rows unmeasured. */
+/** How many of the runs' VMs run at the same time, with how many cores, and how many hours before a row of develop is
+ *  too old the hub renews it: by the hub's name of each number the value it begins with, as the hub sets it by itself,
+ *  and the least and the largest one it takes. A run may need a VM of 16 cores, so fewer in all would leave its rows
+ *  unmeasured. */
 export const BOUNDS = {
   device_vms: { first: 2, min: 1, max: 4 },
   device_cores: { first: 4, min: 1, max: 6 },
   total_vms: { first: 8, min: 1, max: 32 },
   total_cores: { first: 24, min: 16, max: 64 },
+  renew_hours: { first: 12, min: 4, max: 48 },
 } as const;
 export type Bound = keyof typeof BOUNDS;
 export const BOUND_NAMES = Object.keys(BOUNDS) as readonly Bound[];
@@ -45,7 +48,8 @@ export interface Measured {
 export interface Run extends Measured {
   readonly id: string;
   readonly head: string;
-  /** The night the hub's clock started it for, null for a start by hand. */
+  /** The night the hub's clock started it for, null for a start by hand; null as `startedBy` as well for a run the hub
+   *  started to renew rows before they are too old. */
   readonly night: string | null;
   readonly startedBy: string | null;
   readonly state: RunState;
@@ -80,6 +84,23 @@ export interface Setting {
   readonly bounds: Readonly<Record<Bound, number>>;
 }
 
+export const LISTS = ['test-results', 'response-times'] as const;
+
+/** A row of develop every try to renew failed for: when it is too old, how many runs tried it and why the last failed. */
+export interface GivenUpRow extends Measured {
+  readonly list: (typeof LISTS)[number];
+  readonly entry: string;
+  readonly dueAt: string;
+  readonly tries: number;
+  readonly reason: string;
+}
+
+/** How many such rows there are, and the first ones that are too old. */
+export interface GivenUp {
+  readonly total: number;
+  readonly rows: readonly GivenUpRow[];
+}
+
 export interface RunPage {
   readonly runs: readonly Run[];
   readonly next: string | null;
@@ -89,6 +110,7 @@ export interface RunPage {
   readonly nights: readonly Night[];
   /** Whether the hub has more of them. */
   readonly moreNights: boolean;
+  readonly givenUp: GivenUp;
 }
 
 /** What a start gave for one repository: the run that began, the one under way (`joined`), or why there is none. */
@@ -152,12 +174,30 @@ function run(value: unknown): Run {
   };
 }
 
+/** A hub from before the renewal names no hours; the ones it will begin with stand for them. */
 function setting(value: unknown): Setting {
-  const found = record(value);
+  const found = { renew_hours: BOUNDS.renew_hours.first, ...record(value) } as Json;
   return { taskId: uuid(found.task_id), freePercent: count(found.free_percent), bounds: counts(found, BOUND_NAMES) };
 }
 
-/** The name a repository is started by: `owner/name`, else its alias (one of both is there, `measured`). */
+/** The rows given up of an answer; a hub from before the renewal names none. */
+function givenUp(value: unknown): GivenUp {
+  const found = record(value ?? { total: 0, rows: [] });
+  const rows = list(found.rows).map((item): GivenUpRow => {
+    const row = record(item);
+    return {
+      ...measured(row),
+      list: LISTS.find((name) => name === row.list) ?? invalid(),
+      entry: str(row.entry),
+      dueAt: str(row.due_at),
+      tries: count(row.tries),
+      reason: str(row.reason),
+    };
+  });
+  return { total: count(found.total), rows };
+}
+
+/** The name a repository is started by:`owner/name`, else its alias (one of both is there, `measured`). */
 export const nameOf = (found: Measured): string => (found.repo ?? found.alias)!;
 
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/measuring-runs`;
@@ -186,6 +226,7 @@ export async function loadRuns(context: TasksContext, org: string, before?: stri
     setting: orNull(body.setting, setting),
     nights,
     moreNights: next !== null,
+    givenUp: givenUp(body.given_up),
   };
 }
 
@@ -254,7 +295,7 @@ export async function stopRun(context: TasksContext, org: string, id: string): P
   await context.client.request('POST', `${path(org)}/${encodeURIComponent(id)}/stop`, { body: {} });
 }
 
-/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, their bounds. */
+/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, and `BOUNDS`. */
 export type Numbers = Readonly<Record<'free_percent' | Bound, number>>;
 
 /** Names the task the runs' VMs belong to and the numbers a person changed: the hub keeps every other one as it is by

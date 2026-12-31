@@ -12,7 +12,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { useRuns } from '../../src/ui/screens/repos/useRuns';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { OLDER, OLDEST, RUN, runPage, runRow, SETTING, TASK } from '../core/measuring/answers';
+import { givenUpRow, OLDER, OLDEST, RUN, runPage, runRow, SETTING, TASK } from '../core/measuring/answers';
 import { type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { entry } from './ticketing-kit';
@@ -113,6 +113,7 @@ describe('the page of the measuring runs', () => {
     expect(screen.getByTestId('measuring.setting.bounds')).toHaveTextContent(
       'Test VMs at the same time, at most: 1 per device (cores: 2), 6 in all (cores: 16).',
     );
+    expect(screen.getByTestId('measuring.setting.renew')).toHaveTextContent('again 24 hours before it is too old');
     expect(within(screen.getByTestId('measuring.setting')).getByRole('link')).toHaveAttribute(
       'href',
       `/o/${t.org}/t/${TASK}`,
@@ -243,12 +244,51 @@ describe('the page of the measuring runs', () => {
     const { t, answer } = await open(runPage([]));
     putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'member.profile', ref: t.me.id }, { display_name: 'Ada' })]);
     const by = { night: null, state: 'stopped', number: null, started_by: t.me.id, stopped_by: t.me.id };
-    answer.now = runPage([runRow(RUN, by), runRow(OLDER, { night: null })]);
+    answer.now = runPage([
+      runRow(RUN, by),
+      runRow(OLDER, { night: null, started_by: '0190f000-0000-7000-8000-00000000cc01' }),
+      runRow(OLDEST, { night: null }),
+    ]);
     again();
-    const [named, unnamed] = await screen.findAllByTestId('measuring.run');
+    const [named, unnamed, renewal] = await screen.findAllByTestId('measuring.run');
     expect(named).toHaveTextContent('Started by Ada');
     expect(named).toHaveTextContent('Stopped by Ada');
     expect(unnamed).toHaveTextContent('Started by hand');
+    // neither a night nor a person: the hub renews rows
+    expect(renewal).toHaveTextContent('Renews values soon too old');
+    expect(renewal).not.toHaveTextContent('Started by hand');
+  });
+
+  it('shows the rows the hub no longer renews, with the reason and the number of the others', async () => {
+    const rows = [
+      givenUpRow('repository/contracts'),
+      givenUpRow('GET /v1/me', { list: 'response-times', reason: 'odd', tries: 1 }),
+      ...[1, 2, 3, 4].map((n) => givenUpRow(`hub/${n}`, { reason: 'not_merged' })),
+    ];
+    await open(runPage([], { given_up: { total: 14, rows } }));
+    const [first, second, ...others] = await screen.findAllByTestId('measuring.given');
+    expect(first).toHaveTextContent('repository/contracts');
+    expect(first).toHaveTextContent('Test run');
+    expect(first).toHaveTextContent('Tries: 3');
+    expect(first).toHaveTextContent('No device had room for the test VM in time.');
+    expect(second).toHaveTextContent('Response time');
+    expect(second).toHaveTextContent('a reason this page has no sentence for');
+    expect(second).not.toHaveTextContent('odd');
+    fireEvent.click(within(second!).getByRole('button', { name: 'Show the code' }));
+    expect(second).toHaveTextContent('odd');
+    expect(others).toHaveLength(3);
+    expect(screen.getByTestId('measuring.given.more')).toHaveTextContent('Not shown here: 9');
+  });
+
+  it.each([
+    [0, []],
+    [1, [givenUpRow('repository/contracts')]],
+  ] as const)('names no further rows while the card shows every one of %i', async (total, rows) => {
+    await open(runPage([], { given_up: { total, rows } }));
+    expect(await screen.findByTestId('measuring.repositories')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('measuring.given')).toHaveLength(total);
+    expect(screen.queryAllByTestId('measuring.given.card')).toHaveLength(total);
+    expect(screen.queryByTestId('measuring.given.more')).toBeNull();
   });
 
   it.each(['', '/runs/all'])('stops a run after the question (page "%s")', async (page) => {
@@ -288,6 +328,7 @@ describe('the page of the measuring runs', () => {
       ['device_cores', '4', '0', '7'],
       ['total_vms', '8', '0', '33'],
       ['total_cores', '24', '15', '65'],
+      ['renew_hours', '12', '3', '49'],
     ] as const) {
       expect(screen.getByTestId(`measuring.setting.dialog.${bound}`)).toHaveValue(first);
       for (const value of [over, under, '']) {
@@ -499,7 +540,7 @@ describe('the reads of the runs', () => {
     });
     // before the first answer there is no further page to read, and no page that could show a setting
     act(() => result.current.loadMore());
-    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 };
+    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16, renew_hours: 12 };
     act(() => result.current.showSetting({ taskId: TASK, freePercent: 50, bounds }));
     expect(result.current.page).toBeNull();
     await waitFor(() => expect(reads).toHaveLength(1));
