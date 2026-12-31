@@ -19,7 +19,7 @@ Nothing is exempt from it without the decision that point 7 describes.
    The source announces the event (a subscription, a stream, a webhook, a database notification), the service forwards it immediately, and the app takes it from a connection it keeps open (server-sent events or a WebSocket, for example) and displays it.
 3. **No timer as the path.**
    Real events, such as a new transaction or a status change, must not arrive in the system or at the user through a cron job, a timer or a polling loop.
-   Checking once a minute does not meet the rule, and checking more often does not either where the source can send an event.
+   Checking once a minute does not meet the rule, and checking more often does not either, however short the interval; for a source without events, point 7 holds.
 4. **Reload compares for real.**
    The user may request the current state whenever they want.
    A reload starts a fresh comparison with the source immediately instead of merely returning the last stored state, and the app shows that the comparison is in progress until its result has arrived.
