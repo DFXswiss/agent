@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import basestate, hubfacts
+from agent_hub.dfx_app import identity
 from agent_hub.pulls.github_app import GitHubAppError
 
 REPO = "invented-org/invented-core"
@@ -27,7 +28,7 @@ class Read:
     def __init__(self, files: list[dict[str, Any]], theirs: Any, **answers: Any) -> None:
         self.files = files
         self.answers: dict[str, Any] = {
-            PULL: {"user": {"login": "TaprootFreakAI"}, "changed_files": len(files)},
+            PULL: {"user": {"login": "dfx-agent[bot]"}, "changed_files": len(files)},
             REF: {"object": {"sha": TIP}},
             OURS: {"merge_base_commit": {"sha": OLD}},
             THEIRS: theirs,
@@ -97,7 +98,61 @@ def test_the_files_both_sides_changed_with_old_paths_and_removed_files() -> None
         "paths": ["a.py", "gone", "new.py", "old.py"],
         "parents": [OLD],
         "verified": True,
+        "by_app": False,
     }
+
+
+OF_APP = f"4242+{identity.load().slug}[bot]@users.noreply.github.com"
+"""The author's address of a commit GitHub makes for the platform's App."""
+
+
+@pytest.mark.parametrize(
+    ("author", "by_app"),
+    [
+        ({"email": OF_APP}, True),
+        ({"email": f"x{OF_APP}"}, False),
+        ({"email": OF_APP.replace("[bot]", "")}, False),
+        ({"email": "4242+other[bot]@users.noreply.github.com"}, False),
+        ({"email": None}, False),
+        ({}, False),
+        (None, False),
+    ],
+)
+def test_whether_the_platform_s_app_made_the_commit(author: Any, by_app: bool) -> None:
+    commit = {"sha": HEAD, "parents": [{"sha": OLD}], "verification": {"verified": True}, "author": author}
+    found = _state(Read(_files("a.py"), {"files": []}, **{COMMIT: commit}))
+    assert found is not None
+    assert (found["by_app"], found["verified"]) == (by_app, True)
+
+
+@pytest.mark.parametrize("reason", sorted(basestate.UNCHECKED))
+def test_a_signature_github_could_not_check_yet_is_unread(reason: str) -> None:
+    commit = {"sha": HEAD, "parents": [{"sha": OLD}], "verification": {"verified": False, "reason": reason}}
+    assert _state(Read(_files("a.py"), {"files": []}, **{COMMIT: commit})) == {"unread": True}
+    assert basestate.unsettled(basestate.bare_commit(commit))
+
+
+def test_what_a_build_keeps_of_a_commit_says_the_same_state() -> None:
+    """The kept answer names no message, person or signature, and the state read from it is the one of the whole."""
+    commit = {
+        "sha": HEAD,
+        "message": "a text",
+        "author": {"name": "a person", "email": OF_APP, "date": "2026-12-31T00:00:00Z"},
+        "parents": [{"sha": OLD, "url": "u"}, {"sha": TIP, "url": "u"}],
+        "verification": {"verified": True, "reason": "valid", "signature": "s", "payload": "p"},
+    }
+    bare = basestate.bare_commit(commit)
+    assert bare == {
+        "sha": HEAD,
+        "parents": [{"sha": OLD}, {"sha": TIP}],
+        "author": {"email": OF_APP},
+        "verification": {"verified": True, "reason": "valid"},
+    }
+    whole, kept = (_state(Read(_files("a.py"), {"files": []}, **{COMMIT: each})) for each in (commit, bare))
+    assert whole == kept
+    assert whole is not None
+    assert (whole["parents"], whole["by_app"]) == ([OLD, TIP], True)
+    assert basestate.bare_commit({"sha": HEAD})["parents"] is None
 
 
 def test_a_head_that_contains_the_tip_asks_for_no_files_of_the_base() -> None:
@@ -138,7 +193,7 @@ def test_a_list_github_may_have_cut_is_replaced_by_the_directories() -> None:
     [
         (CUT, {}),
         ({"files": []}, {PULL: []}),
-        ({"files": []}, {PULL: {"user": {"login": "TaprootFreakAI"}, "changed_files": 9}}),
+        ({"files": []}, {PULL: {"user": {"login": "dfx-agent[bot]"}, "changed_files": 9}}),
         ({"files": []}, {REF: GitHubAppError("not_found", 404)}),
         ({"files": []}, {OURS: {}}),
         ({"files": []}, {OURS: {"merge_base_commit": {}}}),
@@ -177,6 +232,15 @@ def test_only_the_named_authors_and_no_release_base() -> None:
     assert not basestate.covers("dfx-agent", "staging")
 
 
+def test_an_account_is_named_by_its_digest_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not basestate.covers("Synthetic-Account", "develop")
+    [account] = [each for each in basestate.AUTHORS if "agent" not in each]
+    assert not basestate.covers(account, "main")
+    monkeypatch.setattr(basestate, "AUTHORS", {"50a5ee17cb005388e7f31e1ed28043dda745bb3d2b65d8042afaead6fd4af575"})
+    assert basestate.covers("Synthetic-Account", "develop")
+    assert not basestate.covers("Synthetic-Account", "staging")
+
+
 def test_the_build_keeps_the_state_beside_auto_merge_s_facts() -> None:
     built = hubfacts.Built(HEAD, "develop", {"checks": "success"}, hubfacts.Checked(True))
     kept = asyncio.run(basestate.with_state(Read(_files("a.py"), {"files": _files("a.py")}), REPO, 7, built))
@@ -207,7 +271,10 @@ def test_the_executor_takes_only_a_state_in_form() -> None:
     )
     many = basestate.known({**STATE, "paths": None, "verified": None})
     assert many is not None
-    assert (many.paths, many.verified) == (None, False)
+    assert (many.paths, many.verified, many.by_app) == (None, False, False)
+    ours = basestate.known({**STATE, "by_app": True})
+    assert ours is not None
+    assert ours.by_app
     wrong: list[Any] = [None, [], {"unread": True}, {}]
     wrong += [{**STATE, "tip": None}, {**STATE, "merge_base": 7}, {**STATE, "total": True}, {**STATE, "total": 0}]
     wrong += [{**STATE, "common": "a.py"}, {**STATE, "parents": [7]}, {**STATE, "paths": "a.py"}]

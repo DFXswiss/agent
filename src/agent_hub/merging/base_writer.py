@@ -4,9 +4,11 @@ role `coordinator` and its operation `pull.base`, which admits nothing else (`df
 makes the merge commit and signs it; the hub has no key and builds no commit.
 
 What the answer says (`Sender`): `202` or `200` is taken. GitHub refuses `422` for a conflict or a head that moved
-(`REFUSED`), `403` and `404` where the App may not write the branch (`UNWRITABLE`). Every failure before the request
-left the hub is told from one after it (`DfxAppError.unsent`): only the first is ever tried again, and one that does not
-pass by itself - a missing permission, a repository out of reach - is `UNWRITABLE`. Anything else says nothing."""
+(`REFUSED`), `403` and `404` where the App may not write the branch (`UNWRITABLE`). A call that provably wrote nothing
+is sent again (`UNSENT`): it never left the hub (`DfxAppError.unsent`), or GitHub turned it away before it looked at it
+- a rate limit, a refused token (`TURNED_AWAY`) or any other `4xx`. A failure before the call that does not pass by
+itself - a missing permission, a repository out of reach - is `UNWRITABLE`. A timeout, a lost connection, an unreadable
+answer and a `5xx` say nothing: GitHub may have made the merge."""
 
 from __future__ import annotations
 
@@ -18,6 +20,9 @@ from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.merging.basetake import REFUSED, UNSENT, UNWRITABLE, Call, Sender
 
 ROLE, OPERATION = "coordinator", "pull.base"
+TURNED_AWAY = frozenset({"rate_limited", "unauthorized"})
+"""The failures of the provider that name an answer of GitHub that wrote nothing."""
+_REFUSALS = {403: UNWRITABLE, 404: UNWRITABLE, 422: REFUSED}
 
 
 def sender(source: Callable[[], Any], scope: github_access.Scope) -> Sender:
@@ -42,9 +47,14 @@ def sender(source: Callable[[], Any], scope: github_access.Scope) -> Sender:
                 json={"expected_head_sha": call.head_sha},
             )
         except DfxAppError as error:
-            if not error.unsent:
+            if not error.unsent and error.code not in TURNED_AWAY:
                 return None
-            return UNSENT if error.code in TRANSIENT else UNWRITABLE
-        return {403: UNWRITABLE, 404: UNWRITABLE, 422: REFUSED}.get(int(answer.status))
+            return UNSENT if error.code in TURNED_AWAY | TRANSIENT else UNWRITABLE
+        return _said(int(answer.status))
 
     return send
+
+
+def _said(status: int) -> str | None:
+    """What a status of GitHub says about the call (module docstring)."""
+    return _REFUSALS.get(status, UNSENT if 400 <= status < 500 else None)

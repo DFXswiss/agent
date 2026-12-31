@@ -860,7 +860,11 @@ def _merged_facts(
     owner.execute(
         "UPDATE hub.core_pull_facts SET facts = facts || %s, built_at = built_at + %s, source_read_at = source_read_at"
         " + %s WHERE repo_id = %s",
-        (json.dumps({"base_state": {"parents": parents}}), *[timedelta(minutes=minutes)] * 2, scene.repo),
+        (
+            json.dumps({"base_state": {"parents": parents, "merge_base": TIP}}),
+            *[timedelta(minutes=minutes)] * 2,
+            scene.repo,
+        ),
     )
 
 

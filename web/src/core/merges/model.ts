@@ -102,6 +102,9 @@ export const REASONS = [
   'base_unwritable',
   'base_unverified',
   'base_refused',
+  'base_unknown',
+  'base_occupied',
+  'base_unsent',
   // ADR-1821: the release of DFXswiss/agent into main
   'release_approval_required',
   'release_unapproved',

@@ -656,8 +656,8 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
 | H-124 | 2 × the builds of B of repositories of `light.PLATFORM`; counted once per move of the base and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
-| H-126 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only after 300 files or more on one side |
-| H-127 | One per base merge, each with one exchange of H-07 (`workflows` is never kept) |
+| H-126 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
+| H-127 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
 
 Notes to the formulas:
 

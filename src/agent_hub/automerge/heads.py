@@ -30,7 +30,9 @@ The heads the branch had in between play no part, so forcing a branch back or de
 nothing. A merge of the default branch by the owner's task keeps the proof (the base's commits are not walked).
 A head that never got a row (a lost report, a runner from before this change, a push made directly on GitHub) stops the
 proof only until the owner's task pushes again: its own commits are passed over then. A commit no task made stays a
-boundary for good: a push or GitHub's "Update branch" merge made on GitHub, or the hub's write path for employees.
+boundary for good: a push or GitHub's "Update branch" merge made on GitHub, or the hub's write path for employees. The
+hub's own merge of the base gets its row from the hub, once it proved the commit to be that and nothing else
+(`agent_hub.automerge.takenin`, addendum of 2026-12-31).
 A row is decided at once: after the commit the hub has auto-merge decide the pull requests of its repository again
 (`decide_again`, `hubdecide.again`), without a person or a device.
 

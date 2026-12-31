@@ -526,6 +526,48 @@ def test_a_conflict_only_in_csv_and_markdown_keeps_the_review_and_one_in_any_oth
         assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
 
 
+def automatic(app: App) -> bool:
+    merge = review_carry.Merge(OTHER, MAIN, HEAD)
+    return asyncio.run(review_carry.automatic(app, item(), merge))  # type: ignore[arg-type]
+
+
+def test_only_the_automatic_merge_of_the_two_parents_is_the_hub_s_own(app: App) -> None:
+    """ADR-695, addendum of 2026-12-31: no file is excused, neither a list nor a Markdown file in conflict."""
+    assert automatic(app)
+    take_in(app, OTHER, HEAD)  # a list and a Markdown file in conflict, which a review survives
+    assert judge(app).proof == "lists"
+    assert not automatic(app)
+    listed_file = file(LIST, "@@ -1 +1 @@\n-a\n+a10")
+    app.compared(OTHER, OLD_BASE, file(), listed_file)
+    app.compared(HEAD, MAIN, file(patch=PATCH.replace(" a", " base")), listed_file | {"patch": "@@ -1 +1 @@"})
+    rows = (CODE, OWN, CODE.replace("four", "four base"), MERGED)
+    for at, ref in enumerate((OLD_BASE, OTHER, MAIN, HEAD)):
+        app.content(LIST, ref, rows[at])
+    assert automatic(app)  # both changed the list, and Git merged it line by line
+    app.content(LIST, HEAD, MERGED + "by hand\n")
+    assert not automatic(app)
+    app.compared(HEAD, MAIN, file(patch=PATCH.replace(" a", " base")))  # the merge lost the own rows
+    assert not automatic(app)
+
+
+@pytest.mark.parametrize("changes", CONFLICTS.values(), ids=CONFLICTS)
+def test_code_edited_or_resolved_by_hand_is_not_the_hub_s_own(app: App, changes: dict[str, Any]) -> None:
+    take_in(app, OTHER, HEAD)
+    app.compared(OTHER, OLD_BASE, file())
+    app.compared(HEAD, MAIN, file(patch=PATCH.replace(" a", " base")))
+    assert automatic(app)
+    app.content("src/a.py", HEAD, changes["code"])
+    assert not automatic(app)
+
+
+def test_what_does_not_prove_the_automatic_merge(app: App) -> None:
+    app.compared(HEAD, OLD_BASE, file())  # the merge does not hold the merged commit
+    assert not automatic(app)
+    del app.answers[f"compare/develop...{HEAD}"]
+    with pytest.raises(GitHubAppError, match="not_found"):  # a failed read is no answer
+        automatic(app)
+
+
 COORDINATED = [
     entry["repo"]
     for entry in json.loads(Path(review_carry.__file__).with_name("core_repos.json").read_text("utf-8"))["repositories"]

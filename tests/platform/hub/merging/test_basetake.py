@@ -28,6 +28,7 @@ from tests.platform.hub.merging.support import (
     Writer,
     ask,
     grant,
+    involve,
     merged_in_facts,
     pull,
     repo_id,
@@ -38,7 +39,7 @@ from tests.platform.hub.tasks.support import audit_rows
 
 STEP = 11
 """Seconds between two passes here: more than `executor.FACTS_RECHECK_SECONDS`."""
-AUTHOR = "TaprootFreakAI"
+AUTHOR = "dfx-agent[bot]"
 
 
 def sha(*parts: object) -> str:
@@ -604,6 +605,100 @@ def test_a_base_the_reader_saw_move_after_the_build_is_read_again(world_: World)
     assert _ended(world_, ident) == ("queued", basetake.TAKING)
 
 
+def _moving(world: World, *files: str) -> None:
+    """The base moves between the judgement and the call: GitHub merges the tip of that moment."""
+
+    def moved() -> None:
+        world.push(*files)
+
+    world.answer = moved
+
+
+def test_a_base_that_moves_before_the_call_keeps_the_count(world_: World) -> None:
+    _behind(world_, "a.py")
+    _moving(world_, "a.py")
+    for count in range(1, basetake.ROUNDS + 1):
+        judged = world_.tip
+        world_.step()
+        assert world_.calls[-1][2:] == (judged, count)
+        assert world_.pulls[1].parents[1] == world_.tip != judged
+        world_.push("a.py")
+        world_.step()
+        last = world_.request(1)
+    world_.step()
+    assert _ended(world_, last) == ("refused", basetake.ROUNDS_DONE)
+    assert len(world_.calls) == basetake.ROUNDS
+
+
+def test_a_base_merge_of_a_newer_tip_is_known_as_the_hub_s_own(world_: World) -> None:
+    """Its signature is looked at, and a lost start of its light checks is the hub's matter (`made`)."""
+    _behind(world_, "a.py")
+    _moving(world_, "other.py")
+    world_.step()
+    world_.pulls[1].verified = False
+    world_.step()
+    head, repo = world_.pulls[1].head, UUID(repo_id(world_.checkpoints))
+    with world_.hub.pool.connection() as connection:
+        assert basetake.made(connection, repo, 1, head)
+        assert not basetake.made(connection, repo, 1, sha("another head"))
+    new = world_.request(1)
+    world_.step()
+    assert _ended(world_, new) == ("refused", basetake.UNVERIFIED)
+    assert world_.writer.calls == []
+
+
+def test_a_push_during_the_hold_frees_the_place_at_once(world_: World) -> None:
+    world_.open(1, "a.py")
+    world_.open(2, "a.py")
+    world_.push("a.py")
+    world_.request(1)
+    second = world_.request(2)
+    for _ in range(3):
+        world_.step()
+    assert _ended(world_, second) == ("queued", basetake.PLACE)
+    world_.new_head(1, sha("a session pushed"), [world_.pulls[1].head])
+    world_.step()
+    assert _ended(world_, second) == ("queued", basetake.TAKING)
+    assert [call[0] for call in world_.calls] == [1, 2]
+
+
+def _until_the_end(world: World, ident: str, wait: str, end: str) -> None:
+    """The request waits with `wait` for `HELD_SECONDS`, then it ends with `end` and the guard may tell a session."""
+    for _ in range(3):
+        world.step(basetake.HELD_SECONDS / 4)
+        assert _ended(world, ident) == ("queued", wait)
+        assert world.leads(1)
+    world.step(basetake.HELD_SECONDS / 4)
+    world.step()
+    assert _ended(world, ident) == ("refused", end)
+    assert not world.leads(1)
+    assert world.writer.calls == []
+
+
+def test_a_state_that_never_reads_ends_with_its_reason(world_: World) -> None:
+    ident = _behind(world_, "a.py")
+    world_.pulls[1].readable = False
+    world_.step()
+    _until_the_end(world_, ident, basetake.UNREAD, basetake.UNKNOWN)
+    assert world_.calls == []
+
+
+def test_a_call_github_never_takes_ends_with_its_reason(world_: World) -> None:
+    ident = _behind(world_, "a.py")
+    world_.answer = lambda: basetake.UNSENT
+    world_.step()
+    for _ in range(3):
+        world_.step(basetake.HELD_SECONDS / 4)
+        assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+    world_.push("other.py")  # another tip is another row, and the wait goes on from its begin
+    world_.step(basetake.HELD_SECONDS / 4)
+    world_.step(executor.RECHECK_SECONDS + 1)
+    assert _ended(world_, ident) == ("refused", basetake.NOT_SENT)
+    assert {row[2] for row in world_.takes()} == {"unsent"}
+    assert not world_.leads(1)
+    assert world_.writer.calls == []
+
+
 def test_a_state_that_does_not_read_is_never_assumed(world_: World) -> None:
     ident = _behind(world_, "a.py")
     world_.pulls[1].readable = False
@@ -648,18 +743,55 @@ def test_the_wait_for_the_facts_counts_from_the_end_of_the_wait_for_the_base(wor
     assert _ended(world_, second) == ("queued", basetake.TAKING)
 
 
-def test_never_beside_a_session_that_writes_the_branch(world_: World) -> None:
-    ident = _behind(world_, "a.py")
-    [(task,)] = world_.desk.rows("SELECT task_id FROM hub.core_pull_task WHERE number = 1")
-    operation = uuid7()
-    world_.desk.execute(
+def _working(world: World, task: str, kind: str = "github.push") -> str:
+    """A session of `task` executes an operation of the type `kind`."""
+    operation = str(uuid7())
+    world.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-        " created_at) SELECT %s, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, t.owner_id, 'github.push',"
+        " created_at) SELECT %s, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, t.owner_id, %s,"
         " 'executing', %s FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE t.id = %s",
         operation,
-        world_.hub.clock(),
+        kind,
+        world.hub.clock(),
         task,
     )
+    return operation
+
+
+def _task(world: World) -> str:
+    [(task,)] = world.desk.rows("SELECT task_id::text FROM hub.core_pull_task WHERE number = 1")
+    return str(task)
+
+
+@pytest.mark.parametrize("kind", ["github.commit", "github.merge_base", "github.create_pull_request"])
+def test_an_operation_that_writes_no_head_holds_nothing(world_: World, kind: str) -> None:
+    ident = _behind(world_, "a.py")
+    _working(world_, _task(world_), kind)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)
+
+
+@pytest.mark.parametrize(("role", "held"), [("read", False), ("commented", False), ("pushed", True)])
+def test_a_task_that_only_read_the_pull_request_holds_nothing(world_: World, role: str, *, held: bool) -> None:
+    ident = _behind(world_, "a.py")
+    task, _session = world_.checkpoints.outbox.session()
+    involve(world_.checkpoints, 1, task, "A" * 43, role)
+    _working(world_, task)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.BUSY if held else basetake.TAKING)
+
+
+def test_a_session_that_never_ends_its_push_does_not_hold_for_ever(world_: World) -> None:
+    ident = _behind(world_, "a.py")
+    _working(world_, _task(world_))
+    world_.step()
+    _until_the_end(world_, ident, basetake.BUSY, basetake.OCCUPIED)
+    assert world_.calls == []
+
+
+def test_never_beside_a_session_that_writes_the_branch(world_: World) -> None:
+    ident = _behind(world_, "a.py")
+    operation = _working(world_, _task(world_))
     world_.step()
     assert _ended(world_, ident) == ("queued", basetake.BUSY)
     assert world_.calls == []
@@ -747,13 +879,57 @@ def test_a_persons_request_takes_the_place_of_one_that_waits_for_the_base(world_
     assert _ended(world_, str(body["id"])) == ("merged", None)
 
 
-def test_a_persons_request_waits_behind_one_that_does_not_wait_for_the_base(world_: World) -> None:
+def test_a_persons_request_takes_the_place_of_one_that_waits_for_nothing_yet(world_: World) -> None:
+    ident = _behind(world_, "a.py", many=True)
+    writer = world_.checkpoints.scene.writer
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    status, body = ask(world_.checkpoints, writer, 1, head_sha=world_.pulls[1].head)
+    assert status == 200, body
+    assert _ended(world_, ident) == ("cancelled", "superseded")
+    world_.step()
+    assert _ended(world_, str(body["id"])) == ("merged", None)
+    assert world_.calls == []
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_a_persons_request_takes_the_place_of_one_with_an_attempt(world_: World, *, merged: bool) -> None:
+    """The worker of the hub's request stopped, perhaps after GitHub merged the head: the person is not held, and the
+    executor asks GitHub before it writes for the person."""
+    ident = _behind(world_, "a.py", many=True)
+    running(world_.checkpoints, ident, timedelta(seconds=-1))
+    world_.answer = _lost
+    world_.step()
+    assert state(world_.checkpoints, ident)[:3] == ("queued", basetake.TAKING, 1)
+    writer = world_.checkpoints.scene.writer
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    status, body = ask(world_.checkpoints, writer, 1, head_sha=world_.pulls[1].head)
+    assert status == 200, body
+    assert _ended(world_, ident) == ("cancelled", "superseded")
+    assert state(world_.checkpoints, str(body["id"]))[:3] == ("queued", None, 1)
+    world_.writer.done = "c" * 40 if merged else None
+    world_.step()
+    assert _ended(world_, str(body["id"])) == ("merged", None)
+    assert len(world_.writer.calls) == (0 if merged else 1)
+
+
+WRITES = {
+    "running": "state = 'running', lease_until = now() + interval '1 day', claim_id = gen_random_uuid()",
+    "in the merge queue": "enqueued_at = now()",
+    "a merge it may hide": "reason = 'merge_unconfirmed', unconfirmed_at = now()",
+}
+"""What a request of the hub looks like whose write GitHub may be carrying out."""
+
+
+@pytest.mark.parametrize("name", WRITES)
+def test_a_persons_request_waits_for_a_write_in_flight(world_: World, name: str) -> None:
     ident = _behind(world_, "a.py")
+    world_.desk.execute(f"UPDATE hub.merge_request SET {WRITES[name]} WHERE id = %s", ident)
+    before = row_of(world_.checkpoints, ident)
     writer = world_.checkpoints.scene.writer
     assert grant(world_.checkpoints, writer.id)[0] == 200
     status, _body = ask(world_.checkpoints, writer, 1, head_sha=world_.pulls[1].head)
     assert status == 409
-    assert _ended(world_, ident) == ("queued", None)
+    assert row_of(world_.checkpoints, ident) == before
 
 
 def test_which_requests_the_rule_reaches(world_: World) -> None:

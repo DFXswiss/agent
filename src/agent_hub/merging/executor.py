@@ -1367,15 +1367,16 @@ SOON = frozenset({policy.FACTS_PENDING, basetake.PLACE, basetake.TAKING, basetak
 
 def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, found: basetake.Found) -> None:
     """Back to `queued` without an attempt for the base: with the row the request waits for (`waits_for`), and the 30
-    minutes for the hub's facts of the head begin anew, since these said nothing against it. Audited `requeued` when the
-    reason changes, and with the head and the base tip for every ordered base merge (`basetake.said`)."""
+    minutes for the hub's facts of the head begin anew, since these said nothing against it. `base_since` keeps the
+    begin of a wait that is bounded (`basetake.HELD_SECONDS`). Audited `requeued` when the reason changes, and with the
+    head and the base tip for every ordered base merge (`basetake.said`)."""
     looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS) if found.reason in SOON else now
     done = _update(
         connection,
         row,
         "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
-        " waits_for = %s, facts_since = %s",
-        (found.reason, now, looked, found.waits_for, now),
+        " waits_for = %s, facts_since = %s, base_since = %s",
+        (found.reason, now, looked, found.waits_for, now, found.since),
     )
     told = None if found.call is None else basetake.said(found.call)
     if done is not None and (told is not None or row[REASON] != found.reason):

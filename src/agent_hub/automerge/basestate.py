@@ -9,8 +9,10 @@
 - **Never guessed**: GitHub cuts the files of a comparison at 300. A list that long is not used; the names, modes and
   object IDs of the directories of the pull request's own paths at both commits decide instead (`_changed`), which
   GitHub gives whole. Whatever does not read makes the state `unread`, on which nothing is merged or written.
-- **The head commit**: its parents, and whether GitHub verified its signature. The hub merges no base merge of its own
-  whose commit GitHub did not verify.
+- **The head commit**: its parents, whether GitHub verified its signature, and whether the platform's own App is its
+  author (`BOT`). The hub merges no base merge of its own whose commit GitHub did not verify, and
+  `agent_hub.automerge.takenin` proves one to be the hub's. GitHub's answer is fixed by the commit's SHA, so a build
+  keeps it (`bare_commit`), unless GitHub could not check the signature yet (`unsettled`): that state is `unread`.
 - **Kept** (`with_state`): under `KEY` in the facts of the head (`hub.core_pull_facts.facts`). Paths, SHAs and counts
   are no copy of code (E-67). Auto-merge decides nothing on it and the key of the facts leaves it out
   (`hubfacts.UNKEYED`), so a base that moves orders nothing again by itself.
@@ -20,12 +22,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.coordinator.basemerge import changed_paths
+from agent_hub.dfx_app import identity
 from agent_hub.pulls.github_app import GitHubAppError
 
 if TYPE_CHECKING:
@@ -33,9 +38,11 @@ if TYPE_CHECKING:
 
 KEY = "base_state"
 """The key of the state in the facts of the head."""
-AUTHORS = frozenset({"taprootfreakai", "dfx-agent", "dfx-agent[bot]"})
-"""The accounts, in lower case, whose pull requests the hub takes the base into; every other author keeps the rule of
-before (ADR-1660 section 4)."""
+SLUG = identity.load().slug
+AUTHORS = frozenset({SLUG, f"{SLUG}[bot]", "d864ad2dbc304f7e0a73555bb196dd4bb05b3d3c7fe101fec75bc58ccf4c05f2"})
+"""Whose pull requests the hub takes the base into, in lower case; every other author keeps the rule of before (ADR-1660
+section 4): the platform's App, and the account its sessions act with by the SHA-256 of its name, since this repository
+is public and does not spell the accounts (`tests/platform/test_hygiene.py`)."""
 RELEASE = frozenset({"staging", "main", "master"})
 """The bases whose pull requests the hub never writes to: releases."""
 KEPT = 20
@@ -44,6 +51,10 @@ PATHS = 300
 """The pull request's own paths kept at most; one with more keeps none, and shares its place with every other."""
 DIRECTORIES = 20
 """The directories one GraphQL request asks for, at two commits each."""
+BOT = re.compile(rf"[0-9]+\+{re.escape(SLUG)}\[bot\]@users\.noreply\.github\.com")
+"""The author's address of a commit GitHub makes for the platform's App (`dfx_app.json`)."""
+UNCHECKED = frozenset({"gpgverify_error", "gpgverify_unavailable"})
+"""GitHub's reasons for a signature it could not check when asked: the next answer may say another word."""
 _OBJECT = "object(expression: $%s) { ... on Tree { entries { name mode oid } } }"
 
 
@@ -62,11 +73,39 @@ class Known:
     paths: frozenset[str] | None
     parents: tuple[str, ...]
     verified: bool
+    by_app: bool = False
+
+
+def _part(found: object, name: str) -> Mapping[str, Any]:
+    """The object `name` of an answer, empty for none."""
+    value = found.get(name) if isinstance(found, Mapping) else None
+    return value if isinstance(value, Mapping) else {}
+
+
+def bare_commit(value: Mapping[str, Any]) -> dict[str, Any]:
+    """What a build keeps of GitHub's answer of a git commit (`hubfacts._bare`): no message, name, signature or code."""
+    parents, signed = value.get("parents"), _part(value, "verification")
+    return {
+        "sha": value.get("sha"),
+        "parents": [{"sha": each.get("sha") if isinstance(each, Mapping) else None} for each in parents]
+        if isinstance(parents, list)
+        else None,
+        "author": {"email": _part(value, "author").get("email")},
+        "verification": {"verified": signed.get("verified"), "reason": signed.get("reason")},
+    }
+
+
+def unsettled(commit: object) -> bool:
+    """Whether GitHub's answer of a git commit does not say yet if its signature is valid (`UNCHECKED`)."""
+    return _part(commit, "verification").get("reason") in UNCHECKED
 
 
 def covers(author: object, base_ref: str) -> bool:
     """Whether the hub takes this base into pull requests of this author."""
-    return isinstance(author, str) and author.lower() in AUTHORS and base_ref not in RELEASE
+    if not isinstance(author, str) or base_ref in RELEASE:
+        return False
+    name = author.lower()
+    return name in AUTHORS or hashlib.sha256(name.encode()).hexdigest() in AUTHORS
 
 
 def _sha(value: object) -> str:
@@ -157,9 +196,9 @@ async def state(read: Any, repo: str, number: int, head: str, base_ref: str) -> 
         common = await _common(read, repo, paths, merge_base, tip)
         commit = _object(await read.get(f"/repos/{repo}/git/commits/{head}"))
         parents = commit.get("parents")
-        if commit.get("sha") != head or not isinstance(parents, list):
+        if commit.get("sha") != head or not isinstance(parents, list) or unsettled(commit):
             raise Unread
-        own = sorted(set(paths))
+        own, author = sorted(set(paths)), _part(commit, "author").get("email")
         return {
             "tip": tip,
             "merge_base": merge_base,
@@ -167,7 +206,8 @@ async def state(read: Any, repo: str, number: int, head: str, base_ref: str) -> 
             "total": len(common),
             "paths": own if len(own) <= PATHS else None,
             "parents": [_sha(_object(each).get("sha")) for each in parents],
-            "verified": _object(commit.get("verification") or {}).get("verified") is True,
+            "verified": _part(commit, "verification").get("verified") is True,
+            "by_app": isinstance(author, str) and BOT.fullmatch(author) is not None,
         }
     except Unread:
         return {"unread": True}
@@ -205,4 +245,5 @@ def known(found: object) -> Known | None:
     if not isinstance(common, list) or not isinstance(parents, list) or bool(common) != (total > 0):
         return None
     own = frozenset(paths) if isinstance(paths, list) else None
-    return Known(tip, merge_base, tuple(common), total, own, tuple(parents), found.get("verified") is True)
+    said = {name: found.get(name) is True for name in ("verified", "by_app")}
+    return Known(tip, merge_base, tuple(common), total, own, tuple(parents), **said)

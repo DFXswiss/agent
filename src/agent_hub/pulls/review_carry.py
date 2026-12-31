@@ -625,10 +625,11 @@ async def _resolved(
     return proof if await reads.removed(file.base_name, places[0], places[2]) else None
 
 
-async def _merged(reads: Reads, merge: Merge, work: list[int]) -> tuple[str | None, str, str]:
+async def _merged(reads: Reads, merge: Merge, work: list[int], *, strict: bool = False) -> tuple[str | None, str, str]:
     """What proves that one merge leaves the own change as it was (module docstring, "Judged", 2), `PATCH` or `LISTS`,
     None when nothing does, and the merge bases of its two sides. `work` is what the comparison of the two heads has
-    left (`own_change.budget`)."""
+    left (`own_change.budget`). `strict` excuses no file (`automatic`): a CSV file both sides changed has to be their
+    automatic merge as well, and a conflict proves nothing."""
     first, second = await reads.own(merge.parent, merge.merged), await reads.own(merge.commit, merge.merged)
     if second.base != merge.merged or not await reads.one_base(merge.parent, first):
         raise Unproven(UNREADABLE)  # Git merged several merge bases first, a text no answer holds
@@ -639,6 +640,10 @@ async def _merged(reads: Reads, merge: Merge, work: list[int]) -> tuple[str | No
     if found.changed:
         return None, first.base, second.base
     open_files = list(found.markdown + found.merged)
+    if strict:
+        open_files += [file for file in after if file.name in found.lists]
+        if len(open_files) < len(found.markdown + found.merged + found.lists):  # a list the merge itself lost
+            return None, first.base, second.base
     for file in found.moved:
         # both patches have the same lines, so one stands for both
         entries = shared[file.name]
@@ -654,9 +659,21 @@ async def _merged(reads: Reads, merge: Merge, work: list[int]) -> tuple[str | No
         if proof == own_change.CONFLICT:
             conflicts.append(file)
     settled = [file for file in conflicts if own_change.both_hold(shared[file.name])]
-    if settled and not await reads.by_default(settled, places, work):
+    if (strict and conflicts) or (settled and not await reads.by_default(settled, places, work)):
         return None, first.base, second.base
-    return LISTS if found.lists or conflicts else PATCH, first.base, second.base
+    return LISTS if conflicts or (found.lists and not strict) else PATCH, first.base, second.base
+
+
+async def automatic(app: GitHubApp, item: Due, merge: Merge) -> bool:
+    """Whether a merge commit holds nothing but the automatic merge of its two parents (`_merged`, `strict`): every file
+    in which it differs from the merged commit is the own change of its first parent, unchanged or merged line by line.
+    So the content of a commit somebody else made with the same parents, or of a conflict resolved by hand, is told
+    from GitHub's own merge. False where the answers prove nothing (`Unproven`); a failed read is raised."""
+    try:
+        proof, _old_base, _new_base = await _merged(Reads(app, item), merge, own_change.budget(), strict=True)
+    except Unproven:
+        return False
+    return proof == PATCH
 
 
 async def judge(app: GitHubApp, item: Due) -> Judged:

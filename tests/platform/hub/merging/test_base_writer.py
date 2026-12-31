@@ -1,5 +1,5 @@
 """U-HUB-merging (ADR-1660 section 4, "The base is taken in"): the one call of the base merge through the shared
-provider, what each answer of GitHub says, and which failures provably sent nothing. Without a database."""
+provider, what each answer of GitHub says, and which failures provably wrote nothing. Without a database."""
 
 from __future__ import annotations
 
@@ -59,7 +59,11 @@ def test_the_one_call_pins_the_judged_head() -> None:
 
 @pytest.mark.parametrize(
     ("status", "said"),
-    [(200, None), (202, None), (403, UNWRITABLE), (404, UNWRITABLE), (422, REFUSED), (500, None), (409, None)],
+    [
+        *((200, None), (202, None), (500, None), (502, None)),
+        *((403, UNWRITABLE), (404, UNWRITABLE), (422, REFUSED)),
+        *((401, UNSENT), (409, UNSENT), (429, UNSENT)),
+    ],
 )
 def test_what_githubs_answer_says(status: int, said: str | None) -> None:
     assert _send(Provider(status)) == said
@@ -70,13 +74,16 @@ def test_what_githubs_answer_says(status: int, said: str | None) -> None:
     [
         (DfxAppError("timeout"), None),
         (DfxAppError("unreachable"), None),
-        (DfxAppError("rate_limited", 403), None),
+        (DfxAppError("invalid_answer"), None),
+        (DfxAppError("rate_limited", 403), UNSENT),
+        (DfxAppError("rate_limited", 429), UNSENT),
+        (DfxAppError("unauthorized", 401), UNSENT),
         (DfxAppError("timeout", unsent=True), UNSENT),
         (DfxAppError("throttled", unsent=True), UNSENT),
         (DfxAppError("permission_missing", unsent=True), UNWRITABLE),
     ],
 )
-def test_only_a_call_that_provably_never_left_is_tried_again(failure: DfxAppError, said: str | None) -> None:
+def test_only_a_call_that_provably_wrote_nothing_is_tried_again(failure: DfxAppError, said: str | None) -> None:
     assert _send(Provider(failure)) == said
 
 
