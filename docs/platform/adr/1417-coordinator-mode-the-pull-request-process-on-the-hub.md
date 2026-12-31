@@ -25,6 +25,7 @@ Amended on 2026-12-27 by [ADR-3371](3371-a-finished-pull-request-names-what-hold
 Amended on 2026-12-27 by [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md): while the hub leads, a hand-back ends once the hub can lead the pull request and is ordered again until then, and the wait for a person holds only Ready and the merge.
 Amended by the addendum of 2026-12-28 ("Whether the hub leads is a setting of the workgroup"): whether the hub leads is a setting of each workgroup, off by default, in place of the switch `hub_leads_pulls`.
 Amended by the addendum of 2026-12-31 ("One failing pull request stops no other"): each pull request of a task is decided in a savepoint of its own, and a decision that keeps failing is shown and audited.
+Amended by the addendum of 2026-12-31 ("The figures of named tasks"): one read-only command shows how the pull requests of named tasks went, with the mode or without it.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -811,6 +812,31 @@ This amends the addendum "The hub leads every pull request": what it says for th
 - Rejected:
   - a setting of the organization: the owner ordered the workgroup, and a workgroup can be led while the others of its organization are not;
   - the feature switch beside the setting: two places would decide the same thing, and switching needed a pull request.
+
+## Addendum 2026-12-31: The figures of named tasks
+
+`agent-platform wg coordinator-figures` shows how the pull requests of named tasks went in a period, with the mode or without it, so a trial of the mode can be judged by numbers.
+[coordinator-figures.md](../coordinator-figures.md) says what each figure means; the figures change nothing the mode does.
+
+- **Computed outside the request.**
+  `POST /v1/workgroups/{wg}/coordinator-figures` stores the question or shows its stored answer; the job `coordinator.figures` computes it, woken by the question.
+- **Who sees what.**
+  Every reader of the workgroup sees the figures of its tasks.
+  The waits of the whole hub for the budget of GitHub count every identity and organization, so only a platform admin sees them.
+  They are never stored with the figures, which every reader of the workgroup gets and the export of its organization holds; each answer to an admin reads them anew.
+- **Errors and what is allowed stand apart.**
+  A job or review that came again on purpose is `repeated` and not `doubled`; a merge a rule of the repository allows before a review is `permitted` and not `skipped`.
+- **The command asks again until its answer is there, and that is no path of an event** (rule [E-105](../KONZEPT.md#e-105)).
+  - The rule is about news: whatever alters what a user sees has to appear in the open app within a second, without a timer on the way.
+  - Here nothing happened that a user waits to be told: a caller asks a question about the past, and the command waits for the answer to exactly that question.
+  - No page of the app shows these figures, and no other part of the platform acts on them; a page that ever does needs a live frame.
+  - The hub itself waits for no timer: the question wakes its job at once.
+    Its interval of 30 seconds only finds a question an ended process left.
+  - The wait is bounded: one request every two seconds for at most two minutes, each a read of one stored row.
+  - The tool has no event path to use: only `browser frames` reads `GET /v1/stream`, and every other command that waits asks again in the same way.
+- Rejected:
+  - a frame of the stream for this answer: a new kind of event for every open app, for one command nobody has open;
+  - a request that stays open until the figures are computed: it would pass the maximum of its endpoint.
 
 ## Addendum 2026-12-31: One failing pull request stops no other
 
