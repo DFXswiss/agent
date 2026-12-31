@@ -12,7 +12,7 @@ head branch and the workflow's file. The device refuses nothing by them. `decide
 
 - registered without `rerun_target`: it passes; a runner before ADR-3800 refuses every run but the task's own itself;
 - the workflow file ran heavy work in the CI (`workflowruns.catalog.HEAVY`): refused `heavy_workflow`, on every branch,
-  however old the run is, for its failed jobs and for every job, and also for a run of the task's own (`own`): heavy work
+  however old the run is, for its failed jobs and for every job, also for a run of the task's own (`own`): heavy work
   never runs in the CI, not on an order either (ADR-4554);
 - `own`: it passes;
 - `fork`: refused `fork`;
@@ -36,9 +36,11 @@ A refusal is `rejected` with `CODE` before anything is forwarded, and answers it
 run would pass now (the repository left the hub's list, or a delivery arrived in between) it names no reason, and the
 stored refusal stands. The reason `heavy_workflow` is named only to a device that announced `rerun.heavy`
 (`device.features.RERUN_HEAVY`): the parser of an older runner takes no reason it does not know, so it gets the same
-refusal without a reason. That rule reads the facts alone. At most six statements, each by an index (ADR-1191): the release branches of the organization, by
-the primary key, for a run every rule on the facts alone lets pass; then the probe of `hub.core_repo`
-(`pullpage.coordinated`) and the four of `origin`.
+refusal without a reason. That rule reads the facts alone.
+
+At most six statements, each by an index (ADR-1191): the release branches of the organization, by the primary key, for a
+run every rule on the facts alone lets pass; then the probe of `hub.core_repo` (`pullpage.coordinated`) and the four of
+`origin`.
 """
 
 from __future__ import annotations

@@ -32,4 +32,4 @@ Check H4d of the registration refuses it now, also for a run of the task's own p
 - A runner before `rerun_target` ([ADR-3800](ADR-3800.md)) names no facts, so the hub cannot tell the workflow and its own task's runs pass as before.
 - This runner with an older hub: the hub refuses no heavy run of the task's own, as before.
 - No guest needs the change: the parameters of `github.rerun` are unchanged.
-- The largest announcement is 74 tokens, within the bound of 80 (`agent_hub.device.features.MAX_FEATURES`).
+- The largest announcement is 75 tokens, within the bound of 80 (`agent_hub.device.features.MAX_FEATURES`).
