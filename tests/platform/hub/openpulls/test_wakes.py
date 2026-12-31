@@ -290,6 +290,14 @@ def test_a_notice_names_each_next_step(word: str) -> None:
     assert "Its next step" not in pull.text("notice", REPO, NUMBER, HEAD, next_step="a_later_word")
 
 
+def test_the_word_draft_claims_no_more_than_the_draft_state() -> None:
+    """The hub knows of no other step, not that none is left: the notice asks for what Ready still needs. Red before:
+    the text said that only the draft state was open."""
+    named = pull.text("notice", REPO, NUMBER, HEAD, next_step="draft")
+    assert "meet what its Ready still needs" in named
+    assert "only" not in pull.NEXT["draft"]
+
+
 @pytest.mark.parametrize(
     ("author", "own"),
     [(APP, True), (APP.upper(), True), ("dfx-agent", False), ("the-owner", False), (OTHER, False)],
