@@ -1008,7 +1008,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `conditions` (at most 80) are the platform's own codes that hold the act, and `github_blocked` and `github_behind`, which GitHub judges at the write.
     In a repository the hub does not keep these are `draft`, `frozen`, GitHub's two and `github_unread`, when GitHub said no word on its rules.
     A merge there whose `method` is one of `ruled` also has the condition `method_ruled`; `acts` does not list it, because it depends on the method the person chooses.
-    `merge` of a release of DFXswiss/agent has the refusal `release_approval_required`: it goes with `act` of the release approval, in the workgroup `release_wg` (null where the caller may not write in it).
+    `merge` of a release of DFXswiss/agent has the refusal `release_approval_required`: it goes with `act` of the release approval, in the workgroup `release_wg` (null where the caller may not write in it, and for every head branch but the repository's own `staging`, which has no such approval).
     `newest` are the newest 10 acts on the pull request `{id, act, person_id, head_sha, passed_over, role, created_at, state, outcome, outcome_at}`, `state` `waiting`, `done` or `failed`; an act without an outcome for 16 minutes is `failed` with `act_unanswered`.
     With `conditions` (1 to 80, anything else `400 request_invalid`; contracts/changes/LISTS-CONDITIONS.md) `passed_over` of each holds at most that many, the first in stored order, and `passed_over_total` says how many the act has, a number the hub keeps with the act (KONZEPT E-101, migration `20261229050500_condition_totals`).
     The `conditions` of `acts` stay whole, because the person confirms exactly this list.
@@ -1597,7 +1597,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     each `{type,state,can_start,findings,at,head_sha,task,record_id,from_sha,builds_on}`, `state` `not_started`, `running`, `passed`, `failed`, `unfinished` or `outdated` for exactly the present head; `task` and `record_id` only when the caller reads the task's workgroup;
     a result is the one that decides for the commit, also of another release pull request with the same head, unless a review of this pull request runs or is unfinished there;
     `from_sha` and `builds_on` say what the next start reviews, `builds_on.task_id` null unless the caller reads that workgroup or `start_in` is not empty; `start_in` at most 10 workgroups where the caller may start one (`release_review` of `POST /v1/tasks`);
-    those of `start_in` with a live deploy target come first, because a release is approved nowhere else; the hub's own rows only, nothing asks GitHub; read log `read.org.release_reviews`;
+    the one of the bound production target comes first in `start_in`, because a release is approved nowhere else, then those with another live deploy target; the hub's own rows only, nothing asks GitHub; read log `read.org.release_reviews`;
     `can_start` is false while the hub does not know that the head is the repository's own: neither its kept facts say so nor is the head the kept tip of `staging`;
     `404 not_found` for a repository that is no listed and coordinated core repository of the organization and for any other pull request, also one the kept facts call a fork's
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
