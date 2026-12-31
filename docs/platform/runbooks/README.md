@@ -72,3 +72,5 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
   - Covers: Hub-only merges on GitHub: no role, ruleset or setting changes (owner decision of 2026-12-18), the read-only inventory tool, why the hub merges without a change, the release requirements that stay, and the one GitHub App "DFX Agent" for every Agent function (ADR-1316 D-1, owner decision of 2026-12-19)
 - Runbook: [ci-controller.md](ci-controller.md)
   - Covers: The CI controller `agent-ci` on a pool device: `install` with its own program environment (`--source`) and the update to the next release, the GitHub App by the operator (`setup manifest`, `convert`, `finish`), start, verification by log lines, metrics and audit rows, uninstall (spec 16 §18.6, §18.7)
+- Runbook: [coordinator-trial.md](coordinator-trial.md)
+  - Covers: A trial of the working mode `coordinator` in production with real tasks: preconditions to check on the running version, stages with a comparison group, pass criteria, the commands and queries that judge them, stopping and the way back (ADR-1417)
