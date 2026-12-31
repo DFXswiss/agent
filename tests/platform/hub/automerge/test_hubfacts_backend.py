@@ -676,7 +676,7 @@ def test_the_names_of_the_heavy_checks_stand_on_the_base_s_proven_tip(
     and hold no build back from being remembered after the base moved on."""
     noted = Noted(finished())
     asyncio.run(hubfacts._definition(noted, JUDGED, tip))
-    asyncio.run(hubfacts._heavy(noted, JUDGED, tip))
+    asyncio.run(hubfacts._heavy(noted, JUDGED, tip, {}, None))
     tips = {} if proven is None else {"develop": proven}
     job = cast(hubfacts._Job, SimpleNamespace(held=mirrored_with(mirror_status(77)), tips=tips))
     read = cast(hubfacts.AppRead, None)
