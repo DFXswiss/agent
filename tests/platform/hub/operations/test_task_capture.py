@@ -457,9 +457,12 @@ def test_a_meta_event_of_another_task_is_refused(ops: Ops, repo: str) -> None:
 
 def test_the_asking_task_is_booked_while_the_captured_one_is_open(ops: Ops, repo: str) -> None:
     """Nobody's answer comes back from such a task: the agent's `task.complete` books the asking task at the end of
-    its turn, as if it had captured none."""
+    its turn, as if it had captured none. The device reports the end of the capture at once, since the hub did its work
+    at the registration (`agent_runner.operations.executors.capture_answer`): only an operation that still runs holds
+    the booking of its task (ADR-4581), and the captured task is none."""
     asking, session = ops.session()
-    task = _capture(ops, session)[1]
+    body, task, _captured = _capture(ops, session)
+    ops.finish(body["operation_id"])
     done, _answer = ops.decide(session, "task.complete")
     ops.finish(done)
     ended = ops.outbox.transition(ops.outbox.position() + 1, session, "idle")
