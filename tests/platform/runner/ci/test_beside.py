@@ -191,7 +191,7 @@ def test_what_is_no_answer_of_now_is_never_kept(path: Path, why: str) -> None:
 
 def test_a_socket_that_cannot_be_opened_is_told_to_the_task(path: Path) -> None:
     async def main() -> None:
-        with pytest.raises(OSError):
+        with pytest.raises(FileNotFoundError):
             await beside.serve(
                 path.parent / "missing" / "ci.sock", _no_handler, gid=None, failed=lambda _op, _e: None, own=_own()
             )
