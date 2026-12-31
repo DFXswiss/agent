@@ -37,7 +37,7 @@ These events begin a pass at once, after their own commit:
 - a delivery of GitHub that opened, closed or reopened a pull request, of a listed repository or of one a link names;
 - a read of the hub's reader that found a pull request new, ended or open again;
 - the hub's own read of a named pull request that says anything new or whose failure appeared, changed or went away, and the jobs that settle or audit a conflict watch;
-- a kept decision of the hub about an auto-merge.
+- a decision of the hub after which the auto-merge of a link shows another state or reason.
 
 A pass works out every link that goes on or owes an obligation.
 
