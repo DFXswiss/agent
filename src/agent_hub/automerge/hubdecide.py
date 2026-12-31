@@ -13,7 +13,8 @@ Now the hub also decides a link whose pull request may be finished by its own re
   executor (`merging.policy.hands_over`; otherwise nothing is read).
 - **Which links** (`_FINISHED_PULLS`, then `_LINKS_OF`): a link without an outcome, without a live attempt (no state,
   `waiting`, or `merging` with an attempt handed to the executor whose request ended, `_ENDED_ATTEMPT`: the executor's
-  end is taken without a device's report, also when it refused a head that was pushed over meanwhile), of an open
+  end is taken without a device's report, also when it refused a head that was pushed over meanwhile; or `stopped` at
+  an older head), of an open
   pull request that is no draft and may be finished by the reader's rows
   (`hubfacts.FINISHED`: Review 1 and Review 2 of exactly its head without a defect, no failed check), in a listed,
   coordinated repository, whose kept facts are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and
@@ -38,8 +39,8 @@ Now the hub also decides a link whose pull request may be finished by its own re
   the pass counts no refusal of its own queue and stops no link for it. A refusal keeps its facts and `MAX_REFUSALS`
   of one head stop the link (`store._against_head`; a refusal for the missing permission `workflows` counts nothing
   and, where the hub watches the grant, waits for a newer verification instead, `automerge.granted`), so the same
-  head is never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695
-  section 7).
+  head is never ordered again in a loop, and a `stopped` link stays stopped for that head until a person sets it again
+  (ADR-695 section 7); a new head is decided anew (`store.Link.moved`).
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
   alone delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
@@ -110,7 +111,7 @@ from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.automerge import heads, hubfacts, metrics, owners, selfmerge, store, unlinked
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
-from agent_hub.merging.requests import EXECUTE_JOB
+from agent_hub.merging.requests import EXECUTE_JOB, HEAD_MOVED
 
 LOG = logging.getLogger("agent_hub.automerge")
 Connection = psycopg.Connection[Any]
@@ -481,18 +482,20 @@ _LINKS_OF = (
     " CROSS JOIN LATERAL (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.repo_id = d.repo AND ct.number = d.number"
     f" ORDER BY ct.at DESC LIMIT {ROWS_PER_PULL}) ct"
     " CROSS JOIN LATERAL (SELECT i.wg_id, i.epoch, i.tag FROM hub.pr_involvement i WHERE i.id = ct.id OFFSET 0) i"
-    " CROSS JOIN LATERAL (SELECT l.outcome, s.wg_id, s.state, s.attempt, s.handed FROM hub.pr_link l"
+    " CROSS JOIN LATERAL (SELECT l.outcome, s.wg_id, s.state, s.attempt, s.handed, s.head_sha FROM hub.pr_link l"
     " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag OFFSET 0) s"
-    f" WHERE s.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT})"
+    f" WHERE s.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT}"
+    f" OR (s.state = 'stopped' AND {HEAD_MOVED.format(repo='d.repo', number='d.number', state='s')}))"
     " GROUP BY i.wg_id, i.epoch, i.tag ORDER BY turn, i.wg_id, i.epoch, i.tag LIMIT %(limit)s"
 )
 """The links of the pull requests a pass reads by name (`_candidates`, at most `SCAN_LIMIT`, in the order of the
 waiting list: `turn` is the place of the pull request in it) without an outcome and without a live attempt (or with a
-handed one whose request ended, `_ENDED_ATTEMPT`), by their `ROWS_PER_PULL` newest task links each: at most
-`SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of open pull requests or of a pull request's task
-links (a statement of its own, so each stays within 100 ms). The links come in the order of their pull requests in the
-list, so the first due pull request is gone through first; a link of two of them is named once, with the earlier.
+handed one whose request ended, `_ENDED_ATTEMPT`, or one the hub stopped at an older head, `HEAD_MOVED`), by their
+`ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of
+open pull requests or of a pull request's task links (a statement of its own, so each stays within 100 ms). The links
+come in the order of their pull requests in the list, so the first due pull request is gone through first; a
+link of two of them is named once, with the earlier.
 Each table is read by its key, one probe per row before it, whatever the statistics say: the task links of a pull
 request (`core_pull_task_pull`), their involvement (`pr_involvement_pkey`), then the link and its state (`pr_link_pkey`,
 `auto_merge_state_pkey`), each a lateral read the planner neither joins the other way round nor gives a condition of the

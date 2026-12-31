@@ -27,7 +27,7 @@ from agent_hub import features
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, jobs, leftovers, metrics, reader, store, sync
+from agent_hub.pulls import core_repos, handoff, jobs, leftovers, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -400,6 +400,57 @@ def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryP
     # a boolean reads `true`/`false`, as the webhook hand-off writes it into the same table
     assert ("draft", "true", "false", "reconcile") in scene.changes(12)
     assert ("class", "draft", "conflict", "reconcile") in scene.changes(12)
+
+
+def push_of_develop(before: str, after: str) -> dict[str, Any]:
+    """GitHub's delivery of a push to `develop` in the fields the hand-off reads."""
+    named = {"ref": "refs/heads/develop", "before": before, "after": after, "forced": False}
+    return {**named, "repository": {"full_name": NAME}}
+
+
+def test_a_base_that_moved_without_a_delivery_outdates_its_pull_requests(scene: Scene) -> None:
+    """#4601: the delivery of a push was lost. The reconciliation finds the new head of the base: what the hub keeps of
+    the open pull requests into it was computed for the head before, so `changed_at` moves beyond the time of every
+    fact built until then, and each is read again in the same pass, not only by the next reconciliation. Before, only
+    the head of the branch moved, and facts judged under the old definition of the checks stayed usable. A base that
+    stands still moves nothing."""
+    scene.run()
+    scene.run(30)
+    before = {number: scene.pull(number, "changed_at")[0] for number in (11, 12, 13)}
+    scene.run(30)
+    assert {number: scene.pull(number, "changed_at")[0] for number in before} == before
+    # not `R_SHA`, the head of pull request 13: a new check there would move that one by itself
+    moved = "9" * 40
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(moved, "SUCCESS", [check_run("lint", 1)])
+    count = len(scene.github.queries)
+    scene.run(60)
+    found = scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'")
+    assert found == (moved,)
+    for number in (11, 12):
+        assert scene.pull(number, "changed_at")[0] > scene.clock()  # beyond every fact built until now
+    assert scene.pull(13, "changed_at")[0] == before[13]  # its base is `staging`
+    asked = [variables["number"] for operation, variables in scene.github.queries[count:] if operation == "pull"]
+    assert asked == [11, 12]
+    assert scene.pull(11, "mergeable, mergeable_current, merge_ready") == ("clean", True, True)  # as just read
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]  # read once for the move, not in every reconciliation
+
+
+def test_a_delivery_that_comes_after_the_reconciliation_outdates_once_more(scene: Scene) -> None:
+    """#4601: the reconciliation knew the new head before the delivery of its push came. The late delivery moves the
+    pull requests once more, which costs one build; one of an older push never sets the head of the branch back."""
+    scene.run()
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(R_SHA, "SUCCESS", [check_run("lint", 1)])
+    scene.run(60)
+    for seq, (old, new) in enumerate(((D_SHA, R_SHA), (S_SHA, D_SHA)), start=1):
+        scene.clock.advance(5)
+        with scene.writer.transaction():
+            handed = handoff.hand_off_safely(scene.writer, "push", push_of_develop(old, new), seq, scene.clock())
+        moved = [read.key.number for read in handed if read.reason == "base_moved"]
+        assert moved == [11, 12]
+        assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'") == (R_SHA,)
+    assert scene.pull(11, "mergeable_current") == (False,)
 
 
 def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:

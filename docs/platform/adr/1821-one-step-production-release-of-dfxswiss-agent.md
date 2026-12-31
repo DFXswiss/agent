@@ -130,6 +130,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - One merge has one record, owned by one request; the rollout under a later valid text of the same pull request and head, once every text that ordered that merge expired, refers to the record without owning it (`merge_owner` false, hub migration `20261230120000_release_request_refers`, ADR-1660 note 14), so a recorded merge can always be rolled out under a valid approval.
   One valid approval allows exactly one rollout, whatever text asks: a text refers to the record only while no other text ordered with it, owner or referring, is still valid (`approvals._HOLDING`, follow-up of #4464).
   The trigger `release_request_one_rollout` (hub migration `20261230215000_release_request_one_rollout`) refuses the same write of a hub that still reads the owner alone: the previous hub code during a rolling start or after a way back to it.
+  A text holds the rollout by its time alone (`not_after`): it blocks every other text until then also when its approval key was retired or left the allowlist meanwhile, at most `text.MAX_VALIDITY` (24 hours) after the text was issued, since neither `_HOLDING` nor the trigger reads the key (Review 2 of the follow-up of #4464, finding 3).
 - The ordinary route `POST /v1/workgroups/{wg}/merge-requests` refuses every request into `main` of `dfxswiss/agent` (`403 forbidden`, reason `release_approval_required`), whoever asks and whatever grant they hold: a grant alone never orders this merge.
 - No automatic path reaches `main` (ADR-1660 section 1 already refuses it).
 - The executor checks right before its single write, besides everything of ADR-1660 section 4: the request has a stored approval of an active, allowlisted key that verifies again over its text, it has not expired, and the hub's facts still name its head, base commit and merge tree; a request that fails is refused (`release_unapproved`, `release_expired` or `release_stale`) and never written.
@@ -257,6 +258,9 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
 
 **Amendment of 2026-12-28 (ADR-3726):** the platform still bypasses no ruleset with its App and changes no live rule.
 A person whose own account GitHub lets pass a rule may merge the release past it with that account (section 16); GitHub decides it at the write.
+
+**One rollout per valid approval (follow-up of #4464):** hub migration `20261230215000_release_request_one_rollout` names this section; its rule stands in section 5.
+A text that holds the rollout blocks every other text until its `not_after`, also when its approval key was retired or left the allowlist meanwhile, at most `text.MAX_VALIDITY` (24 hours).
 
 ### 8. The authorization for the target
 
@@ -656,7 +660,7 @@ Production had the one-step release on since 2026-12-27, and the release pull re
   It now shows it for every workgroup the hub names for the person's live release grant (`start_in` of `GET /v1/orgs/{org}/release-reviews`) and for the workgroup of the person's own release act, each once.
   A task link names no workgroup for it any more (amendment of 2026-12-31, #4621): without a live grant nobody approves there, and the links only added empty rows and a wrong "none" when their read failed.
   The hub names at most ten workgroups, the one of the bound production target first and then those with another live deploy target (same amendment and #4656), so neither grants that release nothing nor other targets hide the one that does.
-  The workgroup of the person's own act is named only for the head branch `staging` (#4656), because no other pull request into `main` has a release approval.
+  The workgroup of the person's own act is named only for the repository's own `staging` (#4656) into exactly `main` (#4678), because no other pull request into `main` has a release approval.
   Once the hub answered for the grants, the page shows the first ten, and "Show all" leads to the list of every one (`/github/:owner/:repo/pull/:number/all?list=release`).
   No route and no field is added, and every check of sections 4 and 10 stays: the page still reads the grant, the target and the pull request before it shows anything.
 - **The hub builds the facts by itself.**

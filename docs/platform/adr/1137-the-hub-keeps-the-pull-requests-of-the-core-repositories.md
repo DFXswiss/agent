@@ -125,6 +125,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 - `check_suite`: its state is written the same way; on the action `completed` the pull requests with that head are read (the rollup's confirmation and the merge state).
 - A check event other than a completed check suite reads a pull request only when the rollup the hub recomputed changed (for example the first failure), and at most once per 30 seconds per pull request.
 - `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch gets `mergeable_current` false (its last known `mergeable` and `mergeable_for` stay) and is read in batches (GitHub computes the merge state again after a move of the base).
+  Since #4601 the open pull requests into a branch the hub does not list are marked and read likewise, and so are those into a listed branch the reconciliation finds at another head than the kept one.
 - `push` to another branch: the pull requests with that head branch are read.
 - `issues`: the repository's count of open issues is read.
 
@@ -135,7 +136,7 @@ Amended on 2026-12-30 by [E-105](../KONZEPT.md#e-105): the webhook deliveries ha
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
-Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-31: [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) runs the reconciliation in the job `pulls.reconcile`, apart from the job `pulls.read`, which it was a step of from 2026-12-22 on, in the mirror process or in a lane of the hub, under the same rate budget.
 Amended on 2026-12-26: [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) adds the job `pulls.ready`, which builds the facts a merge waits for beside the reader, under the same rate guard.
 Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
 It also proposes that a lost delivery is found on GitHub's list of deliveries within 30 seconds of GitHub listing it and that this reconciliation becomes the anchor of its section 7.
