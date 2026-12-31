@@ -1136,6 +1136,8 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `ci` | visual baselines come from the repository's workflow | topic `ci` | replaced: from the script the repository names, outside the CI; goldens still come from a workflow |
 | topic `run-order` | a workflow that only makes files, such as visual baselines | topic `run-order` | the example is goldens |
 | `github.workflow_dispatch` | for visual baselines and goldens | entry of `github.workflow_dispatch` | goldens alone |
+| topic `ci` | run the script, bring the images back and commit them | topics `ci`, `run-order` | with when it may run, and the deletion of the files it lists as removed |
+| topic `ci`, `github.rerun` | re-run a check when your change is not the cause | topic `ci`, entry of `github.rerun` | never a run that did heavy work ([ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md)) |
 
 ## Which reviews Ready and a merge need
 
