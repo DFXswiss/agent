@@ -482,7 +482,7 @@ The start of the light checks was refused before any request, counted as carried
   - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
 - Amended on 2026-12-31 (#4680): a head the hub made itself by taking the base in ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4) gets the one recovery `ci_recover` also in DFXswiss/agent.
   - Reason: no session pushed that head and none looks after it, so a start whose answer was lost would leave it without light checks.
-  - The hub knows such a head by its parents, which are the head and the base tip of a base merge it sent (`basetake.made`); every other head of that repository keeps the rule of before.
+  - The hub knows such a head by its parents, which are the head it sent a base merge for and a commit of the base (`basetake.made`); every other head of that repository keeps the rule of before.
   - It follows `CI_WAIT_SECONDS` after the start, once per head and open cycle, and is sent only while fresh facts show no run (`dispatch._deciding`).
     A run that GitHub makes only after that wait is the one case left in which a head could get two, as with every recovery.
   - Without a run after it the question `ci_lost` follows as everywhere, and the entry of the light checks on the commit says that GitHub shows no run.
