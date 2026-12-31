@@ -758,6 +758,24 @@ def test_a_workgroup_has_only_so_many_questions_waiting(ops: Ops, monkeypatch: p
     assert _ask(ops, [task])[0] == 200  # it waits already
 
 
+def test_two_questions_at_once_do_not_both_take_the_last_place(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first has counted and stored but not committed yet: the second is told at once to come again, and then sees
+    that no place is left. Another workgroup's lock is another one."""
+    monkeypatch.setattr(figurestore, "WAITING", 1)
+    task, other = ops.session()[0], ops.session()[0]
+    since, until = _period(ops)
+    asked = {"tasks": [UUID(task)], "since": since, "until": until}
+    with transaction(ops.hub.pool) as connection:
+        answer, waits = figurestore.ask(connection, UUID(ops.scene.reader.id), UUID(ops.desk.wg), asked, _now(ops))
+        assert (answer["state"], waits) == ("computing", True)
+        assert _ask(ops, [other]) == (429, {"error": "rate_limited"})
+        with transaction(ops.hub.pool) as beside:
+            free = beside.execute(figurestore._ADMIT, (figurestore.ADMISSION_LOCK, str(uuid7()))).fetchone()
+        assert free == (True,)
+    assert _ask(ops, [other]) == (429, {"error": "rate_limited"})
+    assert ops.desk.rows("SELECT tasks::text[] FROM hub.coordinator_figures WHERE state = 'asked'") == [([task],)]
+
+
 def test_a_pass_answers_only_so_many_questions(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(figurestore, "PER_PASS", 1)
     for _ in range(2):

@@ -20,6 +20,7 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
 - `POST /v1/workgroups/{wg}/coordinator-figures` stores the question in `hub.coordinator_figures` or shows its newest answer with the time it was computed.
 - The job `coordinator.figures` computes the answer, one task and one pull request per transaction, every read by an index and with a bound.
 - An answer is shown again for five minutes; after that the same question is computed anew.
+- At most 10 questions of a workgroup wait at a time, and it stores one at a time: a request that comes while another one is being stored gets `429 rate_limited` at once and comes again, which the command does by itself.
 - The computing itself is `agent_hub.coordinator.figures.compute`, a pure function over stored rows, which a trial in a test VM uses as well.
 - Only pull requests of the repositories the hub keeps count.
 
@@ -27,10 +28,13 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
 
 - A pull request counts when a task created it or its title names the task, and when it was created in the period.
   `outside` of a task says how many of its pull requests are older; nothing counts them.
-- What happened after the end of the period does not count.
+- What happened at the end of the period or after it does not count: the period includes its start and not its end.
 - In a group a pull request of several tasks counts once.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
 - A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
+- Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
+  A head none of the pull requests in the period had is of the one that is older than the period, if there is one.
+  A row that still may mean several, such as one without a head, belongs to none: `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` are `not_stored`, `left_out` says how many pull requests that concerns, and `items` names none of these findings for them.
 - `cut` names the reads of a task that reached their bound.
   Every figure such a read may make too small is not measured (`cut`), also in each group with that task: one cut pull request does it for all figures of the pull requests.
   `items` still names what was found in the pull requests that were read whole.
@@ -110,5 +114,5 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `no_merge`: no pull request was merged in the period.
 - `no_mode`: no task has the mode, and only its rows tell the figure.
 - `cut`: a read the figure needs reached its bound, so its number could be too small; `left_out` says how many pull requests were cut.
-- `not_stored`: the hub does not keep the value, or not for the whole period, or not how it stood at a merge.
+- `not_stored`: the hub does not keep the value, or not for the whole period, or not how it stood at a merge, or not which of several pull requests of one number a row of the coordinator means.
 - `withheld`: the reader lacks the right to see it.

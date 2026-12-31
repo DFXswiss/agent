@@ -3,7 +3,9 @@
 
 - **Asked** (`ask`, `POST /v1/workgroups/{wg}/coordinator-figures`, `wg:read`): the request computes nothing. It answers
   the newest stored answer to the same question while that is no older than `KEPT`; else it stores the question, once
-  while it waits, and says that it is being computed. Every task has to be one of the workgroup.
+  while it waits, and says that it is being computed. Every task has to be one of the workgroup. A workgroup stores one
+  question at a time (`ADMISSION_LOCK`), so two requests cannot both take the last of its `WAITING` places; the second
+  is answered `rate_limited` at once and comes again.
 - **Withheld** (`_seen`): the waits of the whole hub for GitHub's budget count every identity and organization, so only
   a platform admin (`platform:admin`) sees them. They are never stored with an answer, which every reader of the
   workgroup gets and the export of its organization holds: the stored figure is `withheld`, and an answer to an admin
@@ -60,6 +62,8 @@ PERIOD = timedelta(days=62)
 """The longest period of one question."""
 WAITING = 10
 """The questions of one workgroup that may wait at a time."""
+ADMISSION_LOCK = 742184694
+"""The advisory lock, with the workgroup, under which `ask` counts the waiting questions and stores one more."""
 TRIES = 3
 ROWS = 2000
 """The rows one statement reads at most; one more says that there are more."""
@@ -73,6 +77,8 @@ _NEWEST = (
     "SELECT state, asked_at, computed_at, figures FROM hub.coordinator_figures WHERE wg_id = %s AND question = %s"
     " ORDER BY asked_at DESC LIMIT 1"
 )
+_ADMIT = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s, hashtext(%s))"
+"""Without waiting: a second request at the same moment is told to come again."""
 _ASK = (
     "INSERT INTO hub.coordinator_figures (id, org_id, wg_id, question, tasks, since, until, asked_by, asked_at, state)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'asked')"
@@ -313,6 +319,10 @@ def ask(
     if row is not None and (row[0] == "asked" or row[2] > now - KEPT):
         state, at, computed, answer = row
         return _shown(state, at, computed, _seen(connection, user, (since, until), answer)), state == "asked"
+    admitted = connection.execute(_ADMIT, (ADMISSION_LOCK, str(wg))).fetchone()
+    if admitted is None or not admitted[0]:
+        raise HubError("rate_limited")
+    # a statement after the lock, so it sees what the request that held it before has committed
     waiting = connection.execute(
         "SELECT count(*) FROM hub.coordinator_figures WHERE wg_id = %s AND state = 'asked'", (wg,)
     ).fetchone()
@@ -480,7 +490,11 @@ def read_task(pool: Any, period: Period, task: UUID) -> figures.Task:
         id=str(task),
         mode=on or bool(led),
         pulls=tuple(found),
-        outside=tuple(figures.Outside(row.number, row.created) for row in rows if row.created < period.since),
+        outside=tuple(
+            figures.Outside(row.number, row.created, f"{row.name}#{row.number}")
+            for row in rows
+            if row.created < period.since
+        ),
         steps=tuple(_step(*row) for row in led),
         replaced=sum(period.since <= created < period.until for _, created in sessions[1:]),
         turns=len(begun),

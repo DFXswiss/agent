@@ -545,6 +545,65 @@ def test_only_what_happened_until_the_end_of_the_period_counts() -> None:
     assert _compute(_led(), until=at(-1))["all"]["pulls"] == 0
 
 
+def test_a_head_replaced_after_the_period_is_still_the_first_one() -> None:
+    """The head the review names is known only by the change that replaced it, which came after the end."""
+    pull = _led_pull(merged=None, closed=None, changes=(Change(at(60), "head", FIRST, SECOND),))
+    shown = _all(_led(pull, STEPS[:3]), until=at(50))
+    assert shown["review_start"] == _one(720)  # from its creation to the start of the review
+    assert shown["merge"] == _none("no_merge")
+
+
+def test_what_happens_exactly_at_the_end_of_the_period_does_not_count() -> None:
+    merged = _all(_led(), until=at(110))
+    assert (merged["merge"], merged["fix_merge"], merged["skipped"]) == (_none("no_merge"),) * 3
+    assert _all(_led(), until=at(110.1))["merge"] == _one(6000)
+    assert _all(_led(), until=at(40))["review_start"] == _none("no_review")
+    assert _all(_led(), until=at(40.1))["review_start"] == _one(120)
+    assert _all(_led(), until=at(60))["jobs_at_once"] == _some(2, max=1)
+    assert _compute(_led(), until=at(0))["all"]["pulls"] == 0
+    # the two hours of the job of minute 60 end with the period, and what followed then is no part of it
+    open_pull = _led_pull(merged=None, closed=None, changes=_led_pull().changes[:2])
+    assert _all(_led(open_pull, STEPS[:4]), until=at(180))["lost"]["count"] == 0
+    assert _all(_led(open_pull, STEPS[:4]), until=at(180.1))["lost"]["count"] == 1
+
+
+def _of_two_repositories(head: str | None, *, outside: bool = False) -> dict[str, Any]:
+    """The figures of a job for number 41, which a pull request of each of two repositories has, one of them with
+    `outside` from before the period; the other task has no mode."""
+    known: dict[str, Any] = {"merged": None, "closed": None, "changes": (), "reviews": (), "checks": ()}
+    core = _led_pull(**known, created=at(5))
+    other = _led_pull(**known, name="invented-org/invented-app#41", head=FIRST)
+    older = Outside(41, at(-60), other.name)
+    steps = (Step(at(6), "review_1", "review_1", head, number=41),)
+    task = Task("two", mode=True, pulls=(core,) if outside else (other, core), steps=steps)
+    return _compute(replace(task, outside=(older,)) if outside else task, _alone())
+
+
+@pytest.mark.parametrize(("head", "name"), [(FIRST, "invented-app"), (SECOND, "invented-core")])
+def test_a_job_for_a_number_of_two_repositories_belongs_to_the_one_with_its_head(head: str, name: str) -> None:
+    found = _of_two_repositories(head)
+    assert [item["pull"] for item in found["items"] if item["kind"] == "lost"] == [f"invented-org/{name}#41"]
+    assert found["mode"]["figures"]["jobs_at_once"] == _some(1, max=1)
+
+
+@pytest.mark.parametrize("head", [None, "c" * 40])
+def test_a_job_that_may_mean_two_pull_requests_leaves_its_figures_not_measured(head: str | None) -> None:
+    found = _of_two_repositories(head)
+    for name in figures.OF_STEPS:
+        assert found["mode"]["figures"][name] == found["all"]["figures"][name] == _none("not_stored", 2), name
+    assert {item["task"] for item in found["items"]} == {"task-alone"}
+    assert found["mode"]["figures"]["merge"] == _none("no_merge")  # it needs no row of the coordinator
+    assert found["no_mode"]["figures"]["waits"]["count"] == 2
+    assert found["no_mode"]["figures"]["lost"] == _none("no_mode")
+
+
+def test_a_job_for_an_unknown_head_of_a_number_belongs_to_the_pull_request_before_the_period() -> None:
+    """Every head of a pull request of the period is known, so the head is of the older one, which counts nowhere."""
+    assert _of_two_repositories("c" * 40, outside=True)["mode"]["figures"]["jobs_at_once"] == _some(0, max=0)
+    assert _of_two_repositories(SECOND, outside=True)["mode"]["figures"]["jobs_at_once"] == _some(1, max=1)
+    assert _of_two_repositories(None, outside=True)["mode"]["figures"]["lost"] == _none("not_stored", 1)
+
+
 def test_a_lost_job_is_found_and_a_followed_or_replaced_one_is_not() -> None:
     open_pull = _led_pull(merged=None, closed=None, changes=_led_pull().changes[:2])
     lost = _compute(_led(open_pull, STEPS[:4]))

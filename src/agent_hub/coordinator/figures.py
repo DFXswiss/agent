@@ -17,7 +17,8 @@ definitions follow docs/pr-process-measurement.md where that document has one.
   allows exactly what it lacked (`Pull.later`, `Pull.measured`): then it is `permitted`. While the hub does not keep how
   a check stood at a merge (`Pull.unknown`), neither can be counted.
 - **Not measured**: a figure nothing can be computed for has `count` null and a code in `not_measured`, never a 0. One
-  that a read which reached its bound may make too small is `cut`.
+  that a read which reached its bound may make too small is `cut`; one that needs a row of the coordinator nobody can
+  give to one of two pull requests of the same number is `not_stored` (`OF_STEPS`).
 """
 
 from __future__ import annotations
@@ -172,6 +173,7 @@ class Outside:
 
     number: int
     created: datetime
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -205,6 +207,9 @@ class _One:
     steps: tuple[Step, ...]
     until: datetime
     heads: tuple[tuple[datetime, str], ...]
+    unclear: bool = False
+    """A row of the coordinator may mean this pull request or another one of the same number: no figure that needs the
+    rows (`OF_STEPS`) can be said of it."""
 
     @property
     def end(self) -> datetime:
@@ -214,12 +219,12 @@ class _One:
     # each finding is computed once, however many groups count the pull request
     @cached_property
     def waits(self) -> list[tuple[datetime, int]]:
-        return _waits(self)
+        return [] if self.unclear else _waits(self)
 
     @cached_property
     def repeats(self) -> tuple[list[Finding], list[Finding]]:
         """What is doubled, and what came again on purpose."""
-        return _repeats(self)
+        return ([], []) if self.unclear else _repeats(self)
 
     @cached_property
     def lacks(self) -> tuple[list[str], str | None]:
@@ -228,11 +233,11 @@ class _One:
 
     @cached_property
     def lost(self) -> list[Step]:
-        return _lost(self)
+        return [] if self.unclear else _lost(self)
 
 
-def _not_after(at: datetime | None, until: datetime) -> datetime | None:
-    return at if at is not None and at <= until else None
+def _before(at: datetime | None, until: datetime) -> datetime | None:
+    return at if at is not None and at < until else None
 
 
 def _heads(pull: Pull) -> tuple[tuple[datetime, str], ...]:
@@ -243,20 +248,20 @@ def _heads(pull: Pull) -> tuple[tuple[datetime, str], ...]:
 
 
 def _up_to(pull: Pull, until: datetime) -> Pull:
-    """The pull request as it was at the end of the period."""
+    """The pull request as it was at the end of the period, whose own moment is no part of it."""
     return replace(
         pull,
-        merged=_not_after(pull.merged, until),
-        closed=_not_after(pull.closed, until),
-        changes=tuple(change for change in pull.changes if change.at <= until),
-        reviews=tuple(sorted((item for item in pull.reviews if item.at <= until), key=lambda item: item.at)),
-        review_sessions=tuple(at for at in pull.review_sessions if at <= until),
-        starts=tuple(start for start in pull.starts if start.at <= until),
+        merged=_before(pull.merged, until),
+        closed=_before(pull.closed, until),
+        changes=tuple(change for change in pull.changes if change.at < until),
+        reviews=tuple(sorted((item for item in pull.reviews if item.at < until), key=lambda item: item.at)),
+        review_sessions=tuple(at for at in pull.review_sessions if at < until),
+        starts=tuple(start for start in pull.starts if start.at < until),
     )
 
 
-Key = tuple[int, datetime]
-"""A pull request of a task by its number and its creation."""
+Key = tuple[int, datetime, str]
+"""A pull request of a task by its number, its creation and its name: two repositories may have one of a number."""
 
 
 class _Meaning:
@@ -265,41 +270,53 @@ class _Meaning:
     def __init__(self, task: Task) -> None:
         self.numbers: dict[int, list[Key]] = {}
         self.heads: dict[str, list[Key]] = {}
-        keys: list[Key] = [(pull.number, pull.created) for pull in task.pulls]
-        keys += [(older.number, older.created) for older in task.outside]
+        self.outside: set[Key] = {(older.number, older.created, older.name) for older in task.outside}
+        keys: list[Key] = [(pull.number, pull.created, pull.name) for pull in task.pulls]
+        keys += self.outside
         for key in keys:
             self.numbers.setdefault(key[0], []).append(key)
         for pull in task.pulls:
             for sha in {sha for _, sha in _heads(pull)}:
-                self.heads.setdefault(sha, []).append((pull.number, pull.created))
-        known = sorted(keys, key=lambda key: key[1])
-        self.created = [created for _, created in known]
-        self.highest = list(accumulate(known, max))
-        """Per creation the pull request with the highest number until then."""
+                self.heads.setdefault(sha, []).append((pull.number, pull.created, pull.name))
+        known = sorted((created, number) for number, created, _ in keys)
+        self.created = [created for created, _ in known]
+        self.highest = list(accumulate((number for _, number in known), max))
+        """Per creation the highest number until then."""
 
-    def of(self, step: Step) -> Key | None:
-        """The number the row names, else the head it names, else the task's own pull request at that time: the one
-        with the highest number, as the driver takes it (`store.facts`; it names the number of every other one)."""
-        if step.number is not None:
-            return max((key for key in self.numbers.get(step.number, ()) if key[1] <= step.at), default=None)
-        named = self.heads.get(step.head or "", ())
-        found = max((key for key in named if key[1] <= step.at), default=None)
+    def of(self, step: Step) -> list[Key]:
+        """The number the row names, else the one of the head it names, else the task's own pull request at that time:
+        the one with the highest number, as the driver takes it (`store.facts`; it names the number of every other
+        one). Of several repositories with that number the head tells which; one that is of none whose heads are known
+        is of a pull request outside the period. More than one is left where nothing tells them apart."""
+        named = [key for key in self.heads.get(step.head or "", ()) if key[1] <= step.at]
         place = bisect_right(self.created, step.at)
-        return found or (self.highest[place - 1] if place else None)
+        number = step.number
+        if number is None:
+            number = max(named)[0] if named else self.highest[place - 1] if place else 0
+        meant = [key for key in self.numbers.get(number, ()) if key[1] <= step.at]
+        if len(meant) > 1 and step.head:
+            of_head = [key for key in meant if key in named] or [key for key in meant if key in self.outside]
+            return of_head or meant
+        return meant
 
 
 def _of_task(task: Task, until: datetime) -> list[_One]:
-    """The pull requests of the task with the coordinator's rows about each."""
-    meaning, rows = _Meaning(task), dict[Key, list[Step]]()
+    """The pull requests of the task with the coordinator's rows about each. The heads come from the whole history: the
+    first one is known only by the change that replaced it, which may lie after the period."""
+    meaning, rows, unclear = _Meaning(task), dict[Key, list[Step]](), set[Key]()
     for step in sorted(task.steps, key=lambda step: step.at):
-        meant = meaning.of(step) if step.at <= until else None
-        if meant is not None:
-            rows.setdefault(meant, []).append(step)
+        meant = meaning.of(step) if step.at < until else []
+        if len(meant) == 1:
+            rows.setdefault(meant[0], []).append(step)
+        else:
+            unclear.update(meant)
     found = []
     for pull in task.pulls:
-        if pull.created <= until:
-            steps, own = tuple(rows.get((pull.number, pull.created), ())), _up_to(pull, until)
-            found.append(_One(task.id, task.mode, own, steps, until, _heads(own)))
+        if pull.created < until:
+            key = (pull.number, pull.created, pull.name)
+            heads = tuple((at, sha) for at, sha in _heads(pull) if at < until)
+            steps = tuple(rows.get(key, ()))
+            found.append(_One(task.id, task.mode, _up_to(pull, until), steps, until, heads, key in unclear))
     return found
 
 
@@ -565,13 +582,15 @@ def _lacks(one: _One) -> tuple[list[str], str | None]:
 
 def _lost(one: _One) -> list[Step]:
     """The jobs nothing followed (`LOST`): neither a delivery nor another step or job. A row with a reason follows none:
-    before the delivery nobody took the job, whatever the hub names, and after it the delivery followed."""
+    before the delivery nobody took the job, whatever the hub names, and after it the delivery followed. A job whose
+    time is over only with the period is none: what followed at that moment is no part of it."""
     followers = [step.at for step in one.steps if step.reason is None]
     found = []
     for step in _jobs(one):
         late, place = step.at + LOST, bisect_right(followers, step.at)
         followed = place < len(followers) and followers[place] <= late
-        if not followed and one.end >= late and step.head in (None, _at_head(one, late)):
+        over = late < one.until and one.end >= late
+        if not followed and over and step.head in (None, _at_head(one, late)):
             found.append(step)
     return found
 
@@ -673,10 +692,10 @@ def _of_tasks(tasks: Sequence[Task], ones: Sequence[_One], until: datetime) -> d
     """Jobs, sessions, prompts and the waits for GitHub's budget."""
     led = [task for task in tasks if task.mode]
     jobs = sum(len(_jobs(one)) for one in ones if one.mode)
-    told = sum(step.reason == "undelivered" and step.at <= until for task in led for step in task.steps)
+    told = sum(step.reason == "undelivered" and step.at < until for task in led for step in task.steps)
     why = None if led else NO_MODE
-    prompts = {task.id: task.turns + sum(step.mid for step in task.steps if step.at <= until) for task in tasks}
-    made = {task.id: sum(pull.created <= until for pull in task.pulls) for task in tasks}
+    prompts = {task.id: task.turns + sum(step.mid for step in task.steps if step.at < until) for task in tasks}
+    made = {task.id: sum(pull.created < until for pull in task.pulls) for task in tasks}
     working = [task.id for task in tasks if made[task.id]]
     waits = [wait for task in tasks for wait in task.waits]
     together = _figure(jobs if led else None, why=why)
@@ -700,6 +719,8 @@ OF_PULLS = (
     "jobs_at_once",
 )
 """The figures counted from the pull requests."""
+OF_STEPS = ("waits", "doubled", "repeated", "lost", "jobs_at_once")
+"""Those of them that need the coordinator's rows about each pull request (`_One.unclear`)."""
 TOO_SMALL: Mapping[str, tuple[str, ...]] = {
     "pull": OF_PULLS,
     "pulls": (*OF_PULLS, "prompts"),
@@ -714,12 +735,17 @@ TOO_SMALL: Mapping[str, tuple[str, ...]] = {
 
 def _group(parts: Sequence[Part], until: datetime) -> tuple[dict[str, Any], list[_One]]:
     """The figures of the tasks together, and the pull requests they counted. A figure that a cut read may make too
-    small is not measured (`TOO_SMALL`); one that needs the mode stays `no_mode` without it."""
+    small is not measured (`TOO_SMALL`), nor is one that needs rows of which nobody can say what they mean
+    (`OF_STEPS`); one that needs the mode stays `no_mode` without it."""
     tasks, every = [task for task, _ in parts], _ones(parts)
     ones = [one for one in every if not one.pull.cut]
     none = None if ones else NO_PULL
     leading = any(task.mode for task in tasks)
     figures = {**_durations(ones, none), **_of_steps(ones, none, leading), **_of_tasks(tasks, ones, until)}
+    unclear = sum(one.unclear for one in ones)
+    for name in OF_STEPS if unclear else ():
+        if figures[name]["not_measured"] != NO_MODE:
+            figures[name] = _figure(None, why=NOT_STORED, left=unclear)
     cut = {read for task in tasks for read in task.cut} | ({"pull"} if len(ones) < len(every) else set())
     for name in {name for read in cut for name in TOO_SMALL[read]}:
         if figures[name]["not_measured"] != NO_MODE:
@@ -768,7 +794,7 @@ def hub_waits(count: int, longest: int | None) -> dict[str, Any]:
 
 
 def compute(tasks: Sequence[Task], until: datetime, hub: Mapping[str, Any]) -> dict[str, Any]:
-    """The figures of `tasks` (module docstring) up to `until`, the end of the period or the present if that is
+    """The figures of `tasks` (module docstring) before `until`, the end of the period or the present if that is
     earlier, beside those of the hub's load (`hub`), which are of no task."""
     parts = [(task, _of_task(task, until)) for task in tasks]
     split = {"mode": [part for part in parts if part[0].mode], "no_mode": [part for part in parts if not part[0].mode]}
