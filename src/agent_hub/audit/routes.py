@@ -5,7 +5,7 @@
 forbidden orgs are `404 not_found`. The read log (`read.org.audit`, `read.org.audit.verify`) is written by the
 pipeline, after the response - a verification does not see its own read row. `GET /v1/me/audit` (`user`, KOR-24):
 the caller's account audit (`read.me.audit`). Both lists take the time window `from`/`to`
-(`agent_hub.audit.query.parse_window`, rule E-58); the account list also takes `sort` and `credential`, the ID of one
+(`agent_hub.audit.query.parse_window`, rule E-58) and `sort`; the account list also takes `credential`, the ID of one
 own credential record whose versions it answers alone. The org list's filter `target` exists only while the switch
 `merge_requests` is on (ADR-1660, owner decision of 2026-12-18).
 """
@@ -45,6 +45,7 @@ def _list(
     limit: int,
     paged: bool,
     counted_task: bool,
+    sort: str | None,
 ) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         return query.list_audit(
@@ -58,6 +59,7 @@ def _list(
             key=bound.derive(context.config.signing_key),
             paged=paged,
             counted_task=counted_task,
+            sort=sort,
         )
 
     # one snapshot for the right, the page and its total: with a workgroup's right withdrawn between two statements, the
@@ -99,6 +101,7 @@ async def get_audit(
     total: str | None = None,
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
+    sort: str | None = None,
 ) -> dict[str, Any]:
     org_id = path_id(org)
     count = parse_count(tally.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
@@ -116,6 +119,9 @@ async def get_audit(
     window = query.parse_window(start, end)
     if total is not None and (total != "true" or task is None or target is not None or before is not None):
         raise HubError("request_invalid", detail={"pointers": ["/total"]})
+    views.order(sort)  # a known order or none
+    if sort is not None and target is not None:
+        raise HubError("request_invalid", detail={"pointers": ["/sort"]})
     paged = before is not None or limit is not None  # only a request for a page names the total of a history
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(
@@ -130,6 +136,7 @@ async def get_audit(
             limit=count,
             paged=paged,
             counted_task=total is not None,
+            sort=sort,
         )
     )
 

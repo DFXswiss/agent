@@ -65,7 +65,7 @@ class Hub:
             return
         opening = frame["type"] == "run.open"
         peer = None if opening else DEVICES["target" if role == "source" else "source"]
-        answer, _ = self.paths.frame(DEVICES[role], UUID(frame["placement"]), frame["phase"], role, renewing=peer)
+        answer = self.paths.frame(DEVICES[role], UUID(frame["placement"]), frame["phase"], role, renewing=peer)
         self.channels[role].deliver(json.loads(answer))
 
     def kinds(self) -> list[tuple[str, str]]:
@@ -106,7 +106,12 @@ def test_records_of_every_size_pass_both_ways_and_none_over_the_device_socket() 
                 assert got == sent
                 _, back = await asyncio.gather(target.send(sent), source.recv())
                 assert back == sent
-        assert sorted(hub.kinds()) == [("run.ended", "source"), ("run.open", "source"), ("run.open", "target")]
+        assert sorted(hub.kinds()) == [
+            ("run.began", "source"),
+            ("run.ended", "source"),
+            ("run.open", "source"),
+            ("run.open", "target"),
+        ]
 
     run(body)
 
@@ -201,7 +206,7 @@ def test_the_report_of_an_ended_stream_waits_for_the_device_socket() -> None:
         async with hub.pair():
             pass
         kinds = [kind for kind, role in hub.kinds() if role == "source"]
-        assert kinds == ["run.open", "run.ended", "run.open", "run.ended"]
+        assert kinds == ["run.open", "run.began", "run.ended", "run.open", "run.began", "run.ended"]
 
     run(body)
 
@@ -304,6 +309,22 @@ def test_a_hub_that_does_not_know_the_relay_any_more_closes_two_sockets_only(mon
         async with hub.pair():
             pass
         assert [kind for kind, role in hub.kinds() if role == "source"].count("run.ended") == 2
+
+    run(body)
+
+
+def test_a_report_that_waited_is_dropped_when_its_phase_opened_again() -> None:
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        async with hub.pair("workspace"), hub.pair("result"):
+            channel._older_hub = True  # a rollback of the hub: the end of both streams waits
+        hub.frames.clear()
+        async with hub.pair("workspace"):  # the hub is back, and only its `run.relay` says so
+            pass
+        ended = [frame["phase"] for frame in hub.frames if frame["type"] == "run.ended"]
+        assert sorted(ended) == ["result", "workspace"]  # the second one is that of the stream just opened
+        began = [frame["phase"] for frame in hub.frames if frame["type"] == "run.began"]
+        assert began == ["workspace"]
 
     run(body)
 
@@ -434,7 +455,7 @@ def test_a_relay_that_cannot_be_reached_or_refuses_breaks_the_end() -> None:
         with pytest.raises(stream.StreamBroken, match="relay_refused_401"):
             async with hub.end("source"):
                 pass
-        assert "run.ended" not in [kind for kind, _ in hub.kinds()]
+        assert {kind for kind, _ in hub.kinds()} == {"run.open"}  # no stream began, so none ended
 
     run(body)
 
@@ -488,14 +509,55 @@ def test_a_peer_that_sends_more_than_it_may_ends_the_stream() -> None:
     run(body)
 
 
-def test_an_unknown_text_and_a_credit_that_is_no_number_change_nothing() -> None:
+def test_an_unknown_text_and_a_second_pairing_change_nothing() -> None:
     async def body(hub: Hub) -> None:
         async with hub.pair() as (source, _):
             end = source.raw
-            credit = end.credit
+            credit, began = end.credit, end.began
             end._message("something new")
-            end.take({"type": "run.credit", "n": "4"})
-            assert (end.credit, end.broken) == (credit, None)
+            end._message(relay.PAIRED)
+            assert (end.credit, end.began, end.broken) == (credit, began, None)
+            await asyncio.sleep(0.05)
+            assert hub.kinds().count(("run.began", "source")) == 1
+
+    run(body)
+
+
+@pytest.mark.parametrize("amount", [0, 1, stream.WINDOW + 1])
+def test_a_grant_beyond_the_window_or_of_nothing_ends_the_stream(amount: int) -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, target):
+            while source.raw.credit < stream.WINDOW:
+                await asyncio.sleep(0.01)
+            await target.raw.wire.send(relay.CREDIT + bytes([amount]))
+            with pytest.raises(stream.StreamBroken, match="flow"):
+                await source.recv()
+        assert [frame["reason"] for frame in hub.frames if frame["type"] == "run.ended"] == ["flow"]
+
+    run(body)
+
+
+@pytest.mark.parametrize("role", ["source", "target"])
+def test_a_refusal_ends_the_connection_while_the_caller_is_busy(role: str) -> None:
+    """The caller neither reads nor leaves: what waited is not handed out any more, and the peer loses the stream."""
+
+    async def body(hub: Hub) -> None:
+        async with hub.pair("calls") as ends:
+            refused, peer = ends if role == "source" else ends[::-1]
+            await peer.send(b"waiting")
+            while not refused.raw.records:
+                await asyncio.sleep(0.01)
+            closed = {"type": "run.closed", "placement": PLACEMENT, "phase": "calls", "role": role}
+            hub.channels[role].deliver({**closed, "reason": "not_found"})
+            with pytest.raises(stream.StreamBroken, match=f"{role}_left"):
+                await peer.recv()
+            while hub.relay.pairs:
+                await asyncio.sleep(0.01)
+            assert refused.raw.relaying.done()
+            with pytest.raises(stream.StreamBroken, match="not_found"):
+                await refused.recv()
+            with pytest.raises(stream.StreamBroken, match="not_found"):
+                await refused.send(b"more")
 
     run(body)
 

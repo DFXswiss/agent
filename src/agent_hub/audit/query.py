@@ -23,6 +23,13 @@ of filters, reader and window but an admin's with `target`. A page that ends by 
 place it reached in `next_before`, as a target window does; null still means the end. A member's list with `target`
 reads ranges of the target that hold only rows this member may read, so neither its pages nor its total tell of others.
 
+`sort` (`newest`, the order without it, or `oldest`) names the order of the list. The walk goes the other way round by
+the same bounded steps (`agent_hub.audit.walk`, "Oldest first"). A cursor of a request with `sort` belongs to its order,
+its filters and its time window (`org_view`): with any other, and as one of a request without `sort`, it is
+`400 request_invalid` at `/before`, and so is a cursor of a request without `sort` in one with it. `sort` does not
+combine with `target` (`400 request_invalid`, pointer `/sort`), whose window is one of the newest rows. A row written
+while a list is read oldest first stands at its end, and a list of many workgroups may name it only when read again.
+
 **Target window.** A target can carry millions of rows (every read of an org route names the org as its target), so an
 admin's list with `target` reads at most `TARGET_SCAN` rows of the target per request, newest first below the cursor,
 and applies every other filter to that window only (`_target_window`, ADR-1191; Review 2 of #1687). When the window was
@@ -57,7 +64,8 @@ admin when the rows of the task name more than `walk.RANGES` workgroups, also wi
 and for a member of more than `walk.RANGES` workgroups when it is not found within the time of a page: then the page
 goes down the rows asked for themselves (`_plain`), and names `total` only when it got to their end or found more than
 `TASK_MAX`, which settles it whatever a window would hold. Neither the window's size nor its oldest `seq` says anything
-of a row the reader may not read, and a task of which the reader may read no row answers like an unknown one.
+of a row the reader may not read, and a task of which the reader may read no row answers like an unknown one. The
+window is one of the newest rows, so oldest first there is none and the page goes the way of `_plain` as well.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -68,12 +76,10 @@ such rows (`account_statement`), then the page's rows are read from the table (`
 audit read from the table is one random read on a cold cache, and no account walks the audit of everyone else, whatever
 its rows and its window.
 
-`sort` (`newest`, the order without it, or `oldest`, the same rows the other way round) asks for a page as well. It is
-offered here and not for an org: the walk that keeps an org's list bounded for every filter and reader goes downwards
-only (`agent_hub.audit.walk`). A cursor of a request with `sort` belongs to its order and its time window
-(`account_view`); with any other, and as one of a request without `sort`, it is `400 request_invalid` at `/before`, and
-so is a cursor of a request without `sort` in one with it. `sort` does not combine with `credential`
-(`400 request_invalid`, pointer `/sort`).
+`sort` (`newest`, the order without it, or `oldest`, the same rows the other way round) asks for a page as well. A
+cursor of a request with `sort` belongs to its order and its time window (`account_view`); with any other, and as one of
+a request without `sort`, it is `400 request_invalid` at `/before`, and so is a cursor of a request without `sort` in
+one with it. `sort` does not combine with `credential` (`400 request_invalid`, pointer `/sort`).
 
 With `credential` (a record ID) it answers the versions of that one own credential record alone: the rows
 `credential.put` the user or an agent of the user wrote for it, newest first (`_credential_versions`). They are read
@@ -118,7 +124,7 @@ from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
 from agent_hub.audit.chain import AuditRow, read_audit, row_json
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest_checkpoint
-from agent_hub.audit.search import MARK, Search, unpacked
+from agent_hub.audit.search import MARK, VIEWED, Search, unpacked
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -179,7 +185,7 @@ _LAST_SHOWN = datetime.max.replace(tzinfo=UTC) - _SHOWN
 
 
 def encode_before(seq: int, *, view: str = "") -> str:
-    """The opaque cursor of a row; one of the account audit in an order names its `view` (`account_view`)."""
+    """The opaque cursor of a row; one of a request with an order names its `view` (`account_view`, `org_view`)."""
     return b64u_encode(canonical({"seq": seq, "view": view} if view else {"seq": seq}))
 
 
@@ -191,7 +197,7 @@ bigint (`hub.audit.seq`). A cursor above it is `400 request_invalid`, so every c
 
 def decode_before(text: str, *, view: str = "") -> int:
     """The `seq` of a cursor, 1 to `SEQ_MAX`; anything else is `400 request_invalid`: longer than `paging.CURSOR_MAX`
-    before anything is decoded, also JSON nested too deep to read, and a cursor of another `view` (`account_view`)."""
+    before anything is decoded, also JSON nested too deep to read, and a cursor of another `view`."""
     try:
         if len(text) > paging.CURSOR_MAX:
             raise ValueError("cursor too long")
@@ -205,24 +211,31 @@ def decode_before(text: str, *, view: str = "") -> int:
     return seq
 
 
-def encode_place(reached: int, searched: Search | None) -> str:
+def encode_place(reached: int, searched: Search | None, *, view: str = "") -> str:
     """The cursor of a page (`agent_hub.audit.walk.Page`): the place it reached and what a search of many workgroups
-    through several pages found, within `paging.CURSOR_MAX`. Each part names the reader's own workgroups, by their
-    number among these, and places of their rows alone; the bound of a search is sealed (`agent_hub.audit.bound`)."""
+    through several pages found, within `paging.CURSOR_MAX`, and the `view` of a request with an order (`org_view`),
+    which a search holds itself. Each part names the reader's own workgroups, by their number among these, and places of
+    their rows alone; the bound of a search is sealed (`agent_hub.audit.bound`)."""
     seq = min(reached, SEQ_MAX)
-    return encode_before(seq) if searched is None else b64u_encode(searched.packed(seq))
+    return encode_before(seq, view=view) if searched is None else b64u_encode(searched.packed(seq))
 
 
-def decode_place(text: str) -> tuple[int, Search | None]:
-    """The parts of a cursor of `encode_place`; anything else is `400 request_invalid` as in `decode_before`. What it
-    says of the search only leaves out rows of whoever sends it: every row is read with the conditions of the list. A
-    cursor of the form of #4162 (`newest`, `seq`, `wg`) begins its search again at its place."""
+def decode_place(text: str, *, view: str = "") -> tuple[int, Search | None]:
+    """The parts of a cursor of `encode_place`; anything else is `400 request_invalid` as in `decode_before`, also one
+    of another `view`. What it says of the search only leaves out rows of whoever sends it: every row is read with the
+    conditions of the list. A cursor of the form of #4162 (`newest`, `seq`, `wg`) begins its search again at its
+    place."""
     try:
         if len(text) > paging.CURSOR_MAX:
             raise ValueError("cursor too long")
         packed = b64u_decode(text)
-        if packed[:1] == bytes([MARK]):
-            return unpacked(packed)
+        if packed[:1] in (bytes([MARK]), bytes([VIEWED])):
+            place, searched = unpacked(packed)
+            if searched.view != bytes.fromhex(view):
+                raise ValueError("not a cursor of this view")
+            return place, searched
+        if view:
+            return decode_before(text, view=view), None
         parts = json.loads(packed)
         if isinstance(parts, dict) and set(parts) == {"newest", "seq", "wg"}:
             seq, newest, wg = decode_before(encode_before(parts["seq"])), parts["newest"], parts["wg"]
@@ -299,10 +312,18 @@ def account_view(sort: str | None, window: Window) -> str:
     """What a cursor of the account audit says of its request: the order and the time window when the request names
     `sort`, also the list's own order over every time. Empty without `sort` alone, whose cursors stay as clients before
     the order hold them: such a cursor does not say of which window it is, so no request with `sort` takes one."""
-    if sort is None:
-        return ""
+    return "" if sort is None else _view(sort, window)
+
+
+def org_view(sort: str | None, filters: Mapping[str, Any], window: Window) -> str:
+    """The same of an org's audit, whose cursor belongs to the filters as well: 16 hexadecimal digits, empty without
+    `sort`. A digest, so no filter can be read from a cursor."""
+    return "" if sort is None else _view(sort, window, filters={name: str(value) for name, value in filters.items()})
+
+
+def _view(sort: str, window: Window, **further: Any) -> str:
     since, before = (None if at is None else format_time(at) for at in (window.since, window.before))
-    return hashlib.sha256(canonical({"before": before, "since": since, "sort": sort})).hexdigest()[:16]
+    return hashlib.sha256(canonical({"before": before, "since": since, "sort": sort, **further})).hexdigest()[:16]
 
 
 def row(record: tuple[Any, ...]) -> dict[str, Any]:
@@ -339,17 +360,19 @@ def list_audit(
     key: bytes,
     paged: bool = False,
     counted_task: bool = False,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`, `key` that of
     `agent_hub.audit.bound`. `paged`: the request names `before` or `limit`, so the page of a merge request's history
     gets its `total`. `counted_task`: the first page of the task `filters` names, with its `total`
-    (`task_window_statement`)."""
-    begun = walk.clock()
+    (`task_window_statement`). `sort`: the order the request names (`agent_hub.events.views.order`), never with
+    `target`. The cursor, `below` and what the walk answers are places (`agent_hub.audit.walk.Asked.place`)."""
+    begun, view = walk.clock(), org_view(sort, filters, window)
     counted = paged and filters.get("action") == HISTORY and set(filters) in _HISTORY_FILTERS
     role = org_role(connection, org, user)
     if role not in ("admin", "member"):
         raise HubError("not_found")
-    cursor, searched = (None, None) if before is None else decode_place(before)
+    cursor, searched = (None, None) if before is None else decode_place(before, view=view)
     # whatever the user may read by now, few workgroups or as an admin every row: the list goes on as of its start
     newest = None if searched is None else bound.opened(key, org, user, searched.bound)
     below = cursor if newest is None else newest + 1
@@ -362,8 +385,8 @@ def list_audit(
         clauses.append(readable)
         params.extend(values)
     if below is not None:
-        clauses.append("seq < %s::bigint")
-        params.append(below)
+        clauses.append("seq > %s::bigint" if sort == views.OLDEST else "seq < %s::bigint")
+        params.append(SEQ_MAX - below if sort == views.OLDEST else below)
     for name, value in filters.items():
         if name == "action":
             clauses.append("(action = %s OR left(action, %s) = %s)")
@@ -380,21 +403,21 @@ def list_audit(
         count = history_count(org, filters=filters, window=window) if counted else None
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
-        searched = None
+        searched, last = None, found[:limit][-1][0] if found else 0
     else:
         reader = None if member is None else (member, _workgroups(connection, org, member))
-        asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
+        oldest, named = sort == views.OLDEST, bytes.fromhex(view)
+        asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader, oldest, named)
         page, total = _plain(
             connection, asked, cursor, searched, limit, newest=newest, key=key, counted_task=counted_task, begun=begun
         )
         found, full_window_low, searched = page.records, page.reached, page.searched
+        last = asked.place(found[:limit][-1][0]) if found else 0
         if counted:
             total = _member_total(connection, asked, until=begun + 2 * walk.PAGE_SECONDS)
     rows = [row(record) for record in found[:limit]]
-    if len(found) > limit:
-        next_before: str | None = encode_place(rows[-1]["seq"], searched)
-    else:
-        next_before = None if full_window_low is None else encode_place(full_window_low, searched)
+    reached = last if len(found) > limit else full_window_low
+    next_before = None if reached is None else encode_place(reached, searched, view=view)
     return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows), **total}
 
 
@@ -480,7 +503,8 @@ def _plain(
     task (`_task_records`), else by the steps of `agent_hub.audit.walk`, whose total is named when they reached the
     end or found more than it counts. `newest`: the opened bound of `searched` (`agent_hub.audit.bound`). `begun`: when
     the request began (`walk.clock`)."""
-    records = _task_records(connection, asked, limit, until=begun + walk.PAGE_SECONDS) if counted_task else None
+    windowed = counted_task and not asked.oldest
+    records = _task_records(connection, asked, limit, until=begun + walk.PAGE_SECONDS) if windowed else None
     if records is not None:
         found, reached, total = _task_window(records)
         return walk.Page(found, reached), total

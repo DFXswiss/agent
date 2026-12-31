@@ -40,7 +40,8 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    Review 2 comes only after the light checks ("Review 2 waits for the light checks" below).
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
-   `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
+   `CHECKS_WAIT`, while the hub leads earlier where nothing makes them green by itself ("The hub leads" below). With
+   the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
    red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
    still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`. While the
    hub's writer re-runs red checks itself (`Facts.hub_reruns`, ADR-1661 step 5) it alone does: the machine orders no
@@ -177,7 +178,8 @@ older clean review of a run could carry (`Facts.carriable`), a newly observed he
 judgement before the run's job is given. A carried Review 1 starts no light checks of the head (ADR-902 dispatches them
 on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
 gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
-repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
+repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655). While
+the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names the one carry.
 
 **A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
 2 of an earlier head over to a head that only takes the base branch in or changes only CSV files (ADR-3588,
@@ -245,8 +247,14 @@ every decision is the one above):
   Review 2 of a head with a clean Review 1 and green light checks is ordered while the turn runs, too: the session has
   nothing to push to that head (DFXswiss/agent#2488 stood still for hours that way).
 - A red light check of the head ends the wait for Review 1 also without the light checks on push (`_ends_wait`).
-- A light run that only its time limit ended (`Facts.timed_out`) is started once more by the hub after a clean Review 1
-  (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it before it orders a fix (`State.limited`).
+- A light run that only its time limit, or a proven failure of a runner or of GitHub, ended (`Facts.timed_out`) is
+  started once more by the hub after a clean Review 1 (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it
+  before it orders a fix (`State.limited`).
+- The wait for the checks has one deadline per head: `CHECKS_WAIT` counts from the first time the head waited for them
+  (`State.checks_since`), not anew with every return to the step. Where nothing makes them green by itself (`_stuck`:
+  `checks_held`, or light checks without a run) the job `ask` comes after `LIGHT_WAIT` (`State.stuck_since`), counted
+  for missing light checks from the hub's newest start of them (`Facts.light_tried`), and at once when the planner's
+  recovery was lost as well (`Facts.light_lost`). Once a check runs, that job is over (`_cause_over`).
 - A pull request that waits for a person (`Facts.held`) gets every job before Ready and the merge; only those two wait
   for the person (ADR-3398): the finished head rests in `done` with the reason `person_wait`.
 - Every wait has a named reason (`_named`): the turn, a review, a fix, the person, Ready, the merge. A wait without one
@@ -804,8 +812,8 @@ class Facts:
     """The pull request waits for a person (`agent_hub.personwaits`, ADR-1517), read only while the hub leads: its Ready
     and its merge wait, nothing before them (ADR-3398)."""
     timed_out: tuple[int, ...] = ()
-    """The red check runs of the head that only their time limit ended, when no other check of it is red
-    (`store.timed_out_of`); empty while the hub does not lead."""
+    """The red check runs of the head that only their time limit or a proven failure of a runner or of GitHub ended,
+    when no other check of it is red (`store.timed_out_of`); empty while the hub does not lead."""
     fix_open: bool = False
     """Auto-fix (ADR-1088) ordered the conflict of the head and that order still stands (`autofix.store.repairing`),
     read only while the hub leads: the machine orders no second one."""
@@ -819,6 +827,13 @@ class Facts:
     """The hub knows that the light checks of the head have no run (`store.light_absent`) or, where the platform runs
     them itself (`light.PLATFORM`), that they have not begun since the clean Review 1 or stopped (`light_begun`); False
     while it does not know. Read only while the hub leads."""
+    light_lost: bool = False
+    """The planner asked `ci_lost` for the head in its present open cycle (`agent_hub.prflow.live.starts_of`): its start
+    of the light checks and the recovery brought no run, and it plans no further one. Read only while the hub leads and
+    the light checks are missing (`light_absent`)."""
+    light_tried: datetime | None = None
+    """When the hub claimed its newest start or recovery of those light checks; None without one. Read as
+    `light_lost`."""
     hold_read: bool = False
     """The hub read what holds the head from its Ready or its merge (`finish.hold_of`); only while the hub leads and the
     checks of the head are green."""
@@ -1215,8 +1230,8 @@ class State:
     """When the wait `merge_unknown` of the head began (point 4a, bounded by `MERGE_WAIT`); None outside it. A new job,
     step or head clears it."""
     limited: tuple[int, ...] = ()
-    """The runs of the head that only their time limit ended (`Facts.timed_out`) whose second start the machine waits
-    for, or waited for: a later red head of other runs is a red head."""
+    """The runs of the head that something outside the change ended (`Facts.timed_out`) whose second start the machine
+    waits for, or waited for: a later red head of other runs is a red head."""
     limited_since: datetime | None = None
     """When that wait began."""
     silent_since: datetime | None = None
@@ -1261,6 +1276,14 @@ class State:
     """Until when the wait lasts at the latest while the facts stay as they are, for a wait whose end the rest of the
     state does not tell. It decides nothing: `nextstep` shows it (ADR-3368). Every decision starts without it,
     so an end never outlives the wait it was named for (`decide`)."""
+    checks_since: datetime | None = None
+    """Since when the head waits for its checks while the hub leads, whatever steps came between: `CHECKS_WAIT` counts
+    once per head from here (`_checks_end`). The end of its light checks (`_unstuck`) and the job `ask` of that wait
+    clear it, and so does a new head; a fork's run starts it anew (`_checking`)."""
+    stuck_since: datetime | None = None
+    """Since when nothing makes those checks green by itself: they are held (`CHECKS_HELD`), or no run of the light
+    checks exists (`_stuck`). It bounds the wait by `LIGHT_WAIT` and stays with the job `ask` it led to, whose cause is
+    over once a check runs (`_cause_over`)."""
     endless: bool = False
     """No time ends the wait, although the step's job alone would tell one: `nextstep` shows no end. As `wait_until` it
     decides nothing, and every decision starts without it."""
@@ -1314,6 +1337,8 @@ class State:
             **({"fork_wait": True} if self.fork_wait else {}),
             **({"held_run": self.held_run} if self.held_run is not None else {}),
             **({"wait_until": format_time(self.wait_until)} if self.wait_until is not None else {}),
+            **({"checks_since": format_time(self.checks_since)} if self.checks_since is not None else {}),
+            **({"stuck_since": format_time(self.stuck_since)} if self.stuck_since is not None else {}),
             **({"endless": True} if self.endless else {}),
             **({} if self.taken is None else {"taken": [str(self.taken[0]), format_time(self.taken[1])]}),
             "step": self.step,
@@ -1391,6 +1416,9 @@ class State:
             or (value["step"] == CHECKS and value.get("wait_reason") == FORK_HEAD),
             held_run=value.get("held_run"),
             wait_until=None if value.get("wait_until") is None else parse_time(value["wait_until"]),
+            # neither in a state stored before the one deadline of a head
+            checks_since=None if value.get("checks_since") is None else parse_time(value["checks_since"]),
+            stuck_since=None if value.get("stuck_since") is None else parse_time(value["stuck_since"]),
             endless=value.get("endless") is True,
             step=value["step"],
             repo=value["repo"],
@@ -1520,6 +1548,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     state = _observed(facts, state, now)
     if state.hidden_since is not None and not hidden(facts, state):
         state = _waiting(replace(state, hidden_since=None), NO_WHY)  # the facts are fresh again, or a session got it
+    state = _unstuck(facts, state)
     if state.waiting and (
         (facts.records and outdated(cast(Order, state.order))) or (state.step == ASKED and _cause_over(facts, state))
     ):
@@ -1702,7 +1731,8 @@ _CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON, *SESSION_HOLDS, NOT_MERGED)
 
 def _cause_over(facts: Facts, state: State) -> bool:
     """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
-    ended, also with rows of the heavy runs still open (`ROWS_OPEN`), or the review run has a valid result. The head's
+    ended, also with rows of the heavy runs still open (`ROWS_OPEN`), checks that could not turn green by themselves
+    run (`State.stuck_since`), or the review run has a valid result. The head's
     steps go on with it. The job of a finished head is over when something else holds it now, when a check went red,
     rows of the heavy runs are open or a review found a defect, when another request for changes came or none it came
     for stands any more, or when the changes a person requested were ordered often enough (`REOFFERS`): then the
@@ -1726,7 +1756,9 @@ def _cause_over(facts: Facts, state: State) -> bool:
         defects = any(found is not None and found.result == DEFECTS for found in (facts.review1, facts.review2))
         return now_held or waits or defects or facts.ci in ("failure", ROWS_OPEN)
     if order.reason == CHECKS_REASON:
-        return facts.ci in ("success", "failure", ROWS_OPEN)
+        # a job for checks nobody started, or held ones, is over as well once a check of the head runs
+        runs = state.stuck_since is not None and facts.wait[0] == CHECKS_PENDING
+        return runs or facts.ci in ("success", "failure", ROWS_OPEN)
     review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
     return order.reason == NO_VERDICT and review is not None and review.result != INVALID
 
@@ -2630,7 +2662,8 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     checks nobody started (module docstring, "A branch in a fork"). A delivered job `fix_checks` of the head stays its
     job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`). While
     the hub leads, that wait would offer the job for the rows again at a head whose light checks are not green
-    (`_rows_over`), so the head waits for its checks instead."""
+    (`_rows_over`), so the head waits for its checks instead, and the limit counts once per head (`_checks_end`): a head
+    that comes back to this step after it asks at once."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
             return _waiting(state, facts.wait, _checked_until(facts, state, now))
@@ -2640,24 +2673,73 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     if entered:
         state = _step(state, CHECKS, now)
     if facts.wait[0] == FORK_HEAD:
-        state = replace(state, fork_wait=True)
+        state = replace(state, fork_wait=True, checks_since=None)
     elif state.fork_wait and facts.wait[0] in (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING):
-        state = replace(state, fork_wait=False, since=now)  # a run appeared: the wait for the checks starts now
-    elif not (entered or state.fork_wait):
-        state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+        # a run appeared: the wait for the checks starts now
+        state = _counted(facts, replace(state, fork_wait=False, since=now, checks_since=None), now)
+    elif not state.fork_wait:
+        state = _counted(facts, state, now)
+        if facts.leads and (now > _checks_end(facts, state) or (facts.light_lost and _stuck(facts))):
+            asked = _ask(state, now, make_id, CHECKS_REASON)
+            return replace(asked, checks_since=None, stuck_since=state.stuck_since if _stuck(facts) else None)
+        if not (entered or facts.leads):
+            state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
     if state.step != CHECKS:
         return state
     return _waiting(state, facts.wait, _checked_until(facts, state, now))
 
 
+def _stuck(facts: Facts) -> bool:
+    """Nothing makes the pending checks of the head green by itself: they are held, or the hub knows that no run of its
+    light checks exists although one is owed (`Facts.light_absent`). Never while the facts cannot be read, nor for a
+    fork's head, whose reasons are others."""
+    return facts.wait[0] == CHECKS_HELD or (facts.wait[0] == LIGHT_MISSING and facts.light_absent)
+
+
+def _unstuck(facts: Facts, state: State) -> State:
+    """While the hub leads, the state without the start of a wait for the checks that is over, in whatever step it is:
+    every light check of the head passed (`State.checks_since`), or a check of it runs or ended (`State.stuck_since`),
+    which the job `ask` still needs (`_cause_over`)."""
+    if facts.leads and facts.ci in ("success", ROWS_OPEN):
+        state = replace(state, checks_since=None)
+    if state.step != ASKED and (facts.ci != "pending" or facts.wait[0] == CHECKS_PENDING):
+        state = replace(state, stuck_since=None)
+    return state
+
+
+def _counted(facts: Facts, state: State, now: datetime) -> State:
+    """While the hub leads, the step `checks` with the starts its ends count from (`_checks_end`)."""
+    if not facts.leads:
+        return state
+    stuck = None if facts.wait[0] == CHECKS_PENDING else state.stuck_since
+    if _stuck(facts):
+        stuck = stuck or now
+    return replace(state, checks_since=state.checks_since or state.since, stuck_since=stuck)
+
+
+def _checks_end(facts: Facts, state: State) -> datetime:
+    """When the step `checks` asks: `CHECKS_WAIT` after the head began to wait for its checks (`State.checks_since`)
+    and, where nothing makes them green by itself (`_stuck`), `LIGHT_WAIT` after that began and after the hub's newest
+    start of missing light checks, if that is earlier. Without a hub that leads, and beside a job of the head,
+    `CHECKS_WAIT` after the step's wait began."""
+    if not facts.leads or state.step != CHECKS:
+        return _began(state) + CHECKS_WAIT
+    limit = (state.checks_since or _began(state)) + CHECKS_WAIT
+    if state.stuck_since is None or not _stuck(facts):
+        return limit
+    tried = facts.light_tried if facts.wait[0] == LIGHT_MISSING else None
+    return min(limit, max(state.stuck_since, tried or state.stuck_since) + LIGHT_WAIT)
+
+
 def _checked_until(facts: Facts, state: State, now: datetime) -> datetime | None:
     """`State.wait_until` of the wait for the checks (`_checking`): only for one the reader could not read, whose reason
-    alone names no end, and where a carried Review 1 ends it earlier (`_expired`). A fork's head waits without one."""
+    alone names no end, and where the wait ends earlier than `CHECKS_WAIT` after the step began (`_checks_end`, or a
+    carried Review 1, `_expired`). A fork's head waits without one."""
     fork = state.fork_wait or facts.wait[0] == FORK_HEAD
-    limit = None if fork else _began(state) + CHECKS_WAIT
+    limit = None if fork else _checks_end(facts, state)
     until = _expired(facts, state, _carried(facts, state, 1), limit, now)
     told = fork or facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING)
-    return None if told and until == limit else until
+    return None if told and until == (None if fork else _began(state) + CHECKS_WAIT) else until
 
 
 def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -2714,7 +2796,7 @@ def _red(
         if told and (works or why == before.reason):
             return _unpushed(facts, state, now, make_id)
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
-        # the hub starts a light run that only its time limit ended once more, after a clean Review 1 of the head
+        # the hub starts a light run that nothing in the change ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)
         limited_since = state.limited_since or now
         if now - limited_since <= RERUN_WAIT:
@@ -2724,7 +2806,7 @@ def _red(
     kept = {} if running is None else {"tries": state.tries}
     # The budget applies also to retry candidates from an earlier build of the facts (ADR-1467).
     # Nor where the platform runs the light checks itself: its GitHub runs are no light checks (`light.PLATFORM`).
-    # Nor after the hub's second start of a run its time limit ended: that start is the head's one retry.
+    # Nor after the hub's second start of such a run (`State.limited`): that start is the head's one retry.
     retry = not (state.limited or light.manual_retry(facts.repo) or light.platform_runs(facts.repo))
     if retry:
         state = _hub_retries(facts, state, now)

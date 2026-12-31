@@ -41,9 +41,17 @@ export interface SortChoice {
   readonly label: string;
 }
 
+/** How two items compare. */
+export interface Compare<T> {
+  (a: T, b: T): number;
+  /** The order is one of the whole list alone (every order by name): while a further page is not read yet, or could not
+   *  be, the items keep the order they came in and the page says so (`calm/orders.ts`). */
+  readonly whole?: boolean;
+}
+
 /** An order of the list the shell sorts itself. */
 export interface SortDef<T> extends SortChoice {
-  readonly compare: (a: T, b: T) => number;
+  readonly compare: Compare<T>;
 }
 
 /** What the hub does to the list of a page. */
@@ -103,7 +111,8 @@ interface ShellProps {
   /** What the sub-page says about its list as a whole, between the heading and the filters: the scope the list is
    *  read for (a period switch), the facts of the thing whose items it lists. Never a second list. */
   readonly intro?: ReactNode;
-  /** Prefix of the test ids: `<testId>.back`, `.title`, `.intro`, `.changed`, `.count`, `.sort`, `.rows`, `.none`. */
+  /** Prefix of the test ids: `<testId>.back`, `.title`, `.intro`, `.changed`, `.count`, `.sort`, `.reading`, `.rows`,
+   *  `.none`. */
   readonly testId?: string;
 }
 
@@ -359,7 +368,10 @@ function Listed<T>(
   const { items, text, held, matches, sorts, query, values, testId = 'calm.list' } = props;
   const { t, locale } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
-  const sort = chosen(sorts, sortValue);
+  const wanted = chosen(sorts, sortValue);
+  // an order of the whole list waits for its last page, also after a failed read; until then the items stand as given
+  const waiting = props.hasMore === true && wanted?.compare.whole === true;
+  const sort = waiting ? undefined : wanted;
   const reading = props.ready === false;
   const shown = useMemo(() => {
     if (reading) return [];
@@ -395,10 +407,11 @@ function Listed<T>(
   // a filter the hub applied can leave no item at all: the caller's words stand, and a screen reader hears that none
   // matches
   const left = none ?? (own && !partial && narrowed ? 'calm.list.none' : null);
-  // the search, the filters of the shell and of the page, and the order: a change of it is said to a screen reader. The
-  // hub is asked for a typed text only after a pause, so the view of its list is the one it was asked for
+  // the search, the filters of the shell and of the page, and the order: a change of it is said to a screen reader; an
+  // order that waits is one once it applies. The hub is asked for a typed text only after a pause, so the view of its
+  // list is the one it was asked for
   const view = JSON.stringify([
-    byHub?.asked ?? [{ ...values, [SEARCH_KEY]: query.trim() }, sort?.id ?? ''],
+    byHub?.asked ?? [{ ...values, [SEARCH_KEY]: query.trim() }, (sort ?? sorts?.[0])?.id ?? ''],
     (props.custom?.chips ?? []).map((chip) => [chip.key, chip.value]),
     outside,
   ]);
@@ -429,6 +442,11 @@ function Listed<T>(
         testId={`${testId}.changed`}
       />
       {ordered && head}
+      {waiting && !reading && (
+        <p role="status" className="text-sm text-gray-600" data-testid={`${testId}.reading`}>
+          {t('calm.list.sort.reading')}
+        </p>
+      )}
       {reading ? (
         props.empty
       ) : (
