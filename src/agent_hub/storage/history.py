@@ -1960,14 +1960,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_hook_health": (
             "cursor",
             "one row per compared GitHub webhook, replaced by each pass of the ledger job: how far its list of"
-            " deliveries was compared, its walk, its lease and its open gap counts; what it compared stays in"
+            " deliveries was compared, its walk, its lease, its open gap counts and which hook signed it in GitHub's"
+            " three days (20261231181500_github_hook_signing); what it compared stays in"
             " gh_delivery_gap and github_delivery_raw (ADR-2032 S1, 20261222182000_github_delivery_ledger)",
         ),
         "gh_delivery_gap": (
             "kept",
             "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
             " 20261222182000_github_delivery_ledger); asks, asked_at, ask_at and ask_pending are the redelivery's"
-            " cursor, every answer kept in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
+            " cursor, every answer kept in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery);"
+            " reason changes at most once, with the closing, to that of a refusal"
+            " (20261231101500_github_delivery_gap_reason)",
         ),
         "gh_redelivery": (
             "kept",

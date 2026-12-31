@@ -821,6 +821,7 @@ gh_hook_health: webhooks | hook:code kind:code created_at:time updated_at:time l
   listed_at:time error:code error_at:time budget_unknown:flag import_reason:code import_at:time import_since:time
   import_until:time import_before:time open_failed:number open_signature:number open_unstored:number accepted_at:time
   ask_hold_until:time ask_holds:number address_state:code address_at:time armed_through:time unlisted_until:time
+  signing:json
 gh_label: webhooks | id:number repository_id:number name:clear color:code deleted:flag fact_digest:bytes seq:number
   written_at:time source:code owner:code
 gh_owner_map: webhooks | id:uuid owner:code org_id:uuid requested_by:uuid requested_at:time confirmed_by:uuid
