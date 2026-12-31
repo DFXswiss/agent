@@ -197,7 +197,9 @@ def test_the_states_a_hub_of_the_release_before_wrote_are_read_and_replaced(hub:
     time. The watchdog reads it, and the next frame replaces it, because nothing says how old it is."""
     device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000004")
     connected, _ = _connect(hub, device, ONE)
-    states = "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, 'idle') WHERE device_id = %s"
+    states = (
+        "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, 'idle') WHERE device_id = %s"
+    )
     assert _old_code(hub, states, session, device) == 1
     with hub.pool.connection() as connection:
         assert watchdog.heard(connection, device, session).named == "idle"
@@ -277,7 +279,9 @@ def test_a_session_works_over_a_split_heartbeat_and_a_reconnect(hub: HubHarness,
         assert _do(hub, presence.heartbeat, device, now=hub.clock(), states=states, **beat).current
         assert works()
     assert works(watchdog.HEARD_SECONDS - 1)
-    assert not works(watchdog.HEARD_SECONDS)
+    # the frames of three heartbeats named it no more: the last of them drops what the first one said
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(watchdog.HEARD_SECONDS), **beat).current
+    assert not works()
     assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(session): "idle"}, **beat).current
     assert not works()  # the newest frame names it: its word counts
     hub.clock.advance(watchdog.HEARD_SECONDS)

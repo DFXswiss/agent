@@ -72,15 +72,16 @@ def placed_on(desk: Desk, session: str) -> Any:
     return desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
 
 
-def waiting_with_a_prompt(desk: Desk, state: str) -> tuple[str, str, str]:
+def waiting_with_a_prompt(desk: Desk, state: str, *, waited: float = 1) -> tuple[str, str, str]:
     """A task whose main session waits (`idle`, or `suspended` by the idle timer) and holds a follow-up prompt the
-    device never delivered; `(task, session, prompt)`."""
+    device never delivered, which came after `waited` seconds; `(task, session, prompt)`."""
     task, first = desk.started()
     device = placed_on(desk, first)
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
     if state == "suspended":
         desk.transition(first, "suspended", device=device)
-    desk.hub.clock.advance(1)
+    desk.hub.clock.advance(waited)
+    keep_online(desk)
     follow = desk.prompt_event(desk.scene.writer, task)
     assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
     return task, first, str(follow["header"]["id"])
@@ -707,6 +708,8 @@ def test_a_start_its_device_names_further_on_is_not_placed_again_for_reports_38_
 def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
     """One frame of a heartbeat of the session's device, as its live channel stores it."""
     device = UUID(str(desk.session(session)["device_id"]))
+    # a heartbeat counts only for a device bound to its organization, as an enrollment stores it
+    desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, device)
     [(instance, connected_at, capacity)] = desk.rows(
         "SELECT p.hub_instance, p.connected_at, d.capacity FROM hub.device_presence p"
         " JOIN hub.device d ON d.id = p.device_id WHERE p.device_id = %s",
@@ -772,7 +775,7 @@ def test_a_pass_between_the_first_frames_of_a_connection_ends_no_session(desk: D
 def test_a_turn_right_after_its_prompt_is_seen(desk: Desk) -> None:
     """Review 2 of #4613: a session idle for long took a prompt, a heartbeat named it at work 5 s later, and the turn
     ended before the next heartbeat. The margin for the end of the last turn hid it, and the prompt ran again."""
-    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    task, first, _follow = waiting_with_a_prompt(desk, "idle", waited=3600)
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
     keep_online(desk)
     heartbeat_names(desk, first, "idle")
