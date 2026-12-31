@@ -10,9 +10,9 @@ twice. Whichever of the two comes first is the ping of the end:
   hub's ID: the delivery acknowledges both (`journal.ping_delivered`), at once when the session saw the ping before.
   The ping may wake the session again for its whole window, since the hub asks because it was not told. A ping takes one
   ID of the hub: a second one listed for the same subagent (an earlier end) is a ping of its own.
-- `told(...)`: this device handles the end only after the hub listed it. The listed ping, stored with the hub's ID as its
-  own (`hub_id` = `id`), tells that end when it was stored after it, and no second one is made. One stored before it
-  tells an earlier end, listed late while the subagent worked again.
+- `told(...)`: this device handles the end only after the hub listed it. The listed ping, stored with the hub's ID as
+  its own (`hub_id` = `id`), tells that end when it was stored after it, and no second one is made. One stored before
+  it tells an earlier end, listed late while the subagent worked again.
 
 A subagent whose parent was an earlier session, and one this device knows no instruction of, keep the hub's ID.
 """

@@ -63,7 +63,7 @@ end. Without that row (the first pass ever, or a restored hub) it looks back `MI
 provider is no end of the turn, however long ago it was: the runner may still continue it. When the runner gives it up,
 it ends the subagent's session, and that end is found like any other. The runner gives its own ping of such an end an ID
 the hub cannot know; it recognizes the hub's ping as the same end and wakes the session once
-(`agent_runner.pings.reconcile`).
+(`agent_runner.pings.same_end`).
 
 Every attempt writes the audit row `session.wake {step, step_id, cause, attempt, attempts}` and giving up the row
 `session.wake_undelivered {step, step_id, reason, attempts}`.
