@@ -7,7 +7,6 @@ import '../i18n/lazy/pulls';
 import {
   type AutoFix,
   type AutoMerge,
-  caughtUp,
   type LinkList,
   type PullCounts,
   type PullLink,
@@ -51,29 +50,21 @@ export function linkList(state: PullsState, key: string): LinkList {
   return state.lists[key] ?? EMPTY;
 }
 
-/** A read of the list begins (`seen`: after the frames kept so far). With `keep` the code of the read that failed before
- *  stays until this one answers. */
+/** A read of the list begins. With `keep` the code of the read that failed before stays until this one answers. */
 export function listLoading(store: Store, key: string, keep = false): void {
   store.update('pulls', (state) => {
     const list = linkList(state, key);
-    const loading = { ...list, status: 'loading' as const, code: keep ? list.code : null, seen: state.arrived };
+    const loading = { ...list, status: 'loading' as const, code: keep ? list.code : null };
     return { ...state, lists: { ...state.lists, [key]: loading } };
   });
 }
 
 export function listFailed(store: Store, key: string, code: string): void {
-  store.update('pulls', (state) => {
-    const { seen: _seen, ...list } = linkList(state, key);
-    const lists = { ...state.lists, [key]: { ...list, status: 'error' as const, code } };
-    return { ...state, lists, arrived: stillArrived(state, lists) };
-  });
+  store.update('pulls', (state) => ({
+    ...state,
+    lists: { ...state.lists, [key]: { ...linkList(state, key), status: 'error', code } },
+  }));
 }
-
-const NO_FRAMES: PullsState['arrived'] = {};
-
-/** The frames kept for the lists that are being read: none once no read runs. */
-const stillArrived = (state: PullsState, lists: PullsState['lists']): PullsState['arrived'] =>
-  Object.values(lists).some((list) => list.status === 'loading') ? state.arrived : NO_FRAMES;
 
 /** The hub's figures of a workgroup's open list (its first page): `counts` and, while the hub has the feature
  *  `pulls_stale_by_person` on, `stalePeople` (PR-STALE-BY-PERSON). */
@@ -117,8 +108,8 @@ export function storedTotal({ total, ids, nextCursor }: LinkList): number | null
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
- *  supersedes the device answer of its pull request (`supersede`), and one a frame told of since the read began takes that
- *  over (`caughtUp`). */
+ *  supersedes the device answer of its pull request (`supersede`). Each row stands as the hub answered it, also over a
+ *  frame `pr_watch` that arrived meanwhile: the frame `pr_links` follows every commit that stores something else. */
 export function listPage(
   store: Store,
   key: string,
@@ -131,9 +122,8 @@ export function listPage(
     const known = linkList(state, key);
     const links = { ...state.links };
     let status = state.status;
-    for (const row of items) {
-      const id = idOf(row);
-      const item = caughtUp(row, state.arrived[id], known.seen?.[id]);
+    for (const item of items) {
+      const id = idOf(item);
       status = supersede(status, links[id], item);
       links[id] = item;
     }
@@ -153,7 +143,7 @@ export function listPage(
       ...state.lists,
       [key]: { ids, nextCursor, status: 'ready' as const, code: null, ...figureFields(kept) },
     };
-    return { ...state, links, status, lists, arrived: stillArrived(state, lists) };
+    return { ...state, links, status, lists };
   });
 }
 

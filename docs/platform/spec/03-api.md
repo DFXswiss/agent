@@ -6519,7 +6519,8 @@ A refused client waits the
     The job `contexts.link_states` sends it with `fork: true` for each link whose stored row says since its pass that the pull request is from a fork (contracts/changes/PR-LINK-FORK.md);
     the build of the facts of such a pull request wakes that job, and a frame without `fork` says nothing of it.
 - Frame: `pr_links`
-  - Data: `{org_id, wg_id}`: the hub stored another state, list membership or figure of the workgroup's linked pull requests (contracts/changes/PULLS-LINKS-FRAME.md), sent after that commit by the job `contexts.link_states`, by a member's change of a link and by a device's report; only to readers of the workgroup; content-free, the client reads the lists and figures it shows again
+  - Data: `{org_id, wg_id}`: the hub stored another state, list membership, figure, kept watch state or `untold` of the workgroup's linked pull requests, not merely newer times of them (contracts/changes/PULLS-LINKS-FRAME.md);
+    sent after that commit by the job `contexts.link_states`, by a member's change of a link and by a device's report; only to readers of the workgroup; content-free, the client reads the lists and figures it shows again
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `platform_ops_sources`

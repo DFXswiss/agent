@@ -20,8 +20,17 @@ It is sent after the commit that stored this, so a read that begins with the fra
 - by a device's report of outcomes, once their states are stored: each of its links has another outcome, which its row names.
 
 A request that changed nothing sends none, such as a person set who was set already.
-A pass that changed nothing sends none, and neither does one that only took over a newer check of the same conflict watch.
-The kept state of the watch and `untold` of a row reach the client in the frame `pr_watch`, as before.
+A pass that changed nothing sends none.
+
+The kept state of the watch and `untold` of a row reach the client in the frame `pr_watch` first, before the row is stored.
+Once a pass stored them, `pr_links` follows as for every other change, because a list read in between answered the row of before.
+Of these two parts of a row only what they say counts:
+
+- of `watch`: `state`, `conflict_since` (another conflict) and `current`;
+- of `untold`: whether it is there, `basis` and `reason`, and of its `read` (the failure of the hub's reader) `source`, `code` and `status`.
+
+A pass that only took over other values of them sends none, so a check of the watch that found the same sends no frame: `checked_at`, `told_at` and `text` of `watch`, `since` of `untold`, and the times, the points left and GitHub's message of `read`.
+A pass sends at most one frame per transaction, however many rows it changed in it.
 
 ## What begins a pass
 
@@ -41,6 +50,7 @@ These events begin a pass at once, after their own commit:
 - a decision of the hub after which the auto-merge of a link shows another state or reason.
 
 The hub's own reads of named pull requests begin it after the commit of each repository, before the next one is read.
+The jobs that settle or audit a conflict watch begin it after each commit that stored something, before their next transaction.
 A pass works out every link that goes on or owes an obligation.
 
 Every other input of a link's stored row follows at the next pass of the interval of 10 s, whether it is named here or not.
@@ -57,6 +67,7 @@ A change on a link that is stored as ended follows in the walk over the ended li
 
 - The web client reads the lists and figures it shows again at the frame: the first read at once, and what arrives while it runs as one more read after it.
   It does the same after every new connection of the stream, because it may have missed frames while it had none.
+- It shows a frame `pr_watch` on a row it holds at once, and a row of a list always replaces that, whichever of the two arrived first.
 - A client of before ignores the frame and goes on as it did.
 
 ## Fixtures

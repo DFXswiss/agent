@@ -19,7 +19,7 @@ from agent_hub.pulls import handoff, linked
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
-from agent_hub.tasks import hub_outcomes
+from agent_hub.tasks import completion, hub_outcomes
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.automerge import test_merge_orders as merge_orders
 from tests.platform.hub.contexts import test_hub_booking as booking
@@ -102,6 +102,97 @@ def test_a_pass_tells_a_changed_list_once_and_nothing_else(
     link_pass(checkpoints)
     assert told(published) == one(checkpoints)
     assert tags(page(checkpoints, state="open")) == [first]
+
+
+def test_another_reason_of_an_untold_conflict_is_told_once_and_a_newer_check_is_not(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """Neither the state nor a figure changes with the reason, so the frame has to follow the stored row itself; a
+    report that only checked again stores its time and says nothing."""
+    test_pr_watch.scene(checkpoints)
+    assert test_pr_watch.report(checkpoints, test_pr_watch.item(reason="identity"))[0] == 200
+    watch_bound.later(checkpoints, watch.BOUND_S)
+    assert test_pr_watch.report(checkpoints, test_pr_watch.item(reason="identity"))[0] == 200
+    stored_states(checkpoints)
+    told(published)
+
+    def reason() -> str:
+        [row] = checkpoints.outbox.desk.rows("SELECT shown->'untold'->>'reason' FROM hub.pr_link_state")
+        return str(row[0])
+
+    assert reason() == "identity"
+    for frames in (1, 0):
+        assert test_pr_watch.report(checkpoints, test_pr_watch.item(reason="pending"))[0] == 200
+        assert link_pass(checkpoints) == 1
+        assert (reason(), told(published)) == ("pending", one(checkpoints) * frames)
+
+
+READ = {"source": "hub", "code": "forbidden", "status": 403, "at": "2026-12-31T10:00:00.000Z", "remaining": 10}
+SHOWN: dict[str, Any] = {
+    "watch": {
+        "state": "conflict",
+        "checked_at": "2026-12-31T10:00:00.000Z",
+        "conflict_since": "2026-12-31T09:00:00.000Z",
+        "told_at": None,
+        "current": True,
+    },
+    "untold": {"since": "2026-12-31T09:00:00.000Z", "basis": "conflict", "reason": "reader", "read": READ},
+}
+LATER = "2026-12-31T11:00:00.000Z"
+
+
+@pytest.mark.parametrize(
+    ("part", "change", "counts"),
+    [
+        ("watch", {"state": "clean"}, True),
+        ("watch", {"conflict_since": LATER}, True),
+        ("watch", {"current": False}, True),
+        ("watch", {"checked_at": LATER}, False),
+        ("untold", {"reason": "pending"}, True),
+        ("untold", {"basis": "read"}, True),
+        ("untold", {"read": {**READ, "code": "throttled"}}, True),
+        ("untold", {"read": {**READ, "status": 500}}, True),
+        ("untold", {"since": LATER}, False),
+        ("untold", {"read": {**READ, "at": LATER, "remaining": 9, "reset_at": LATER}}, False),
+        ("watch", None, True),
+        ("untold", None, True),
+    ],
+)
+def test_the_frame_follows_what_a_row_means_and_not_its_times(
+    checkpoints: Checkpoints,
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    part: str,
+    change: dict[str, Any] | None,
+    counts: bool,
+) -> None:
+    """The fields the contract counts, each alone, of an ended link: no figure and no filter takes any of them."""
+    task, _session = checkpoints.outbox.session()
+    link = made(checkpoints, task, 1, outcome="merged")
+    facts = {**SHOWN, "auto_merge": None, "obligation": None}
+    monkeypatch.setattr(linkstates, "shown_of", lambda *_args: {(1, link): facts})
+    link_pass(checkpoints)
+    told(published)
+    facts = {**facts, part: None if change is None else {**SHOWN[part], **change}}
+    assert link_pass(checkpoints) == 1
+    assert told(published) == one(checkpoints) * counts
+
+
+def test_a_pass_over_many_changed_rows_tells_once_for_each_transaction(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    task, _session = checkpoints.outbox.session()
+    links = [made(checkpoints, task, number) for number in range(1, 501)]
+    for link in links:
+        watched(checkpoints, link, "conflict")
+    stored_states(checkpoints)
+    told(published)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link_watch SET conflict_since = conflict_since + interval '1 minute'"
+    )
+    assert link_pass(checkpoints) == len(links)
+    assert told(published) == one(checkpoints) * (len(links) // linkstates.CHUNK)
 
 
 def test_a_figure_that_changes_without_a_row_is_told(
@@ -388,6 +479,46 @@ def test_a_conflict_the_bound_audits_begins_the_pass(checkpoints: Checkpoints, w
     for audited in (1, 0):
         assert jobs.pr_watch_untold(job_context(checkpoints)) == audited
         assert woken == [linkstates.JOB]
+
+
+@pytest.mark.parametrize("stored", ["an end the reader keeps", "a booked outcome", "an audited conflict"])
+def test_what_a_job_stored_begins_the_pass_before_its_next_transaction(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str], stored: str
+) -> None:
+    """The first change is committed when the transaction after it waits for a lock or fails, as here, so its pass has
+    begun by then."""
+    scene = checkpoints.scene
+    links = [(UUID(str(scene.wg)), 1, link, UUID(uuid7())) for link in (TAG, OTHER)]
+    begun: list[list[str]] = []
+
+    def next_transaction(*_args: Any, **_options: Any) -> Any:
+        begun.append(list(woken))
+        raise RuntimeError("the next transaction failed")
+
+    def one_then_fails(answer: Any) -> Callable[..., Any]:
+        """The step of one link: the first one stores something, the second one fails."""
+        answers = iter([answer])
+
+        def step(*_args: Any, **_options: Any) -> Any:
+            return next(answers, None) or next_transaction()
+
+        return step
+
+    job = jobs.pr_watch_outcomes
+    if stored == "an end the reader keeps":
+        settled = [(UUID(str(scene.org)), str(scene.wg), 1, TAG)]
+        monkeypatch.setattr(watch, "reader_ended", lambda _connection, *, now: settled)
+        monkeypatch.setattr(watch, "reader_frames", next_transaction)
+    elif stored == "a booked outcome":
+        monkeypatch.setattr(completion, "watched_outcomes", lambda _connection: links)
+        monkeypatch.setattr(completion, "settle_watched", one_then_fails("merged"))
+    else:
+        job = jobs.pr_watch_untold
+        monkeypatch.setattr(watch, "untold_scan", lambda _connection, **_options: (links, []))
+        monkeypatch.setattr(watch, "untold_link", one_then_fails(links[0][3]))
+    with pytest.raises(RuntimeError, match="the next transaction failed"):
+        job(job_context(checkpoints))
+    assert begun == [[linkstates.JOB]]
 
 
 def test_a_merge_order_begins_the_pass_when_it_is_given_and_when_it_ends(

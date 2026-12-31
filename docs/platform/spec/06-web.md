@@ -4061,7 +4061,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   It is a value the hub stored and sent, no derivation of the client: the frame carries no stored state, and only an end the row was loaded with is no newer than the stored state beside it.
   Every list and figure of a workgroup's links on the screen is read again at the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md), which the hub sends once it stored what they answer now, and after every new connection of the live channel (`core/pulls/queries.ts` `watchQuery`).
   The first read begins with the frame, one list after the other and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
-  A frame `pr_watch` that arrives while a list is being read counts for the rows of that read too, whatever the times of the two checks say and also when it carries no kept state (`PullsState.arrived`); the rows of a read that begins after it stand as the hub answers them.
+  A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order.
+  What the hub stores after that answer, another kept state or another reason of an untold conflict included, is followed by a frame `pr_links` after its commit, and the read it begins shows it.
   A read of a pull request that says something else than the stored state of its link has the lists of the workgroup read again once, and the label stays the stored one until they answer (`core/pulls/status.ts`).
   A link of an unknown state offers no "Check again": the hub has no row to answer with, and its stored state stays.
   A link whose address does not open shows the stored state and its reason as well, without a link to GitHub.

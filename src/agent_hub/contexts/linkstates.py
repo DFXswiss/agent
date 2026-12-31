@@ -108,13 +108,15 @@ and shows follows in that pass as well.
 **What a reader learns** (`tell`; contracts/changes/PULLS-LINKS-FRAME.md, KONZEPT E-105): after the commit that stored
 another state, membership of a list or figure of a workgroup, the readers of that workgroup get the content-free live
 frame `pr_links` and read their lists and figures again, so a client needs no timer of its own. The job sends it for
-every transaction that changed one of these (`_keep`), a request and a report after their own commit. A row that only
-shows a newer read of the same watch sends none: the watch and `untold` of a link reach its readers in the frame
-`pr_watch`. These events wake the pass (`wake`) after their commit: a member's change of a link, a device's report, a
-task closed or opened again, another person of it and an obligation that opened or moved on
-(`agent_hub.contexts.signals`, `tasks.obligations.sweep_job`), a person who asks a task to work on a pull request, the
-workgroups a company account of GitHub is enabled for, an outcome the hub books, a merge order, the webhook hand-off
-and the readers when a pull request opened or ended, a decision of the auto-merge, and the jobs that write a watch row.
+every transaction that changed one of these (`_keep`), a request and a report after their own commit. What a row shows
+of its watch and of `untold` counts too (`_meant`), although the frame `pr_watch` brought it before: a list read
+between that frame and the pass answered the row of before, and only the frame after the commit corrects it. A row that
+only shows a newer time of the same facts sends none, so no check of a watch sends one. These events wake the pass
+(`wake`) after their commit: a member's change of a link, a device's report, a task closed or opened again, another
+person of it and an obligation that opened or moved on (`agent_hub.contexts.signals`, `tasks.obligations.sweep_job`), a
+person who asks a task to work on a pull request, the workgroups a company account of GitHub is enabled for, an
+outcome the hub books, a merge order, the webhook hand-off and the readers when a pull request opened or ended, a
+decision of the auto-merge, and the jobs that write a watch row.
 Every other input of a stored row follows at the next pass of the interval, such as what is due by time alone (an age
 class, the bound of `untold`), a repository that is listed or not any more or whose reader fails or works again, what a
 failed pass left, and the main session and the device presence behind the reason of `untold`, which change too often to
@@ -405,8 +407,11 @@ COLUMNS = {
 }
 _VALUES = tuple(name for name in COLUMNS if name not in ("epoch", "tag"))
 _SEEN = tuple(name for name in _VALUES if name != "shown")
-_WATCHED = ("watch", "untold")
-"""What a row shows that reaches its readers in the frame `pr_watch` already."""
+_WATCH = ("state", "conflict_since", "current")
+_UNTOLD = ("basis", "reason")
+_READ = ("source", "code", "status")
+"""What a row says with its watch, with `untold` and with the failed read `untold` names (`_meant`). The other fields
+are times, points and GitHub's words, which can name the single request, or nothing a list shows."""
 Stored = tuple[set[Key], bool]
 """What a request stored: the links worked out in full, and whether a list or a figure is another one now."""
 Group = list[tuple[Row, str | None]]
@@ -792,7 +797,7 @@ _KEEP = (
 )
 """Write the rows that changed, with `whole` every one of them; the links written."""
 _KEPT = (
-    f"SELECT s.epoch, s.tag, s.xmin::text, s.shown - '{{{','.join(_WATCHED)}}}'::text[],"
+    "SELECT s.epoch, s.tag, s.xmin::text, s.shown,"
     f" {', '.join(f's.{name}' for name in _SEEN)} FROM unnest(%(epochs)s::int[], %(tags)s::text[])"
     f" g(epoch, tag) JOIN hub.pr_link_state s ON s.epoch = g.epoch AND s.tag = g.tag WHERE s.wg_id = {_WG}"
 )
@@ -976,11 +981,23 @@ def _work_out(
     return groups, ends
 
 
+def _meant(shown: Any) -> Any:
+    """What a row shows (`Row.shown`), of its watch and of `untold` only what they say and not when it was read
+    (`_WATCH`, `_UNTOLD`, `_READ`); None for a row nobody worked out."""
+
+    def only(found: Any, names: tuple[str, ...]) -> dict[str, Any] | None:
+        return None if found is None else {name: found.get(name) for name in names}
+
+    if shown is None:
+        return None
+    told = shown.get("untold")
+    untold = None if told is None else {**(only(told, _UNTOLD) or {}), "read": only(told.get("read"), _READ)}
+    return {**shown, "watch": only(shown.get("watch"), _WATCH), "untold": untold}
+
+
 def _seen(row: Row) -> dict[str, Any]:
-    """What a list or a figure takes from `row`, without what the frame `pr_watch` carries (`_WATCHED`), in the form of
-    the stored row (`_KEPT`)."""
-    shown = {name: value for name, value in json.loads(row.shown or "{}").items() if name not in _WATCHED}
-    return {"shown": shown, **{name: getattr(row, name) for name in _SEEN}}
+    """What a list or a figure takes from `row`, in the form `_keep` gives the stored one (`_KEPT`, `_meant`)."""
+    return {"shown": _meant(json.loads(row.shown or "{}")), **{name: getattr(row, name) for name in _SEEN}}
 
 
 def _keep(
@@ -1001,7 +1018,7 @@ def _keep(
     keys = [row.key for group in groups for row, _version in group]
     found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall() if keys else []
     versions = {(row[0], row[1]): row[2] for row in found}
-    before = {(row[0], row[1]): dict(zip(("shown", *_SEEN), row[3:], strict=True)) for row in found}
+    before = {(row[0], row[1]): {"shown": _meant(row[3]), **dict(zip(_SEEN, row[4:], strict=True))} for row in found}
     current = [group for group in groups if all(versions.get(row.key) == version for row, version in group)]
     rows = {row.key: row for group in current for row, _version in group}
     written: list[Key] = []

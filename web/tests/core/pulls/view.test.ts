@@ -29,7 +29,6 @@ import {
   linkList,
   listKey,
   lastState,
-  listFailed,
   listLoading,
   listPage,
   type PullLink,
@@ -755,68 +754,32 @@ describe('slice pulls', () => {
       },
     );
 
-    it('keeps a frame for the lists whose read began before it, whatever the times of the two checks say', () => {
-      const store = createStore();
-      const [reading, beside] = [listKey(WGID, null), listKey(WGID, 'other')];
-      const row = (checkedAt: string): PullLink => ({
-        ...link('a'),
-        ...STORED.open,
-        openedAt: LOADED,
-        watch: { state: 'clean', checkedAt, current: true },
-      });
-      const answer = (key: string, checkedAt: string) => listPage(store, key, [row(checkedAt)], null, true);
-      // no list is read: nothing is kept
-      send(store, 'merged');
-      expect(store.getState().pulls.arrived).toEqual({});
-      listLoading(store, reading);
-      listLoading(store, beside);
-      send(store, 'closed');
-      send(store, 'merged');
-      answer(beside, LOADED);
-      expect(shown(store)).toBe('merged');
-      // the other read still runs, and its older answer takes nothing back
-      answer(reading, LOADED);
-      expect(shown(store)).toBe('merged');
-      expect(store.getState().pulls.arrived).toEqual({});
-      // also one whose row names the same check or a later one
-      for (const at of [LATER, LAST]) {
-        listLoading(store, reading);
-        send(store, 'merged');
-        answer(reading, at);
-        expect(shown(store), at).toBe('merged');
-      }
-      // a read that begins after the frame has the newer row, also while the frame is kept for another list
-      listLoading(store, beside);
-      send(store, 'merged');
-      listLoading(store, reading);
-      answer(reading, LOADED);
-      expect(shown(store)).toBe('open');
-      answer(beside, LOADED);
-      expect(shown(store)).toBe('merged');
-      // a row without a check takes the frame, and a read that failed ends the keeping
-      listLoading(store, reading);
-      send(store, 'merged');
-      load(store, STORED.open);
-      expect(shown(store)).toBe('merged');
-      listLoading(store, reading);
-      send(store, 'merged');
-      expect(store.getState().pulls.arrived).toHaveProperty([id]);
-      listFailed(store, reading, 'unavailable');
-      expect(store.getState().pulls.arrived).toEqual({});
-    });
-
-    it('takes the last frame of a link over an older answer, also one that says that it has no kept state', () => {
-      const store = createStore();
-      const reading = listKey(WGID, null);
-      listLoading(store, reading);
-      send(store, 'merged');
-      applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null }, 0);
-      const watch: PullWatch = { state: 'clean', checkedAt: LOADED, current: true };
-      listPage(store, reading, [{ ...link('a'), ...STORED.open, openedAt: LOADED, watch }], null, true);
-      expect(shown(store)).toBe('open');
-      expect(store.getState().pulls.links[id]).not.toHaveProperty('watch');
-      expect(store.getState().pulls.arrived).toEqual({});
-    });
+    // the frame arrives before the read of the list, while it runs, or while the first one runs; the row it brings
+    // names an older check, the same one, a later one or none: the stored row stands in every case
+    it.each(['before', 'during', 'the first'] as const)(
+      'takes a row as the hub answered it over a frame that arrived (%s)',
+      (arrives) => {
+        const reading = listKey(WGID, null);
+        for (const at of [LOADED, LATER, LAST, null]) {
+          for (const frame of ['merged', 'closed', 'conflict', null] as const) {
+            const store = createStore();
+            const watch: PullWatch | undefined =
+              at === null ? undefined : { state: 'clean', checkedAt: at, current: true };
+            const says = () =>
+              frame === null
+                ? applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null }, 0)
+                : send(store, frame);
+            if (arrives !== 'the first') load(store, STORED.open, watch);
+            if (arrives === 'before') says();
+            listLoading(store, reading);
+            if (arrives !== 'before') says();
+            load(store, STORED.open, watch);
+            expect(store.getState().pulls.links[id]?.watch, `${at} ${frame}`).toEqual(watch);
+            expect(shown(store), `${at} ${frame}`).toBe('open');
+          }
+        }
+      },
+    );
 
     it('keeps the code of a failed read beside a live end', () => {
       const store = createStore();

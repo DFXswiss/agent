@@ -94,14 +94,14 @@ def pr_watch_untold(context: Any) -> int:
         frames = Effects()
         with transaction(context.pool) as connection:
             task_id = watch.untold_link(connection, link, now=now, online_seconds=online, effects=frames)
-        _isolated("frames", frames.flush)  # the `pr_watch` frame of the link audited (ADR-608)
         if task_id is not None:
+            linkstates.wake()  # the lists hold it after the next pass: begin it now, whatever the next link waits for
             audited += 1
             tasks.append(task_id)
+        _isolated("frames", frames.flush)  # the `pr_watch` frame of the link audited (ADR-608)
     for task_id in dict.fromkeys(tasks):
         _isolated(f"task {task_id}", partial(_refresh, context, task_id, now))
     if audited:
-        linkstates.wake()  # the lists and the figure `untold` hold them after the next pass: begin it now
         LOG.info("contexts.pr_watch_untold audited=%d", audited)
     return audited
 
@@ -116,6 +116,7 @@ def pr_watch_outcomes(context: Any) -> int:
     with transaction(context.pool) as connection:
         settled = watch.reader_ended(connection, now=now)
     if settled:
+        linkstates.wake()  # the stored states of these links follow at once, whatever the work below waits for
         frames = Effects()
         with transaction(context.pool) as connection:
             watch.reader_frames(connection, settled, now=now, effects=frames)
@@ -127,10 +128,11 @@ def pr_watch_outcomes(context: Any) -> int:
     for link in links:
         effects = Effects()
         with transaction(context.pool) as connection:
-            booked += completion.settle_watched(connection, link, now, effects) is not None
+            settles = completion.settle_watched(connection, link, now, effects) is not None
+        if settles:
+            linkstates.wake()  # before the next link, whose task another transaction may hold
+            booked += 1
         effects.flush()
-    if settled or booked:
-        linkstates.wake()  # the stored states of these links follow at once
     if booked:
         created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
         LOG.info("contexts.pr_watch_outcomes booked=%d", booked)

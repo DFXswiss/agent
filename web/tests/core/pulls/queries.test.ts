@@ -201,11 +201,8 @@ describe('the lists on the screen', () => {
     expect(counts()).toEqual([4, 0, 2]);
   });
 
-  it.each([
-    ['of the same check', true, 'reader'],
-    ['of no check', false, 'reader'],
-    ['that clears the check and its reason', false, null],
-  ] as const)('keeps a frame %s over the older answer of a read another link began', async (_what, same, reason) => {
+  /** A list on the screen with the link `a`, whose reason the hub stored as `unread`, and the hub's side of it. */
+  async function reasons() {
     const t = await taskWorld();
     const since = '2026-12-05T08:00:00.000Z';
     const untold = (value: string) => ({ since, basis: 'read', reason: value });
@@ -213,33 +210,64 @@ describe('the lists on the screen', () => {
     const [a, b] = await Promise.all(
       [1, 2].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number } })),
     );
-    const before = { ...a!, watch, untold: untold('unread') };
-    let answer: unknown = { items: [before, b], next_cursor: null };
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => answer);
+    const answer = (reason: string) => ({ items: [{ ...a!, watch, untold: untold(reason) }, b], next_cursor: null });
+    const waiting: ((value: unknown) => void)[] = [];
+    let first = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      if (!first) return new Promise((resolve) => waiting.push(resolve));
+      first = false;
+      return answer('unread');
+    });
     const search = linkSearch({ limit: 10 });
-    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
-    const held = () => t.store.getState().pulls.links[linkId(t.wg, a!.epoch as number, a!.tag as string)]!;
     const read = (mode: QueryRead) => loadQuery(t.context, t.org, t.wg, search, mode);
     await read('first');
     const leave = watchQuery(t.store, t.wg, () => read('again'));
-    // the other link changed: the read begins, and the hub answers it before it stores what it says of this one
-    let arrive!: (value: unknown) => void;
-    answer = new Promise((resolve) => {
-      arrive = resolve;
-    });
-    applyFrame(t.store, 'pr_links', { org_id: t.org, wg_id: t.wg }, 0);
-    expect(list().status).toBe('loading');
-    const says = { watch: same ? watch : null, untold: reason === null ? null : untold(reason) };
-    applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: a!.epoch, tag: a!.tag, ...says }, 0);
-    const shown = held();
-    expect([shown.watch?.checkedAt, shown.untold?.reason]).toEqual([same ? since : undefined, reason ?? undefined]);
-    arrive({ items: [before], next_cursor: null });
-    await vi.waitFor(() => expect(list().status).toBe('ready'));
-    expect(held()).toEqual(shown);
-    // a read that begins after the frame answers what the hub holds since
-    answer = { items: [before], next_cursor: null };
-    await read('again');
-    expect(held().untold?.reason).toBe('unread');
+    return {
+      leave,
+      reason: () =>
+        t.store.getState().pulls.links[linkId(t.wg, a!.epoch as number, a!.tag as string)]!.untold?.reason ?? null,
+      /** The hub's answer of the read that waits longest. */
+      answers: async (reason: string) => {
+        await vi.waitFor(() => expect(waiting).not.toHaveLength(0));
+        waiting.shift()!(answer(reason));
+        const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
+        await vi.waitFor(() => expect(list().status).toBe('ready'));
+      },
+      /** The frame after a commit that stored something of the workgroup's links. */
+      stored: () => applyFrame(t.store, 'pr_links', { org_id: t.org, wg_id: t.wg }, 0),
+      frame: (reason: string | null, checked = true) => {
+        const says = { watch: checked ? watch : null, untold: reason === null ? null : untold(reason) };
+        applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: a!.epoch, tag: a!.tag, ...says }, 0);
+      },
+    };
+  }
+
+  it('shows the stored reason in the end when a read another link began still answers the one before', async () => {
+    const { leave, reason, answers, stored, frame } = await reasons();
+    frame('pending');
+    expect(reason()).toBe('pending');
+    // the other link's change is stored first: its read answers this one as it was
+    stored();
+    await answers('unread');
+    expect(reason()).toBe('unread');
+    // the commit that stores the new reason sends the frame as well
+    stored();
+    await answers('pending');
+    expect(reason()).toBe('pending');
+    leave();
+  });
+
+  it.each([
+    ['of the same check', 'reader', true],
+    ['of no check', 'reader', false],
+    ['that clears the check and its reason', null, false],
+  ] as const)('shows the stored reason over a late frame %s during the read', async (_what, late, same) => {
+    const { leave, reason, answers, stored, frame } = await reasons();
+    stored();
+    frame(late, same);
+    expect(reason()).toBe(late);
+    await answers('pending');
+    expect(reason()).toBe('pending');
     leave();
   });
 

@@ -1583,7 +1583,8 @@ describe('an end that arrives while the first list is read', () => {
     // the hub answered before it knew the merge
     await answers[0]!([open]);
     if (arrives === 'after') merge();
-    expect(item(A)).toHaveAttribute('data-state', 'merged');
+    // a row stands as the hub answered it; the frame of the commit that stored the merge brings the next one
+    expect(item(A)).toHaveAttribute('data-state', arrives === 'after' ? 'merged' : 'open');
     storedFrame(t);
     await waitFor(() => expect(answers).toHaveLength(2));
     await answers[1]!([ended]);
@@ -1609,18 +1610,6 @@ describe('an end that arrives while the first list is read', () => {
       expect(answers).toHaveLength(2);
     },
   );
-
-  it('shows the merge also over an answer with a later check, until the read that begins after the frame', async () => {
-    const { t, open, answers, merge } = await opened(true);
-    const later = { ...open, watch: { ...open.watch, checked_at: '2026-12-05T10:00:00.000Z' } };
-    merge();
-    await answers[0]!([later]);
-    expect(item(A)).toHaveAttribute('data-state', 'merged');
-    storedFrame(t);
-    await waitFor(() => expect(answers).toHaveLength(2));
-    await answers[1]!([later]);
-    expect(item(A)).toHaveAttribute('data-state', 'open');
-  });
 });
 
 const TOOK_PART = 'GET /v1/me/pr-involvement';
