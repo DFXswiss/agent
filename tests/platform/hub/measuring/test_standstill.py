@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.ciplace import store as ciplace
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import jobs as measuring_jobs
@@ -52,13 +53,14 @@ def frames() -> Iterator[publish.MemoryPublisher]:
 
 
 def watch(scene: Moves) -> int:
-    """One pass of the job `measuring.standstill`."""
+    """One look of the job `measuring.night`."""
     return standstill.watch(scene.context)
 
 
 def standing(scene: Moves) -> dict[UUID, tuple[datetime, datetime, str]]:
     """What the hub keeps of the runs that stand still."""
     kept = "SELECT id, stands_since, stands_at, stands_why FROM hub.measuring_run WHERE stands_at IS NOT NULL"
+    kept += " AND ended_at IS NULL"
     return {row[0]: (row[1], row[2], row[3]) for row in scene.desk.rows(kept)}
 
 
@@ -79,7 +81,8 @@ def notices(scene: Moves) -> list[tuple[Any, ...]]:
 
 def task_of(scene: Moves) -> tuple[UUID, UUID]:
     """The task of the organization's runs and its owner."""
-    [found] = scene.desk.rows("SELECT t.id, t.owner_id FROM hub.task t JOIN hub.measuring_setting m ON m.task_id = t.id")
+    kept = "SELECT t.id, t.owner_id FROM hub.task t JOIN hub.measuring_setting m ON m.task_id = t.id"
+    [found] = scene.desk.rows(kept)
     return found[0], found[1]
 
 
@@ -91,13 +94,34 @@ def shown(scene: Moves) -> list[dict[str, Any] | None]:
 
 
 def test_the_job_looks_every_minute_and_long_before_the_last_limits() -> None:
-    [job] = [job for job in measuring_jobs.JOBS if job.name == "measuring.standstill"]
-    assert (job.interval_seconds, job.run) == (60.0, standstill.watch)
+    [job] = [job for job in measuring_jobs.JOBS if job.name == "measuring.night"]
+    assert (job.interval_seconds, job.run) == (60.0, measuring_jobs.night)
     # longer than any VM may be waited for, so while one of the organization runs no run stands still
     assert rules.SILENT < rules.STANDS < rules.NO_ROOM < rules.MEASURED_WITHIN
 
 
-def test_two_runs_whose_vms_all_wait_since_the_night_are_told_once(scene: Moves, frames: publish.MemoryPublisher) -> None:
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_job_of_the_night_looks_also_after_a_failed_start(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    def starts(_context: Any) -> int:
+        if fails:
+            raise RuntimeError("no start")
+        return 3
+
+    monkeypatch.setattr(measuring_jobs, "start_waiting", starts)
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    if fails:
+        with pytest.raises(RuntimeError, match="no start"):
+            measuring_jobs.night(scene.context)
+    else:
+        assert measuring_jobs.night(scene.context) == 3
+    assert list(standing(scene)) == [run]
+
+
+def test_two_runs_whose_vms_all_wait_since_night_are_told_once(scene: Moves, frames: publish.MemoryPublisher) -> None:
     """The night to 2026-12-31: both runs measure since 02:00, every VM waits and none ever started."""
     begun = scene.now()
     runs = {run_of(scene, *vms(5, 2)), run_of(scene, *vms(3, 4), name=SECOND)}
@@ -191,11 +215,12 @@ def test_a_run_that_moves_again_stands_no_more_and_can_stand_again(scene: Moves)
     assert watch(scene) == 1
     assert standing(scene)[run] == (moved, scene.now(), standstill.NOT_PLACED)
     assert len(notices(scene)) == 2  # one per standstill
-    assert [(step[1], step[3].get("ended")) for step in audited(scene)] == [
-        ("measuring_run.standstill", None),
-        ("measuring_run.standstill_over", False),
-        ("measuring_run.standstill", None),
+    assert [step[1] for step in audited(scene)] == [
+        "measuring_run.standstill",
+        "measuring_run.standstill_over",
+        "measuring_run.standstill",
     ]
+    assert audited(scene)[1][3] == {}
 
 
 def test_the_end_of_the_run_ends_its_standstill(scene: Moves) -> None:
@@ -211,11 +236,11 @@ def test_the_end_of_the_run_ends_its_standstill(scene: Moves) -> None:
     assert stands["reason"] == standstill.NOT_PLACED
     person = UUID(str(scene.desk.scene.writer.id))
     written(scene, lambda connection: store.stop(connection, run, person, scene.now(), org_id=UUID(scene.desk.org)))
-    assert shown(scene) == [None]  # at once, before the next pass
-    assert watch(scene) == 1
-    assert standing(scene) == {}
-    assert audited(scene)[-1] == ("hub", "measuring_run.standstill_over", str(run), {"ended": True})
-    assert watch(scene) == 0
+    assert shown(scene) == [None]
+    assert watch(scene) == 0  # a pass reads the runs under way alone
+    assert [step[1] for step in audited(scene)] == ["measuring_run.standstill"]
+    [(kept, ended)] = scene.desk.rows("SELECT stands_since, ended_at FROM hub.measuring_run WHERE id = %s", run)
+    assert (kept, ended) == (begun, scene.now())  # the row says that it stood still until its end
 
 
 def test_a_run_another_transaction_holds_is_left_to_the_next_pass(scene: Moves) -> None:
@@ -226,6 +251,50 @@ def test_a_run_another_transaction_holds_is_left_to_the_next_pass(scene: Moves) 
         holder.execute("SELECT 1 FROM hub.measuring_run FOR UPDATE")
         assert watch(scene) == 0
     assert watch(scene) == 1
+
+
+def test_a_held_audit_chain_leaves_the_standstill_to_the_next_pass(scene: Moves) -> None:
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    with scene.context.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert watch(scene) == 0
+    assert (standing(scene), notices(scene)) == ({}, [])
+    assert watch(scene) == 1
+    assert len(notices(scene)) == 1
+
+
+def test_a_run_that_moved_since_it_was_read_is_not_told(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+
+    def moved(*_given: Any) -> str:
+        scene.desk.execute("UPDATE hub.measuring_job SET waits_since = %s", scene.now())
+        return standstill.NOT_PLACED
+
+    monkeypatch.setattr(standstill, "_reason", moved)
+    assert watch(scene) == 0
+    assert (standing(scene), notices(scene), audited(scene)) == ({}, [], [])
+
+
+def test_a_pass_without_a_change_writes_nothing(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither beside a healthy run nor beside one whose standstill is written it opens a transaction to write."""
+    run_of(scene, vm(4, UNIT))
+    write = standstill._change
+
+    def none(*_given: Any) -> Any:
+        raise AssertionError("a write")
+
+    monkeypatch.setattr(standstill, "_change", none)
+    assert watch(scene) == 0
+    later(scene, rules.STANDS)
+    online(scene)
+    monkeypatch.setattr(standstill, "_change", write)
+    assert watch(scene) == 1
+    monkeypatch.setattr(standstill, "_change", none)
+    later(scene, MINUTE)
+    assert watch(scene) == 0
 
 
 def test_a_run_that_writes_its_pull_request_waits_for_no_turn(scene: Moves) -> None:

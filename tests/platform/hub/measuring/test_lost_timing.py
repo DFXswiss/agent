@@ -112,11 +112,11 @@ def test_the_report_of_a_lost_vm_at_volume(scene: Moves, lost: list[store.Placem
 
 @pytest.mark.timing
 def test_the_pass_that_looks_for_a_standstill_at_volume(scene: Moves, lost: list[store.Placement]) -> None:
-    """The job `measuring.standstill` beside the same volume: a pass that finds nothing and one that finds the run."""
+    """The look of the job `measuring.night` beside the same volume: a pass that finds nothing, one that finds a run."""
     durations = []
     for noticed, wait in ((0, timedelta()), (1, rules.STANDS), (0, timedelta())):
         later(scene, wait)
         started = time.perf_counter()
         assert standstill.watch(scene.context) == noticed
         durations.append(time.perf_counter() - started)
-    print("ADR-1191 measuring.standstill ms:", [round(seconds * 1000, 1) for seconds in durations])
+    print("ADR-1191 standstill.watch ms:", [round(seconds * 1000, 1) for seconds in durations])

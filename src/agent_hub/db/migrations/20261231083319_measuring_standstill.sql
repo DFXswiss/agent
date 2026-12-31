@@ -4,8 +4,8 @@
 --
 -- `hub.measuring_run` says when a run under way stands still (`agent_hub.measuring.standstill`): `stands_since` is when
 -- something moved it last, `stands_at` when the hub noticed, `stands_why` why, as far as the hub knew then. The job
--- `measuring.standstill` empties the three once the run moved again or ended; `hub.row_history` keeps them (rule E-66).
--- `measuring_run_standing` holds the runs that stand still, so the job finds one that ended meanwhile.
+-- `measuring.night` empties the three once the run moved again; `hub.row_history` keeps them (rule E-66). A run that
+-- ended keeps them beside `ended_at`. No index: the job reads the runs under way alone (`measuring_run_active`).
 -- `hub.notification.kind` takes `measuring.standstill`, told once per standstill to one person; the check is replaced
 -- NOT VALID like every earlier change of the kind list, reading the kinds the check admits in the database it runs on
 -- (as 20261221150000_deploy_attention does).
@@ -17,7 +17,6 @@ ALTER TABLE hub.measuring_run
   ADD COLUMN stands_why   text CHECK (stands_why IN ('not_planned', 'not_published', 'no_task', 'no_device',
                                                      'checks_first', 'not_started', 'not_placed', 'unknown')),
   ADD CONSTRAINT measuring_run_stands CHECK (num_nonnulls(stands_since, stands_at, stands_why) IN (0, 3));
-CREATE INDEX measuring_run_standing ON hub.measuring_run (id) WHERE stands_at IS NOT NULL;
 
 DO $kinds$
 DECLARE

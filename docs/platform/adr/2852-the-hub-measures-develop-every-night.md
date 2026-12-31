@@ -150,7 +150,7 @@ Amended on 2026-12-31 ([#4683](https://github.com/DFXswiss/agent/pull/4683)): th
     This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish` before it writes a commit: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
-20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`, every minute).
+20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`, once a minute at the end of the job `measuring.night`).
     A run moves with its start, its plan, and every VM of it that starts, is lost or ends after its start.
     While it measures or enters its results, a VM of any run of its organization moves it as well: it waits for its turn within the bounds of point 12.
     A placement that a device refused or never started moves nothing, and neither does a VM given up without a start.
@@ -160,7 +160,10 @@ Amended on 2026-12-31 ([#4683](https://github.com/DFXswiss/agent/pull/4683)): th
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
-    A standstill ends once the run moves again or ends; the audit holds its begin and its end, and a second one is told again.
+    A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
+    A look is one statement over the runs under way, without a lock and without a write.
+    Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is left to the next minute.
+    It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 
 ### The rows of the nights
@@ -244,7 +247,8 @@ Of a repository they missed later it keeps the time of the first pass that did s
 ## Alternatives considered
 
 - **A standstill counted per run alone**: with 8 VMs at a time a run waits hours for its turn behind another one, and every such night would be reported.
-- **The check inside `measuring.place`**: an error of that job is one of the reasons a run stands still, so it would not be told.
+- **The check inside `measuring.place`**: an error of that job is one of the reasons a run stands still, so it would not be told, and it would look every 5 seconds for something that takes hours.
+- **A job of its own**: `measuring.night` runs every minute already and places nothing, so one more job would only add its own ticks.
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.

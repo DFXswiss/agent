@@ -1,4 +1,5 @@
-"""A measuring run that stands still is noticed (ADR-2852, "A run that stands still"), the job `measuring.standstill`.
+"""A measuring run that stands still is noticed (ADR-2852 point 20), once a minute by the job `measuring.night`
+(`agent_hub.measuring.jobs`).
 
 A run under way stands still once nothing moved it for `rules.STANDS`. What moved it, all from the hub's own rows:
 
@@ -9,14 +10,15 @@ A run under way stands still once nothing moved it for `rules.STANDS`. What move
 
 A placement a device refused or never started moves nothing, and neither does a VM the hub gave up without a start.
 
-The job writes the standstill once into the row of the run: since when nothing moved it (`stands_since`), when the hub
-noticed (`stands_at`) and why, as far as it knew then (`stands_why`). It empties the three once the run moved again or
-ended; `hub.row_history` keeps them (E-66) and each step is in the audit. A pass that finds nothing new writes nothing.
-The person responsible for the task of the organization's runs is told once per standstill
-(`agent_hub.notifications.rules.standstill_rule`).
+The hub writes the standstill once into the row of the run: since when nothing moved it (`stands_since`), when the hub
+noticed (`stands_at`) and why, as far as it knew then (`stands_why`). It empties the three once the run moved again;
+`hub.row_history` keeps them (E-66) and both steps are in the audit. A run that ends stands still no more: its row keeps
+the three beside `ended_at`, and no reader shows them. The person responsible for the task of the organization's runs is
+told once per standstill (`agent_hub.notifications.rules.standstill_rule`).
 
-It is a job of its own and only reads what the others wrote, so it also notices that one of them does not work. An error
-while it looks for the reason costs the reason alone.
+A pass is one statement over the runs under way. It takes no lock and writes nothing; only for a run whose standstill
+begins or is over a transaction of its own follows, which waits for no lock: a run or an audit chain another transaction
+holds is left to the next pass. An error while it looks for the reason costs the reason alone.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditHeld, AuditRow, try_append_audits
 from agent_hub.centralbuilds.store import owners
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import place, precedence, rules, settings, store
@@ -42,27 +44,32 @@ WITHOUT_VMS = {rules.LISTING: "not_planned", rules.PUBLISHING: "not_published"}
 """The reasons of the states in which a run waits for no VM."""
 _LATELY = rules.STANDS + 2 * rules.SILENT
 """How far back a VM may have started whose end still counts: it ends or is lost within `rules.SILENT` of its start."""
-_UNDER_WAY = (
-    "SELECT r.id, r.org_id, r.state, r.stands_since, greatest(r.created_at, own.at,"
-    " CASE WHEN r.state IN ('measuring', 'entering') THEN turn.at END)"
-    " FROM hub.measuring_run r,"
-    " LATERAL (SELECT greatest(max(j.waits_since), max(j.started_at), max(j.lost_started_at),"
-    " max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL)) AS at"
-    " FROM hub.measuring_job j WHERE j.run_id = r.id) own,"
-    " LATERAL (SELECT greatest("
-    "(SELECT max(s.started_at) FROM hub.measuring_job s WHERE s.org_id = r.org_id AND s.started_at IS NOT NULL),"
-    " (SELECT max(l.lost_started_at) FROM hub.measuring_job l"
+_MOVED = (
+    "SELECT r.id, r.org_id, r.state, r.stands_since,"
+    " CASE WHEN r.created_at > %(since)s THEN r.created_at WHEN begun.at > %(since)s THEN begun.at"
+    " ELSE greatest(r.created_at, begun.at,"
+    " (SELECT greatest(max(j.waits_since), max(j.started_at), max(j.lost_started_at),"
+    " max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL)) FROM hub.measuring_job j WHERE j.run_id = r.id),"
+    " CASE WHEN r.state IN ('measuring', 'entering') THEN greatest("
+    "(SELECT max(l.lost_started_at) FROM hub.measuring_job l"
     " WHERE l.org_id = r.org_id AND l.lost_started_at IS NOT NULL),"
-    " (SELECT max(e.ended_at) FROM hub.measuring_job e WHERE e.org_id = r.org_id AND e.started_at > %s)) AS at) turn"
-    " WHERE r.ended_at IS NULL ORDER BY r.created_at, r.id FOR UPDATE OF r SKIP LOCKED"
+    " (SELECT max(e.ended_at) FROM hub.measuring_job e WHERE e.org_id = r.org_id AND e.started_at > %(lately)s))"
+    " END) END"
+    " FROM hub.measuring_run r, LATERAL (SELECT CASE WHEN r.state IN ('measuring', 'entering') THEN"
+    " (SELECT max(s.started_at) FROM hub.measuring_job s WHERE s.org_id = r.org_id AND s.started_at IS NOT NULL)"
+    " END AS at) begun WHERE r.ended_at IS NULL"
 )
-"""Every run under way and when something moved it last (module docstring); at most one per repository. The newest
-start and loss of the organization are one row each of the indexes `measuring_job_begun` and `measuring_job_lost`."""
+"""The runs under way, at most one per repository (`measuring_run_active`), and when something moved each last. While a
+VM of the organization started within `rules.STANDS` that is one entry of the index `measuring_job_begun` per run; only
+without one are the VMs of the run and the newest ones of the organization read."""
+_UNDER_WAY = _MOVED + " ORDER BY r.created_at, r.id"
+_HELD = _MOVED + " AND r.id = %(run)s FOR NO KEY UPDATE OF r SKIP LOCKED"
+"""One of them, held for the write unless another transaction holds it."""
 
 
 @dataclass(frozen=True)
 class Run:
-    """A run under way whose row this transaction holds."""
+    """A run under way as a pass read it."""
 
     id: UUID
     org_id: UUID
@@ -99,68 +106,73 @@ def _reason(
         with connection.transaction():
             return _why(connection, run, setting, now, online)
     except Exception:
-        LOG.exception("measuring.standstill run=%s: the reason could not be read", run.id)
+        LOG.exception("measuring: why run %s stands still could not be read", run.id)
         return UNKNOWN
 
 
-def _audit(connection: store.Connection, action: str, org_id: UUID, run_id: UUID, now: datetime, **detail: Any) -> None:
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="hub",
-            action=action,
-            result="ok",
-            org_id=org_id,
-            target_kind="measuring_run",
-            target_id=str(run_id),
-            detail=detail,
-        ),
+def _audit(connection: store.Connection, action: str, run: Run, now: datetime, detail: dict[str, Any]) -> None:
+    """The audit row of a step, its last statement; `AuditHeld`, which rolls the step back, while another transaction
+    holds the chain."""
+    row = AuditRow(
+        at=now,
+        actor_kind="hub",
+        action=action,
+        result="ok",
+        org_id=run.org_id,
+        target_kind="measuring_run",
+        target_id=str(run.id),
+        detail=detail,
     )
+    if try_append_audits(connection, [row]) is None:
+        raise AuditHeld
 
 
-def _begin(connection: store.Connection, run: Run, now: datetime, online: int) -> list[Notification]:
-    """Write the standstill of a run and tell the person responsible."""
-    setting = settings.read(connection, run.org_id)
-    reason = _reason(connection, run, setting, now, online)
+def _keep(connection: store.Connection, run: Run, stands: tuple[datetime, datetime, str] | tuple[None, ...]) -> None:
     connection.execute(
         "UPDATE hub.measuring_run SET stands_since = %s, stands_at = %s, stands_why = %s WHERE id = %s",
-        (run.moved_at, now, reason, run.id),
+        (*stands, run.id),
     )
+
+
+def _change(connection: store.Connection, run: Run, times: dict[str, Any], online: int) -> list[Notification] | None:
+    """Write that the standstill of a run begins or is over; the notices of it, None when nothing was written because
+    the run changed since it was read or another transaction holds it. The reason is read before the run is held."""
+    now: datetime = times["now"]
+    begins = run.stands_since is None
+    setting = settings.read(connection, run.org_id) if begins else None
+    reason = _reason(connection, run, setting, now, online) if begins else UNKNOWN
+    held = connection.execute(_HELD, {**times, "run": run.id}).fetchone()
+    if held is None or Run(*held) != run:
+        return None
+    if not begins:
+        _keep(connection, run, (None, None, None))
+        _audit(connection, "measuring_run.standstill_over", run, now, {})
+        return []
+    _keep(connection, run, (run.moved_at, now, reason))
     told = [] if setting is None else standstill_rule(connection, setting.task_id, run.id, now)
-    _audit(connection, "measuring_run.standstill", run.org_id, run.id, now, reason=reason, told=bool(told))
+    _audit(connection, "measuring_run.standstill", run, now, {"reason": reason, "told": bool(told)})
     return told
 
 
-def _over(connection: store.Connection, org_id: UUID, run_id: UUID, now: datetime, *, ended: bool) -> None:
-    connection.execute(
-        "UPDATE hub.measuring_run SET stands_since = NULL, stands_at = NULL, stands_why = NULL WHERE id = %s", (run_id,)
-    )
-    _audit(connection, "measuring_run.standstill_over", org_id, run_id, now, ended=ended)
-
-
 def watch(context: Any) -> int:
-    """One pass of the job `measuring.standstill` (module docstring); how many standstills began or ended. A run another
-    transaction holds is left to the next pass."""
+    """One pass (module docstring); how many standstills began or were over."""
     now: datetime = context.clock()
-    told: list[Notification] = []
-    changed = 0
+    times = {"now": now, "since": now - rules.STANDS, "lately": now - _LATELY}
     with transaction(context.pool) as connection:
-        for run in [Run(*row) for row in connection.execute(_UNDER_WAY, (now - _LATELY,)).fetchall()]:
-            if run.stands_since is None:
-                if now - run.moved_at < rules.STANDS:
-                    continue
-                told += _begin(connection, run, now, context.config.device_online_seconds)
-            elif run.moved_at > run.stands_since:
-                _over(connection, run.org_id, run.id, now, ended=False)
-            else:
-                continue
-            changed += 1
-        ended = connection.execute(
-            "SELECT org_id, id FROM hub.measuring_run WHERE stands_at IS NOT NULL AND ended_at IS NOT NULL"
-            " ORDER BY id FOR UPDATE SKIP LOCKED"
-        ).fetchall()
-        for org_id, run_id in ended:
-            _over(connection, org_id, run_id, now, ended=True)
-    publish_rows(told, context.pool)
-    return changed + len(ended)
+        runs = [Run(*row) for row in connection.execute(_UNDER_WAY, times).fetchall()]
+    count = 0
+    for run in runs:
+        begins = run.stands_since is None and run.moved_at <= times["since"]
+        over = run.stands_since is not None and run.moved_at > run.stands_since
+        if not begins and not over:
+            continue
+        try:
+            with transaction(context.pool) as connection:
+                told = _change(connection, run, times, context.config.device_online_seconds)
+        except AuditHeld:
+            LOG.info("measuring: the audit chain is held, the next pass writes the standstill of run %s", run.id)
+            continue
+        if told:
+            publish_rows(told, context.pool)
+        count += told is not None
+    return count

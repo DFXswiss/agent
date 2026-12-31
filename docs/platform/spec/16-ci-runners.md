@@ -2656,10 +2656,11 @@ A pass starts the runs first and records the nights afterwards, so a record that
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
    A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone, with the commit and the text the run kept and without a read of GitHub.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
-6. **Standstill**: the hub's job `measuring.standstill` (every 60 s, `agent_hub.measuring.standstill`) notices a run under way that nothing moved for 2 hours and 15 minutes (ADR-2852 point 20).
+6. **Standstill**: the hub's job `measuring.night` (every 60 s, `agent_hub.measuring.standstill`) also notices a run under way that nothing moved for 2 hours and 15 minutes (ADR-2852 point 20).
    A VM of the run that starts, is lost or ends moves it, and while it waits for VMs one of any run of its organization does as well.
    The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification` after the commit.
    That the job looks by its timer has no event to replace it: a standstill is that no event came.
+   It reads the runs under way without a lock and writes only when a standstill begins or is over.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
 

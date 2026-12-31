@@ -81,7 +81,7 @@ def _described(row: Any) -> dict[str, Any]:
     run = dict(zip(_COLUMNS, row, strict=False))
     counts = row[len(_COLUMNS) :]
     since, at, why = run.pop("stands_since"), run.pop("stands_at"), run.pop("stands_why")
-    # an ended run stands still no more, also before the job `measuring.standstill` wrote it
+    # an ended run stands still no more; its row keeps that it did
     stands = since is not None and run["ended_at"] is None
     return {
         **run,

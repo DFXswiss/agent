@@ -1529,7 +1529,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "told"],
     },
-    "measuring_run.standstill_over": {"properties": {"ended": [{"type": "boolean"}]}, "required": ["ended"]},
+    "measuring_run.standstill_over": {"properties": {}, "required": []},
     "measuring_run.start": {"properties": {}, "required": []},
     "measuring_run.stop": {"properties": {}, "required": []},
     "measuring_setting.set": {
