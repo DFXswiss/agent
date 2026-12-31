@@ -403,8 +403,8 @@ ALLOWING = Assessment(
     holds=("draft_hold:held",),
 )
 """An assessment that allows a start of the light checks and would send a pull request out of draft back."""
-RED = dataclasses.replace(ALLOWING, light="failed", holds=())
-"""One that allows a re-run."""
+RED = dataclasses.replace(ALLOWING, light="failed", holds=(), light_reruns=(1, 2, 3))
+"""One that allows a re-run of every run a test keeps (`_kept`)."""
 RELEASING = dataclasses.replace(ALLOWING, fork_approval_allowed=True, holds=())
 """One that allows the approval of a fork's held runs."""
 

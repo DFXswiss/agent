@@ -35,7 +35,8 @@ The mapping:
   GitHub, ended (`time_limited`).
 - `light_rerunnable`: the fact `triage` (`coordinator.checks.triage`, ADR-1467) names runs to re-run (`rerun`), so every
   red check is a run no person cancelled, no gate held and whose annotations read. Facts without a triage prove nothing
-  of that and allow no re-run. `light_rerun_waits`: the triage waits for the end of a red run (`going`).
+  of that and allow no re-run. `light_reruns`: the IDs of these runs, the only ones the write names (`runs.rerun`).
+  `light_rerun_waits`: the triage waits for the end of a red run (`going`).
 - `proven_at`: until when the facts prove what GitHub did not show, such as a run that never came
   (`hub.core_pull_facts.proven_at`): as far as the delivery ledger had compared GitHub's lists where the mirror answered
   the workflow runs, else when the build was taken, before it asked GitHub (`hubfacts._proven_at`); a renewal moves it
@@ -325,6 +326,16 @@ def _outdated(connection: Any, pull: Pull, at: datetime) -> bool:
     return len(rows) > 1 or any(row[1] == "true" or row[0] > at + SHOWN_WITHIN for row in rows)
 
 
+def _named(triage: object) -> tuple[int, ...]:
+    """The IDs of the runs the fact `triage` names to re-run (`rerun`, `[[run id, attempt], ...]`); none without a
+    triage, and none at all when one entry is out of form."""
+    found = triage.get("rerun") if isinstance(triage, Mapping) else None
+    if not isinstance(found, list) or not all(isinstance(item, list) and item for item in found):
+        return ()
+    idents = tuple(item[0] for item in found)
+    return idents if all(type(ident) is int for ident in idents) else ()
+
+
 def assessment_of(
     facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None, *, review2_after: bool = False
 ) -> Assessment:
@@ -338,13 +349,15 @@ def assessment_of(
     ready_hold = (kept or {}).get(hubfacts.READY_HOLD)
     refused = _refused(kept or {})
     triage = (kept or {}).get("triage")
+    reruns = _named(triage)
     return Assessment(
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
-        light_rerunnable=isinstance(triage, Mapping) and bool(triage.get("rerun")),
+        light_rerunnable=bool(reruns),
+        light_reruns=reruns,
         light_rerun_waits=isinstance(triage, Mapping) and triage.get("going") is True,
         heavy_rows_open=checks.rows_state(kept or {}) in ("failure", checks.OPEN) or bool(refused),
         heavy_rows_unjudged=_unjudged(kept or {}),
