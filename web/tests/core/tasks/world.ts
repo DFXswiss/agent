@@ -11,6 +11,7 @@ import type { StoredEvent } from '../../../src/core/net/sse';
 import { createStore, type Store } from '../../../src/core/store';
 import { setIdentity, setSession } from '../../../src/core/store/slices/me';
 import { addKeys, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
+import { SUBSCRIPTIONS } from '../../../src/core/subscriptions/kinds';
 import type { TasksContext } from '../../../src/core/tasks/pull';
 import { type Actor, actors, platformWith, T0, World } from '../log/world';
 import { hubDevices } from '../requests/devices-hub';
@@ -209,6 +210,9 @@ export function taskRow(t: { org: string; wg: string; me: Actor }, overrides: Re
   return { ...taskFacts(row), ...row };
 }
 
+/** The program the hub runs a task without a combination with (`agent_hub.scheduler.sessionvms.program_sql`). */
+const HUB_PROGRAM = SUBSCRIPTIONS[0].program;
+
 function taskFields(t: { org: string; wg: string; me: Actor }, overrides: Record<string, unknown>) {
   return {
     task_id: '0190f000-0000-7000-8000-000000000001',
@@ -224,6 +228,9 @@ function taskFields(t: { org: string; wg: string; me: Actor }, overrides: Record
     closed_at: null,
     main_session_id: '0190f000-0000-7000-8000-0000000000a1',
     title_event_id: null,
+    // the program as the hub names it for every task (`agent_hub.sessions.rows`, contracts/changes/
+    // TASK-AGENT-PROGRAM.md): the one of the task's combination, else the one the hub runs a task without one with
+    agent_program: (overrides.combination as { agent_program?: string } | undefined)?.agent_program ?? HUB_PROGRAM,
     ...overrides,
   };
 }

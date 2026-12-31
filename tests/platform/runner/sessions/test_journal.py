@@ -828,6 +828,28 @@ def test_a_normal_turn_end_is_the_fact_turn_finished(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_turn_the_model_provider_refused_ends_with_the_class_as_its_reason(rig: Rig) -> None:
+    """ADR-4581: the runner only carries the guest's error class - a rate limit, an overload, a server error, a refused
+    sign-in or a billing refusal - as the reason of the turn end's `idle` transition, so the hub names the stop on the
+    session and on its task. A finished turn and a class that is no refusal of the provider carry none."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        classes = ("rate_limit", "overloaded", "server_error", "authentication_failed", "billing_error")
+        for ended in (*(state("idle", stop_error=name) for name in classes), state("idle", stop_error="unknown")):
+            found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+            found.guest.emit(sid, "session.state", ended)
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "session.state", state("idle"))
+        await consume(found, reader)
+        idle = [item for item in await found.of_kind("session_transition") if item["state"] == "idle"]
+        assert [item.get("reason") for item in idle] == [*(f"model_{name}" for name in classes), None, None]
+
+    run(rig, body)
+
+
 def test_a_turn_end_the_guest_matched_against_the_hubs_rule_reaches_the_hub_as_its_version(rig: Rig) -> None:
     """ADR-1316 P9b: the guest names only the version of the hub's moved-target rule the final text matched; the runner
     carries it as the outbox audit `session.target_moved {rule, at}` and decides nothing. A failed turn, a repeated

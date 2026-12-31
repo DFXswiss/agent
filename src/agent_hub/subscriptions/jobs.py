@@ -34,7 +34,9 @@ rollback, stored samples without them, and deleted samples without their rows.
 (`agent_hub.subscriptions.outcomes`, ADR-1892 section 6d), so none stays out of the lists.
 `subscriptions.addresses` logs every subscription from before that still has no address and tells the owner of
 one that needs a person (section 6e), and
-`subscriptions.unfinished` removes every record whose login never completed (`agent_hub.subscriptions.unfinished`)."""
+`subscriptions.unfinished` removes every record whose login never completed (`agent_hub.subscriptions.unfinished`).
+`subscriptions.overview` keeps the figures of each person's subscriptions a small view shows
+(`agent_hub.subscriptions.overview`, ADR-4570), so no request and no client computes them."""
 
 from __future__ import annotations
 
@@ -48,7 +50,17 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
 from agent_hub.notifications.rules import publish_rows
-from agent_hub.subscriptions import need, orgowned, outcomes, steps, unfinished, usagedays, usagehours, verdict
+from agent_hub.subscriptions import (
+    need,
+    orgowned,
+    outcomes,
+    overview,
+    steps,
+    unfinished,
+    usagedays,
+    usagehours,
+    verdict,
+)
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 LOG = logging.getLogger("agent_hub")
@@ -363,4 +375,10 @@ JOBS = (
     ),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
     Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS),
+    Job(
+        "subscriptions.overview",
+        overview.INTERVAL_SECONDS,
+        overview.Pass(),
+        initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS,
+    ),
 )

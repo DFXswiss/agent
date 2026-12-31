@@ -16,6 +16,7 @@ from typing import Any
 
 from agent_hub import vm_size
 from agent_hub.automerge.rules import gate
+from agent_hub.dfx_app import ci_checks
 from agent_hub.measuring.writer import Access, NotWritten
 
 ROLE, OPERATION = "reader", "measuring.source"
@@ -64,6 +65,8 @@ def parse(raw: bytes) -> Definition:
     except gate.DefinitionError as error:
         return Definition(digest, invalid=f"{gate.PATH} invalid at /{error}")
     light = [item for item in json.loads(raw)["checks"] if item.get("kind", gate.HEAVY) == gate.LIGHT]
+    if any(f"agent/{item['name']}" in ci_checks.OTHERS for item in light):
+        return Definition(digest, invalid=f"{gate.PATH} invalid at /name")  # another writer of the hub reports it
     return Definition(digest, tuple(_check(item) for item in light))
 
 

@@ -42,6 +42,8 @@ from agent_runner.runplace.source import Keys, Source
 from agent_runner.runplace.target import Target
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
+from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.workvm import jobs, manager
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -509,8 +511,6 @@ def test_a_placed_run_tells_its_session_why_it_waits_for_a_device(
 ) -> None:
     """The run hands its source the way to its session (`manager.Deps.wait_said`), and the sentence ends with the
     placement."""
-    from agent_runner.workvm import manager  # noqa: PLC0415
-
     heard: list[tuple[str, str | None]] = []
     monkeypatch.setattr(manager, "_no_wait_said", lambda operation, said, _end: heard.append((operation, said)))
     answers = iter([None])
@@ -563,6 +563,25 @@ def test_a_refusing_target_hands_the_run_to_the_next_device(scene: dict[str, Dev
     assert [attempt["target"] for attempt in hub.attempts.values()] == [DEVICE_B, DEVICE_A]
     assert [attempt["state"] for attempt in hub.attempts.values()] == ["refused", "ended"]
     assert scene[DEVICE_B].world.started == []
+
+
+@pytest.mark.parametrize(("code", "again"), [(jobs.CRYPT_FAILED, False), (EXIT_TIMEOUT, True)])
+def test_a_run_whose_volume_does_not_open_says_so_and_goes_to_no_other_device(
+    scene: dict[str, Device], code: int, again: bool
+) -> None:
+    """A refusal would make the hub start the run elsewhere without a word. The run ends unstarted instead, and its
+    session reads which VM on which device failed, and whether to ask again."""
+    scene[DEVICE_B].world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
+    hub = FakeHub(choose=lambda refused: DEVICE_A if DEVICE_B in refused else DEVICE_B)
+    result = play(scene, hub)
+    ((vm_id, *ended),) = rows(scene[DEVICE_B], "SELECT id::text, state, delete_reason FROM runner.workvm")
+    said = manager.VOLUME_UNANSWERED if again else manager.VOLUME_FAILED
+    where = f"the test VM {vm_id} on the device {DEVICE_B}"
+    assert (result["state"], result["reason"]) == ("error", "start_failed")
+    assert result["tail"] == said.format(where=where)
+    assert ended == ["deleted", "run_ended"]
+    assert [(attempt["target"], attempt["state"]) for attempt in hub.attempts.values()] == [(DEVICE_B, "ended")]
+    assert scene[DEVICE_B].world.started == scene[DEVICE_A].world.started == []
 
 
 def test_a_run_lost_after_its_start_is_never_run_again(scene: dict[str, Device]) -> None:

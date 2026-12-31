@@ -54,7 +54,8 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     a borrower that met ten broken connections waited until its timeout (ADR-2721). Here it gives each broken one back
     at once and waits only for the first new one.
 
-    The served hub's pool has two lanes, like its worker threads (`agent_hub.http.timing.TimedExecutor`): this pool
+    The served hub's pool has two lanes, the first two of its worker threads' three
+    (`agent_hub.http.timing.TimedExecutor`; the reports of the devices have threads of their own and borrow here). It
     lends to the work of the device calls (`agent_hub.http.timing.device_work`), and its `general` pool, when it has
     one, to every other borrower - the browser's calls, the jobs and the threads of the process. So the device calls
     keep their connections, and no other call waits for a connection a device call holds. `putconn` gives a connection

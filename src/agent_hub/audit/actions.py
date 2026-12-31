@@ -97,6 +97,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_open_list",  # ADR-1516 section 5
         "read.org.pull_open_all",  # ADR-1516 section 10
         "read.org.pull_overview",  # ADR-1516
+        "read.org.pull_states",  # the stored state of every open pull request (`agent_hub.pulls.states`)
         "read.org.pull_records",  # pull request records (`agent_hub.records.routes`)
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
@@ -494,6 +495,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.github_mirror_comments",
         "read.device.github_mirror_reviews",
         "read.device.github_mirror_checks",  # ADR-2032 S9d and S9e, `agent_hub.ghmirror.sessionchecks`
+        "read.device.github_mirror_ci_reports",  # ADR-4550, `agent_hub.ghmirror.cireports`
         "read.device.github_mirror_runs",
         "read.device.github_mirror_pulls",
         "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`

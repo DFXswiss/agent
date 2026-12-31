@@ -69,8 +69,11 @@ make a new head. While nobody has judged the rows yet, the head waits as for a c
 That job is one job per head and counts one round, however often it is offered: when nobody works on it, the same job
 comes again with a new ID (`_rested`). When the checks of the head are pending again after a session got it, because
 its heavy runs show there or a read failed, the job stays the head's (`_checking`). One no session got yet is withdrawn
-as soon as the head no longer waits for its rows alone (`_rows_over`), and it is not offered again then either: no
-heavy run starts before fully green light checks. It comes again, in the same round, once they are green.
+as soon as fresh facts say that the head no longer waits for its rows alone (`_rows_over`), and it is not offered again
+then either: no heavy run starts before fully green light checks. It comes again, in the same round, once they are
+green. Stale facts prove no end: they only hide the job from the device (`hidden`), and it keeps its ID, its time and
+its starts, so all its waits go on. The state names the read reason of those facts meanwhile, as `checks` does. Facts
+that stay stale for `CHECKS_WAIT` (`State.hidden_since`) end the job like a wait for the checks: `ask` (`_hiding`).
 Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
 Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
 checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
@@ -94,6 +97,7 @@ recorded): a step that waits without a job names why (`State.wait_reason`, `_wai
 read (`Facts.wait`), else `light_missing`, `checks_held` or `checks_pending`; in `conflict` it is `auto_fix` or
 `conflict_list`; after the job `rerun` it is `rerun_pending`; while the session's turn runs it is `turn_open`, and the
 step names its own reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
+One job has a reason beside it: the one stale facts hide (`State.hidden_since`).
 
 **A branch in a fork** (#2927 of DFXswiss/agent, 2026-12-27): the hub starts no light checks for a fork's head
 (`agent_hub.prflow.plan`: its workflow files would run with this repository's secrets), so waiting `CHECKS_WAIT` for
@@ -101,6 +105,7 @@ them and then giving the job `ask` ends nothing: every commit of the session sta
 of such a head has no run, `checks` names `fork_head`, without a limit and without a job; the page of the pull request
 says so. The state keeps that wait (`State.fork_wait`), so a pass whose facts cannot be read neither ends it nor asks.
 Once every light workflow has a run, the wait for the checks and its `CHECKS_WAIT` begin then, not with the step.
+The job for the rows of the heavy runs proves such runs, so its order ends the fork's wait too (`_order`).
 
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
 subagent sessions (`Facts.helpers_read`); while the hub leads only the reviews of this pull request and the state
@@ -673,6 +678,9 @@ class Facts:
     rows_open: bool = False
     """The check of the rows of the heavy runs is red, has open runs or is not judged yet, whatever the light checks say
     (`checks.ROWS`, ADR-3478)."""
+    checks_stale: bool = False
+    """The hub keeps no facts of the head it may decide on now (`store._facts_of`): `ci` is `pending` because nobody
+    knows the checks, not because one runs. A push to the base branch alone makes them stale until the next build."""
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
@@ -1217,6 +1225,9 @@ class State:
     """The conflict of the head was ordered while the hub leads, by the machine or by an order of auto-fix the machine
     waited for: nobody orders a second job of it (`conflict_ordered`); only the job itself may come again (`_rested`,
     `_interrupted`). A new head or a clean merge state clears it."""
+    hidden_since: datetime | None = None
+    """Since when stale facts hide the head's job for the rows of the heavy runs without a break (`hidden`), with their
+    read reason as `wait_reason`; None while the job is listed or there is none."""
     rows_got: bool = False
     """A session got the job for the rows of the heavy runs of this head, whose round is counted (`_had_rows`): when it
     comes again after another job or a wait for the checks, it counts none. A new head clears it."""
@@ -1240,7 +1251,8 @@ class State:
     took the job's place in that turn (`store.Working.mixed`)."""
     fork_wait: bool = False
     """`checks` waits for light checks the hub never starts (module docstring, "A branch in a fork"), whatever
-    `wait_reason` a later pass named; a run of them or a new head clears it."""
+    `wait_reason` a later pass named; a run of them clears it, also when a pass sees it only by the job for the rows of
+    the heavy runs, which comes after fully green light checks (`_order`), and so does a new head."""
     held_run: int | None = None
     """The review run whose first job waits for a review that runs already (`_first_review`), beside the reason
     `review_running`: the step may still be the one of Review 1, whose delivered job has the same reason (`_BY_STEP`).
@@ -1292,6 +1304,7 @@ class State:
             **({"rerun_since": format_time(self.rerun_since)} if self.rerun_since is not None else {}),
             **({"silent_since": format_time(self.silent_since)} if self.silent_since is not None else {}),
             **({"conflict_given": True} if self.conflict_given else {}),
+            **({"hidden_since": format_time(self.hidden_since)} if self.hidden_since is not None else {}),
             **({"rows_got": True} if self.rows_got else {}),
             **({"late_since": format_time(self.late_since)} if self.late_since is not None else {}),
             **({"late": self.late} if self.late is not None else {}),
@@ -1370,6 +1383,7 @@ class State:
             late=value.get("late"),
             hub_since=None if value.get("hub_since") is None else parse_time(value["hub_since"]),
             unread_since=None if value.get("unread_since") is None else parse_time(value["unread_since"]),
+            hidden_since=None if value.get("hidden_since") is None else parse_time(value["hidden_since"]),
             changes=changes,
             taken=(UUID(value["taken"][0]), parse_time(value["taken"][1])) if value.get("taken") else None,
             # a state stored before the field has the wait where `checks` names it
@@ -1504,10 +1518,14 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if not facts.open:
         return _closed(state, now)
     state = _observed(facts, state, now)
+    if state.hidden_since is not None and not hidden(facts, state):
+        state = _waiting(replace(state, hidden_since=None), NO_WHY)  # the facts are fresh again, or a session got it
     if state.waiting and (
         (facts.records and outdated(cast(Order, state.order))) or (state.step == ASKED and _cause_over(facts, state))
     ):
         state = _anew(_withdrawn(state), now)
+    elif hidden(facts, state):
+        state = _hiding(facts, state, now)
     elif state.waiting and _rows_over(facts, state):
         state = _step(_withdrawn(state), CHECKS, now)
     elif state.waiting:
@@ -1515,7 +1533,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         state = _unconfirmed(facts, state, now)
     elif facts.gone:
         state = _interrupted(facts, state, now, make_id)
-    if not facts.turn_ended and state.wait_reason is not None:
+    if not facts.turn_ended and state.wait_reason is not None and not state.waiting:
         # a wait without a job whose session's turn runs: nothing is decided now, so the reason before may not hold
         state = _waiting(state, (TURN_OPEN, None, ()), _turn_until(facts, state))
     if state.waiting and _overtakes(facts, state):
@@ -1543,6 +1561,7 @@ def _closed(state: State, now: datetime) -> State:
         state,
         step=CLOSED,
         order=None,
+        hidden_since=None,
         since=now,
         start_reason=None,
         start_code=None,
@@ -1603,9 +1622,33 @@ def _rows_over(facts: Facts, state: State) -> bool:
     """The state's job is one for the rows of the heavy runs, and the head no longer waits for these alone: a light
     check runs again or went red, the verdict on the rows did not read, or they are complete. That job starts heavy
     runs, and no heavy run starts before fully green light checks (ADR-3478), so no session gets it then: one that waits
-    is withdrawn (`_decide`), and one a session got is not offered again (`_interrupted`, `_checking`)."""
+    is withdrawn (`_decide`), unless the facts are only stale (`hidden`), and one a session got is not offered again
+    (`_interrupted`, `_checking`)."""
     order = state.order
     return order is not None and rows_job(order) and facts.ci != ROWS_OPEN
+
+
+def hidden(facts: Facts, state: State) -> bool:
+    """The state's job is one for the rows of the heavy runs no session got yet, and the hub's facts of the head are
+    stale (`Facts.checks_stale`). They prove neither that the head still waits for its rows alone nor that it no longer
+    does: no device gets the job (`store.rows_waited`) and no session is started for it (`store._one_wake`), but it
+    stays the same job. Withdrawn, it came back as a new one, and the hour of ADR-3370 (`TAKE_WAIT`) and the growing
+    waits between two starts (`start_wait`) and two hints (`retold`) began again with every push to the base branch."""
+    return facts.checks_stale and state.waiting and rows_job(cast(Order, state.order))
+
+
+def _hiding(facts: Facts, state: State, now: datetime) -> State:
+    """The state whose job stale facts hide (`hidden`): the job waits with their read reason (`Facts.wait`), at most
+    `CHECKS_WAIT` after the first pass that saw it hidden. Then it is withdrawn, and the head is in the step `checks` as
+    if it had waited there all that time, whose end is the job `ask` (`_checking`), so facts nobody can read hold no
+    pull request without an end, that of a fork included: the order of the job ended its `fork_wait` (`_order`).
+    While a turn of the session runs, `checks` waits for its end first (`_decide`). Fresh facts end the wait, and the
+    job is listed again."""
+    since = state.hidden_since or now
+    if now - since > CHECKS_WAIT:
+        return _waiting(_step(_withdrawn(state), CHECKS, since), facts.wait)
+    state = _unconfirmed(facts, state, now)
+    return _waiting(replace(state, hidden_since=since), facts.wait, since + CHECKS_WAIT)
 
 
 def rows_job(order: Order) -> bool:
@@ -1636,6 +1679,7 @@ def _withdrawn(state: State) -> State:
     return replace(
         state,
         order=None,
+        hidden_since=None,
         lit=state.lit and not order.light,
         closed_head=state.closed_head and order.kind != CLOSING,
         reran=() if order.kind == RERUN else state.reran,
@@ -1780,9 +1824,10 @@ _ANEW = frozenset({*NAMED, *_BY_STEP.values()})
 
 def _named(facts: Facts, state: State, now: datetime) -> State:
     """While the hub leads, the state with the reason of its wait (module docstring, "The hub leads"): none while a job
-    waits for its delivery (the job is the reason), else the one the decision named, else the one of the step
+    waits for its delivery (the job is the reason) unless stale facts hide it (`_hiding`), else the one the decision
+    named, else the one of the step
     (`_reason`); without any since `SILENT_AFTER`, `SILENT`."""
-    if state.waiting:
+    if state.waiting and state.hidden_since is None:
         return replace(_waiting(state, NO_WHY), silent_since=None)
     if state.wait_reason is not None:
         return replace(state, silent_since=None)
@@ -2451,10 +2496,12 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
     )
     writes = tuple(replace(write, back=True) if write.id == found.id else write for write in state.writes)
     # the step's wait keeps its start: the delivery of the job the new one replaces (`_began`, Review 1 of #1950); a job
-    # is the reason now, so a silent wait's reason of the step is cleared, as `_order` clears it
+    # is the reason now, so a silent wait's reason of the step is cleared, as `_order` clears it; a job for the rows of
+    # the heavy runs a session got stays remembered too, so its return counts no second round
     return replace(
         state,
         order=order,
+        rows_got=_had_rows(state),
         writes=writes,
         since=_began(state),
         wait_reason=None,
@@ -2833,7 +2880,8 @@ def _ask(state: State, now: datetime, make_id: MakeId, reason: str, **params: An
 
 
 def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: int = 0, **params: Any) -> State:
-    """A new job of `kind` for the head; it replaces the state's previous one."""
+    """A new job of `kind` for the head; it replaces the state's previous one. The job for the rows of the heavy runs
+    comes only after every light check of the head passed, so none waits for its first run any more (`fork_wait`)."""
     order = Order(id=make_id(), kind=kind, head=cast(str, state.head), at=now, **params)
     # a job is the reason now: the wait reason of the step before is cleared
     return replace(
@@ -2844,6 +2892,7 @@ def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: in
         tries=tries,
         order=order,
         rows_got=_had_rows(state),
+        fork_wait=state.fork_wait and not rows_job(order),
         wait_reason=None,
         wait_code=None,
         wait_read=(),

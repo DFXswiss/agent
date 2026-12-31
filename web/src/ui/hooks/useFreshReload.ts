@@ -6,7 +6,8 @@
 // fallback beside its live frames (the open pull request overview's 20 s). With `focus` it also reads when the window
 // gets the focus again while visible (a page shown beside other windows, which changes no visibility); a browser that
 // fires both on one return to the tab (the change of visibility, then the focus) asks once, since asks of one return
-// within `SAME_RETURN_MS` count as one.
+// within `SAME_RETURN_MS` count as one. With `timed` the interval alone reads that instead, less than all, where a live
+// frame brings the news.
 import { useEffect, useRef } from 'react';
 import type { Store } from '../../core/store/store';
 import { useLiveReload } from './useLiveReload';
@@ -17,6 +18,9 @@ export const SAME_RETURN_MS = 1_000;
 export interface FreshReloadOptions {
   /** Read also when the window gets the focus again while the page is visible. */
   readonly focus?: boolean;
+  /** What the interval reads instead of `reload`: less than all, where a live frame is the path of the news and a
+   *  silent timer must not stand in for a lost one. */
+  readonly timed?: () => void;
 }
 
 export function useFreshReload(
@@ -26,10 +30,12 @@ export function useFreshReload(
   options: FreshReloadOptions = {},
 ): void {
   const latest = useRef(reload);
+  const timed = useRef(options.timed ?? reload);
   const focus = options.focus === true;
-  // the newest closure (it names the page's current organization, …); runs before the effect below
+  // the newest closures (they name the page's current organization, …); runs before the effect below
   useEffect(() => {
     latest.current = reload;
+    timed.current = options.timed ?? reload;
   });
   useLiveReload(store, () => latest.current());
   useEffect(() => {
@@ -37,6 +43,9 @@ export function useFreshReload(
     // it is hidden
     const again = () => {
       if (document.visibilityState !== 'hidden') latest.current();
+    };
+    const tick = () => {
+      if (document.visibilityState !== 'hidden') timed.current();
     };
     // with `focus`, one return to the page asks once (module comment); without it a change of visibility reads as before
     let returned = Number.NEGATIVE_INFINITY;
@@ -48,7 +57,7 @@ export function useFreshReload(
       latest.current();
     };
     const onReturn = focus ? back : again;
-    const timer = setInterval(again, every);
+    const timer = setInterval(tick, every);
     document.addEventListener('visibilitychange', onReturn);
     if (focus) window.addEventListener('focus', back);
     return () => {

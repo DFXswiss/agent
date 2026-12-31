@@ -28,11 +28,11 @@
 > deviation stays open.
 > Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
 > today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
-
-> Rule [E-105](../KONZEPT.md#e-105): where this chapter describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
 > The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
 > gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
 > binding, with the workspace transfer of ADR-2020 D-2020-13.
+
+> Rule [E-105](../KONZEPT.md#e-105): where this chapter describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
 
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
@@ -1443,7 +1443,7 @@ machine-id at first boot (cloud-init new instance-id).
   A start given up when its VM runs already ends a VM that only this start knew (a test run's or a browser's), also one cancelled or withdrawn after the hub said that the VM runs and before its caller has it.
   When the runner's store fails at the end of a test run's or a browser's VM, also after its run, the next round of the daemon task `workvm_placed` ends it.
   A session's or task's VM stays then only after an explicit request (`workvm.request`), for the next call or the idle end.
-  An implicit start (the first call of a tool, such as `workvm_exec`) that is given up ends its VM, and a VM whose task volume does not open is deleted in every scope.
+  An implicit start (the first call of a tool, such as `workvm_exec`) that is given up ends its VM, and a VM whose task volume does not open for the request that obtains it is deleted in every scope.
   Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`; a stopped one whose keep time passed ends with `idle`.
   A running VM whose placement the hub names `stopped`, because its target reported so after a restart (section 12.2d), is stopped here too, and the next call resumes it.
@@ -1452,12 +1452,13 @@ machine-id at first boot (cloud-init new instance-id).
   A placed VM, running or stopped, ends with `session_ended` once the session that requested it has ended, because the hub ends its placement then.
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
   A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
-  While a stream holds it has its own 600 s, and it ends as soon as the hub says that the placement ended.
+  While a stream holds it has its own 600 s, which do not count while its files travel on (at most an hour in all, section 12.2d), and it ends as soon as the hub says that the placement ended.
   The VM of an ended placement is deleted with that call, not at the next pass; `workvm_exec` starts a new one once the hub took that end.
   The session hears once what became of a command whose call got no answer: it did not run, it ran, or it is not known whether it ran.
   "Did not run" is said only when its start was not sent whole or its device started no process for it; only such a command may be run again without a look at what it did.
   While its VM may still run, the sentence names the job, whose result `workvm_output` gives; only the end of the VM makes a result lost.
   `workvm_status` answers `unavailable` when the job list could not be read from the device, never an empty list.
+  When the task volume does not open, it answers as every other tool does, with the message of section 12.2d, also for a VM of the session's own device.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
   So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it when asked 180 s after the start or later, or ends.
   Its device refuses a start that did not reach its ready VM within 60 s after the call came, counted from before the call's files were opened there.
@@ -1641,8 +1642,8 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Light are the kinds `lint` and `format`, and `custom` with the script of a single measurement (`testrun.MEASUREMENT`, for example `measure_response_time.py`), while the command names no test program of `test_rule` (§12.1a); every other run is heavy.
   The device does not know the pull request of a run, so the task and the repositories the command and `cwd` name stand for it; a command that names none counts for every repository of the task.
   Limits: runs of subagents on other devices and of two tasks on one pull request are not seen, because the hub cannot read the sealed command (E-62).
-  A heavy `test.run`, a heavy check of the CI controller ([16](16-ci-runners.md)) and a suite on GitHub Actions do not see each other either: each of the three keeps to one run by itself.
   There the rule alone holds.
+  The CI adds no heavy run: neither the CI controller ([16](16-ci-runners.md), [ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)) nor a workflow of this repository runs one ([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)).
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
   `timeout_seconds`, `vault`, `files`, `files_from`, `model` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
@@ -1755,6 +1756,8 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
 - Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `decisions.log_max_mib` kept), so the tail
   never needs the VM again (HOT-45).
+  After a poll that brought a full 1 MiB the runner asks again at once; after a smaller piece of a job that still runs it sleeps for what is left of the interval, if anything is (`_pace`).
+  That the end of a run during that sleep reaches the user by the timer and not by the event is a defect against [E-105](../KONZEPT.md#e-105).
   A poll without an answer (30 s) does not end the run: the runner asks again, the
   alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
   (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail.
@@ -1900,6 +1903,7 @@ it runs on the device whose controller holds its head archive.
   An entry that is left out (a link, a special file, a name the format cannot hold) counts as a file, and the names of one run take at most 2 MiB.
   The run's state never depends on its files.
 - The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
+  Each of the two lists also ends at 16 KiB of its items as JSON, when that comes before the 100; `count`, `bytes` and `missing_count` are of all.
   A named path with nothing there is always in `missing`, and so is every entry that was left out.
   A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes, and `%`, as `%XX`, an entry whose path is too long as its folder.
   Of the result the hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
@@ -1925,7 +1929,7 @@ it runs on the device whose controller holds its head archive.
   - As with `from_vm`, the import replaces the whole folder with the merged one, and the merge knows only what the guest exported.
     What the export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty folders.
     A change the session makes in the folder between the export and the import is lost as well.
-  - The answer names as `missing` (the first 100, with `missing_count`) what the run did not keep at, below or above the folder.
+  - The answer names as `missing` what the run did not keep at, below or above the folder: the first 100 paths and at most 16 KiB of them as JSON, whichever ends the list first, with `missing_count` of all.
     A call that takes longer than the session waits for it is answered `timeout` by the guest and goes on: its answer, and `missing` with it, does not arrive; the same call again, while the run is kept, names it.
   - `not_found` when this device keeps no files of the run for the task (the cases of `present` false above) or none below the folder, with the reason; `params_invalid` without `run_id` or `path`, and for `run_id` with another direction.
   - `target` has no meaning here, and no work VM is needed or started.
@@ -1961,7 +1965,18 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
   The session's device tries as long for each of the three attempts of a call (`calls.BUSY_TRIES`), within the call's own time: a place comes free once another VM's stream was idle for 30 s.
   The time in which a call's input or output travels does not count as the call's own time while it moves on (`placed_source.PlacedShell`, at most an hour in all), so a large workspace reaches its VM over a slow line as well.
+  Every piece that arrives or leaves counts as a use of the VM on its device, so no idle stop takes the VM meanwhile; a transfer that stands still keeps no VM.
   A volume that was not opened because the VM gave no answer is told apart from one the VM could not open (`manager.volume_message`).
+  No answer is a call that ran out of time, one that was not started, and a connection to the VM that failed (`VolumeFailed.silent`).
+  The device of a placed VM hands on the code of its own call, also when the volume does not open at the start of a stopped VM (`placed_target.PlacedTarget._volume`), so the session's device tells the two apart as well.
+  The message names the VM and its device: the session's device by its name, another one by the device ID that `list_workgroup_operations` with `view` `devices` lists.
+  An operation that ends for it says the same in `retryable` as in its message (`manager.volume_failure`).
+  Without an answer it is `true`, the message names 5 minutes, and the operation does not repeat the start itself (`ASK_AGAIN_S`).
+  A failure the VM reported is `false`, and the message says not to repeat the request at once.
+  A volume that does not open before the device sent `started`, or at a resume, is no refusal of the placement: the hub would answer one with another start, and nobody would hear of the failure.
+  The device reports `started`, and the first request of the session's device to open the volume is answered with the code of that failure (`placed_target.PlacedTarget._opened`).
+  A resume waits 60 s for the VM to open it (`REOPEN_SECONDS`), so the answer comes while the session's device still waits for the resume (180 s).
+  A placed test run whose volume does not open ends `error` with the reason `start_failed`, and the message is its tail (`runplace.target.Target._closed`); no other device takes it.
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
   The order names what the VM is for (`scope`; without it an ordinary work VM, from a hub that sends `work_start_scope`).
   An ordinary one is held to the cap of §12.0a (`vm_size_invalid`) and to the default limit of work VMs (`limit_exceeded`), as on the session's device (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission and at every resume of its kept disk; a refused resume keeps the disk.
@@ -1974,7 +1989,7 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
   The runner registers that purpose before the row becomes visible: in the transaction that turns a warm pool entry into the VM's running row, so also a sample during the entry's health check names it, and before the insert of a cloned VM's row.
   An insert or a pool assignment that fails or takes nothing takes it back; a pool entry found unhealthy keeps it for the sample of its end, which takes it out.
   A VM whose scope is known neither way (an order that names none, also one a hub with `work_start_scope` lists from before it and the cap holds as an ordinary work VM, or a VM deleted between two samples whose order the hub lists no more after a restart) names no purpose, never `work`.
-- Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.
+- Every other failure of the device before it sent `started`, but a task volume that does not open (above), is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.
 - The VM idles, stops and starts again at the next call like the device's own work VMs, by the time of the last call it served; stopped for the device's whole keep time it goes once the hub ended its placement (`ending` with the reason `idle`).
   A stopped VM answers a request for its job list with an empty list and stays stopped, also when the request came during its stop; that request is no use of it.
 - A placed VM in which its session opened a browser belongs to that browser session: the device's idle passes leave it, and the session's device ends it by the browser's own idle time.

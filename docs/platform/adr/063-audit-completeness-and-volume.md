@@ -285,8 +285,9 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   They are its own row `org.pull_overview`, written in the save's transaction (`agent_hub.audit.readwait.record`),
   and the write log's first row of a key of exactly that method and route template (`request.write`,
   `request.refused`, `readwait.deferrable_write`).
-  The sentence above that keeps the write log's rows appended as before stays true for every other route; the check of
-  `hub.audit_read_wait` and the passes admit no other route's write row.
+  Later changes of develop let further write routes take the same way (`readwait.ORDERED`, `readwait.ROUTES`); the
+  sentence above that keeps the write log's rows appended as before stays true for every route outside those lists,
+  and the check of `hub.audit_read_wait` and the passes admit no write row of such a route.
   What holds for these rows as for the reads: each is committed before the answer leaves, appended under the lock,
   gapless and hash-linked, counted in `reads_waiting` meanwhile, and the rows of one organization keep the order of
   their saves.

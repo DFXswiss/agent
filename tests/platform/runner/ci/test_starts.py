@@ -18,7 +18,7 @@ import pytest
 
 from agent_runner.ci.area import Area
 from agent_runner.ci.link import LINE_MAX, LinkRefused, RunnerLink, serve
-from agent_runner.ci.starts import NAMES_MAX, OFF_S, REPO_MAX, STARTS_MAX, HubStarts
+from agent_runner.ci.starts import AGE_MAX, NAMES_MAX, OFF_S, REPO_MAX, STARTS_MAX, HubStarts
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 START = "01930000-0000-7000-8000-000000000001"
@@ -59,7 +59,7 @@ def test_the_open_starts_are_read_and_checked() -> None:
 
 def test_the_hub_s_own_starts_are_relayed_apart_and_without_names() -> None:
     """ADR-3419: a start the hub ordered itself orders the light checks, which only the controller knows. It never is
-    among the members' starts, where an empty list of names means every heavy check; names it carries are dropped."""
+    among the members' starts, which name their checks (ADR-4552); names it carries are dropped."""
     hub, clock = FakeHub(), [0.0]
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
@@ -384,21 +384,25 @@ def test_the_reruns_are_relayed_apart_with_their_workgroup() -> None:
 
 
 def test_the_starts_past_the_review_rule_are_relayed_apart() -> None:
-    """ADR-4463: an admin's start stands with its workgroup in a list of its own, also without names (every heavy
-    check), after the others and within the same bound of `STARTS_MAX`; one without a workgroup is dropped, and a hub
-    from before the list sends none."""
+    """ADR-4463: an admin's start stands with its workgroup in a list of its own, also without names (stored before
+    ADR-4552; the controller ends it), after the others and within the same bound of `STARTS_MAX`; one without a
+    workgroup is dropped, and a hub from before the list sends none."""
     hub, clock = FakeHub(), [0.0]
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
     past = {**ITEM, "id": START[:-1] + "5", "wg_id": START[:-1] + "9", "checks": []}
     past["created_at"] = "2026-12-30T12:00:00.000Z"
     broken = [{**past, "head_sha": "nope"}, {**past, "wg_id": "nope"}, ITEM, "nope"]
+    ages = [0, 3_599_999, AGE_MAX, None, "now", True, -1, 1.5, AGE_MAX + 1]
     hub.answers = [
+        {"starts": [], "past_review": [past, *({**past, "age_ms": age} for age in ages)]},  # the first: an older hub
         {"starts": [], "past_review": [{**past, "created_at": said} for said in (past["created_at"], None, "now", 7)]},
         {"starts": [ITEM], "automatic": [], "past_review": [past, *broken], "cut": False},
         {"starts": [ITEM], "automatic": [], "past_review": [past] * 30, "cut": True},
         {"starts": [ITEM], "automatic": [], "cut": False},
     ]
+    found = asyncio.run(area.handle("starts", {}))
+    assert [start["age_ms"] for start in found["past_review"]] == [None, 0, 3_599_999, AGE_MAX, *[None] * 6]
     found = asyncio.run(area.handle("starts", {}))
     assert [start["created_at"] for start in found["past_review"]] == [past["created_at"], None, None, None]
     found = asyncio.run(area.handle("starts", {}))

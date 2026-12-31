@@ -1,0 +1,53 @@
+{
+  "at": "2026-11-21T12:00:02.223Z",
+  "general": null,
+  "fable": null,
+  "overview": {
+    "at": "2026-11-21T11:59:20.123Z",
+    "releases": [
+      {
+        "at": "2026-11-21T13:00:00.123Z",
+        "gain_percent": 20.0,
+        "free_percent": 40.5
+      },
+      {
+        "at": "2026-11-21T14:00:00.123Z",
+        "gain_percent": 52.0,
+        "free_percent": 92.5
+      },
+      {
+        "at": "2026-11-24T12:00:00.123Z",
+        "gain_percent": 7.5,
+        "free_percent": 100.0
+      }
+    ],
+    "tenths": [2, 0, 0, 0, 2, 0, 0, 0, 0, 0],
+    "urgency": {
+      "paused": ["low", "normal"],
+      "lowest_free_percent": 5.0,
+      "low_runs_again_at": "2026-11-21T13:00:00.123Z"
+    },
+    "tokens": {
+      "zone": "Europe/Zurich",
+      "day": "2026-11-21",
+      "prepared": true,
+      "providers": [
+        {
+          "provider": null,
+          "today": 1500,
+          "average": 900
+        },
+        {
+          "provider": "claude",
+          "today": 1200,
+          "average": 900
+        },
+        {
+          "provider": "openai",
+          "today": 300,
+          "average": 0
+        }
+      ]
+    }
+  }
+}

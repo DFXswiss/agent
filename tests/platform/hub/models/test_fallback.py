@@ -11,6 +11,8 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention.derive import STOP_REPORT_WAIT
 from agent_hub.billing import binding
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.models import moves
@@ -380,6 +382,27 @@ def test_a_continuation_after_a_model_error_shows_in_the_overview_with_its_time(
     assert _retry_wait(keys, session, until, keys.bill.meter.time(1)) == ("ok", None)
     _transition(keys, session, "failed", "agent_exited")
     assert _attention(keys, task)[1] != "model_retry"
+
+
+def test_the_continuation_reported_after_a_refused_turn_replaces_the_expected_time(keys: Keys) -> None:
+    """ADR-4581: the runner reports the `idle` transition of a refused turn with its class first and the wait of its
+    continuation in a later item. Until that item the hub expects it for a bounded time; the item then names the real
+    time, and its null - the runner gave up - leaves the stop nothing continues."""
+    task, session = keys.bill.meter.session("subscription")
+    _transition(keys, session, "working")
+    _transition(keys, session, "idle", "model_rate_limit")
+    assert keys.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task) == [("idle", "model_rate_limit")]
+    expected = _attention(keys, task)
+    assert expected[:2] == ("working", "model_retry")
+    until = keys.bill.meter.time(180)
+    assert _retry_wait(keys, session, until, keys.bill.meter.time()) == ("ok", None)
+    assert _attention(keys, task) == ("working", "model_retry", None, None, parse_time(until))
+    assert parse_time(until) != expected[4]
+    # the runner gave up: nothing is due any more; once the expected time has passed too, the record names the stop
+    assert _retry_wait(keys, session, None, keys.bill.meter.time(1)) == ("ok", None)
+    keys.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
+    assert attention_jobs.recheck(keys.hub.app.state.hub) == 1
+    assert _attention(keys, task)[:4] == ("blocked", "model_refused", "session", session)
 
 
 def test_a_failed_session_keeps_the_continuation_it_owed(keys: Keys) -> None:

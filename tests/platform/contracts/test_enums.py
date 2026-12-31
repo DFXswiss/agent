@@ -449,7 +449,8 @@ SPEC_ATTENTION = {
         " skills_unavailable"  # ADR-433 section 5
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
-        " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+        " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+        " model_refused",  # ADR-4581 (contracts/changes/TASK-WORKS.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": (
@@ -762,7 +763,7 @@ TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen
 (pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from
 INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
-"""A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
+"""A member asked for a start of checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
 WORKFLOW_RUN_AUDIT = "pr.workflow_run"
 """A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from

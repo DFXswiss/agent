@@ -374,6 +374,12 @@ class Scope:
         answer = self._answer
         return Seen(self.org_id, self._listed, answer.installed, answer.partial, answer.installed_at is not None)
 
+    def facts(self) -> Mapping[str, Any]:
+        """What the source's newest complete answer said of each reached repository beside its name
+        (`InstalledRepositories.facts`), from memory; empty before it and with a source that keeps none."""
+        found: Mapping[str, Any] = getattr(self._source, "facts", {})
+        return found
+
     def _due(self, now: float) -> bool:
         last = self._answer
         if last.failed_at is not None:
@@ -627,12 +633,19 @@ def _minted(found: Any, permissions: Mapping[str, str], repo: str | None, now: f
 class InstalledRepositories(_AppHttp):
     """What the installation reaches as GitHub reports it (`GET /installation/repositories`), with a token GitHub
     reports as exactly `metadata` read (`_minted`); at most `MAX_INSTALLED` repositories. None when GitHub does not
-    answer or gives any other token: nothing is read with it, and the scope stays as it was."""
+    answer or gives any other token: nothing is read with it, and the scope stays as it was.
+
+    `facts` are what the newest complete answer said of each repository beside its name (`dfx_app.provider`'s
+    `RepositoryFacts`, by the name in lower case), the archive flag among them: the set of covered repositories names an
+    archived one by it and never reads it (`agent_hub.pulls.covered.repos`, ADR-4518). A failed ask keeps them."""
+
+    facts: Mapping[str, Any]
 
     def __call__(self) -> frozenset[str] | None:
         import httpx  # noqa: PLC0415
 
         from agent_hub import github_calls  # noqa: PLC0415 - as the client library above
+        from agent_hub.dfx_app.provider import _repository_facts  # noqa: PLC0415 - the provider imports this module
 
         try:
             minted = self._mint({"metadata": "read"})
@@ -640,6 +653,7 @@ class InstalledRepositories(_AppHttp):
                 return None
             token = minted[0]
             found: set[str] = set()
+            facts: dict[str, Any] = {}
             for page in range(1, MAX_INSTALLED // 100 + 1):
                 answer = self._client.get(
                     "/installation/repositories",
@@ -652,13 +666,14 @@ class InstalledRepositories(_AppHttp):
                 repos = data.get("repositories") if isinstance(data, dict) else None
                 if not isinstance(repos, list):
                     return None
-                found.update(
-                    str(repo["full_name"]).lower()
-                    for repo in repos
-                    if isinstance(repo, dict) and isinstance(repo.get("full_name"), str)
-                )
+                for repo in repos:
+                    if isinstance(repo, dict) and isinstance(repo.get("full_name"), str):
+                        name = str(repo["full_name"]).lower()
+                        found.add(name)
+                        facts[name] = _repository_facts(repo)
                 if len(repos) < 100:
                     break
+            self.facts = facts
             return frozenset(found)
         except (httpx.HTTPError, ValueError):
             return None
@@ -852,6 +867,15 @@ def linked_client_for(config: Any) -> GitHubApp | None:
     `client_for`, of the same installation and with the same token of exactly the reads, bound to every repository the
     installation reaches (`Scope.reaches`) instead of the listed ones - D-2's coverage. Only the job `pulls.linked`
     takes it, and only to read whether a pull request a link names is open, merged or closed; None as `client_for`."""
+    _made(config)
+    scope = _Process.scope
+    return None if scope is None else _client(scope.reaches)
+
+
+def covered_client_for(config: Any) -> GitHubApp | None:
+    """The read client of the covered repositories of ADR-4518 (`agent_hub.pulls.covered.reader`): as
+    `linked_client_for`, bound to every repository the installation reaches (`Scope.reaches`), with the same token of
+    exactly the reads. Only the job `pulls.covered_read` takes it, for what a list shows; None as `client_for`."""
     _made(config)
     scope = _Process.scope
     return None if scope is None else _client(scope.reaches)

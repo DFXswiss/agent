@@ -74,6 +74,10 @@ def stamp(at: datetime) -> str:
 class CheckWriter(Coordination):
     """The coordination executor's writer (`Coordination`) of the displays (module docstring)."""
 
+    operation = OPERATION
+    """The hub's CI controller sends its check runs the same way with an operation of its own
+    (`agent_hub.cicontrol.checkruns`)."""
+
     def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
         """Create the check run `body`, or change the one of `ident` to it (`head_sha` left out): the outcome and
         GitHub's ID, None where a creation gave none."""
@@ -83,9 +87,9 @@ class CheckWriter(Coordination):
         path = f"/repos/{repo}/check-runs"
         sent = dict(body)
         if ident is not None:
-            del sent["head_sha"]
+            sent.pop("head_sha", None)  # a caller may leave it out itself (`cicontrol.checkruns`)
         try:
-            client = provider.role(ROLE).client(OPERATION, repo, tenant=org)
+            client = provider.role(ROLE).client(self.operation, repo, tenant=org)
             if ident is None:
                 answer = client.request("POST", path, json=sent)
             else:
