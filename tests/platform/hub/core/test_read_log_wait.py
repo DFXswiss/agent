@@ -17,6 +17,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -1031,6 +1032,32 @@ def test_the_table_admits_the_write_log_rows_of_the_overview_save_only(hub_pool:
             with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
                 readwait.store(connection, row)
     assert [row[1] for row in waiting_rows(hub_pool)] == ["request.write", "request.refused", "request.write"]
+
+
+@pytest.mark.parametrize("action", ["request.write", "request.refused"])
+@pytest.mark.parametrize(
+    "detail",
+    [
+        {"route": readwait.ROUTE[1]},  # no method
+        {"method": "PUT"},  # no route
+        {"method": None, "route": readwait.ROUTE[1]},  # JSON null
+        {"method": "PUT", "route": None},
+    ],
+    ids=["no method", "no route", "null method", "null route"],
+)
+def test_the_table_refuses_a_write_log_row_without_its_method_or_route(
+    hub_pool: Pool, action: str, detail: dict[str, Any]
+) -> None:
+    """The check of `hub.audit_read_wait` (migration `20261230061049_audit_wait_list_search`) ends in `IS TRUE`: a
+    write log row whose detail lacks `method` or `route`, or holds JSON null for one, makes its condition null, which
+    the check counts as false, so such a row is refused, never admitted."""
+    full = write_row(action=action)
+    kept = {name: value for name, value in full.detail.items() if name not in ("method", "route")}
+    row = replace(full, detail={**kept, **detail})
+    with hub_pool.connection() as connection:
+        with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+            readwait.store(connection, row)
+    assert waiting_rows(hub_pool) == []
 
 
 def test_a_pass_leaves_out_a_write_log_row_of_another_route(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:

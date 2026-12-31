@@ -592,12 +592,38 @@ FIRST: LiteralString = (
     "INSERT INTO hub.core_pull_counted (org_id, repos, size, uncounted, known)"
     " VALUES (%(org)s, %(repos)s, %(size)s, %(size)s, false) ON CONFLICT (org_id) DO NOTHING"
 )
+FIRST_WAIT_MS = 1
+"""How long `first` waits for a lock, PostgreSQL's smallest `lock_timeout`: it waits for no transaction that holds the
+organization's row (ADR-1191 V51)."""
+_BOUND_FIRST: LiteralString = (
+    "SELECT b.before, pg_catalog.set_config('lock_timeout', %s, true) FROM"
+    " (SELECT pg_catalog.current_setting('lock_timeout') AS before OFFSET 0) b"
+)
+"""The bound of `first`'s lock waits, set in the statement that reads the bound before it (the subquery runs first)."""
+_RESTORE: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 
 
-def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> None:
-    """The stored state of an organization's first setting until the first pass settled it: no repository is counted."""
+def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
+    """The stored state of an organization's first setting until the first pass settled it: no repository is counted.
+    False when `FIRST` was left out because another transaction holds the organization's row (below), else True.
+
+    A pass of `coordinator.next_steps` that inserts or updates the organization's row (`settle`) and has not committed
+    holds it, and `FIRST` would wait for that commit only to insert nothing (`ON CONFLICT DO NOTHING`). So `FIRST` runs in
+    a savepoint with the bound `FIRST_WAIT_MS` and is left out when it meets such a row: the save of the setting waits
+    for no pass (ADR-1191 V51). The row is then the pass's, written from a snapshot without the new setting, exactly as
+    after a wait; the next pass reads the committed setting and settles it (`settle`). The caller's own `lock_timeout`
+    holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
-    connection.execute(FIRST, {"org": org_id, "repos": Jsonb(repos), "size": len(repos)})
+    found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
+    assert found is not None
+    try:
+        with connection.transaction():  # a savepoint: a refused insert leaves the caller's transaction usable
+            connection.execute(FIRST, {"org": org_id, "repos": Jsonb(repos), "size": len(repos)})
+        stored = True
+    except psycopg.errors.LockNotAvailable:
+        stored = False
+    connection.execute(_RESTORE, (found[0],))
+    return stored
 
 
 class Listed(NamedTuple):
