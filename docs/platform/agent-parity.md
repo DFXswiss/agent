@@ -1177,6 +1177,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/platform-fleet (the charts of the whole platform's free capacity and work on `/platform/fleet` and what is free of one device and of its CPU, memory and disk on `/platform/fleet/:device`, per range; ADR-3035)
   - Command: `platform fleet-series --range --device`
   - State: done
+- Action: platform-alerts
+  - Screen: screens/platform-alerts (every alert rule of the platform with its state on `/platform/alerts`, for platform admins, role operator or inviter; ADR-4754)
+  - Command: `platform alerts`
+  - State: done
 - Action: platform-github-quota
   - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
@@ -2182,6 +2186,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: register, passkey-add, recover
 - Route: `DELETE /v1/passkeys/{credential}`
   - Actions: passkey-remove
+- Route: `GET /v1/platform/alerts`
+  - Actions: platform-alerts
 - Route: `POST /v1/platform/devices/{device}/retire`
   - Actions: platform-device-retire
 - Route: `GET /v1/platform/fleet`

@@ -282,6 +282,7 @@ SPA_ROUTES = (
     "/platform/fleet/{device}",
     "/platform/fleet/{device}/orgs",
     "/platform/fleet/{device}/vms",
+    "/platform/alerts",
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
     "/offers",

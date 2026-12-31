@@ -1,4 +1,5 @@
 work,test
+alerts.evaluate,tests/platform/hub/alerts/test_alerts_timing.py::test_a_pass_with_full_windows_and_the_longest_list_are_measured
 centralbuilds.at_volume,tests/platform/hub/centralbuilds/test_reports_volume.py::test_the_reports_and_the_check_for_kept_builds_at_production_volume
 consumption.task_figures,tests/platform/hub/consumption/test_consumption.py::test_the_statements_for_a_task_with_hundreds_of_live_work_vms
 contexts.link_states,tests/platform/hub/contexts/test_pr_link_states_volume.py::test_the_statements_of_a_pass_over_a_large_workgroup
