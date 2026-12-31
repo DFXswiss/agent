@@ -304,6 +304,42 @@ def test_a_message_of_this_process_is_skipped_before_it_is_parsed() -> None:
     assert [message.instance for message in delivered] == ["other"]
 
 
+def test_a_delivery_and_a_gap_wake_the_relay_of_the_stored_deliveries() -> None:
+    """`hub_deliveries` calls `on_delivery`, whatever its text; a gap of the bus does too, after the receivers' resync
+    and also when that fails, since a delivery may have been committed while nobody listened. Without `on_delivery`
+    (a bus of a test) the channel does nothing."""
+    calls: list[str] = []
+    bus = Bus(
+        {},
+        cast(Any, None),
+        "me",
+        on_event=print,
+        on_message=print,
+        on_gap=lambda: calls.append("gap"),
+        on_delivery=lambda: calls.append("delivery"),
+    )
+    bus._dispatch(bus_module.DELIVERY_CHANNEL, bus_module.DELIVERY)
+    bus._dispatch(bus_module.DELIVERY_CHANNEL, bus_module.WAKE)
+    assert calls == ["delivery"]
+    bus._dispatch(notify.CHANNEL, bus_module.GAP)
+    assert calls == ["delivery", "gap", "delivery"]
+
+    def failing() -> None:
+        raise RuntimeError("no resync")
+
+    bus._on_gap = failing
+    bus._dispatch(notify.CHANNEL, bus_module.GAP)  # logged, and the relay is woken all the same
+    assert calls == ["delivery", "gap", "delivery", "delivery"]
+    plain = Bus({}, cast(Any, None), "me", on_event=print, on_message=print, on_gap=lambda: calls.append("plain"))
+    plain._dispatch(bus_module.DELIVERY_CHANNEL, bus_module.DELIVERY)
+    plain._dispatch(notify.CHANNEL, bus_module.GAP)
+    assert calls[4:] == ["plain"]
+    # what a storing transaction held goes to the channel of its kind, in its order
+    plain.send_events(["an event", bus_module.DELIVERY])
+    queued = [plain._queue.get_nowait(), plain._queue.get_nowait()]
+    assert queued == [(notify.CHANNEL, "an event"), (bus_module.DELIVERY_CHANNEL, bus_module.DELIVERY)]
+
+
 def test_the_wake_of_stop_ends_the_listeners_wait_at_once() -> None:
     """`notifies(timeout=...)` waits out its whole timeout, also after a notification arrived: the listener leaves it
     after the notification that finds the stop set (the wake of `stop`), so a hub stops without waiting out
