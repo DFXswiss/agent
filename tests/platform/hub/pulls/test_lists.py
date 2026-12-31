@@ -544,7 +544,7 @@ def test_a_refused_list_keeps_the_last_rows_with_its_reason(held: Scene) -> None
 
 
 def test_a_measuring_run_of_a_repository_with_the_maxima_is_planned(
-    held: Scene,  # noqa: F811
+    held: Scene,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The hub takes over the list with the six columns, so a run of its lists gets its VMs."""
