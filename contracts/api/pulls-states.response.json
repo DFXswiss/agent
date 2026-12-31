@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-states.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/states response",
+  "description": "One page of at most 100 open pull requests the hub keeps of the organization, those of the core repositories and those of every other repository of a GitHub owner with an active webhook into the hub, each as the hub stored it: GitHub's state, the merge state (mergeable null: not computed yet; mergeable_current false: not of the present head and base), the CI of the head and the result of both reviews. It holds open pull requests only: one that was merged or closed has no row here, also while a task's link to it has no outcome yet, so a missing row of a repository repos names with a read_at, without a read_error and with a reader that is not failing means that the hub knows no open pull request of that number. A page is in the order of repository and number, more says a further page exists and next is the ID to pass as after for it. display_only is true for a pull request the platform only shows and starts no action on, because its repository is no core repository. task is the responsible task, only one in a workgroup the caller reads (task_hidden: a responsible task of another workgroup). repos stands on the first page alone and is empty on every later one: each repository with whether the platform only shows it (display_only), the state of the hub's reader, the read error and the time of the last read; the reader is failing while the newest read of a repository outside the core repositories failed for another reason than GitHub's rate limit, and its rows are then those of the read before. A repository outside the core repositories that the hub cannot read is named in repos to an admin of the organization only. unreadable_total, unreadable, pending_total and pending stand on the first page as well and are null on every later one: they are those of GET /v1/orgs/{org}/pulls/open-counts, the repositories the hub cannot read or that are archived, and those outside the core repositories it has not read completely yet, whose rows no page holds. Every member gets the two numbers, an admin of the organization alone the names with their reasons; the lists are null for every other member.",
+  "type": "object",
+  "properties": {
+    "pulls": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "../common.json#/$defs/uuid" },
+          "repo": { "$ref": "#/$defs/repo" },
+          "number": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "author": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+          "state": { "type": "string", "const": "open" },
+          "draft": { "type": "boolean" },
+          "base": { "type": "string" },
+          "head": { "type": "string" },
+          "head_sha": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+          "mergeable": { "enum": ["clean", "conflict", null] },
+          "mergeable_current": { "type": "boolean" },
+          "ci": { "enum": ["success", "failure", "pending", "none"] },
+          "review1": { "$ref": "#/$defs/review" },
+          "review2": { "$ref": "#/$defs/review" },
+          "read_at": { "$ref": "#/$defs/time" },
+          "task": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "$ref": "../common.json#/$defs/uuid" },
+                  "number": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] }
+                },
+                "required": ["id", "number"],
+                "additionalProperties": false
+              },
+              { "type": "null" }
+            ]
+          },
+          "task_hidden": { "type": "boolean" },
+          "display_only": { "type": "boolean" }
+        },
+        "required": [
+          "id",
+          "repo",
+          "number",
+          "title",
+          "author",
+          "state",
+          "draft",
+          "base",
+          "head",
+          "head_sha",
+          "mergeable",
+          "mergeable_current",
+          "ci",
+          "review1",
+          "review2",
+          "read_at",
+          "task",
+          "task_hidden",
+          "display_only"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "repos": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": { "$ref": "#/$defs/repo" },
+          "display_only": { "type": "boolean" },
+          "reader": { "enum": ["ok", "throttled", "not_configured", "failing"] },
+          "read_error": { "enum": ["not_installed", "forbidden", "alias_unmapped", null] },
+          "read_at": { "$ref": "#/$defs/time" }
+        },
+        "required": ["repo", "display_only", "reader", "read_error", "read_at"],
+        "additionalProperties": false
+      }
+    },
+    "unreadable_total": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+    "unreadable": {
+      "anyOf": [
+        {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "$ref": "#/$defs/repo" },
+              "reason": { "enum": ["archived", "not_installed", "forbidden"] }
+            },
+            "required": ["name", "reason"],
+            "additionalProperties": false
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "pending_total": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+    "pending": {
+      "anyOf": [
+        {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "$ref": "#/$defs/repo" },
+              "reason": { "enum": ["not_read_yet", "read_failing", "budget_pause"] }
+            },
+            "required": ["name", "reason"],
+            "additionalProperties": false
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "next": { "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }] },
+    "more": { "type": "boolean" }
+  },
+  "required": [
+    "pulls",
+    "repos",
+    "unreadable_total",
+    "unreadable",
+    "pending_total",
+    "pending",
+    "next",
+    "more"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "time": { "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }] },
+    "review": {
+      "type": "object",
+      "properties": {
+        "result": { "enum": ["no_defect", "defects", "invalid", null] },
+        "on_head": { "type": "boolean" }
+      },
+      "required": ["result", "on_head"],
+      "additionalProperties": false
+    }
+  }
+}

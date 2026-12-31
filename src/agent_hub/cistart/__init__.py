@@ -1,4 +1,4 @@
-"""The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
+"""The start of light checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
 "The comments end"; feature `ci_start_action`).
 
 - `store`: a person's start, stored `open` with the hub's own facts of the pull request and answered at once; the open
@@ -8,7 +8,7 @@
   for the CI controller of the device (`agent_runner.ci.starts`).
 - `jobs`: the hub's own start of the light checks a CI controller owes a reviewed head (ADR-3419).
 
-The comment `/agent-ci run <head sha> [<check> ...]` (ADR-889, `agent_runner.ci.controller`) works while the feature is
+The comment `/agent-ci run <head sha> <check> ...` (ADR-889, `agent_runner.ci.controller`) works while the feature is
 off and ends while it is on: the CI controller then handles a new command without starting anything
 (`Controller.comments_end`).
 """

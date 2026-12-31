@@ -6,7 +6,10 @@
 //   the two figures of the page's summary as the hub computes them: the sum of the counts it holds (null while it holds
 //   none) and how many repositories have no count; and the hub's stored figures (`figures`): the open pull requests by
 //   kind, state, next actor and without a responsible task, each equal to the total of the list with that filter
-//   (contracts/changes/PULLS-OVERVIEW-FIGURES.md), with the time they were counted.
+//   (contracts/changes/PULLS-OVERVIEW-FIGURES.md), with the time they were counted. After the setting's repositories
+//   follow every core repository and every other repository of a GitHub owner with an active webhook into the hub. The
+//   ones of such an owner the hub cannot read are in none of these figures: `unreadableTotal` says how many,
+//   `unreadable` names them to an admin. Neither are the ones it has not read completely yet (`pendingTotal`).
 // - `loadOpenList`: `GET /v1/orgs/{org}/pulls/open-list` - one page of the open pull requests of one repository of the
 //   setting, exactly the ones its count counts (owner decision of 2026-12-19 on the one entry "Pull Requests").
 // - `loadOverviewSetting`, `saveOverviewSetting`: `GET` and `PUT /v1/orgs/{org}/pull-overview` - the setting as the
@@ -24,6 +27,12 @@ export interface OpenCount {
   readonly repo: string;
   /** The open pull requests, null while the hub holds no current read of them. */
   readonly open: number | null;
+}
+
+/** A repository the hub counts nothing of, with the hub's reason (`archived`, `not_installed`, `forbidden`). */
+export interface UnreadableRepo {
+  readonly name: string;
+  readonly reason: string;
 }
 
 /** The hub's stored figures of one kind of open pull requests. */
@@ -44,8 +53,15 @@ export interface OpenCounts {
   readonly total: number | null;
   /** The repositories without a current count. */
   readonly uncounted: number;
-  /** The repositories of the whole setting, only in an answer that was asked for its first ones (`limit`). */
+  /** The number of all repositories, only in an answer that was asked for the first ones (`limit`). */
   readonly reposTotal?: number;
+  /** The repositories outside every figure above (0 of a hub that does not name them). */
+  readonly unreadableTotal: number;
+  /** Those repositories by name, only for an admin of the organization; empty for every other member. */
+  readonly unreadable: readonly UnreadableRepo[];
+  /** The repositories the hub has not read completely yet, outside every figure as well (0 of a hub that does not name
+   *  them). */
+  readonly pendingTotal: number;
   /** The stored figures of exactly the person, the workgroup and the age asked for, null before the hub's first count. */
   readonly figures: OpenFigures | null;
   /** When the hub counted them (ISO 8601), null before its first count. */
@@ -69,6 +85,11 @@ const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}`;
 function count(value: unknown): OpenCount {
   if (!isRecord(value) || typeof value.repo !== 'string' || !(value.open === null || isCount(value.open))) invalid();
   return { repo: value.repo, open: value.open };
+}
+
+function unreadableRepo(value: unknown): UnreadableRepo {
+  if (!isRecord(value) || typeof value.name !== 'string' || typeof value.reason !== 'string') invalid();
+  return { name: value.name, reason: value.reason };
 }
 
 /** `value` as one count for each of `keys`. */
@@ -152,11 +173,16 @@ export async function loadOpenCounts(
   if (limit !== null) params.set('limit', String(limit));
   const query = params.size === 0 ? '' : `?${params.toString()}`;
   const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person, 'counted_at');
+  if (!isRecord(body)) invalid();
+  // a hub from before these fields sends none of them
+  const { unreadable_total: unreadableTotal = 0, unreadable = null, pending_total: pendingTotal = 0 } = body;
   if (
-    !isRecord(body) ||
     !Array.isArray(body.repos) ||
     !(body.total === null || isCount(body.total)) ||
     !isCount(body.uncounted) ||
+    !isCount(unreadableTotal) ||
+    !isCount(pendingTotal) ||
+    !(unreadable === null || Array.isArray(unreadable)) ||
     (limit !== null && !isCount(body.repos_total)) ||
     !(body.counted_at === undefined || isText(body.counted_at))
   ) {
@@ -167,6 +193,9 @@ export async function loadOpenCounts(
     total: body.total,
     uncounted: body.uncounted,
     ...(limit !== null && { reposTotal: body.repos_total as number }),
+    unreadableTotal,
+    unreadable: (unreadable ?? []).map(unreadableRepo),
+    pendingTotal,
     figures: figuresOf(body.figures),
     countedAt: body.counted_at ?? null,
   };

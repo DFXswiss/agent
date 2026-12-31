@@ -29,14 +29,13 @@ the checks run on the head's code, and the merge gate requires each of them (ste
   deprecation notice for it: the definition is read on the base branch, so refusing it there would also stop the pull
   request that corrects it. A larger value was never valid and makes the document invalid with a status that names the
   limit (`TIMEOUT_TOO_LONG`).
-- `kind`: `light` or `heavy` (default `heavy`, the safe choice; the CI start rule of ADR-889). Light is format, lint,
-  types, build and unit tests without a service, database, browser or Docker build, normally under about five
-  minutes; everything else is heavy. The controller starts a head's light checks by itself while its pull request is
-  not a draft or carries the label `ci`, once the head's Review 1 comment exists (ADR-902); it starts a heavy check
-  only on the manual command of a person (`/agent-ci run <head sha> [<name> ...]`, `controller.COMMAND`), except on
-  the head of a release pull request `staging` -> `main`, where it starts every heavy check by itself, once per head
-  (ADR-1929, `controller.RELEASE_HEAVY`). The merge gate requires every light check and the
-  heavy checks that ran for the head.
+- `kind`: `light` or `heavy` (default `heavy`, the safe choice: a check that does not say it is light never runs).
+  Light is format, lint, types, build and unit tests without a service, database, browser or Docker build, normally
+  under about five minutes, and the check of the rows that record the heavy runs; everything else is heavy. The
+  controller starts a head's light checks by itself while its pull request is not a draft or carries the label `ci`,
+  once the head's Review 1 comment exists (ADR-902). It never starts a heavy check, neither by itself nor on an order
+  (ADR-4552): a heavy entry is still read, so a base branch that holds one keeps its light checks. The merge gate
+  requires every light check and reads past the heavy ones.
 
 A rule that becomes stricter keeps reading what was valid before it, as `size` and `timeout_seconds` do: a base branch
 may still hold it, and only a pull request into that branch can correct it (ADR-1849, addendum of 2026-12-27).
@@ -118,7 +117,7 @@ class Check:
 
     @property
     def heavy(self) -> bool:
-        """Only a person's manual command starts the check (ADR-889)."""
+        """The check never runs in the CI (ADR-4552)."""
         return self.kind != LIGHT
 
 

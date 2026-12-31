@@ -36,10 +36,8 @@
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
   the checks of `head_sha` `success` - leaving out what the app posted under an earlier definition of the base
   (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every light check
-  that `.agent/ci.json` on the base branch defines and every heavy one that ran for the head (`required_checks`,
-  `ran_of`, ADR-889: a heavy check without any status of the app under the base's digest did not run and is not
-  missing, one that ran and failed blocks, also when it failed under an earlier definition of the base
-  (`failed_earlier`); none defined is a refusal), the newest status on
+  that `.agent/ci.json` on the base branch defines (`required_checks`; ADR-4552: a heavy one never runs in the CI, so it
+  is never missing and no status of it counts; none defined is a refusal), the newest status on
   `agent/<name>` that the app "DFX Agent" created `success` under the digest of that file (`green_of`; statuses of any
   other account or of an earlier definition do not count, and a device that names no app refuses; the aggregate
   `agent/ci` of the app `success` under that digest stands for all of them, `AGGREGATE`), `rights_denied`
@@ -431,11 +429,12 @@ async def _decide(
     if checks is not None and gate is not None and gate.login is not None:
         defined, heavy, version = await required_checks(github, repo, pull["base_ref"])
         found = await statuses_of(github, repo, head) + await app_runs_of(github, repo, head)
-        # ADR-889: a heavy check that did not run for the head is no missing check; one that ran counts, also red - and
-        # one that failed under an earlier definition of the base keeps blocking until it passes under the current one
-        failed = heavy & failed_earlier(found, gate.login, version)
-        required = (defined - heavy) | (heavy & ran_of(found, gate.login, version)) | failed
-        earlier = earlier_of(found, gate.login, version) - failed
+        # ADR-4552: a heavy check never runs in the CI, so none is required and what one left on the head counts for
+        # nothing, green or red: the light check of the recorded heavy runs judges them
+        required = defined - heavy
+        earlier = earlier_of(found, gate.login, version) | heavy
+        if heavy and not required:
+            earlier |= {AGGREGATE}  # it stands for no check that runs, so one left on the head is never posted anew
         # the contexts of agent CI count only with the statuses of the controller's own app: a newer `success` of
         # another account on `agent/<name>` never hides a red status of the app (`own_states`)
         own = defined | {AGGREGATE}
@@ -463,7 +462,7 @@ async def _decide(
             raise failure("rights_denied", message=GATE_NO_APP)
         if not defined:
             raise failure("rights_denied", message=GATE_UNDEFINED)
-        # nothing required (every check heavy, none ran) and no check at all on the head: nothing to wait for
+        # nothing required (every check heavy) and no check at all on the head: nothing to wait for
         if state != "success" and not (state == "none" and not required):
             raise failure("rights_denied", message=GATE.format(state=state))
         green = green_of(found, gate.login, version)
@@ -476,7 +475,7 @@ async def _decide(
 async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> tuple[frozenset[str], frozenset[str], str]:
     """`(defined, heavy, digest)`: the status contexts `agent/<name>` of every check that `.agent/ci.json` on the base
     branch defines (`ci.definition`), empty when the base has no such file or one that does not fit; those of its
-    heavy checks (ADR-889: the gate requires one only when it ran for the head, `ran_of`); and the digest of that file
+    heavy checks (ADR-4552: the gate requires none and counts no status of one); and the digest of that file
     (`definition.version_of`)."""
     from agent_runner.ci.definition import DefinitionError, parse, version_of  # noqa: PLC0415 - see gate_of
     from agent_runner.ci.github import read_definition  # noqa: PLC0415
@@ -493,16 +492,6 @@ async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> tup
         frozenset(check.context for check in checks),
         frozenset(check.context for check in checks if check.heavy),
         version,
-    )
-
-
-def ran_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
-    """The contexts that `login` posted any status for under the definition `version`: the checks that ran - or were
-    started - for the head (ADR-889). A heavy check without one did not run and is not required."""
-    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
-
-    return frozenset(
-        status.context for status in statuses if status.creator == login and version_in(status.description) == version
     )
 
 
@@ -549,7 +538,7 @@ async def app_runs_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status
     digest from the run's `external_id` in front of the description (`definition.stamped`), the creator the App's bot
     (`<slug>[bot]`). Read with `filter=all`: GitHub's default (`latest`) lists only the newest run per name, so a
     `failure` of an earlier definition would vanish once the check is judged again and ends cancelled; with every run
-    the newest result per name decides, exactly as for statuses (`failed_earlier`, Review 2 of #900). A run's ID
+    the newest result per name decides, exactly as for statuses (Review 2 of #900). A run's ID
     grows with its creation, so the runs are ordered by it, newest first, as GitHub lists statuses."""
     items = await github.items(
         f"/repos/{repo}/commits/{sha}/check-runs",
@@ -565,7 +554,7 @@ async def app_runs_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status
         external = data.get("external_id")
         conclusion = data.get("conclusion")
         # the conclusion carried as a status does: `failure` only for a result that failed, `error` for a run that was
-        # cancelled or ended otherwise (no result, `failed_earlier`)
+        # cancelled or ended otherwise (no result)
         if data.get("status") != "completed":
             state = "pending"
         else:
@@ -599,8 +588,8 @@ def green_of(statuses: tuple[Status, ...], login: str, version: str) -> frozense
 
 
 def earlier_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
-    """The contexts whose newest status that `login` created - of `login` alone, as in `own_states`, `green_of` and
-    `failed_earlier` - is stamped with another definition than `version`: what a check or `agent/ci` of an earlier
+    """The contexts whose newest status that `login` created - of `login` alone, as in `own_states` and
+    `green_of` - is stamped with another definition than `version`: what a check or `agent/ci` of an earlier
     definition of the base left on the head (spec 16 section 18.1 step 3). The gate leaves them out of the state of the
     head's checks. A later status of another account on such a context changes nothing (Review 1 of #900: it made the
     app's earlier cancel count as a failure); a status of the app without a digest (`agent/migrations`) stays in."""
@@ -624,27 +613,6 @@ def own_states(statuses: tuple[Status, ...], login: str, contexts: frozenset[str
         if status.creator == login and status.context in contexts:
             newest.setdefault(status.context, status)
     return [{"context": context, "state": status.state} for context, status in sorted(newest.items())]
-
-
-def failed_earlier(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
-    """The contexts whose newest result that `login` created - its newest `success` or `failure` - is `failure` under
-    another definition than `version`: a check that ran on the head and failed (`failed`, `timed_out`) before the base
-    changed its `.agent/ci.json` (ADR-889). A changed definition does not make the head's code pass: for a heavy check
-    of the current definition the gate keeps such a status in the state of the head's checks and requires the check
-    until it runs again and passes under the current digest. A later `pending` or `error` (queued, superseded,
-    stopped, cancelled) is no result, so it neither hides nor is the failure (Review 2 of #895); a check run that was
-    cancelled is `error`, not `failure` (`app_runs_of`)."""
-    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
-
-    newest: dict[str, Status] = {}
-    for status in statuses:
-        if status.creator == login and status.state in ("success", "failure"):
-            newest.setdefault(status.context, status)
-    return frozenset(
-        context
-        for context, status in newest.items()
-        if status.state == "failure" and version_in(status.description) not in (None, version)
-    )
 
 
 AGGREGATE = "agent/ci"

@@ -1,5 +1,5 @@
-// "Heavy checks" of a pull request and the sub-page of every start in jsdom (docs/platform/pull-request-records.md,
-// "The comments end"; `ui/cistart`): a writer names checks, light or heavy, of exactly the head the hub keeps and the
+// "Start checks" of a pull request and the sub-page of every start in jsdom (docs/platform/pull-request-records.md,
+// "The comments end"; `ui/cistart`): a writer names light checks, at least one, of exactly the head the hub keeps and the
 // stored start comes first; the section shows the newest five with their state in words - the derived states of the
 // hub too - and "Show all {n}" with the hub's number once it holds more; a person without write access gets no control; the switch
 // hides the section and the sub-page reads nothing while it is off; the sub-page pages with `before` while the hub says
@@ -60,6 +60,12 @@ const onlyHub = (t: TaskWorld) => t.client.calls.every((call) => call.target.sta
 const switchOn = (t: TaskWorld, on: boolean) =>
   act(() => setConfig(t.store, { features: { ci_start_action: on } } as unknown as PlatformConfig));
 
+/** Name a light check and start it. */
+const ask = () => {
+  fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'lint' } });
+  fireEvent.click(screen.getByTestId('ci.start.ask'));
+};
+
 /** The section of the world's workgroup on a page of its own, the hub answering the head (`pull`) and `listed`. */
 function section(t: TaskWorld, listed: () => unknown, wg = t.wg, pull: () => unknown = row) {
   t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/42`, pull);
@@ -74,8 +80,8 @@ function section(t: TaskWorld, listed: () => unknown, wg = t.wg, pull: () => unk
   );
 }
 
-describe('the section "Heavy checks"', () => {
-  it('starts the named checks, light or heavy, of exactly the head the hub keeps', async () => {
+describe('the section "Start checks"', () => {
+  it('starts the named checks, at least one, of exactly the head the hub keeps', async () => {
     const t = await taskWorld();
     const stored: unknown[] = [];
     t.client.on(`POST ${startsPath(t.wg)}`, (body) => {
@@ -89,20 +95,23 @@ describe('the section "Heavy checks"', () => {
     const form = await screen.findByTestId('ci.start.form');
     expect(within(form).getByTestId('ci.start.head')).toHaveAttribute('data-sha', HEAD);
     expect(explained('ci.start.info')).toContain('for exactly the head shown here');
-    expect(explained('ci.start.names.info')).toContain('Empty: every heavy check.');
+    expect(explained('ci.start.names.info')).toContain('Heavy checks never run in the CI.');
+    // without a name there is nothing to start: it once meant every heavy check
+    expect(screen.getByTestId('ci.start.ask')).toBeDisabled();
+    fireEvent.submit(form);
     // a name the comment command would not read is refused before anything is sent
     fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'Bad Name' } });
     expect(screen.getByTestId('ci.start.ask')).toBeDisabled();
     fireEvent.submit(form);
     expect(t.client.of(`POST ${startsPath(t.wg)}`)).toHaveLength(0);
-    // a light check and a heavy one, as the comment `/agent-ci run <head> lint e2e` names them
-    fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'lint  e2e' } });
+    // two checks, as the comment `/agent-ci run <head> lint format` names them
+    fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'lint  format' } });
     fireEvent.click(screen.getByTestId('ci.start.ask'));
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(1));
     const [sent] = t.client.of(`POST ${startsPath(t.wg)}`);
-    expect(sent!.body).toEqual({ repo: 'dfxswiss/agent', number: 42, head_sha: HEAD, checks: ['lint', 'e2e'] });
+    expect(sent!.body).toEqual({ repo: 'dfxswiss/agent', number: 42, head_sha: HEAD, checks: ['lint', 'format'] });
     expect(screen.getByTestId('ci.start.state')).toHaveAttribute('data-state', 'open');
-    expect(screen.getByTestId('ci.start.row')).toHaveTextContent('e2e, lint');
+    expect(screen.getByTestId('ci.start.row')).toHaveTextContent('format, lint');
     expect(screen.getByTestId('ci.start.names')).toHaveValue('');
     expect(onlyHub(t)).toBe(true);
   });
@@ -123,14 +132,15 @@ describe('the section "Heavy checks"', () => {
     expect(screen.queryByTestId('ci.start.overview.show-all')).toBeNull();
     // the hub cannot be read after the start: the way to all of them has no number
     answers = false;
-    fireEvent.click(await screen.findByTestId('ci.start.ask'));
+    await screen.findByTestId('ci.start.form');
+    ask();
     const all = await screen.findByTestId('ci.start.overview.show-all');
     expect(all).toHaveTextContent(/^Show all$/);
     expect(screen.getAllByTestId('ci.start.row')[0]).toHaveAttribute('data-start', stored[0]!.id);
     expect(screen.queryByTestId('ci.start.list.failed')).toBeNull();
     answers = true;
-    await waitFor(() => expect(screen.getByTestId('ci.start.ask')).toBeEnabled());
-    fireEvent.click(screen.getByTestId('ci.start.ask'));
+    await waitFor(() => expect(screen.getByTestId('ci.start.ask')).toHaveTextContent('Start checks'));
+    ask();
     await waitFor(() => expect(screen.getByTestId('ci.start.overview.show-all')).toHaveTextContent('Show all 7'));
     expect(screen.getAllByTestId('ci.start.row')).toHaveLength(5);
   });
@@ -192,7 +202,7 @@ describe('the section "Heavy checks"', () => {
       () => ({ ...row(), head_sha: head }),
     );
     expect(await screen.findByTestId('ci.start.head')).toHaveAttribute('data-sha', HEAD);
-    fireEvent.click(screen.getByTestId('ci.start.ask'));
+    ask();
     const refusal = await screen.findByTestId('ci.start.refusal');
     expect(refusal).toHaveTextContent('This is not the current head of the pull request.');
     expect(within(refusal).getByTestId('ci.start.refusal.reason')).toHaveAttribute('data-reason', 'not_the_head');
@@ -200,7 +210,7 @@ describe('the section "Heavy checks"', () => {
     await waitFor(() => expect(screen.getByTestId('ci.start.head')).toHaveAttribute('data-sha', NEW_HEAD));
     expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(2);
     t.client.on(`POST ${startsPath(t.wg)}`, () => start({ state: 'open', head_sha: NEW_HEAD, ended_at: null }));
-    fireEvent.click(screen.getByTestId('ci.start.ask'));
+    ask();
     await waitFor(() => expect(screen.queryByTestId('ci.start.refusal')).toBeNull());
     const sent = t.client.of(`POST ${startsPath(t.wg)}`).map((call) => (call.body as { head_sha: string }).head_sha);
     expect(sent).toEqual([HEAD, NEW_HEAD]);
@@ -242,7 +252,8 @@ describe('the section "Heavy checks"', () => {
       throw new HubError('unavailable', 503);
     });
     expect(await screen.findByTestId('ci.start.list.failed')).toBeVisible();
-    fireEvent.click(await screen.findByTestId('ci.start.ask'));
+    await screen.findByTestId('ci.start.form');
+    ask();
     expect(await screen.findByTestId('ci.start.row')).toHaveAttribute('data-start', made.id);
     expect(screen.queryByTestId('ci.start.list.failed')).toBeNull();
     expect(screen.queryByTestId('ci.start.overview.show-all')).toBeNull();

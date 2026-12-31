@@ -85,3 +85,11 @@ Within one run of the controller a new command also runs a heavy check that ende
 of 2026-12-29, point 7), never one that ended `success`; after a restart it runs a heavy
 check again whatever its end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge).
 A handled comment is never applied again, and nothing runs again by itself except by the retry schedule.
+
+## Changed 2026-12-30: no heavy check runs again (ADR-4552)
+
+No heavy check runs in the CI any more, so nothing above that starts or repeats one applies.
+
+- `ci_retry.heavy`: the hub no longer sends it; the field stays optional in the contract, and a runner reads past it.
+- A retry decision an older controller left waiting for a heavy check ends for good with `error` "stopped: heavy checks never run in the CI" on the check's status, and so does a heavy check it left queued or running, which is cancelled.
+- A person's new command runs only light checks again.
