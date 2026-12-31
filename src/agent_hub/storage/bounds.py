@@ -484,6 +484,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per task with a link: the links its list holds (20261229143000_pr_link_state)",
         ),
+        "subscription_overview": (
+            "latest",
+            "one row per person: the newest figures of the person's subscriptions a small view shows (ADR-4570,"
+            " 20261230190000_subscription_overview)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"
@@ -769,6 +774,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_pull_shown": ("entity", "at most one per core pull request, what a list shows of it (ADR-1516)"),
+        "covered_repo": ("entity", "one per repository of a covered GitHub owner and organization, never removed"),
+        "covered_pull": ("entity", "one per pull request seen open in a covered repository (ADR-4518)"),
+        "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
+        "covered_cursor": (
+            "latest",
+            "one row per organization: the last delivery whose repository name was taken over",
+        ),
         "core_pull_counted": ("entity", "at most one per organization with an overview setting (ADR-1516 section 13)"),
         "core_pull_figure": (
             "entity",
@@ -894,8 +906,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "merge_review": (
             "record",
-            "one per change of the review facts a device reported for a merged pull-request link: a few per merged"
-            " link, kept by decision (E-66, ADR-1153), append-only",
+            "one per change of the review facts a device reported for a merged pull-request link, and at most one that"
+            " a device reported its merge: a few per merged link, kept by decision (E-66, ADR-1153), append-only",
         ),
         "task_supervision": (
             "record",
@@ -1593,6 +1605,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per run of a check of such a head (20261230133000_hub_ci_controller): the command of the"
             " base branch and metadata, never code of the head; ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_report": (
+            "record",
+            "one per check run the hub's CI controller created on such a head (ADR-4550, 20261230184500_hub_ci_report):"
+            " a few for each check; ended, never deleted (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

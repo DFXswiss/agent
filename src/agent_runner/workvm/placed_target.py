@@ -23,12 +23,12 @@ state - for sessions of other devices and of this one, by the same path -, and t
    long-lived processes come over the stream `calls`, joined at the hint `work.call`), then `started`: the source opens
    the stream only after it.
 3. **Its life**: the VM idles, stops and keeps its disk like the device's own work VMs, by the time of the last call it
-   served or of its last long-lived process (`_use`, `_held`), and after the device's keep time the hub is asked for the
-   end of its placement (`_idled`); a call to a stopped VM starts it again, and so
-   does the start of a process. A VM with a browser belongs to its browser session, as on the session's own device: no
-   idle pass here stops it, its source ends it. The holder is a session that has no row on this device, so no pass asks
-   for one (`agent_runner.workvm.manager.PLACED_SCOPE`). The start of a stopped VM goes on when the process it began
-   for is given up meanwhile (`_running`).
+   served, of the last piece of a call's input or output, or of its last long-lived process (`_use`, `_moved`, `_held`),
+   and after the device's keep time the hub is asked for the end of its placement (`_idled`); a call to a stopped VM
+   starts it again, and so does the start of a process. A VM with a browser belongs to its browser session, as on the
+   session's own device: no idle pass here stops it, its source ends it. The holder is a session that has no
+   row on this device, so no pass asks for one (`agent_runner.workvm.manager.PLACED_SCOPE`). The start of a stopped VM
+   goes on when the process it began for is given up meanwhile (`_running`).
 4. **A stop keeps the disk** (`_keep`): the hub lists the placement `stopped`, or answers a report so. The calls and the
    stream end, the VM stops, and its disk stays, sealed with the task's key as before: no RAM, no slot, no report. The
    hub lists the placement `placed` again, with `kept_until`, when its session needs the VM: the kept disk starts, by
@@ -159,7 +159,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, pieces, records, remote, work_cap
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.calls import Calls, call_fields
-from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
+from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, VolumeFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import workvms_for
 from agent_runner.workvm.shell import EXIT_REFUSED
@@ -705,7 +705,7 @@ class PlacedTarget:
         try:
             shell, spawn = self._shell(vm, holder)
             held = functools.partial(self._held, vm)
-            now = self.workvms.deps.now
+            moved = functools.partial(self._moved, vm)
             if holder.task_id is not None:
                 contents = await self._store().open(holder.task_id)
             self.calls.add(
@@ -715,7 +715,8 @@ class PlacedTarget:
                 scratch=scratch,
                 spawn=spawn,
                 hold=held,
-                now=now,
+                now=self.workvms.deps.now,
+                moved=moved,
                 contents=contents,
             )
             # both before it is sent: a lost answer leaves it running at the hub, where no time of its disk counts
@@ -827,6 +828,12 @@ class PlacedTarget:
         finally:
             self.workvms.placed_processes -= Counter({vm.id: 1})  # drops the entry at zero
 
+    def _moved(self, vm: WorkVm) -> None:
+        """A piece of a call's input came or one of its output went: the VM is in use, though nothing of the call runs
+        in it, so no idle pass stops it while a large workspace travels. A transfer that stands still keeps no VM. Only
+        in memory: the row of a stopped VM keeps its last use, and the call itself writes one (`_use`)."""
+        self.workvms.last_call[vm.id] = self.workvms.deps.now()
+
     async def _used(self, vm: WorkVm) -> None:
         """Now is the VM's last use. One that went meanwhile keeps no time of it, and one that cannot be written is
         logged: the time in memory holds as long as this daemon, which no placed VM outlives."""
@@ -861,19 +868,24 @@ class PlacedTarget:
             came, kind = jobs.CAME.get() or self.workvms.deps.now(), remote.classify(argv)
             if kind == "list" and await self._stopped(vm):
                 return jobs.ShellResult(0, b"[]", False)
-            async with self._use(vm, holder, turn) as (running, shell):
-                if kind == "crypt":
-                    return await self._volume(running, holder)
-                if kind == "start" and (self.workvms.deps.now() - came).total_seconds() > START_WITHIN:
-                    self.log(f"runner.workvm start_too_late workvm_id={vm.id}")
-                    return jobs.ShellResult(EXIT_REFUSED, b"", False)
-                async with asyncio.timeout(START_WITHIN if kind == "start" else None):
-                    result: jobs.ShellResult = await shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=out)
-                if result.returncode == 0 and kind == "start":
-                    self.workvms.placed_jobs.add(vm.id)
-                if result.returncode == 0 and kind.startswith("browser."):
-                    self.workvms.placed_browsers.add(vm.id)
-                return result
+            try:
+                async with self._use(vm, holder, turn) as (running, shell):
+                    if kind == "crypt":
+                        return await self._volume(running, holder)
+                    if kind == "start" and (self.workvms.deps.now() - came).total_seconds() > START_WITHIN:
+                        self.log(f"runner.workvm start_too_late workvm_id={vm.id}")
+                        return jobs.ShellResult(EXIT_REFUSED, b"", False)
+                    async with asyncio.timeout(START_WITHIN if kind == "start" else None):
+                        result: jobs.ShellResult = await shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=out)
+                    if result.returncode == 0 and kind == "start":
+                        self.workvms.placed_jobs.add(vm.id)
+                    if result.returncode == 0 and kind.startswith("browser."):
+                        self.workvms.placed_browsers.add(vm.id)
+                    return result
+            except VolumeFailed as error:  # the start of a stopped VM opens the volume too (`_ready`)
+                if kind != "crypt":
+                    raise
+                return jobs.ShellResult(error.returncode, b"", False)
 
         async def spawn(argv: Sequence[str]) -> Any:
             process = None
@@ -924,9 +936,13 @@ class PlacedTarget:
     async def _volume(self, running: WorkVm, holder: LocalSession) -> jobs.ShellResult:
         """The answer to a `crypt` call: the task volume opened with the key of this device's VM, never with the one
         the call brings. The source derives its key from its own VM ID, and after a reboot inside the VM that key
-        would not open the volume this device made (`key_mismatch`)."""
+        would not open the volume this device made (`key_mismatch`). A volume that did not open is answered with the
+        code of this device's call, so the source tells no answer of the VM from a failure it reported, as this device
+        does (`VolumeFailed.silent`)."""
         try:
             await self.workvms.open_volume(running, holder.task_id)
+        except VolumeFailed:
+            raise  # answered by the call, like one of the VM's start
         except jobs.WorkVmError:
             return jobs.ShellResult(1, b"", False)
         plain = running.id in self.workvms.volumes.plain

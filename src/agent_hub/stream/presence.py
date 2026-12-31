@@ -17,7 +17,13 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   time gets access orders that count for its live sessions (`agent_hub.models.access.adopt`, ADR-818 section 7);
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
-  a newer one, expired, or the device was decertified or removed, and the socket closes). A heartbeat that carries a
+  a newer one, expired, or the device was decertified or removed, and the socket closes). The states of the sessions
+  it names replace `reported_states` (session ID to state; a connect clears it): they do not pass the outbox, so the
+  watchdog sees by them that a session moved on whose report is late (`agent_hub.failover.watchdog`), and nothing else
+  reads them. Of a heartbeat split into several frames the last frame's share stays. `worked_at` keeps for each
+  session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; every frame adds its
+  share and a connect keeps it), so the watchdog also sees a turn that ended again and a session at work the last
+  frame does not name (`agent_hub.failover.watchdog.Heard`). A heartbeat that carries a
   load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
   `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
   (`agent_hub.scheduler.core.score`) and the free figure (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_share`:
@@ -76,6 +82,11 @@ PRESENCE_SIGNAL = "device.presence"
 CAPACITY_SIGNAL = "device.capacity"
 SIGNALS = (PRESENCE_SIGNAL, CAPACITY_SIGNAL)
 CHANNEL_DETAIL = {"channel": "ws"}
+WORKING = "working"
+WORKED_KEPT_SECONDS = 7200
+"""How long `worked_at` keeps the time a heartbeat last named a session `working`: longer than the watchdog holds an
+undelivered prompt back (`agent_hub.failover.watchdog.HELD_SECONDS` after `PROMPT_SECONDS`), and no longer, so
+the column stays small."""
 
 
 @dataclass(frozen=True)
@@ -165,7 +176,7 @@ def connect(
         "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, runner_reported)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
         " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
-        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported",
+        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported, reported_states = NULL",
         (device_id, instance, now, now, runner is not None),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))
@@ -233,16 +244,30 @@ def heartbeat(
     connected_at: datetime,
     now: datetime,
     capacity: Mapping[str, Any],
+    states: Mapping[str, str] | None = None,
 ) -> Heartbeat:
-    """Record a heartbeat of this connection, the reported capacity and its load measurement, if it carries one
+    """Record a heartbeat of this connection, the session states it names (`states`, by session ID), the reported
+    capacity and its load measurement, if it carries one
     (`record_load`; lock order: device row, presence row - the same as `connect`)."""
     # `NO KEY UPDATE` (`agent_hub.platform.pause.DEVICE_ROW_LOCK`): the heartbeat changes no key of the row, and the
     # weaker lock never holds up the `FOR KEY SHARE` of an insert that names the device under the audit lock
     device = _device(connection, device_id, "NO KEY UPDATE")
+    at = now.timestamp()
+    worked = {session: at for session, state in (states or {}).items() if state == WORKING}
     owned = connection.execute(
-        "UPDATE hub.device_presence SET last_heartbeat_at = %s"
+        "UPDATE hub.device_presence SET last_heartbeat_at = %s, reported_states = %s, worked_at ="
+        " (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(COALESCE(worked_at, '{}'::jsonb) || %s) e"
+        " WHERE e.value::float8 > %s)"
         " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",
-        (now, device_id, instance, connected_at),
+        (
+            now,
+            None if states is None else Jsonb(dict(states)),
+            Jsonb(worked),
+            at - WORKED_KEPT_SECONDS,
+            device_id,
+            instance,
+            connected_at,
+        ),
     ).fetchone()
     if owned is None or device is None or not device[0]:
         return Heartbeat(current=False)

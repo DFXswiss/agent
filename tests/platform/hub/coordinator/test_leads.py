@@ -16,6 +16,7 @@ from agent_hub.autofix import store as autofix
 from agent_hub.coordinator import enrol, light, light_begun, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import display
 from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub import person_waits
@@ -891,6 +892,50 @@ def test_a_pending_status_of_a_stopped_controller_ends_no_late_start(ops: Ops, m
     posted(after)
     assert late(after + timedelta(minutes=1)) is None
     assert late(after + timedelta(seconds=light_begun.PENDING_FOR_S)) == "light_missing"
+
+
+def test_a_running_check_run_of_the_controller_ends_a_late_start(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-871 section 10: where the controller reports check runs alone, `agent/ci` has no status. A queued run and one
+    of another App leave the start late, the App's own running one ends it. Red on the old state: only a status did."""
+    monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",)})
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", repo)
+    target = handoff.Repo(UUID(str(repo)), UUID(str(ops.desk.org)), None, frozenset())
+    own = display.app()[0]
+
+    def deliver(run: int, status: str, at: datetime, app: int) -> None:
+        check = handoff.Check("check_run", HEAD, light.STATUS, status, None, run, at, None, at, None)
+        with transaction(ops.hub.pool) as connection:
+            assert handoff.write_check(connection, target, check, at)
+        ops.desk.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, status, fact_digest, seq, as_of,"
+            " written_at, source, owner) VALUES (%s, 7, %s, %s, %s, %s, sha256('f'), 1, %s, now(), 'delivery', %s)",
+            run,
+            HEAD,
+            light.STATUS,
+            app,
+            status,
+            at,
+            REPO.split("/")[0].lower(),
+        )
+
+    def late(at: datetime) -> str | None:
+        _checks(ops, repo, "none", built=at, light_missing=True)
+        _sweep(ops, at)
+        found: str | None = _state(ops, task).late
+        return found
+
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+    deliver(5, "queued", after, own)
+    assert late(after + timedelta(minutes=1)) == "light_missing"
+    deliver(6, "in_progress", after, own + 1)
+    assert late(after + timedelta(minutes=2)) == "light_missing"
+    deliver(7, "in_progress", after, own)
+    assert late(after + timedelta(minutes=3)) is None
 
 
 BOTH = ["platform-pr-check", "platform-static"]

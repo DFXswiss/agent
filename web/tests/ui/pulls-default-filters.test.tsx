@@ -112,10 +112,14 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
   return hub;
 }
 
-/** The queries of the reads whose address holds `part`. */
+/** The read of every repository's name for the filter "Repository" of the lists, which no choice changes: the one read of
+ *  the counts without a query (the page's own names the first ten, `limit`). */
+const namesRepos = (target: string): boolean => target.endsWith('/pulls/open-counts');
+
+/** The queries of the reads whose address holds `part`, without the read of the names. */
 const asked = (t: TaskWorld, part: string): URLSearchParams[] =>
   t.client.calls
-    .filter((call) => call.target.includes(part))
+    .filter((call) => call.target.includes(part) && !namesRepos(call.target))
     .map((call) => new URL(call.target, 'https://hub.example').searchParams);
 /** The queries of every read of the page's data. */
 const reads = (t: TaskWorld) => [...asked(t, '/pulls/open-'), ...asked(t, '/pr-links?')];
@@ -393,7 +397,7 @@ describe('nothing matches the filters', () => {
     switches(t);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
     const nothing = await screen.findByTestId('pulls.one.nothing');
-    expect(nothing).toHaveTextContent('No open pull request in the repositories of the setting matches these filters.');
+    expect(nothing).toHaveTextContent('No open pull request in the counted repositories matches these filters.');
     expect(within(nothing).getAllByRole('button')).toHaveLength(1);
     expect(screen.getByTestId('open-pulls.person').nextElementSibling).toBe(screen.getByTestId('open-pulls.history'));
     expect(screen.getByTestId('open-pulls.history').nextElementSibling).toBe(nothing);
@@ -415,7 +419,7 @@ describe('nothing matches the filters', () => {
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`, 'de');
     const nothing = await screen.findByTestId('pulls.one.nothing');
     expect(nothing).toHaveTextContent(
-      'In den Repositories der Einstellung passt kein offener Pull Request zu diesen Filtern.',
+      'In den gezählten Repositories passt kein offener Pull Request zu diesen Filtern.',
     );
     fireEvent.click(within(nothing).getByRole('button', { name: 'Alle anzeigen' }));
     await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
@@ -496,7 +500,7 @@ describe('the links of the page', () => {
       t.client.calls.slice(from).flatMap((call) => {
         const { pathname, searchParams } = new URL(call.target, 'https://hub.example');
         const part = /\/pulls\/(open-[a-z]+)$/.exec(pathname)?.[1];
-        if (part === undefined) return [];
+        if (part === undefined || namesRepos(call.target)) return [];
         const [person, wg, form] = ['person', 'wg', 'form'].map((name) => searchParams.get(name));
         return [{ part, person, wg, form }];
       });

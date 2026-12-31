@@ -191,20 +191,24 @@ def _conclusion(item: Mapping[str, Any], status: str) -> str | None:
     return _word(item.get("conclusion")) if status == "completed" else None
 
 
-def _app(of_run: object, of_suite: object) -> tuple[int | None, str | None]:
-    """The ID and the slug of a check run's App: the run names it, or its suite where the run names no ID. The hub's App
-    is taken only when neither source contradicts it (`display.foreign`), judged before anything is dropped: else the
-    App is the one of the source that does, and none where that one cannot be read, so the run is a check (ADR-3794)."""
+def _app(item: Mapping[str, Any]) -> tuple[int | None, str | None]:
+    """The ID and the slug of a check run's App: the run names it, or its suite where the run names no ID. Where one of
+    them names the hub's ID or slug and one another App (`display.apart`), judged before anything is dropped, the App is
+    what the contradicting source names, without its ID unless that alone shows the contradiction, and none where it
+    cannot be read: so the row says that nothing proves who posted the run (`display.unproven`, ADR-3794)."""
+    parts = item.get("app"), _obj(item.get("check_suite")).get("app")
 
     def read(named: object) -> tuple[int | None, str | None]:
         return _id(_obj(named).get("id")), _text(_obj(named).get("slug"), LOGIN_BYTES)
 
-    found = read(of_run)
-    found = read(of_suite) if found[0] is None else found
-    if display.own(*found):
-        for other in filter(display.foreign, (of_run, of_suite)):
-            return (None, None) if display.own(*read(other)) else read(other)
-    return found
+    found = read(parts[0])
+    found = read(parts[1]) if found[0] is None else found
+    if not display.apart(item) or display.unproven(*found):
+        return found
+    other = read(next(filter(display.foreign, parts)))
+    if display.unproven(*other):
+        return other
+    return None, None if display.own(*other) else other[1]
 
 
 def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
@@ -223,7 +227,7 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         need(_sha(item.get("head_sha")), "head_sha"),
         need(_text(item.get("name"), NAME_BYTES), "name"),
         _id(suite.get("id")),
-        *_app(item.get("app"), suite.get("app")),
+        *_app(item),
         status,
         _conclusion(item, status),
         need(completed or _time(item.get("started_at")) or _time(suite.get("updated_at")), "started_at"),

@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["org_ids", "ARRAY"],
+    ["releases", "jsonb"],
+    ["tenths", "ARRAY"],
+    ["paused", "ARRAY"],
+    ["lowest_free_percent", "double precision"],
+    ["low_runs_again_at", "timestamp with time zone"],
+    ["zone", "text"],
+    ["day", "date"],
+    ["tokens", "jsonb"],
+    ["tokens_prepared", "boolean"],
+    ["computed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["user_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the figures of a person's subscriptions a small view shows, computed by the job subscriptions.overview",
+      "(KONZEPT E-101, ADR-4570, migration 20261230190000_subscription_overview)"
+    ]
+  }
+}

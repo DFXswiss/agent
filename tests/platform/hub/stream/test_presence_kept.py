@@ -148,6 +148,103 @@ def test_the_last_heartbeat_survives_a_disconnect(hub: HubHarness, scene: Scene)
     assert offline_since == (ended,)
 
 
+def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, scene: Scene) -> None:
+    """ADR-371, addendum of 2026-12-31: the row keeps the session states of the newest heartbeat for the watchdog; a
+    heartbeat writes no history row for them, and a connect clears them."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000004")
+
+    def named() -> Any:
+        with hub.pool.connection() as connection:
+            row = connection.execute("SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (device,))
+            return row.fetchone()[0]  # type: ignore[index]
+
+    def kept() -> int:
+        with hub.pool.connection() as connection:
+            row = connection.execute("SELECT count(*) FROM hub.row_history WHERE table_name = 'device_presence'")
+            return int(row.fetchone()[0])  # type: ignore[index]
+
+    connected, _ = _connect(hub, device, ONE)
+    assert named() is None
+    before = kept()
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    for state in ("agent_starting", "working"):
+        now = hub.clock.advance(1)
+        assert _do(hub, presence.heartbeat, device, now=now, states={str(session): state}, **beat).current
+        assert named() == {str(session): state}
+        with hub.pool.connection() as connection:
+            assert watchdog.heard(connection, device, session).named == state
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), states={}, **beat).current
+    assert named() == {}
+    assert kept() == before
+    assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(session): "idle"}, **beat).current
+    assert _do(hub, presence.disconnect, device, ONE, connected, hub.clock.advance(1)) is True
+    with hub.pool.connection() as connection:
+        assert watchdog.heard(connection, device, session) == watchdog.Heard()  # of an ended connection nothing counts
+    _connect(hub, device, TWO)
+    assert named() is None
+
+
+def test_the_hub_keeps_when_a_heartbeat_last_named_a_session_at_work(hub: HubHarness, scene: Scene) -> None:
+    """ADR-371, second addendum of 2026-12-31: the time stays when a later frame names the session in another state or
+    not at all and over a reconnect, every frame adds its share, and an old entry goes."""
+    device = UUID(scene.device.id)
+    first, second = (UUID(f"01a20000-0000-7000-8000-00000000000{n}") for n in (4, 5))
+
+    def worked(session: UUID) -> datetime | None:
+        with hub.pool.connection() as connection:
+            return watchdog.heard(connection, device, session).worked
+
+    connected, _ = _connect(hub, device, ONE)
+    assert worked(first) is None
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    at = hub.clock.advance(1)
+    assert _do(hub, presence.heartbeat, device, now=at, states={str(first): "working"}, **beat).current
+    assert worked(first) == at
+    later = hub.clock.advance(15)
+    states = {str(first): "idle", str(second): "working"}
+    assert _do(hub, presence.heartbeat, device, now=later, states=states, **beat).current
+    assert (worked(first), worked(second)) == (at, later)
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), **beat).current  # names no session at all
+    assert (worked(first), worked(second)) == (at, later)
+    connected, _ = _connect(hub, device, TWO)
+    assert worked(first) == at
+    beat |= {"instance": TWO, "connected_at": connected}
+    hub.clock.advance(presence.WORKED_KEPT_SECONDS + 1 - (hub.clock() - at).total_seconds())
+    assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={}, **beat).current
+    assert (worked(first), worked(second)) == (None, later)
+    assert presence.WORKED_KEPT_SECONDS > watchdog.HELD_SECONDS + watchdog.PROMPT_SECONDS
+
+
+def test_a_session_works_over_a_split_heartbeat_and_a_reconnect(hub: HubHarness, scene: Scene) -> None:
+    """Review 2 of #4603: the runner names the sessions before the VMs, so the last frame of a split heartbeat may name
+    no session, and a new connection has said nothing before its first heartbeat. In both cases a session the device
+    named `working` still counts as working (`watchdog.Heard.works`), for `HEARD_SECONDS` at most."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000006")
+
+    def works(after: float = 0) -> bool:
+        with hub.pool.connection() as connection:
+            return watchdog.heard(connection, device, session).works(hub.clock() + timedelta(seconds=after))
+
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    assert works()  # nothing said yet: not judged
+    assert works(watchdog.HEARD_SECONDS - 1)
+    assert not works(watchdog.HEARD_SECONDS)
+    for states in ({str(session): "working"}, {}):  # the two frames of one heartbeat, the second names VMs only
+        assert _do(hub, presence.heartbeat, device, now=hub.clock(), states=states, **beat).current
+        assert works()
+    assert works(watchdog.HEARD_SECONDS - 1)
+    assert not works(watchdog.HEARD_SECONDS)
+    assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(session): "idle"}, **beat).current
+    assert not works()  # the newest frame names it: its word counts
+    hub.clock.advance(watchdog.HEARD_SECONDS)
+    connected, _ = _connect(hub, device, TWO)
+    assert works()
+    beat |= {"instance": TWO, "connected_at": connected}
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), states={}, **beat).current
+    assert not works()  # the first heartbeat ends it
+
+
 def test_a_changed_capacity_is_kept(hub: HubHarness, scene: Scene) -> None:
     """Rule E-66: a heartbeat with another capacity overwrites `device.capacity` (`presence.heartbeat`); the old
     capacity stays in `hub.row_history` (scope: the device) and the device list serves the new one."""

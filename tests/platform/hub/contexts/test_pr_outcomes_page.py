@@ -143,8 +143,7 @@ def by_item(
         link = obligations.Link(*scope, item.epoch, item.tag)
         key = (scope[1], item.epoch, item.tag)
         before = kept.obligations.get(key)
-        outcome, at, _seen = stored[key]
-        if item.outcome == outcome == "merged" and at != item.at:
+        if item.outcome == stored[key][0] == "merged":
             obligations.confirmed(link, item.reviews, now, kept)
         if item.outcome == "merged":
             obligations.observe(connection, link, item.reviews, now, named(item, scope), kept=kept)

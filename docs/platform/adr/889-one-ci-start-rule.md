@@ -11,6 +11,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the hub's measuring run starts the heavy test runs of `develop` every night by itself, in test VMs and not on GitHub; no check of a pull request starts one.
 Rule 4 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy suite starts by hand only once every light check of the head is green.
 Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30) for the platform command: an admin of the organization starts checks in every workgroup and past a missing Review 1, and a pull request outside the core repositories gets them too.
+Changed by [ADR-4552](4552-no-heavy-check-runs-in-the-ci.md) (the owner's decision of 2026-12-30): the platform CI controller starts no heavy check, on no command, start or rerun either, and the merge gate counts none; every part of this record that starts, repeats or requires a heavy check of the platform no longer applies.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

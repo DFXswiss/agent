@@ -255,7 +255,10 @@ MIXED_CHECKS = json.dumps(
         ]
     }
 )
-"""A light and a heavy check: the gate requires the heavy one only when it ran for the head (ADR-889)."""
+"""A light and a heavy check: the gate requires the light one and never counts the heavy one (ADR-4552)."""
+MIXED = version_of(MIXED_CHECKS.encode())
+EARLIER = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
+"""The digest of another definition, which the base had before."""
 
 
 def with_base_checks(definition: str | None) -> dict[str, Any]:
@@ -481,58 +484,83 @@ def test_the_merge_gate_refuses_while_the_controller_named_no_app(
     run10(store_dsn, github, tmp_path, body)
 
 
+def poster(github: Any, mode: str) -> Any:
+    """`post(context, state, digest, app, text)`: the newest report of the app (or of another one, `app`) on the head
+    of pull request #1, as a commit status or, with `mode` "check-runs", as the check run the controller makes of it."""
+    from agent_runner.ci.github import run_phase  # noqa: PLC0415
+
+    head = feature(github)
+    statuses, runs = repo(github).statuses, repo(github).check_runs
+
+    def post(context: str, state: str, digest: str = MIXED, *, app: str = APP, text: str = "x") -> None:
+        described = stamped(digest, text)
+        if mode == "statuses":
+            statuses.append(CommitStatus(900 + len(statuses), head, context, state, f"{app}[bot]", described))
+            return
+        phase, conclusion = run_phase(state, described)
+        runs.append(CheckRun(900 + len(runs), context, head, phase, conclusion, app=app, external_id=digest))
+
+    return post
+
+
+@pytest.mark.parametrize("mode", ["statuses", "check-runs"])
 @pytest.mark.parametrize(
-    "case",
+    "heavy",
     [
-        ((), True, ""),  # the heavy suite did not run: no missing check
-        ((("failure", BOT),), False, "they are failure"),  # it ran and failed: it counts
-        ((("pending", BOT),), False, "they are pending"),  # it runs: wait for it
-        ((("success", BOT),), True, ""),
-        # it ran and failed; a newer success of another account does not make it green
-        # (Review 2 of #895: the app's own red status decides the state of its context)
-        ((("failure", BOT), ("success", "octo-user")), False, "they are failure"),
+        (),
+        (("success", MIXED, APP),),
+        (("failure", MIXED, APP),),
+        (("pending", MIXED, APP),),
+        (("error", MIXED, APP),),
+        (("failure", EARLIER, APP),),
+        (("failure", EARLIER, APP), ("error", EARLIER, APP)),
+        (("failure", MIXED, "another-app"),),
     ],
-    ids=["not-run", "failed", "running", "passed", "foreign-success"],
+    ids=["absent", "green", "red", "running", "cancelled", "earlier-red", "earlier-red-cancelled", "foreign-red"],
 )
-def test_the_merge_gate_requires_a_heavy_check_only_when_it_ran(
-    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[tuple[tuple[str, str], ...], bool, str]
+def test_the_merge_gate_never_counts_a_heavy_check(
+    store_dsn: str, start_github: Any, tmp_path: Path, heavy: tuple[tuple[str, str, str], ...], mode: str
 ) -> None:
-    """ADR-889: the gate requires every light check of the base's definition; a heavy check that did not run for the
-    head (no status of the app under the base's digest) is no missing check, one that ran counts - also when it
-    failed."""
-    heavy, merged, said = case
+    """ADR-4552: a heavy check never runs in the CI, so what one left on the head neither holds the merge nor stands
+    for a light check: the head without its light check, with a running and with a red one is refused in the same words
+    whatever the heavy one says, and the green light check alone lets it merge. Red on the old state: a red or running
+    heavy check refused the merge, also one that failed under an earlier definition of the base."""
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
-    statuses = repo(github).statuses
-    statuses.append(CommitStatus(900, head, "agent/lint", "success", BOT, stamped(version, "x")))
-    for number, (state, creator) in enumerate(heavy):
-        statuses.append(CommitStatus(901 + number, head, "agent/suite", state, creator, stamped(version, "x")))
+    post = poster(github, mode)
+    for state, digest, app in heavy:
+        post("agent/suite", state, digest, app=app)
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)
-        op = await r.run(sid, "github.merge", merge(head))
-        if merged:
-            assert op.state == "succeeded", op.answer
-        else:
-            assert refused(op) == "rights_denied"
-            assert said in message(op)
+        for light, said in ((None, "they are none"), ("pending", "they are pending"), ("failure", "they are failure")):
+            if light is not None:
+                post("agent/lint", light)
+            held = await r.run(sid, "github.merge", merge(head), key=f"light-{light}")
+            assert refused(held) == "rights_denied"
+            assert said in message(held)
+        assert repo(github).pulls[1].state == "open"
+        post("agent/lint", "success")
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
 
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_green_aggregate_does_not_hide_a_failed_heavy_check(
-    store_dsn: str, start_github: Any, tmp_path: Path
+@pytest.mark.parametrize("foreign", [False, True], ids=["app-only", "with-foreign-success"])
+def test_a_green_aggregate_does_not_hide_a_failed_light_check(
+    store_dsn: str, start_github: Any, tmp_path: Path, foreign: bool
 ) -> None:
-    """ADR-889: a restarted CI controller that lost the manual command posts `agent/ci` `success` for the light checks
-    alone under the same digest; the heavy check's own red `agent/suite` from before the restart still blocks."""
+    """The app's own red `agent/lint` blocks beside its green `agent/ci` of the same digest, also behind a newer
+    `success` of another account on `agent/lint` (Review 2 of #895, observation 1: on agent CI's contexts only the
+    app's statuses count)."""
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
-    statuses = repo(github).statuses
-    statuses.append(CommitStatus(900, head, "agent/suite", "failure", BOT, stamped(version, "failed")))
-    statuses.append(CommitStatus(901, head, "agent/lint", "success", BOT, stamped(version, "passed")))
-    statuses.append(CommitStatus(902, head, "agent/ci", "success", BOT, stamped(version, "1 of 1 passed")))
+    post = poster(github, "statuses")
+    post("agent/lint", "failure", text="failed")
+    post("agent/ci", "success", text="1 of 1 passed")
+    if foreign:
+        post("agent/lint", "success", app="another-app", text="passed")
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)
@@ -544,60 +572,21 @@ def test_a_green_aggregate_does_not_hide_a_failed_heavy_check(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_changed_definition_does_not_hide_a_failed_heavy_check(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """Review 2 of #889, finding 2.1: a heavy check that failed on the head keeps blocking after the base changed its
-    `.agent/ci.json` - the red status of the earlier digest counts until the check passes under the current one, also
-    behind a later cancel (`error`) of that definition."""
-    github = start_github(world=with_base_checks(MIXED_CHECKS))
-    head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    statuses = repo(github).statuses
-
-    def post(context: str, state: str, digest: str) -> None:
-        statuses.append(CommitStatus(900 + len(statuses), head, context, state, BOT, stamped(digest, "x")))
-
-    post("agent/suite", "failure", before)
-    post("agent/lint", "success", version)
-    post("agent/ci", "success", version)
-
-    async def body(r: R10) -> None:
-        sid = await gated_on(r, tmp_path)
-        red = await r.run(sid, "github.merge", merge(head))
-        assert refused(red) == "rights_denied"
-        assert "they are failure" in message(red)
-        # a later cancel of the earlier definition is no result and does not hide the failure (Review 2 of #895,
-        # finding 3); a cancel alone blocks nothing (see the test of cancelled check runs below)
-        post("agent/suite", "error", before)
-        cancelled = await r.run(sid, "github.merge", merge(head), key="cancelled")
-        assert refused(cancelled) == "rights_denied"
-        assert "they are failure" in message(cancelled)
-        post("agent/suite", "success", version)  # run again and passed under the current definition
-        green = await r.run(sid, "github.merge", merge(head), key="green")
-        assert green.state == "succeeded", green.answer
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-@pytest.mark.parametrize("foreign", [False, True], ids=["app-only", "with-foreign-success"])
+@pytest.mark.parametrize("foreign", [False, True], ids=["app-only", "with-foreign-failure"])
 def test_a_cancel_of_an_earlier_definition_blocks_nothing_also_behind_a_foreign_status(
     store_dsn: str, start_github: Any, tmp_path: Path, foreign: bool
 ) -> None:
-    """Review 1 of #900: the app's `agent/suite` is an `error` (a cancel) of an earlier definition and the head's light
-    checks are green under the current one; a later status of another account on `agent/suite` does not make the app's
-    cancel count as a failure (`earlier_of` takes the app's own newest status): the merge goes through either way."""
+    """Review 1 of #900: the app's `agent/dropped` is an `error` (a cancel) of an earlier definition and the head's
+    light checks are green under the current one; a later status of another account on `agent/dropped` does not bring
+    that context back (`earlier_of` takes the app's own newest status): the merge goes through either way."""
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    statuses = repo(github).statuses
-    statuses.append(CommitStatus(900, head, "agent/suite", "error", BOT, stamped(before, "cancelled (superseded)")))
-    statuses.append(CommitStatus(901, head, "agent/lint", "success", BOT, stamped(version, "passed")))
-    statuses.append(CommitStatus(902, head, "agent/ci", "success", BOT, stamped(version, "1 of 1 passed")))
+    post = poster(github, "statuses")
+    post("agent/dropped", "error", EARLIER, text="cancelled (superseded)")
+    post("agent/lint", "success", text="passed")
+    post("agent/ci", "success", text="1 of 1 passed")
     if foreign:
-        statuses.append(CommitStatus(903, head, "agent/suite", "success", "octo-user", stamped(version, "passed")))
+        post("agent/dropped", "failure", app="another-app", text="failed")
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)
@@ -608,49 +597,34 @@ def test_a_cancel_of_an_earlier_definition_blocks_nothing_also_behind_a_foreign_
 
 
 @pytest.mark.parametrize("mode", ["statuses", "check-runs"])
-@pytest.mark.parametrize(
-    "text",
-    [
-        "cancelled (closed)",
-        "cancelled (stopped)",
-        "error (runner_restarted)",
-        "superseded by a changed .agent/ci.json on the base",
-    ],
-)
-def test_a_failure_of_an_earlier_definition_keeps_blocking_behind_a_later_cancel_in_both_modes(
-    store_dsn: str, start_github: Any, tmp_path: Path, mode: str, text: str
+def test_the_newest_result_of_a_light_check_decides_in_both_modes(
+    store_dsn: str, start_github: Any, tmp_path: Path, mode: str
 ) -> None:
-    """Review 2 of #900, D1: `agent/suite` failed under an earlier definition, was judged again and ended without a
-    result (`error`, completed `cancelled` as a check run). In statuses mode and in check-run mode alike the failure
-    keeps blocking: the gate reads every check run (`filter=all`), not only GitHub's newest per name, and the newest
-    result decides. Passing again under the current definition clears it."""
-    from agent_runner.ci.github import run_phase  # noqa: PLC0415
-
+    """Review 2 of #900, D1, for the light check: what `agent/lint` left under an earlier definition is left out in
+    statuses mode and in check-run mode alike, so the check is missing; its failure under the current definition
+    blocks, also once it was judged again and ended without a result (`error`, completed `cancelled` as a check run),
+    and passing clears it."""
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    statuses, runs = repo(github).statuses, repo(github).check_runs
-
-    def post(context: str, state: str, digest: str, description: str = "x") -> None:
-        if mode == "statuses":
-            statuses.append(CommitStatus(900 + len(statuses), head, context, state, BOT, stamped(digest, description)))
-            return
-        phase, conclusion = run_phase(state, stamped(digest, description))
-        runs.append(CheckRun(900 + len(runs), context, head, phase, conclusion, app=APP, external_id=digest))
-
-    post("agent/suite", "failure", before, "failed in 2m05s")
-    post("agent/suite", "error", before, text)
-    post("agent/lint", "success", version)
-    post("agent/ci", "success", version)
+    post = poster(github, mode)
+    post("agent/migrations", "success")
+    post("agent/lint", "failure", EARLIER, text="failed in 2m05s")
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)
-        red = await r.run(sid, "github.merge", merge(head))
-        assert refused(red) == "rights_denied", red.answer
+        for state, digest, said in (
+            ("error", EARLIER, "they are missing agent/lint"),
+            ("success", EARLIER, "they are missing agent/lint"),
+            ("failure", MIXED, "they are failure"),
+            ("error", MIXED, "they are failure"),
+        ):
+            post("agent/lint", state, digest, text="cancelled (stopped)" if state == "error" else "x")
+            held = await r.run(sid, "github.merge", merge(head), key=f"{state}-{digest}")
+            assert refused(held) == "rights_denied", held.answer
+            assert said in message(held)
         # green again: the state of the head's checks reads GitHub's default list (`filter=latest`, the newest run per
         # name, as the double reproduces it), the history of the app's runs every run (`filter=all`)
-        post("agent/suite", "success", version)
+        post("agent/lint", "success")
         green = await r.run(sid, "github.merge", merge(head), key="green")
         assert green.state == "succeeded", green.answer
 
@@ -664,46 +638,20 @@ def test_another_accounts_status_neither_greens_nor_reds_agent_ci(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """Review 2 of #900: on agent CI's contexts only the app's own statuses count (`own_states`) - another account's
-    newer `failure` on `agent/suite` or `agent/ci` does not turn the app's green checks red, as its `success` does not
-    turn a red one green (`test_a_foreign_success_does_not_hide_a_failed_heavy_check_behind_a_green_aggregate`)."""
+    newer `failure` on `agent/lint` or `agent/ci` does not turn the app's green checks red, as its `success` does not
+    turn a red one green (`test_a_green_aggregate_does_not_hide_a_failed_light_check`)."""
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
     statuses = repo(github).statuses
-    for number, context in enumerate(("agent/suite", "agent/lint", "agent/ci")):
-        statuses.append(CommitStatus(900 + number, head, context, "success", BOT, stamped(version, "passed")))
-    statuses.append(CommitStatus(910, head, "agent/suite", "failure", "octo-user", stamped(version, "failed")))
-    statuses.append(CommitStatus(911, head, "agent/ci", "error", "octo-user", stamped(version, "broken")))
+    for number, context in enumerate(("agent/lint", "agent/ci")):
+        statuses.append(CommitStatus(900 + number, head, context, "success", BOT, stamped(MIXED, "passed")))
+    statuses.append(CommitStatus(910, head, "agent/lint", "failure", "octo-user", stamped(MIXED, "failed")))
+    statuses.append(CommitStatus(911, head, "agent/ci", "error", "octo-user", stamped(MIXED, "broken")))
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)
         op = await r.run(sid, "github.merge", merge(head))
         assert op.state == "succeeded", op.answer
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_a_foreign_success_does_not_hide_a_failed_heavy_check_behind_a_green_aggregate(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """Review 2 of #895, observation 1: the app's `agent/ci` is green for the light checks after a restart, its own
-    `agent/suite` failed, and another account posts a newer `success` on `agent/suite`: the gate counts only the app's
-    statuses on agent CI's contexts and refuses."""
-    github = start_github(world=with_base_checks(MIXED_CHECKS))
-    head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
-    statuses = repo(github).statuses
-    statuses.append(CommitStatus(900, head, "agent/suite", "failure", BOT, stamped(version, "failed")))
-    statuses.append(CommitStatus(901, head, "agent/lint", "success", BOT, stamped(version, "passed")))
-    statuses.append(CommitStatus(902, head, "agent/ci", "success", BOT, stamped(version, "1 of 1 passed")))
-    statuses.append(CommitStatus(903, head, "agent/suite", "success", "octo-user", stamped(version, "passed")))
-
-    async def body(r: R10) -> None:
-        sid = await gated_on(r, tmp_path)
-        op = await r.run(sid, "github.merge", merge(head))
-        assert refused(op) == "rights_denied"
-        assert "they are failure" in message(op)
-        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -719,132 +667,112 @@ class _Runs:
 
 
 @pytest.mark.parametrize(
-    ("conclusion", "state", "blocks"),
-    [
-        ("cancelled", "error", False),
-        ("failure", "failure", True),
-        ("timed_out", "failure", True),
-        ("success", "success", False),
-    ],
+    ("conclusion", "state"),
+    [("cancelled", "error"), ("failure", "failure"), ("timed_out", "failure"), ("success", "success")],
 )
-def test_a_cancelled_check_run_of_an_earlier_definition_is_no_failure(
-    conclusion: str, state: str, blocks: bool
-) -> None:
-    """Review 2 of #895, finding 2: with check-run reporting a cancelled heavy check of an earlier definition is `error`
-    (no result) and does not block; one that failed or timed out does."""
-    from agent_runner.github.merge import app_runs_of, failed_earlier  # noqa: PLC0415
+def test_a_check_run_reads_as_the_status_of_its_end(conclusion: str, state: str) -> None:
+    """Review 2 of #895, finding 2: with check-run reporting a cancelled check is `error` (no result), one that failed
+    or timed out `failure`; one that still runs is `pending`, whatever its conclusion says."""
+    from agent_runner.github.merge import app_runs_of  # noqa: PLC0415
 
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    run = {"name": "agent/suite", "status": "completed", "conclusion": conclusion, "app": {"slug": APP}}
-    found = asyncio.run(app_runs_of(_Runs([{**run, "external_id": before}]), REPO, "a" * 40))  # type: ignore[arg-type]
+    run = {"name": "agent/lint", "status": "completed", "conclusion": conclusion, "app": {"slug": APP}}
+    found = asyncio.run(app_runs_of(_Runs([{**run, "external_id": EARLIER}]), REPO, "a" * 40))  # type: ignore[arg-type]
     assert [status.state for status in found] == [state]
-    assert (failed_earlier(found, BOT, VERSION) == {"agent/suite"}) is blocks
     pending = asyncio.run(app_runs_of(_Runs([{**run, "status": "in_progress"}]), REPO, "a" * 40))  # type: ignore[arg-type]
     assert [status.state for status in pending] == ["pending"]
 
 
 @pytest.mark.parametrize(
-    ("state", "text", "failed"),
+    ("state", "text"),
     [
-        ("error", "cancelled (closed)", False),
-        ("error", "cancelled (stopped)", False),
-        ("error", "stopped: the head is no longer checked", False),
-        ("error", "error (runner_restarted)", False),
-        ("error", "superseded by a newer head", False),
-        ("failure", "failed in 2m05s", True),
-        ("failure", "timed out after 30m00s", True),
+        ("error", "cancelled (closed)"),
+        ("error", "cancelled (stopped)"),
+        ("error", "stopped: the head is no longer checked"),
+        ("error", "error (runner_restarted)"),
+        ("error", "superseded by a newer head"),
+        ("failure", "failed in 2m05s"),
+        ("failure", "timed out after 30m00s"),
     ],
 )
-def test_statuses_and_check_runs_count_an_earlier_result_alike(state: str, text: str, failed: bool) -> None:
-    """Review 1 pass 2 of #900: the same final status of an earlier definition counts the same in statuses mode and in
-    check-run mode (`run_phase` -> `app_runs_of`): every `error` is no result (`cancelled`), only a check that failed
-    or timed out blocks (`failed_earlier`)."""
+def test_statuses_and_check_runs_count_an_earlier_result_alike(state: str, text: str) -> None:
+    """Review 1 pass 2 of #900: the same final status of an earlier definition reads the same in statuses mode and in
+    check-run mode (`run_phase` -> `app_runs_of`), and both are left out as earlier (`earlier_of`): every `error` is no
+    result (`cancelled`), only a check that failed or timed out is a `failure`."""
     from agent_runner.ci.github import run_phase  # noqa: PLC0415
-    from agent_runner.github.merge import Status, app_runs_of, failed_earlier  # noqa: PLC0415
+    from agent_runner.github.merge import Status, app_runs_of, earlier_of  # noqa: PLC0415
 
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    description = stamped(before, text)
-    status = Status("agent/suite", state, description, BOT)
+    description = stamped(EARLIER, text)
+    status = Status("agent/lint", state, description, BOT)
     phase, conclusion = run_phase(state, description)
     run = {
-        "name": "agent/suite",
+        "name": "agent/lint",
         "status": phase,
         "conclusion": conclusion,
         "app": {"slug": APP},
-        "external_id": before,
+        "external_id": EARLIER,
     }
     found = asyncio.run(app_runs_of(_Runs([run]), REPO, "a" * 40))  # type: ignore[arg-type]
-    assert conclusion == ("failure" if failed else "cancelled")
-    expected = {"agent/suite"} if failed else set()
-    assert failed_earlier((status,), BOT, VERSION) == expected
-    assert failed_earlier(found, BOT, VERSION) == expected
+    assert conclusion == ("failure" if state == "failure" else "cancelled")
+    assert [(one.context, one.state, one.creator) for one in found] == [(status.context, state, BOT)]
+    assert earlier_of((status,), BOT, VERSION) == earlier_of(found, BOT, VERSION) == {"agent/lint"}
 
 
 def test_the_apps_check_runs_count_newest_first_whatever_githubs_order() -> None:
     """Review 2 of #900: with `filter=all` GitHub lists every run of a name; the gate orders them by ID, newest first,
-    so a failure of an earlier definition that passed again under the current one is cleared, in any listed order."""
-    from agent_runner.github.merge import app_runs_of, failed_earlier, green_of  # noqa: PLC0415
+    so the newest one decides in any listed order: a check that failed and passed again is green, one that passed and
+    failed again is not."""
+    from agent_runner.github.merge import app_runs_of, green_of, own_states  # noqa: PLC0415
 
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    base = {"name": "agent/suite", "status": "completed", "app": {"slug": APP}}
-    failed = {**base, "id": 1, "conclusion": "failure", "external_id": before}
-    passed = {**base, "id": 2, "conclusion": "success", "external_id": VERSION}
-    for listed in ([failed, passed], [passed, failed]):
-        found = asyncio.run(app_runs_of(_Runs(listed), REPO, "a" * 40))  # type: ignore[arg-type]
-        assert [status.state for status in found] == ["success", "failure"]
-        assert failed_earlier(found, BOT, VERSION) == frozenset()
-        assert green_of(found, BOT, VERSION) == {"agent/suite"}
-
-
-def test_a_later_pending_or_error_of_an_earlier_definition_does_not_hide_its_failure() -> None:
-    """Review 2 of #895, finding 3: the newest result (`success` or `failure`) decides; a later `pending` or `error` of
-    the same earlier digest is no result. A later success under the current digest clears it."""
-    from agent_runner.github.merge import Status, failed_earlier  # noqa: PLC0415
-
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    failed = Status("agent/suite", "failure", stamped(before, "failed"), BOT)
-    for later in ("pending", "error"):
-        newer = Status("agent/suite", later, stamped(before, later), BOT)
-        assert failed_earlier((newer, failed), BOT, VERSION) == {"agent/suite"}  # newest first
-    passed = Status("agent/suite", "success", stamped(VERSION, "passed"), BOT)
-    assert failed_earlier((passed, failed), BOT, VERSION) == frozenset()
-    foreign = Status("agent/suite", "success", stamped(before, "passed"), "octo-user")
-    assert failed_earlier((foreign, failed), BOT, VERSION) == {"agent/suite"}
+    base = {"name": "agent/lint", "status": "completed", "app": {"slug": APP}, "external_id": VERSION}
+    for older, newer in (("failure", "success"), ("success", "failure")):
+        first, second = {**base, "id": 1, "conclusion": older}, {**base, "id": 2, "conclusion": newer}
+        for listed in ([first, second], [second, first]):
+            found = asyncio.run(app_runs_of(_Runs(listed), REPO, "a" * 40))  # type: ignore[arg-type]
+            assert [status.state for status in found] == [newer, older]
+            assert green_of(found, BOT, VERSION) == ({"agent/lint"} if newer == "success" else frozenset())
+            assert own_states(found, BOT, frozenset({"agent/lint"})) == [{"context": "agent/lint", "state": newer}]
 
 
-def test_a_failed_heavy_check_of_an_earlier_definition_passes_once_it_runs_again(
-    store_dsn: str, start_github: Any, tmp_path: Path
+@pytest.mark.parametrize(
+    ("heavy", "other", "said"),
+    [
+        (None, None, None),
+        ("failure", None, None),
+        ("pending", None, None),
+        ("failure", "success", None),
+        ("success", "failure", "they are failure"),  # any other red check of the head still refuses
+        ("success", "pending", "they are pending"),
+    ],
+    ids=["no-check", "red", "running", "red-beside-green", "other-red", "other-running"],
+)
+def test_the_merge_gate_without_a_light_check_requires_none(
+    *,
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    heavy: str | None,
+    other: str | None,
+    said: str | None,
 ) -> None:
-    github = start_github(world=with_base_checks(MIXED_CHECKS))
-    head = feature(github)
-    version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
-    statuses = repo(github).statuses
-    for state, digest in (("failure", before), ("success", version)):
-        statuses.append(CommitStatus(900 + len(statuses), head, "agent/suite", state, BOT, stamped(digest, "x")))
-    statuses.append(CommitStatus(990, head, "agent/lint", "success", BOT, stamped(version, "x")))
-
-    async def body(r: R10) -> None:
-        sid = await gated_on(r, tmp_path)
-        op = await r.run(sid, "github.merge", merge(head))
-        assert op.state == "succeeded", op.answer
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_the_merge_gate_without_a_light_check_and_without_a_run_merges(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """ADR-889: a base whose checks are all heavy (a definition without `kind`) requires nothing while none ran - the
-    head carries no check at all; one that ran is required."""
+    """A base whose checks are all heavy (a definition without `kind`) requires nothing: the head merges without any
+    check, and what a heavy one left on it counts for nothing (ADR-4552); another check of the head still counts."""
     definition = json.dumps({"checks": [{"name": "suite", "command": "pytest", "cpus": 4}]})
     github = start_github(world=with_base_checks(definition))
     head = feature(github)
+    post = poster(github, "statuses")
+    if heavy is not None:
+        post("agent/suite", heavy, version_of(definition.encode()))
+    if other is not None:
+        repo(github).statuses.append(CommitStatus(990, head, "agent/migrations", other, BOT, "x"))
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)
         op = await r.run(sid, "github.merge", merge(head))
-        assert op.state == "succeeded", op.answer
+        if said is None:
+            assert op.state == "succeeded", op.answer
+        else:
+            assert refused(op) == "rights_denied"
+            assert said in message(op)
 
     run10(store_dsn, github, tmp_path, body)
 

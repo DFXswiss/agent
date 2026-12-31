@@ -25,13 +25,19 @@ written anywhere and never leave the controller.
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url` - while the repository reports as statuses
   (`Repository.reports`), and as check run while it reports as check runs (`check_run`);
-- `check_run` (ADR-871 section 10): the same result as a check run of the app named `context`: created on the first
-  report (`POST /repos/{repo}/check-runs`), then updated in place (`PATCH …/check-runs/{id}`): `queued` while held or
-  waiting for capacity, `in_progress` with `started_at` once it runs, `completed` with the conclusion (`failure` for a
-  check that failed or timed out, `cancelled` for every `error`, which is no result) and `completed_at` (`run_phase`),
-  so GitHub shows its duration; `details_url` the head's page, `external_id` the
+- `check_run` (ADR-871 section 10, ADR-4550): the same result as a check run of the app named `context`: `queued` while
+  held or waiting for capacity, `in_progress` with `started_at` once it runs, `completed` with the conclusion
+  (`failure` for a check that failed or timed out, `cancelled` for every `error`, which is no result) and
+  `completed_at` (`run_phase`), so GitHub shows its duration; `details_url` the head's page, `external_id` the
   definition's digest (the merge gate counts it as the status's stamp, `merge.app_runs_of`), the title and summary
-  the result's text (Checks: write);
+  the result's text (Checks: write). A new phase that is no end is a new run (`POST /repos/{repo}/check-runs`), and the
+  run before it is ended `cancelled`; a new text or the end updates the run (`PATCH …/check-runs/{id}`; `_show`). Which
+  runs are the controller's own is kept over a restart (`runs`, `ci.check_runs`); a creation without an answer is
+  looked for (`GET /repos/{repo}/commits/{sha}/check-runs`) before another one is sent. Where GitHub refuses check
+  runs (`forbidden`), the result goes out as a commit status and `ci.check_run_forbidden` says so;
+- `tidy_runs` (ADR-4550): once per poll and repository, what is left to do at its check runs; it reads the statuses of
+  each new head once (`GET /repos/{repo}/commits/{sha}/statuses`), since a status of the app that already stands on a
+  commit has to be kept up to date beside the check run (`_beside`);
 - `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`. A comment releases the head's
   checks only when all of these hold: its A38 machine block is well-formed (`parse_review_block`), names exactly the
   head and reports `defects` 0 (`_block_ok`); its author's numeric GitHub user ID equals that of the pull request's
@@ -127,8 +133,9 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_cli.pr_guard_config import CONFIG_PATH as GUARD_CONFIG
 from agent_cli.pr_guard_config import PrGuardConfigError, load_pr_guard_config
-from agent_runner.ci import light
-from agent_runner.ci.definition import PATH, STAMP, version_in
+from agent_runner.ci import aggregate, light
+from agent_runner.ci.check_runs import PHASES, Book, Key, Place, Word
+from agent_runner.ci.definition import PATH, STAMP, stamped, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import absent, budgets, gitobj, merge_base, migration_numbers, quota, ready_shapes
 from agent_runner.github.a38 import GuardApi, Transient
@@ -164,7 +171,20 @@ REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 ARCHIVE_MAX = 2 * 1024**3
 DESCRIPTION_MAX = 140
 STATES = frozenset({"pending", "success", "failure", "error"})
-CHECK_RUNS_KEPT = 10_000
+RUNNING = re.compile(r"running|[1-9][0-9]* of [0-9]+ running")
+"""The start of a `pending` description that says a check runs: the check's own, and the aggregate's
+(`aggregate.aggregate`)."""
+BETWEEN = re.compile(r"0 of [0-9]+ running")
+"""The aggregate's description while no check runs and one waits: between two checks of a head that began, the check run
+`agent/ci` stays `in_progress` (`AppGitHub._phase`)."""
+UNANSWERED = frozenset({"unreachable", "server_error", "invalid_response"})
+"""The kinds of a failed creation after which GitHub may have made the check run (`Place.asked`)."""
+RUN_LOST = frozenset({"not_found", "gone", "unprocessable"})
+"""The refusals of a check run's update that no later one changes: GitHub does not know the run any more, or holds it
+ended."""
+REPLACED = "no result of its own: the newer report of this name counts"
+"""The text of a check run that ends because a newer one of its name was created, or because the repository reports
+commit statuses again."""
 APPROVAL = "agent/approval"
 """The approval gate's check (`approval_policy` `check_name`), posted through the same App: never a result of agent CI;
 the definition reserves the name too (`definition.RESERVED`)."""
@@ -185,13 +205,13 @@ def iso(wall: float) -> str:
 def run_phase(state: str, description: str) -> tuple[str, str | None]:
     """The check run's `status` and `conclusion` for a status `state` and its description (module docstring,
     `check_run`): `pending` is `in_progress` once the check runs (its description, after the digest, starts with
-    `running`), else `queued` (held, waiting for capacity); `success` and `failure` (a check that failed or timed out)
+    `running`, the aggregate's with "1 of 2 running": `RUNNING`), else `queued` (held, waiting for capacity); `success`
+    and `failure` (a check that failed or timed out)
     complete as such; every `error` completes `cancelled`: it is no result of the check - superseded, closed,
-    stopped, cancelled, the runner restarted - as in statuses mode, where the merge gate counts only a `failure` as one
-    (`merge.failed_earlier`, Review 1 pass 2 of #900)."""
+    stopped, cancelled, the runner restarted (Review 1 pass 2 of #900)."""
     text = STAMP.sub("", description, count=1)
     if state == "pending":
-        return ("in_progress" if text.startswith("running") else "queued"), None
+        return ("in_progress" if RUNNING.match(text) else "queued"), None
     if state == "error":
         return "completed", "cancelled"
     return "completed", state
@@ -208,8 +228,8 @@ LIGHT_WORKFLOWS = ("platform-pr-check.yml", "platform-static.yml")
 ORDER_PAGE = 100
 """The newest comments of a repository `orders` reads per poll."""
 COMMAND = re.compile(r"^/agent-ci run ([0-9a-f]{40})((?:[ \t]+[a-z0-9][a-z0-9_-]{0,39})*)[ \t]*\r?$", re.MULTILINE)
-"""The manual start of checks for exactly one head (ADR-889): `/agent-ci run <head sha>` starts every heavy check of
-the base's `.agent/ci.json` on that head, `/agent-ci run <head sha> <name> ...` the named checks."""
+"""The manual start of checks for exactly one head (ADR-889): `/agent-ci run <head sha> <name> ...` starts the named
+light checks of the base's `.agent/ci.json`; without a name it starts nothing (ADR-4552)."""
 WRITE = frozenset({"admin", "maintain", "write"})
 """The answers of GitHub's `permission` of a collaborator that may order checks: write access, as the A38 guard's
 `agent_cli.a38_guard.collaborator_has_write` counts it (`write`, `maintain`, `admin`; GitHub's legacy field answers
@@ -259,7 +279,7 @@ class Order:
     number: int
     sha: str
     names: tuple[str, ...]
-    """The named checks; empty: every heavy check of the definition."""
+    """The named checks; empty: none, the order starts nothing."""
     created_at: float
     """When the comment was posted (Unix seconds)."""
 
@@ -615,6 +635,20 @@ async def read_file(client: GitHubClient, repo: str, path: str, ref: str | None)
         raise GitHubError("invalid_response", status=answer.status) from None
 
 
+@dataclass(frozen=True)
+class OwnRun:
+    """A check run of the App as GitHub lists it (`AppGitHub._own_runs`)."""
+
+    number: int
+    name: str
+    phase: str
+    summary: str | None
+
+
+def _nothing(_text: str) -> None:
+    """The log and the failure count of an `AppGitHub` nobody gave one."""
+
+
 @dataclass
 class AppGitHub:
     config: CiConfig
@@ -642,10 +676,12 @@ class AppGitHub:
     """The App's slug as `GET /app` named it last (`app_slug`)."""
     open_by_repo: dict[str, int] = field(default_factory=dict)
     """The open pull requests per repository (lower case) as `open_pulls` read them last."""
-    check_runs: dict[tuple[str, str, str], tuple[int, bool, bool]] = field(default_factory=dict)
-    """(repository, head, name) -> the check run's ID, whether it started and whether it completed; at most
-    `CHECK_RUNS_KEPT`, oldest out first. A run this map lost (a restart), or one that completed, is followed by a new
-    run of that name on the next report; GitHub shows the newest."""
+    runs: Book = field(default_factory=Book)
+    """The check runs the controller created and the App's statuses that stand beside them (`ci.check_runs`), kept in a
+    file over a restart (`controller.main`)."""
+    log: Callable[[str], None] = _nothing
+    failed: Callable[[str], None] = _nothing
+    """Counts a failed call that is no failure of the report (`agent_ci_github_errors_total`, `controller.main`)."""
 
     def _client(self, token: str, owner: str, installation_id: int | None = None) -> GitHubClient:
         """A client of `token` counting against the gate `owner` (`gates`: `installation:<id>` or the App's own); of an
@@ -821,17 +857,55 @@ class AppGitHub:
         if context == APPROVAL:
             raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         text = description if len(description) <= DESCRIPTION_MAX else description[: DESCRIPTION_MAX - 3] + "..."
-        body: dict[str, object] = {"state": state, "context": context, "description": text}
-        if target_url is not None:
-            body["target_url"] = target_url
+        word, key = Word(state, text, target_url), (repository.key, sha, context)
+        if not repository.as_check_runs:
+            try:
+                await self._leave_runs(repository, key)
+            except GitHubUnavailable as error:  # the next poll ends them (`tidy_runs`); the status does not wait
+                self.failed("check_run")
+                self.log(f"ci.github_failed call=check_run error={error.kind}")
+        if repository.as_statuses:
+            await self._post_status(repository, key, word)
+        if not repository.as_check_runs:
+            return
+        try:
+            await self.check_run(repository, sha, state=state, context=context, description=text, target_url=target_url)
+        except GitHubUnavailable as refused:
+            if refused.kind != "forbidden":
+                raise
+            # GitHub does not let the App write check runs here: the report must not be lost, so it goes out as a
+            # commit status, which the next report on this commit takes along (`_beside`)
+            self.failed("check_run")
+            self.log(f"ci.check_run_forbidden context={context} state={state}")
+            if not repository.as_statuses:
+                await self._post_status(repository, key, word)
+            return
+        if not repository.as_statuses:
+            await self._beside(repository, key, word)
+
+    async def _post_status(self, repository: Repository, key: Key, word: Word) -> None:
+        """`word` as a commit status; it stands on the commit from now on (`Book.standing`), also when the statuses of
+        the commit were not read yet: that read finds it."""
+        body: dict[str, object] = {"state": word.state, "context": key[2], "description": word.description}
+        if word.link is not None:
+            body["target_url"] = word.link
 
         async def post(client: GitHubClient) -> None:
-            await client.request("POST", f"/repos/{repository.repo}/statuses/{sha}", body=body)
+            await client.request("POST", f"/repos/{repository.repo}/statuses/{key[1]}", body=body)
 
-        if repository.as_statuses:
-            await self._call(repository, post)
-        if repository.as_check_runs:
-            await self.check_run(repository, sha, state=state, context=context, description=text, target_url=target_url)
+        await self._call(repository, post)
+        there = self.runs.standing.get(key[:2])
+        if there is not None:
+            there[key[2]] = word
+            self.runs.save()
+
+    async def _beside(self, repository: Repository, key: Key, word: Word) -> None:
+        """Post `word` as a commit status as well where one of the App stands on the commit and says something else: a
+        status can never be deleted, so one posted before the repository reported check runs only would stay `pending`,
+        or red after the check passed. A commit without one, every new head, gets check runs only."""
+        there = self.runs.standing.get(key[:2], {}).get(key[2])
+        if there is not None and not word.says(there):
+            await self._post_status(repository, key, word)
 
     async def check_run(
         self,
@@ -843,54 +917,274 @@ class AppGitHub:
         description: str,
         target_url: str | None = None,
     ) -> int:
-        """The result `status` names, as a check run of the app (module docstring, `check_run`): created on the first
-        report of `context` on `sha`, then updated in place; its ID."""
+        """The result `status` names, as a check run of the app (module docstring, `check_run`); the ID of the run that
+        shows it."""
         if state not in STATES:
             raise ValueError(state)
         if context == APPROVAL:
             raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
-        status, conclusion = run_phase(state, description)
         key = (repository.key, sha, context)
-        known = self.check_runs.get(key)
-        if known is not None and known[2]:
-            known = None  # GitHub never moves a completed run back: a check judged again is a new run of that name
-        now = iso(self.wall())
+        place = self.runs.place(key)
+        place.word = Word(state, description, target_url)
+        return await self._show(repository, key, place, place.word)
+
+    async def _show(self, repository: Repository, key: Key, place: Place, word: Word) -> int:
+        """Bring the newest check run of `key` to what `word` says.
+
+        An unfinished run is updated while its phase stays and when it ends. Every other change of the phase creates a
+        run: GitHub never moves a completed one back, and it tells the hub of a creation and an end only, so the run
+        that says "running" is created `in_progress` (ADR-3794 point 4). The run before it, still `queued` (or
+        `in_progress`, of a check that waits again), is ended right after as `cancelled`, no result - after, so the
+        newest run of the name is never an ended one that says nothing. The same report again writes nothing."""
+        if place.asked:
+            await self._find_asked(repository, key, place)
+            await self._end_older(repository, key, place)
+        phase, conclusion = self._phase(key, place, word)
+        same = place.shown == word or (conclusion is not None and word.says(place.shown))
+        if place.run is not None and place.phase == phase and same:
+            return place.run
+        if place.run is not None and place.phase != "completed" and phase in (place.phase, "completed"):
+            try:
+                await self._update_run(repository, place.run, self._run_body(key[2], word, phase, conclusion))
+            except GitHubUnavailable as error:
+                if error.kind not in RUN_LOST:
+                    raise
+                # GitHub lost the run or holds it ended: a new one says it
+                place.older.append(place.run)
+                place.run = place.phase = place.shown = None
+            else:
+                place.phase, place.shown = phase, word
+                self.runs.save()
+                return place.run
+        body = self._run_body(key[2], word, phase, conclusion)
+        if phase == "in_progress":
+            body["started_at"] = iso(self.wall())
+        number = await self._create_run(repository, key, place, body)
+        if place.run is not None and place.phase != "completed":
+            place.older.append(place.run)
+        place.run, place.phase, place.shown, place.asked = number, phase, word, False
+        self.runs.save()
+        await self._end_older(repository, key, place)
+        return number
+
+    @staticmethod
+    def _phase(key: Key, place: Place, word: Word) -> tuple[str, str | None]:
+        """`run_phase` of `word`, but the aggregate of a head whose checks began stays `in_progress` between two of
+        them ("0 of 3 running, 1 queued, 2 passed"): the hub reads from it that the checks began, and it is no check
+        that waits. A held one ("waiting for ...") is `queued`."""
+        phase, conclusion = run_phase(word.state, word.description)
+        between = phase == "queued" and key[2] == aggregate.CONTEXT and place.phase == "in_progress"
+        if between and BETWEEN.match(STAMP.sub("", word.description, count=1)):
+            return "in_progress", None
+        return phase, conclusion
+
+    def _run_body(self, name: str, word: Word, phase: str, conclusion: str | None) -> dict[str, object]:
+        """The fields of a check run that says `word` (without `started_at`, which only its creation names)."""
+        title = RUN_TITLES[phase if conclusion is None else conclusion]
         body: dict[str, object] = {
-            "status": status,
-            "output": {
-                "title": f"{context}: {RUN_TITLES[status if conclusion is None else conclusion]}",
-                "summary": description,
-            },
+            "status": phase,
+            "output": {"title": f"{name}: {title}", "summary": word.description},
         }
-        if target_url is not None:
-            body["details_url"] = target_url
-        version = version_in(description)
+        if word.link is not None:
+            body["details_url"] = word.link
+        version = version_in(word.description)
         if version is not None:
             body["external_id"] = version
-        started = known is not None and known[1]
-        if status == "in_progress" and not started:
-            body["started_at"] = now
         if conclusion is not None:
-            body["conclusion"], body["completed_at"] = conclusion, now
+            body["conclusion"], body["completed_at"] = conclusion, iso(self.wall())
+        return body
 
-        async def write(client: GitHubClient) -> int:
-            if known is None:
-                answer = await client.request(
-                    "POST", f"/repos/{repository.repo}/check-runs", body={"name": context, "head_sha": sha, **body}
-                )
-                found = answer.data.get("id") if isinstance(answer.data, dict) else None
-                if type(found) is not int or found <= 0:
-                    raise GitHubError("invalid_response", status=answer.status)
-                return found
-            await client.request("PATCH", f"/repos/{repository.repo}/check-runs/{known[0]}", body=body)
-            return known[0]
+    async def _create_run(self, repository: Repository, key: Key, place: Place, body: dict[str, object]) -> int:
+        """Create a check run; its ID. That it is asked for is written down before it is sent (`Place.asked`), and
+        stays so when no answer came: the next report looks for it first (`_find_asked`)."""
 
-        number: int = await self._call(repository, write)
-        self.check_runs.pop(key, None)
-        self.check_runs[key] = (number, started or status == "in_progress", conclusion is not None)
-        while len(self.check_runs) > CHECK_RUNS_KEPT:
-            del self.check_runs[next(iter(self.check_runs))]
+        async def create(client: GitHubClient) -> int:
+            answer = await client.request(
+                "POST", f"/repos/{repository.repo}/check-runs", body={"name": key[2], "head_sha": key[1], **body}
+            )
+            found = answer.data.get("id") if isinstance(answer.data, dict) else None
+            if type(found) is not int or found <= 0:
+                raise GitHubError("invalid_response", status=answer.status)
+            return found
+
+        place.asked = True
+        self.runs.save()
+        try:
+            number: int = await self._call(repository, create)
+        except GitHubUnavailable as error:
+            if error.kind not in UNANSWERED:
+                place.asked = False
+                self.runs.save()
+            raise
         return number
+
+    async def _update_run(self, repository: Repository, number: int, body: dict[str, object]) -> None:
+        async def update(client: GitHubClient) -> None:
+            await client.request("PATCH", f"/repos/{repository.repo}/check-runs/{number}", body=body)
+
+        await self._call(repository, update)
+
+    async def _find_asked(self, repository: Repository, key: Key, place: Place) -> None:
+        """Whether GitHub made the check run whose creation got no answer (`Place.asked`): the newest run of the App on
+        this name that is younger than every run known here is taken up, and what was unfinished before it is ended;
+        without one the creation never arrived. A failed read leaves the question open, so nothing is created."""
+        known = [number for number in (place.run, *place.older) if number is not None]
+        found = await self._own_runs(repository, key[1], key[2])
+        newer = [run for run in found if run.number > max(known, default=0)]
+        if newer:
+            if place.run is not None and place.phase != "completed":
+                place.older.append(place.run)
+            place.older += [run.number for run in newer[1:] if run.phase != "completed"]
+            place.run, place.phase, word = newer[0].number, newer[0].phase, place.word
+            place.shown = word if word is not None and word.description == newer[0].summary else None
+        place.asked = False
+        self.runs.save()
+
+    async def _own_runs(self, repository: Repository, sha: str, name: str | None = None) -> list[OwnRun]:
+        """The App's check runs on a commit, of one name or of all, newest first."""
+        slug = self.slug or await self.app_slug()
+        query = {"filter": "all", **({} if name is None else {"check_name": name})}
+
+        async def read(client: GitHubClient) -> list[Any]:
+            return await client.items(
+                f"/repos/{repository.repo}/commits/{sha}/check-runs", key="check_runs", query=query
+            )
+
+        found: list[OwnRun] = []
+        for item in await self._call(repository, read):
+            data = item if isinstance(item, dict) else {}
+            app, output = data.get("app"), data.get("output")
+            number, named, phase = data.get("id"), data.get("name"), data.get("status")
+            if type(number) is int and isinstance(named, str) and isinstance(app, dict) and app.get("slug") == slug:
+                summary = output.get("summary") if isinstance(output, dict) else None
+                # GitHub has more names for a run that waits (`waiting`, `requested`, `pending`)
+                found.append(OwnRun(number, named, str(phase) if phase in PHASES else "queued", summary))
+        return sorted(found, key=lambda run: -run.number)
+
+    async def _own_statuses(self, repository: Repository, sha: str) -> dict[str, Word]:
+        """The newest commit status of the App per context on a commit, the approval gate's left out."""
+        login = f"{self.slug or await self.app_slug()}[bot]"
+
+        async def read(client: GitHubClient) -> list[Any]:
+            return await client.items(f"/repos/{repository.repo}/commits/{sha}/statuses")
+
+        found: dict[str, Word] = {}
+        for item in await self._call(repository, read):  # newest first
+            data = item if isinstance(item, dict) else {}
+            creator, context, state = data.get("creator"), data.get("context"), data.get("state")
+            if not isinstance(creator, dict) or creator.get("login") != login or state not in STATES:
+                continue
+            if isinstance(context, str) and context != APPROVAL:
+                found.setdefault(context, Word(state, str(data.get("description") or "")))
+        return found
+
+    async def _end_older(self, repository: Repository, key: Key, place: Place) -> None:
+        """End the earlier runs of the name (`Place.older`) as `cancelled`: no result, which no gate takes for a
+        success and none for a failure. One GitHub does not take now stays for the next poll (`tidy_runs`); one it does
+        not know any more is forgotten."""
+        version = None if place.word is None else version_in(place.word.description)
+        text = REPLACED if version is None else stamped(version, REPLACED)
+        for number in list(place.older):
+            try:
+                await self._update_run(
+                    repository, number, self._run_body(key[2], Word("error", text), "completed", "cancelled")
+                )
+            except GitHubUnavailable as error:
+                if error.kind not in RUN_LOST:
+                    self.failed("check_run")
+                    self.log(f"ci.github_failed call=check_run error={error.kind}")
+                    continue
+            place.older.remove(number)
+        self.runs.save()
+
+    async def _leave_runs(self, repository: Repository, key: Key) -> None:
+        """The repository reports commit statuses again: end what its check runs left unfinished on `key`, before the
+        status is posted, so the status is the newer report."""
+        place = self.runs.places.get(key)
+        if place is None or place.settled:
+            return
+        if place.asked:
+            await self._find_asked(repository, key, place)
+        if place.run is not None and place.phase != "completed":
+            place.older.append(place.run)
+        place.run = place.phase = place.shown = None
+        await self._end_older(repository, key, place)
+
+    def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]:
+        """Commit, name and last text of every check run of the repository that is not ended."""
+        return [
+            (key[1], key[2], "" if place.word is None else place.word.description)
+            for key, place in self.runs.of(repository.key)
+            if place.open
+        ]
+
+    def forget_run(self, repository: Repository, sha: str, context: str) -> None:
+        """GitHub refuses the end of a check run for good, as on a commit it no longer has: ask no more."""
+        self.runs.places.pop((repository.key, sha, context), None)
+        self.runs.save()
+
+    async def tidy_runs(self, repository: Repository, shas: set[str]) -> None:
+        """What a poll owes the check runs of a repository, with the heads of its open pull requests (`shas`):
+
+        - the statuses of a commit reported on for the first time are read once (`Book.standing`), and its check runs as
+          well while no file of an earlier start was there (`Book.found`);
+        - an earlier run GitHub did not let end is ended, an unfinished run behind its last report is brought up to it
+          (GitHub had refused it, `forbidden`), and a status that stands beside it as well (`_beside`);
+        - commits with nothing left to do are forgotten.
+
+        A failed call is counted and logged; the next poll does the rest."""
+        for key, place in self.runs.of(repository.key):
+            try:
+                await self._tidy_place(repository, key, place, shas)
+            except GitHubUnavailable as error:
+                self.failed("check_run")
+                self.log(f"ci.github_failed call=check_run error={error.kind}")
+                if error.kind != "forbidden":
+                    break  # GitHub does not answer now; the refusal of one call says nothing about the next one
+        if repository.as_statuses:  # every report is a status: read again once it reports check runs only
+            for commit in [commit for commit in self.runs.standing if commit[0] == repository.key]:
+                del self.runs.standing[commit]
+        self.runs.forget(repository.key, shas)
+        self.runs.save()
+
+    async def _tidy_place(self, repository: Repository, key: Key, place: Place, shas: set[str]) -> None:
+        """`tidy_runs` for one name on one commit."""
+        if not repository.as_check_runs:
+            await self._leave_runs(repository, key)
+            return
+        if place.older:
+            await self._end_older(repository, key, place)
+        word = place.word
+        if word is None or place.asked:
+            return  # the report whose creation got no answer is sent again by the controller
+        if place.open and place.shown != word:
+            await self._show(repository, key, place, word)
+        if repository.as_statuses or key[1] not in shas:
+            return
+        if key[:2] not in self.runs.standing:
+            await self._read_commit(repository, key[1])
+            await self._end_older(repository, key, place)  # what the read found; the names after this one end theirs
+        await self._beside(repository, key, word)
+
+    async def _read_commit(self, repository: Repository, sha: str) -> None:
+        """Read the App's statuses of a commit (`Book.standing`) and, without a file of an earlier start, take up its
+        unfinished check runs of the names reported there."""
+        statuses = await self._own_statuses(repository, sha)
+        if not self.runs.found:
+            try:
+                runs = await self._own_runs(repository, sha)
+            except GitHubUnavailable as error:
+                if error.kind != "forbidden":
+                    raise
+                runs = []  # an App that may not write check runs here has none
+            for run in runs:
+                place = self.runs.places.get((repository.key, sha, run.name))
+                if place is None or run.phase == "completed":
+                    continue
+                if run.number != place.run and run.number not in place.older:
+                    place.older.append(run.number)
+        self.runs.standing[(repository.key, sha)] = statuses
+        self.runs.save()
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
         """Whether a comment of pull request `number` is the defect-free Review 1 of `sha` as the A38 guard counts it

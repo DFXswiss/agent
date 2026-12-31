@@ -21,6 +21,8 @@
 // - the live frame `pr_watch` (PR-LIST-OPEN) sets the kept state (`watch`) and the `untold` of ADR-608 of a link the
 //   browser holds, or clears either when the frame carries none, so its row changes as a device's watch report or the
 //   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
+//   An end (`merged`, `closed`) it brings after the row was loaded is marked `live` until the hub's next row of the link
+//   replaces it, and named in `lastEnd`, so the lists that hold the link are read again (`core/pulls/queries.ts`).
 //
 // The action functions and selectors live in `core/pulls/state.ts`: slices load with the first screen, the pull-request
 // code only when it is shown (06-web.md section 12.2).
@@ -380,6 +382,9 @@ export interface PullWatch {
   readonly state: 'clean' | 'conflict' | 'checking' | 'merged' | 'closed';
   readonly checkedAt: string;
   readonly current: boolean;
+  /** Present and true for an end (`merged`, `closed`) the frame `pr_watch` brought after the link's row was loaded: the
+   *  frame carries no stored state, so this end is newer than the one the row holds. A row of the hub never has it. */
+  readonly live?: true;
 }
 
 /** The auto-merge setting of a link: on, off, or the default (`inherit`: the hub merges it once it is finished). */
@@ -468,6 +473,8 @@ export interface PullsState {
   readonly status: Readonly<Record<string, PullStatus>>;
   /** The hub's auto-fix per organization and pull request (`autoFixKey`, module comment); null: the hub holds none. */
   readonly autoFix: Readonly<Record<string, AutoFix | null>>;
+  /** The link of the newest end a frame brought (`PullWatch.live`), a new object for each; absent before the first. */
+  readonly lastEnd?: { readonly id: string };
 }
 
 declare module '../store' {
@@ -504,7 +511,8 @@ function watchOf(value: unknown): PullWatch | null | undefined {
  * once - an absent or null `untold` clears the one it held, so the line never mixes a new state with an old reason -
  * and its row shows them live (`core/pulls/view.ts`, `ui/screens/home/PullLine.tsx`). The
  * key is `linkId` of `core/pulls/state.ts` (kept out of this module: slices load with the first screen). A frame of
- * another form, or of a link the browser does not hold, changes nothing.
+ * another form, or of a link the browser does not hold, changes nothing. An end the link did not hold yet is `live`; the
+ * same one sent again (with another `untold`) stays what it was, so an end the row was loaded with never becomes one.
  */
 function applyWatch(store: Store, data: unknown): void {
   if (!isRecord(data) || typeof data.wg_id !== 'string' || typeof data.tag !== 'string') return;
@@ -516,13 +524,21 @@ function applyWatch(store: Store, data: unknown): void {
   store.update('pulls', (state) => {
     const link = state.links[id];
     if (link === undefined) return state;
-    const { watch: _old, untold: _oldUntold, ...rest } = link;
+    const { watch: old, untold: _oldUntold, ...rest } = link;
+    const again = watch !== null && old?.state === watch.state && old.checkedAt === watch.checkedAt;
+    const ends = !again && (watch?.state === 'merged' || watch?.state === 'closed');
+    const live = ends || (again && old.live === true);
     const changed: PullLink = {
       ...rest,
-      ...(watch === null ? {} : { watch }),
+      ...(watch === null ? {} : { watch: live ? { ...watch, live } : watch }),
       ...(untold === null ? {} : { untold }),
     };
-    return { ...state, links: { ...state.links, [id]: changed }, status: supersede(state.status, link, changed) };
+    return {
+      ...state,
+      links: { ...state.links, [id]: changed },
+      status: supersede(state.status, link, changed),
+      ...(ends && { lastEnd: { id } }),
+    };
   });
 }
 
@@ -530,15 +546,18 @@ function applyWatch(store: Store, data: unknown): void {
  * A newer kept state wins over an older device answer (PR-LIST-OPEN, 06-web.md section 12.3b): when a link the
  * browser holds (`before`) gets a kept state of another `checked_at` (`after`, from `pr_watch` or a list page), the
  * device answer of its pull request in its workgroup is marked `superseded` - the row shows the kept state and reads
- * again only as an unread row would (`readsByItself`). The key is `statusKey` of `core/pulls/state.ts`.
+ * again only as an unread row would (`readsByItself`). A changed stored state of the link (`state`, `stateReason`;
+ * PULLS-LINK-STATES) marks it alike: the answer was given for the state before. The key is `statusKey` of
+ * `core/pulls/state.ts`.
  */
 export function supersede(
   status: PullsState['status'],
   before: PullLink | undefined,
   after: PullLink,
 ): PullsState['status'] {
-  if (before === undefined || after.pull === null || after.watch === undefined) return status;
-  if (before.watch?.checkedAt === after.watch.checkedAt) return status;
+  if (before === undefined || after.pull === null) return status;
+  const watched = after.watch !== undefined && before.watch?.checkedAt !== after.watch.checkedAt;
+  if (!watched && before.state === after.state && before.stateReason === after.stateReason) return status;
   const id = `${after.wg} ${pullKey(after.pull)}`;
   const read = status[id];
   if (read?.status !== 'ready' || read.superseded === true) return status;

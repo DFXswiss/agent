@@ -82,6 +82,26 @@ def foreign(named: object) -> bool:
     return ident != (None, None) and not own(*ident)
 
 
+def unproven(app_id: object, app_slug: object) -> bool:
+    """Whether a stored check run's App proves nothing about who posted it: it names no ID, or the hub's ID or slug
+    beside another one. Such a run is a check that replaces no other run of its name and is replaced by none
+    (`pulls.derive.apart`)."""
+    own_id, own_slug = app()
+    return not own(app_id, app_slug) and (app_id in (None, own_id) or app_slug == own_slug)
+
+
+def apart(run: Mapping[str, Any]) -> bool:
+    """`unproven` of a check run as GitHub's REST API and its deliveries give it: it or its suite names the hub's ID or
+    slug and one of them another App, or neither names an ID. One that names no App at all says nothing."""
+    suite = run.get("check_suite")
+    suite = suite if isinstance(suite, Mapping) else {}
+    named = [part for part in (run.get("app"), suite.get("app")) if isinstance(part, Mapping) and part]
+    own_id, own_slug = app()
+    if any(part.get("id") == own_id or part.get("slug") == own_slug for part in named):
+        return any(foreign(part) for part in named)
+    return bool(named) and all(part.get("id") is None for part in named)
+
+
 def shown(app_id: object, app_slug: object, name: object) -> bool:
     """Whether a check run is a display of the hub and so no check of the head (module docstring)."""
     text = str(name).strip().lower()
@@ -93,6 +113,13 @@ def is_display(run: Mapping[str, Any]) -> bool:
     App."""
     found, suite = (item if isinstance(item, Mapping) else {} for item in (run.get("app"), run.get("check_suite")))
     return shown(found.get("id"), found.get("slug"), run.get("name")) and not foreign(suite.get("app"))
+
+
+def is_verdict(run: Mapping[str, Any]) -> bool:
+    """Whether a check run in the form of `is_display` is one of the App's own verdicts: a check run that names another
+    App, itself or by its suite, and one that names no App, is none, whatever its name."""
+    found, suite = (item if isinstance(item, Mapping) else {} for item in (run.get("app"), run.get("check_suite")))
+    return own(found.get("id"), found.get("slug")) and not foreign(suite.get("app")) and not is_display(run)
 
 
 def _belongs(text: str, names: Iterable[str]) -> bool:
@@ -137,7 +164,15 @@ def _texts_hold(body: Mapping[str, Any]) -> bool:
     texts += output.values()
     if not all(isinstance(text, str) and 0 < len(text) <= TEXT_MAX for text in texts):
         return False
-    return str(body["details_url"]).startswith("https://")
+    return "details_url" not in body or str(body["details_url"]).startswith("https://")
+
+
+def form_holds(created: bool, body: Mapping[str, Any]) -> bool:
+    """Whether the state, the texts and the commit of a check run the hub writes hold: a creation (`created`) names a
+    commit, a change none. The caller checked which keys `body` has."""
+    if created != ("head_sha" in body) or (created and _SHA_RE.fullmatch(str(body["head_sha"])) is None):
+        return False
+    return _state_holds(body) and _texts_hold(body)
 
 
 def refusal(method: str, body: Any, approval_names: Iterable[str]) -> str | None:
@@ -153,8 +188,4 @@ def refusal(method: str, body: Any, approval_names: Iterable[str]) -> str | None
         return "approval_forgery"
     if reserved(name):
         return "display_forgery"
-    created = method == "POST"
-    on_commit = "head_sha" in body
-    if created != on_commit or (created and _SHA_RE.fullmatch(str(body["head_sha"])) is None):
-        return "body_refused"
-    return None if _state_holds(body) and _texts_hold(body) else "body_refused"
+    return None if form_holds(method == "POST", body) else "body_refused"
