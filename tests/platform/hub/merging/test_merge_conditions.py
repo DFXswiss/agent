@@ -25,6 +25,7 @@ from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -413,6 +414,33 @@ def test_the_request_shows_the_stored_flag_and_compares_no_time(checkpoints: Che
     desk.execute("UPDATE hub.core_pull_decision SET shown_rules = shown_rules -> 'ended' WHERE number = %s", NUMBER)
     fresh = read(checkpoints)
     assert (entry(fresh, "text")["state"], fresh["facts_outdated"], fresh["facts_built_at"]) == ("met", False, built)
+
+
+def test_a_pull_request_opened_again_never_shows_old_outcomes_as_current(checkpoints: Checkpoints) -> None:
+    """Red before: the end of the pull request stored the view as current, and one opened again at the same head showed
+    it so until its next decision."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    built = clock() - timedelta(minutes=1)
+    fresh = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    desk.execute(fresh, Jsonb(tree.view(rules(), "develop")), built, NUMBER)
+
+    def text() -> tuple[Any, ...]:
+        found = read(checkpoints)
+        node = entry(found, "text")
+        return node["state"], node["refreshing"], node["read_at"], found["facts_outdated"], found["judged"]
+
+    set_pull(checkpoints, NUMBER, state="merged")
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        assert decide.end(connection, clock()) == 1
+    assert text() == ("met", False, format_time(built), False, True), "nobody reads its facts again"
+    set_pull(checkpoints, NUMBER, state="open")
+    assert text() == ("running", True, format_time(built), True, False)
+    # a decision that ended before the hub stored such a view: its rules count for no open pull request
+    desk.execute(fresh, Jsonb(rules()), built, NUMBER)
+    assert text() == ("unknown", False, None, False, False)
 
 
 def test_the_tree_is_read_in_five_statements_by_key(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,8 +8,9 @@ of every open one, and `ENDED_LIVE` live decisions of closed pull requests that 
 time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
 one pull request by its key, of the view its page shows and of the checks this view excuses, the write of its decision
-(a changed verdict, so its history row is written too) and the end of the ended decisions - every call, never an
-average. The reads of the switch `records_decide` join the organization's freeze and its revision by its key (ADR-2363)
+(a changed verdict, so its history row is written too), the mark of the view of an ended one and the end of the ended
+decisions - every call, never an average.
+The reads of the switch `records_decide` join the organization's freeze and its revision by its key (ADR-2363)
 and are measured without a freeze row, frozen and thawed.
 The write of the switch off is the one from before; with the switch on, the guarded write, which compares the inputs it
 was computed from with the current ones by their keys (the pull request, its repository's revision, its facts and the
@@ -64,9 +65,10 @@ RULES = Jsonb(OUTCOMES)
 """The outcome of every rule of a feature branch, as a decision keeps them (`tree.stored`)."""
 VIEW = Jsonb(tree.refreshed(tree.view(OUTCOMES, "develop")))
 """The view of the page beside each seeded decision."""
+EXCUSED_CHECKS = 256
+"""The excused checks of the measured view, more than the checks of a commit that do not succeed."""
 EXCUSED = [
-    ["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"]
-    for n in range(tree.EXCUSED_MAX)
+    ["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"] for n in range(EXCUSED_CHECKS)
 ]
 LARGEST = Jsonb(tree.refreshed(tree.view({**OUTCOMES, "approvals": 1}, "develop", EXCUSED)))
 SHOWN = (LARGEST, None)
@@ -310,6 +312,7 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
         with writer.transaction():
             ended.append(writer.execute(decide._END, (now, decide.ENDED_BATCH)).rowcount)
 
+    _each_call("mark", lambda: writer.execute(decide._MARK, (LARGEST, repo, middle)))
     _each_call("end", end)
     assert sum(ended) == ENDED_LIVE  # every closed pull request's decision ended, at most a batch per call
     assert max(ended) == decide.ENDED_BATCH

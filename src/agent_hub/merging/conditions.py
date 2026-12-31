@@ -65,7 +65,9 @@ PULL = (
     + mergerules.owes_notice("f.repo_id")
     + ") END, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
-    " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at, d.rules, COALESCE(z.frozen, false),"
+    # the outcomes of an ended decision count for no pull request that is open again
+    " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at,"
+    " CASE WHEN d.verdict <> 'ended' OR p.state <> 'open' THEN d.rules END, COALESCE(z.frozen, false),"
     " (SELECT COALESCE((SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
     " ORDER BY x.outcome = 'claimed' LIMIT 1), 'recorded') FROM hub.core_pull_intent i"
     " WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha AND i.mode = 'live'"
@@ -82,9 +84,10 @@ PULL = (
     " WHERE dt.repo_id = p.repo_id AND dt.number = p.number AND k.state ->> 'repo' = r.full_name"
     " AND k.state ->> 'number' = p.number::text AND k.state ->> 'head' = p.head_sha"
     " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1),"
-    # the stored view of the outcomes with the time of its facts (`tree.view`, `tree.refreshed`), without the form it
-    # gets once the pull request ended, and what the hub's own rows say now
-    " d.shown_rules - 'ended', d.shown_facts_built_at, p.draft, "
+    # the stored view of the outcomes with the time of its facts (`tree.view`, `tree.refreshed`), of a pull request that
+    # is not open in its form from before the last reading, and what the hub's own rows say now
+    " CASE WHEN p.state = 'open' THEN d.shown_rules - 'ended' ELSE COALESCE(d.shown_rules -> 'ended', d.shown_rules)"
+    " END, d.shown_facts_built_at, p.draft, "
     + review_columns.COLUMNS
     + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"

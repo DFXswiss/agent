@@ -183,11 +183,8 @@ def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_o
     values |= {"user": checkpoints.scene.writer.id, "held": HELD}
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
-    # the measured view names as many excused checks as the job keeps at most
-    excused = [
-        ["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"]
-        for n in range(tree.EXCUSED_MAX)
-    ]
+    # the measured view names more excused checks than the checks of a commit that do not succeed
+    excused = [["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"] for n in range(256)]
     outcomes = {**rules(checks=("fail", "pending"), merge_blockers=("fail", None)), "approvals": 1}
     desk.execute(
         "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s",

@@ -499,10 +499,6 @@ status and conclusion."""
 # ---------------------------------------------------------------------------------------------- the stored view
 
 
-EXCUSED_MAX = 256
-"""The most excused checks a view keeps; one beyond them is shown as its own row says it."""
-
-
 def shown(rules: Mapping[str, Any], facts: Facts) -> dict[str, Any]:
     """The outcomes `rules` (`stored`) with what else the page shows of the facts behind them: how many approvals they
     count, None while they do not say it."""
@@ -522,14 +518,14 @@ def excuses(rules: Mapping[str, Any]) -> bool:
 
 def excused(rules: Mapping[str, Any], found: Sequence[Check]) -> list[list[Any]]:
     """The checks among `found`, those the outcomes `rules` were judged with, that did not succeed and that the passed
-    rule of all checks excused: `[kind, github_id, status, conclusion, outcome, finding]` of each, at most
-    `EXCUSED_MAX`. The page finds a check by its first four, so one that changed since is no longer excused."""
+    rule of all checks excused: `[kind, github_id, status, conclusion, outcome, finding]` of each. The page finds a
+    check by its first four, so one that changed since is no longer excused."""
     kept: list[list[Any]] = []
     for check in found if excuses(rules) else ():
         state, word = _check_state(check, passed=True)
         if state != MET and check.name not in check_rules.HUB_STATUSES:
             kept.append([check.kind, check.github_id, check.status, check.conclusion, "not_applicable", word])
-    return kept[:EXCUSED_MAX]
+    return kept
 
 
 def view(rules: Mapping[str, Any], base: str, excused: Sequence[Sequence[Any]] = ()) -> dict[str, Any]:
@@ -548,7 +544,8 @@ def of_branches(rules: Sequence[Rule], head_sha: str) -> dict[str, Any]:
 
 def refreshed(shown: Mapping[str, Any]) -> dict[str, Any]:
     """The view `shown` while the hub reads its facts again: what held is stored as running (`HELD`, `UNASKED`), so no
-    outdated value is ever shown as met, and `ended` keeps the view as it was for a pull request that ends meanwhile.
+    outdated value is ever shown as met, and `ended` keeps the view as it was, which a pull request that is not open
+    shows.
 
     With it stand the entries of the workgroup's two constraints on the facts, which the executor's check judges on
     fresh facts alone: the green checks with the outcome of the rule of all checks, and the approvals as `HELD` when the

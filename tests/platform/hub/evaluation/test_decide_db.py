@@ -226,7 +226,7 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
 ) -> None:
     """`decide.view_of`: outcomes on facts that grew too old are stored as read again with the time of these facts,
     those of the decision before stay over a failed build, a new head without facts has none, neither the verdict nor
-    the history follows them, and the end of the pull request brings back the view from before."""
+    the history follows them, and the end of the pull request stores the view as read again."""
     repo = _seed(owner)
     switches = Switches("dev", frozenset((*ALL_ON, *((RECORDS_DECIDE,) if records else ()))))
     built = NOW - timedelta(minutes=1)
@@ -259,11 +259,20 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     assert _versions(owner, OPEN_WITH_FACTS) == versions, "what is only shown is no decision"
     owner.execute(facts, (None, late, repo))
     assert decided(later + timedelta(hours=1))[2:] == (HEAD, True, late), "facts no decision saw while they were fresh"
-    owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (NOW, repo))
-    owner.execute(decide._END, (NOW, decide.ENDED_BATCH))
-    assert shown()[2:] == (HEAD, False, late), "nobody reads the facts of an ended pull request again"
-    query = "SELECT shown_rules ? 'ended' FROM hub.core_pull_decision WHERE number = %s"
-    assert owner.execute(query, (OPEN_WITH_FACTS,)).fetchall() == [(False,)]
+    # the end marks a view that says its facts are current, and leaves one that does not as it is
+    query = "SELECT shown_rules FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s"
+    [(before,)] = owner.execute(query, (repo, OPEN_WITH_FACTS)).fetchall()
+    for view in (before, before["ended"]):
+        owner.execute(
+            "UPDATE hub.core_pull_decision SET shown_rules = %s, verdict = 'unknown'"
+            " WHERE repo_id = %s AND number = %s",
+            (Jsonb(view), repo, OPEN_WITH_FACTS),
+        )
+        owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (NOW, repo))
+        with hub_pool.connection() as connection, connection.transaction():
+            assert decide.end(connection, NOW) >= 1
+        assert shown() == ("ended", [], HEAD, True, late), "one opened again shows nothing old as current"
+        assert owner.execute(query, (repo, OPEN_WITH_FACTS)).fetchall() == [(before,)]
     owner.execute(
         "UPDATE hub.core_pull SET state = 'open', closed_at = NULL WHERE repo_id = %s AND number = %s",
         (repo, OPEN_WITH_FACTS),

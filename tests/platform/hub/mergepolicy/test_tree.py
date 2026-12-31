@@ -403,7 +403,7 @@ def test_a_new_head_without_facts_shows_what_its_branches_answer_and_nothing_mor
 
 
 def test_a_finished_pull_request_shows_its_last_outcomes_and_reads_nothing_again() -> None:
-    """The end of the decision stores the view from before (`decide._END`)."""
+    """The route selects the form from before for a pull request that is not open (`conditions.PULL`)."""
     ended = tree.refreshed(tree.view(rules_of(tree.FEATURE), "develop"))["ended"]
     found = answer(aged(state="merged", shown_rules=ended))
     text = path_of(found, "text")[-1]
@@ -723,8 +723,8 @@ def test_the_background_names_the_checks_the_passed_rule_excused_and_the_page_on
     ]
     assert tree.excused(rules, checks) == kept
     assert tree.excused(rules_of(tree.FEATURE, checks=("fail", "failure")), checks) == []
-    many = tuple(check(f"check {index}", "failure", ident=index + 1) for index in range(tree.EXCUSED_MAX + 1))
-    assert len(tree.excused(rules, many)) == tree.EXCUSED_MAX
+    many = tuple(check(f"check {index}", "failure", ident=index + 1) for index in range(300))
+    assert len(tree.excused(rules, many)) == 300, "a cut would show the rest as open although the rule passed"
     again = tree.refreshed(tree.view(rules, "develop", kept))
     assert [one[4] for one in again["excused"]] == [tree.UNASKED, "not_applicable"], "a skipped one is skipped anyway"
     assert again["ended"]["excused"] == kept

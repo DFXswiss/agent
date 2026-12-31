@@ -59,8 +59,9 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    the reader waits for it. A write with the switch off (`_WRITE`) leaves `freeze_revision` and `repo_revision` of the
    row as they are, so they do not describe such a decision;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
-   no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`); their view
-   takes the form it had before the hub read its facts again, since nobody reads them any more.
+   no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`), and marks
+   by its key each of their views that still says its facts are current as being read again (`end`): a pull request
+   opened again at the same head then never shows old outcomes as current.
 
 Every statement is a point read or write by a key, or bounded by `LIMIT` on an index, and runs in a transaction of its
 own pull request (ADR-1191). While the switches `records_decide` and `e93_agent_db_authority` are on, the merge executor
@@ -239,12 +240,14 @@ _EXCUSED = (
     " AND (c.read_at <= %(built)s::timestamptz OR (%(fresh)s AND c.head_sha = %(head)s AND EXISTS (SELECT 1"
     " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
     " AND p.changed_at IS NOT DISTINCT FROM %(changed)s::timestamptz)))"
-    " ORDER BY c.github_id LIMIT " + str(tree.EXCUSED_MAX)
+    " ORDER BY c.github_id"
 )
 """The checks of the head and of GitHub's merge commit that did not succeed and that the facts of the view already read,
 by the unique key of `hub.core_check` (`repo_id`, `head_sha`, ...); read only when the rule of all checks passed on
 these facts (`tree.excused`). A row not newer than the facts is one of them; with fresh facts so is every one of the
-head while `p.changed_at`, which each change of a check of the head moves, is the one the decision read."""
+head while `p.changed_at`, which each change of a check of the head moves, is the one the decision read. All of them, as
+the page reads all checks of these two commits (`agent_hub.merging.conditions.CHECKS`): a cut would show an excused
+check as open."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at, rules, ready_sha, shown_rules,"
@@ -331,14 +334,17 @@ head it found ready (`Decision.ready`) and the view of the page with the time of
 the columns, each selected by its name."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s,"
-    " ready_sha = NULL, shown_rules = COALESCE(shown_rules -> 'ended', shown_rules)"
-    " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
+    " ready_sha = NULL WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
     " JOIN hub.core_pull p ON p.repo_id = d.repo_id AND p.number = d.number JOIN hub.core_repo r ON r.id = d.repo_id"
     " WHERE d.verdict <> 'ended' AND (p.state <> 'open' OR r.unlisted_at IS NOT NULL OR NOT r.coordinated)"
     " ORDER BY d.repo_id, d.number LIMIT %s)"
+    " RETURNING repo_id, number, CASE WHEN shown_rules -> 'refreshing' = 'false'::jsonb"
+    " AND shown_facts_built_at IS NOT NULL THEN shown_rules END"
 )
-"""Step 4: the decisions whose pull request ended, on `core_pull_decision_live`, each with the view it had before the
-hub read its facts again (`tree.refreshed`)."""
+"""Step 4: the decisions whose pull request ended, on `core_pull_decision_live`; it returns each with its view while
+that one still says that its facts are current (`end`)."""
+_MARK = "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s"
+"""The view of one ended decision, by its key (`end`)."""
 
 _after: list[tuple[UUID, int]] = [FIRST]
 """The position of the cycle (step 1), in this process's memory: a restart starts a new cycle."""
@@ -639,6 +645,19 @@ def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, 
     return found.verdict if found.stored else SUPERSEDED
 
 
+def end(connection: Any, now: datetime) -> int:
+    """Step 4 in `connection`'s transaction; the number of decisions it ended. A view that says its facts are current is
+    stored as being read again (`tree.refreshed`), so a pull request opened again at the same head never shows old
+    outcomes as current before its next decision; one that is not open shows the form from before (`ended`). A view that
+    cannot be marked is dropped."""
+    ended = connection.execute(_END, (now, ENDED_BATCH)).fetchall()
+    for repo_id, number, view in ended:
+        if view is not None:
+            marked = _for_page("ended view", str(repo_id), number, partial(tree.refreshed, view))
+            connection.execute(_MARK, (None if marked is None else Jsonb(marked), repo_id, number))
+    return len(ended)
+
+
 def sweep(context: Any) -> dict[str, int]:
     """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. Every
     pull request is decided through `decide_switched`."""
@@ -660,7 +679,7 @@ def sweep(context: Any) -> dict[str, int]:
             outcome = "failed"
         counted[outcome] = counted.get(outcome, 0) + 1
     with transaction(context.pool) as connection:
-        ended = connection.execute(_END, (now, ENDED_BATCH)).rowcount
+        ended = end(connection, now)
     if ended:
         counted[ENDED] = counted.get(ENDED, 0) + ended
     return counted

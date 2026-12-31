@@ -119,6 +119,8 @@ class FakePool:
         self.opened = opened
         self.rows = rows
         self.ended = ended
+        self.ended_view: dict[str, Any] | None = None
+        """The view `decide._END` returns with each decision it ended: one that says its facts are current."""
         self.written_rows = written
         """The `rowcount` of the decision's write: 0 when the guarded write (`decide._WRITE_GUARDED`) stored nothing."""
         self.asked: list[tuple[str, Any]] = []
@@ -146,7 +148,9 @@ class FakePool:
                     return SimpleNamespace(fetchall=lambda: pool.checks)
                 if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
-                return SimpleNamespace(rowcount=pool.ended if sql == decide._END else pool.written_rows)
+                if sql == decide._END:
+                    return SimpleNamespace(fetchall=lambda: [(REPO_ID, n, pool.ended_view) for n in range(pool.ended)])
+                return SimpleNamespace(rowcount=pool.written_rows)
 
         yield Connection()
 
@@ -815,6 +819,22 @@ def test_without_readable_facts_the_view_before_of_the_same_head_and_base_stays_
     assert decide.view_of(decision, HEAD, "develop", None, kept) == expected
 
 
+def test_the_view_of_an_ended_pull_request_is_marked_and_one_that_cannot_be_is_dropped(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def marked() -> list[Any]:
+        pool = FakePool([], {}, ended=1)
+        pool.ended_view = VIEW
+        assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY)) == {"ended": 1}
+        return [params for sql, params in pool.asked if sql == decide._MARK]
+
+    [(view, repo_id, number)] = marked()
+    assert (view.obj, repo_id, number) == (tree.refreshed(VIEW), REPO_ID, 0)
+    monkeypatch.setattr(tree, "refreshed", _broken)
+    assert marked() == [(None, REPO_ID, 0)]
+    assert "ValueError" in caplog.text
+
+
 def test_facts_built_for_another_base_are_not_shown() -> None:
     """Their rules on the base would be about the wrong branch: after a move to another base the view starts anew."""
     decision = decide.decision_of(aged(stored(feature_facts(APP))), APP.name, "develop", NOW)
@@ -945,9 +965,10 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert "p.state = 'open'" in decide._OPEN
     assert "LIMIT %s)" in decide._END
     assert "d.verdict <> 'ended'" in decide._END
+    assert decide._MARK.endswith("WHERE repo_id = %s AND number = %s")
     assert all(statement.endswith("WHERE p.repo_id = %s AND p.number = %s") for statement in ROWS)
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE_GUARDED
-    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._WRITE_GUARDED, decide._END)
+    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._WRITE_GUARDED, decide._END, decide._MARK)
     assert "DELETE" not in " ".join(statements).upper()
     assert {*contract.VERDICTS, "ended"} == decide.VERDICTS

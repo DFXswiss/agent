@@ -36,7 +36,9 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The answer turns to `facts_outdated` with the next pass of the job after the facts grew too old, at most a few minutes later, while the merge itself refuses them at once.
 - Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
   For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
-  It gives each stored outcome its `state` and finding by a fixed table, for example `running` for a rule that failed with the word `pending`.
+  The view names every excused check, without a bound.
+  When a pull request ends, the background stores its view with the flag, so one opened again at the same head shows nothing old as current before its next decision, and the rules of an ended decision count for no open pull request; one that is not open shows the view from before the last reading.
+  The request gives each stored outcome its `state` and finding by a fixed table, for example `running` for a rule that failed with the word `pending`.
   Without a stored view of this head and base the request takes the decision's own rules where that judged fresh facts, excuses no check, and the approvals a link asks for are `unknown`.
 - Put together by the request from the hub's rows of now, and by nothing stored:
   - the groups with their state and how many entries hold, `done`, how many checks passed of those that count, the order of the checks, and which entries stand for more than ten;
