@@ -412,7 +412,7 @@ HEAVY = {leftovers.KEY: ["agent/coverage"]}
 def test_what_a_heavy_check_left_is_no_check_of_the_head(
     checkpoints: Checkpoints,
     runs: list[tuple[str, str, str, str | None]],
-    kept: dict[str, list[str]],
+    kept: dict[str, Any],
     expected: str | None,
 ) -> None:
     """ADR-4552: the status of a heavy check, which never runs, keeps no head from green; every other one does."""

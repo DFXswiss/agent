@@ -3731,7 +3731,7 @@ def _inputs(context: Any, job: _Job) -> str:
 
 
 def _covers(
-    read: AppRead, ask: Ask, job: _Job, base: str, merge: object, recorded: str | None = None
+    read: AppRead, ask: Ask, job: _Job, base: str, merge: object, *, recorded: str | None = None
 ) -> dict[str, str] | None:
     """The branches with their tips a read of the build stands on, none for one that stands on another input of
     `unchanged`; None for a read nothing there answers for. `recorded`: the SHA beside the base's proven tip at which
@@ -3744,9 +3744,9 @@ def _covers(
     of_repo = (root, f"{root}/rules/branches/{base}")
     if _defined(held, path, query):  # the aggregate's definition at the base's tip (`_definition`)
         ref = dict(query)["ref"]
-        if job.tips.get(base) == ref:
-            return {base: ref}
-        return {} if ref == recorded else None  # which checks are heavy at the recorded base (`_heavy`)
+        at_tip = {base: ref} if job.tips.get(base) == ref else None
+        # beside the tip: which checks are heavy at the recorded base (`_heavy`)
+        return {} if at_tip is None and ref == recorded else at_tip
     if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
         return {}
     if _CONTENTS_RE.fullmatch(path) is not None:
@@ -3833,7 +3833,7 @@ def _seen(
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
     tips, recorded = {base: tip}, _recorded(job, asks, base, pull)
     for ask in asks:
-        found = _covers(read, ask, job, base, merge, recorded)
+        found = _covers(read, ask, job, base, merge, recorded=recorded)
         if found is None:
             return None
         tips.update(found)

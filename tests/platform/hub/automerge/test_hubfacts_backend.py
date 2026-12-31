@@ -517,7 +517,7 @@ def stands(tip: str | None, recorded: object, proven: str | None) -> list[dict[s
     job = cast(hubfacts._Job, SimpleNamespace(held=mirrored_with(mirror_status(77)), tips=tips))
     beside = hubfacts._recorded(job, noted.asks, "develop", pull)
     read = cast(hubfacts.AppRead, None)
-    return [hubfacts._covers(read, ask, job, "develop", None, beside) for ask in noted.asks]
+    return [hubfacts._covers(read, ask, job, "develop", None, recorded=beside) for ask in noted.asks]
 
 
 @pytest.mark.parametrize(
