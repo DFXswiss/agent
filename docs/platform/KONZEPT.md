@@ -3278,16 +3278,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-73"></a>
 
-### E-73 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent
+### E-73 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent je Session
 
-- **Datum:** 2026-12-08
+- **Datum:** 2026-12-08, Wahl des Abos geändert 2026-12-31 (ersetzt die Fassung vom 2026-12-16)
 - **Regel:** Der Hub, nicht das Gerät, wählt für jede Session, auf welchem Abo – und allgemein auf welchem
   Modellzugang – sie läuft, und er entscheidet alles, was daraus folgt: den Wechsel, wenn ein Abo aufgebraucht,
   gesperrt, entzogen oder nicht mehr freigegeben ist, das Warten und die Pausen, die Folgen der Kontingent-Messungen
   und die Gründe, die Menschen sehen.
-  Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
-  Kontingent: seit der Regel des Auftraggebers vom 2026-12-16 (ADR-818, Ergänzung) das höchste ungerundete Produkt aus dem freien Anteil des 5-Stunden-Fensters und der Woche, über eigene, Organisations- und Operator-Abos; eine unvollständige Messung zählt als ungemessen, und laufende Starts entscheiden nur bei Gleichstand.
-  Geändert 2026-12-21 (ADR-818, Ergänzung vom 2026-12-21): ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz, sodass die Zahl der Wahl für jede lesbare Messung der Zahl „netto frei“ von „Meine Abos“ gleicht.
+  **Wahl des Abos:** Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem höchsten Wert aus (freier Anteil des 5-Stunden-Fensters × freier Anteil der Woche) ÷ (Zahl der Sessions, die gerade auf diesem Abo arbeiten oder ihm für einen Start zugeteilt sind, + 1).
+  Das gilt gleich für eigene, Organisations- und Operator-Abos, und der Wert wird ungerundet verglichen.
+  Ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz frei; ein Abo ohne Messung kommt nach jedem gemessenen.
+  **Einziger Ort:** Diese Regel steht nur hier.
+  Jeder andere Text, auch ein ADR, eine Spezifikation oder ein Kommentar im Code, verweist auf E-73 und wiederholt sie nicht; weicht einer ab, gilt E-73.
   Ein Runner-Gerät führt die Entscheidung nur aus; es
   enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge.
   Jede Entscheidung ist zentral
@@ -3307,7 +3309,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (alles zentral): Nicht nur die Zugangsdaten, auch die Entscheidung über ihre Verwendung liegt zentral.
   Schärft
   [E-31](#e-31) (Abos zentral) und [E-30](#e-30) (die Kontingente der Abos): Die Zahl, die Menschen auf „Meine Abos“
-  sehen, ist die Zahl, nach der gewählt wird.
+  sehen, geht in die Wahl ein, geteilt nach der Regel oben.
   Folgt [E-58](#e-58) (Berechnungen gehören in den Hub).
   Ist der erste
   gebaute Teil von [E-76](#e-76) (ein Gerät entscheidet nichts, [ADR-820](adr/820-a-device-decides-nothing.md)): die
@@ -3315,7 +3317,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
-- **Umsetzung:** gebaut – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
+- **Umsetzung:** gebaut bis auf die Wahl des Abos nach der Regel vom 2026-12-31 ([Offene Abweichungen](#d-offen)) – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
   Der Hub entscheidet (`agent_hub/models/access.py`), der Runner führt aus und prüft
   (`agent_runner/model/ordered.py`), der Architekturtest `tests/platform/test_runner_decides_nothing.py` hält die
   Wahl aus `src/agent_runner` heraus, und die Session nennt im Web und im Agent-Werkzeug den Grund mit der Zahl
@@ -5205,6 +5207,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
+- Regel / Stelle: [E-73](#e-73) Wahl des Abos
+  - Gebauter Stand heute: Der Hub vergleicht nur das freie Kontingent; die Zahl der Sessions entscheidet erst bei Gleichstand (`agent_hub.models.access.order_key`), und mehrere Kommentare im Code wiederholen die frühere Regel.
+  - Schließt: der Code-PR zur Regel vom 2026-12-31, erste Fassung in Pull Request #4726
 - Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
