@@ -630,7 +630,7 @@ def _main(situation: Situation, task: str) -> tuple[str | None, tuple[str, str |
 
 def test_the_statement_of_the_stop_reads_the_session_as_the_write_of_its_row_does() -> None:
     """`main_stop` and the reason a session row keeps are one rule, written once for each of the two statements."""
-    assert session_transitions._STOP_HELD == derive.held_stop_sql("s.id")
+    assert derive.held_stop_sql("s.id") == session_transitions._STOP_HELD
     assert derive.MAIN_STOP_STATES == session_transitions._STOP_KEPT
 
 
