@@ -644,7 +644,7 @@ class Turns:
         if outcome == RESUMED:
             self.resumed[child_id] = self.c.wall()
 
-    async def rest(self, resuming: list[LocalSession],newest: Mapping[str, Instruction]) -> None:
+    async def rest(self, resuming: list[LocalSession], newest: Mapping[str, Instruction]) -> None:
         """The `resuming` children without an open instruction - the guest refused the one they were resumed for, at
         once or later (`session_state`), or its operation ended before the hand-over - leave that state, like a main
         session (`Resumer.rest`)."""

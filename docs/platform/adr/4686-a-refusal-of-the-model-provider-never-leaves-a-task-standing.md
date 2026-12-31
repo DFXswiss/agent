@@ -108,6 +108,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   The record is then `needs_decision/model_refused`, because no record for an unknown state exists yet; its text says that no continuation is known, not that there is none.
 - A task in which another session or a machine works shows that work: one part in real work is enough.
 - Once nothing continues the turn, the record is `needs_decision/model_refused`: state word `question`, situation `decision`, a wait for a person.
+- When every pull request of a task ended, the hub does not book the task as completed while its record is `blocked/model_retry` or `needs_decision/model_refused`: the refused turn is not finished (`agent_hub.tasks.completion`).
 - `stop.continues` of the CLI follows the reason of the record, not its category.
 - `diagnose --task` names such a task `task_continues` or `task_needs_person` with the cause and the next step, never `task_running`.
 - `get_subagent_result` answers `idle` with the cause and the beginning of the wait for a subagent whose refused turn is still continued.

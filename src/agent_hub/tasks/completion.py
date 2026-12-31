@@ -52,7 +52,9 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
    (`pulls_open` otherwise);
 3. no agent works on it: its attention record is `done` or `blocked` - the overview's "No agent"
    (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, no session of it is in a
-   running state (`RUNNING`) and no instruction waits for a subagent of it (ADR-4686); `agent` otherwise;
+   running state (`RUNNING`) and no instruction waits for a subagent of it (ADR-4686); `agent` otherwise.
+   `blocked/model_retry` holds the task too: the platform continues its refused turn by itself (ADR-4686). A task whose
+   refused turn nothing continues (`needs_decision/model_refused`) waits for a person and is not booked either;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -137,7 +139,7 @@ import psycopg
 
 from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
-from agent_hub.attention.derive import NEEDS_DECISION
+from agent_hub.attention.derive import MODEL_RETRY, NEEDS_DECISION
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
@@ -511,11 +513,14 @@ read from the transitions of these tasks alone, in the order of the key (ADR-119
 the planner scan every task's `closed` transitions)."""
 _OLD_QUESTION = "reason IN ('question', 'approval')"
 """The attention record of a question or an approval recorded before ADR-2911: nobody waits for its answer."""
+_NO_RETRY = f"reason <> '{MODEL_RETRY[1]}'"
+"""No continuation of a refused turn is due: the platform goes on with such a task by itself (the rule's step 3)."""
 _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
-    f" AND (category = ANY(%s) OR {_OLD_QUESTION})"
+    f" AND (category = ANY(%s) OR {_OLD_QUESTION}) AND {_NO_RETRY}"
 )
-"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`)."""
+"""The tasks whose attention record is one of the overview's \"No agent\", except a due continuation (`_NO_RETRY`), or
+an old question (`_busy_all`)."""
 _INSTRUCTED = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = {task} AND o.state IN ('accepted', 'executing')"
     f" AND o.type = '{INSTRUCT}' AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id"
@@ -1152,7 +1157,7 @@ _ENDED = (
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
     f" AND NOT ({_INSTRUCTED.format(task='t.id')})"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
-    f" AND (a.category = ANY(%(calm)s) OR a.{_OLD_QUESTION}))"
+    f" AND (a.category = ANY(%(calm)s) OR a.{_OLD_QUESTION}) AND a.{_NO_RETRY})"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"
@@ -1164,10 +1169,11 @@ _ENDED = (
     " ORDER BY c.id LIMIT %(limit)s"
 )
 """The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
-session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
-outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
-brings them applies the rule itself) - the steps `complete_all` decides again under the task's lock. So a task the rule
-cannot book now is no candidate, and no such task holds a place of the pass.
+session runs or starts, their attention record is the overview's "No agent" and names no due continuation of a refused
+turn, nobody reopened them since their last outcome arrived, no obligation of a merge is open and no merge waits for its
+review facts (the device's report that brings them applies the rule itself) - the steps `complete_all` decides again
+under the task's lock. So a task the rule cannot book now is no candidate, and no such task holds a place of the
+pass.
 
 Whether somebody reopened a task is asked last, of the tasks `c` every other condition left (`OFFSET 0` keeps the
 planner from merging the two), by the primary key of `hub.task_transition`: as one more anti join the statement read the
