@@ -186,7 +186,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert sorted(env.hub.stored) == [1]
             frame = env.hub.frames[0]
             assert frame["vms"] == [{"vm_id": "vm-0000abcd", "state": "running"}]
-            assert frame["sessions"] == []
+            assert frame["sessions"] is None  # the read failed: unknown, never "the device has none"
             assert frame["capacity"]["pool_ready"] == 0
             assert not {"vm_slots_total", "vm_slots_free", "sessions_per_vm", "vms_max"} & set(frame["capacity"])
             for hint in (
@@ -207,8 +207,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
             log = env.log()
             assert "runner.sync ws_connected count=1\n" in log
             assert env.hub.ws_features == [
-                "run.placed,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
-                "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
+                "run.placed,run.relay,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,"
+                "log.agents_alongside,vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
