@@ -377,5 +377,5 @@ def test_the_reads_of_a_pass_use_the_indexes_of_the_open_work(keys: Keys, migrat
         left = connection.execute(f"EXPLAIN {first_start.LEFT_SQL}").fetchall()
     assert any("access_pending_open" in row[0] for row in left), left
     assert not any("Seq Scan" in row[0] for row in missing), missing
-    awaited = ("session_vm_awaited", "session_device_pending")  # both hold only sessions on their way to a VM
+    awaited = ("session_vm_awaited", "session_vm_pending")  # both hold only sessions on their way to a VM
     assert any(name in row[0] for name in awaited for row in missing), "\n".join(row[0] for row in missing)

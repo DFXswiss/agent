@@ -73,7 +73,7 @@ MISSING_SQL = (
     " AND NOT EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id) ORDER BY 2, 1"
 )
 """The placed children without an order, oldest first. A placed child has no VM until its runner names one, so the
-partial index `session_vm_awaited`, which holds only sessions on their way to a VM, serves the read."""
+partial indexes `session_vm_awaited` and `session_vm_pending`, which hold only sessions without a VM, serve it."""
 
 
 class Refusals:
