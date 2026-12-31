@@ -44,6 +44,7 @@ The decision, as the task's order states it: from round 2 on, Review 1 gets its 
 
 - The scope is kept in the mode's driver state of the task (`hub.task_mode.driver_state`, `scope`): the outcome (`scoped`, `full`), the reviewed head and its Review 1 comment, the time, both merge bases, the touched paths, the changed lines of the interdiff in them and of the whole own diff, the comment IDs of the findings and the reason of a `full` scope.
 - It is written only while the state is still at the new head, once; a new head starts without a scope.
+  Repository and number must be those of the state too (amended on 2026-12-31), because two pull requests of a task can have the same head.
 - The hub deletes nothing (E-66): the history of `hub.task_mode` keeps every earlier state with its scope.
 - The hub keeps no code (E-67): paths, counts, SHAs and comment IDs only, and the comparisons are read without the ETag cache of the reader's client.
 
