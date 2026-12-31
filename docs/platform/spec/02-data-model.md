@@ -1216,6 +1216,12 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `next_step` and the kinds `limit` and `unheard` (hub migration `20261231071500_core_pull_order_limit`, ADR-1517 section 10): the open step the order names (`agent_hub.openpulls.wakes.STEPS`), the record that the wakes are used up, and the record that the session's device took no notice since `silent_since`.
     The indexes (`task_id`, `ordered_at` DESC) WHERE `kind` = `limit` (`core_pull_order_limit`) and WHERE `kind` = `unheard` (`core_pull_order_unheard`) serve the attention record of the task.
     The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
+- Table: `core_pull_wait` **(new, ADR-1517 section 10)**
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `head_sha` (40 or 64 lower-case hex), `awaited` text NULL (a word of `agent_hub.openpulls.wakes.STEPS`, or the ID of the session or operation that has the step), `since` NULL (set exactly with `awaited`), `outdated_since` NULL; writer grants SELECT, INSERT, UPDATE
+  - Notes: what the next step of an own open pull request waits for at its head, and since when the guard sees it (hub migration `20261231071500_core_pull_order_limit`, `agent_hub.openpulls.wakes.seen`).
+    Only another head or another awaited thing moves `since`; a push to the base moves neither.
+    `outdated_since`: since when the passes of the guard see no `core_pull_shown` row of the pull request as it is now.
+    Derived, written only when a pass sees something else than the one before, so a replaced row is not kept (§2.10, class `3c`) and no export carries it.
 - Table: `core_pull_intent` **(new, ADR-1661)**
   - Columns: `id` uuid PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` (40 or 64 lower-case hex), `kind`
     (an intent of `agent_hub.prflow.plan`), `key` (64 lower-case hex), `mode` (`shadow`, `live` since hub migration

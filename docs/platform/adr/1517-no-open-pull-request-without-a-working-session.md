@@ -161,15 +161,20 @@ Nobody saw that these wakes changed nothing.
   One of any other author, and one of an account nobody confirmed, keeps sections 1 to 9 as they were: the hourly notice with its general text, without a limit.
 - **The next step**: the guard reads who acts next from the row the hub keeps of every open pull request (`hub.core_pull_shown`, `agent_hub.openpulls.wakes`), only while that row describes the pull request as it is now.
   The order keeps the first open step (`hub.core_pull_order.next_step`), its audit row names it, and the notice says it in words.
-  Without such a row the notice keeps its general text.
+  While the row is outdated the guard orders nothing, since the hub works it out again within seconds; an order then would use up a wake for a step a person has or that runs.
+  A row whose passes see it outdated for ten minutes (`GUARD_AFTER`) holds nothing back any longer: then, and without any row, the notice keeps its general text.
 - **The order of the steps** is the one of the repository's rules (`wakes.STEPS`): what needs a new head, Review 1, the light checks, the heavy runs, their rows, Review 2, Ready.
   The heavy runs and their rows are steps of their own, read from the kept facts of exactly the head.
   A review that is not due is named nowhere, neither here nor on the page "Pull Requests" (`pulls.shown`): none of a release, and no Review 2 where the merge rule lets it follow the merge.
 - **Only a person can take it**: the guard orders nothing; the task already shows the person's merge.
-- **It runs**: while a check, a review, an operation or the hub's own merge runs, or the next step waits for a result (the checks of the head, the judgement of its rows, GitHub's merge state), the guard orders nothing for at most an hour; what runs longer counts as lost.
-  The age of a check run is that of its own start; every other age counts from the time the hub names for what runs (`since` of the field `work`), else from the newest change of the pull request.
+- **It runs**: while a check, a review, an operation or the hub's own merge runs, or the next step waits for a result (the light checks, which start by themselves, the judgement of its rows, GitHub's merge state), the guard orders nothing for at most an hour; what runs longer counts as lost.
+  The age of a check run is that of its own start.
+  Every other age counts from the first pass of the guard that saw exactly this wait at this head (`hub.core_pull_wait`): another head or another awaited thing starts it anew, and so does a wait that ended and comes back.
+  A push to the base moves none of these times, although it moves the newest change of the pull request (`hub.core_pull.changed_at`).
+  It also sends a finished head back to GitHub's merge state, so that state, Ready and the merge by the hub count as one wait.
   The task's last turn says nothing of it, so a task that rests for days is not woken for a step that began just now.
 - **It waits**: while the main session goes on by itself at a known time (model quota, GitHub's quota, the repetition after a model error), the guard orders nothing until then.
+  A session suspended for model quota without a known end is left alone while the attention record of its task names that wait.
 - **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.
   A closed task is still taken over (section 2).
 - **The limit**: a state is the open step of a pull request since the newest input of a person to the task or since the task last pushed work of its own, whichever is later.
@@ -181,9 +186,11 @@ Nobody saw that these wakes changed nothing.
   It ends with a person's input, work the task pushed, another wake, the end of the pull request, or once no agent has the next step.
   A closed task shows nothing, so the guard opens it again for its `limit`, without a session; when a person closes it once more, it stays closed.
 - **A silent device**: a notice the session's device did not take within an hour woke nobody, so it does not count as a wake.
-  The silence begins with the latest of the notice, the end of the session's own wait and the end of its last turn.
-  The guard records it once per silence as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
+  The silence begins with the latest of the first notice the device did not take since it last took one, the end of the session's own wait and the end of its last turn.
+  That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
+  The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
   The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
+  It wakes no hosted orchestrator, since none of its events says unknown; the next pass by its schedule reads the state.
   It ends once the session works again or the notice was handed; a device that is silent again after such a turn is recorded again.
 - **Review 2 of another model** (section 7): the notice of an own pull request names first the open step that comes before Review 2 (`wakes.BEFORE_REVIEW2`), and Review 2 runs at the head that follows from it.
   While such a step runs, this order waits as well.
@@ -194,7 +201,7 @@ Nobody saw that these wakes changed nothing.
   The open step and the time of the order stay on the order (`hub.core_pull_order.next_step`, `ordered_at`) and in its audit row; the record does not name them.
   The guard asks for the open pull request and for what runs, never for the task state `idle`, so it still fires once a waiting task has a state of its own.
 - The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
-- No job is added: the pass of every minute stays, with one indexed read more for a task that may be woken and two more when a wake is due.
+- No job is added: the pass of every minute stays, with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken and one more when a wake is due.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
 
 ## Consequences

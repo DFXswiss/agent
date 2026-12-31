@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -134,11 +134,11 @@ def _shown(
     *blockers: str,
     actor: str = "session",
     kind: str = "idle",
-    since: datetime | None = None,
+    by: str | None = None,
 ) -> None:
     """The stored next step of the pull request as it is now (`agent_hub.coordinator.nextstore`), its field `work`
-    holding since `since`."""
-    work = {"kind": kind, "since": None if since is None else since.isoformat()}
+    naming the session `by`."""
+    work = {"kind": kind, "by": None if by is None else {"kind": "session", "id": by}}
     ops.desk.execute(
         "INSERT INTO hub.core_pull_shown (pull_id, org_id, repo_id, number, counted, state, rank, blockers, next,"
         " age_hours, release, created_at, changed_at, wgs, work, outside, stored_at)"
@@ -184,6 +184,18 @@ def _moved(ops: Ops, scene: Scene, *blockers: str) -> None:
     """The head moved to `NEXT_HEAD`, and the hub worked its next step out again."""
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, scene.repo)
     _shown(ops, scene, *blockers)
+
+
+def _base_moved(ops: Ops, scene: Scene, at: datetime) -> None:
+    """A push to the base at `at`: the newest change of the pull request moves, and its stored next step is outdated
+    until the hub works it out again (`_shown`)."""
+    ops.desk.execute("UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s", at, scene.repo)
+
+
+def _waits(ops: Ops) -> tuple[Any, ...]:
+    """The head, what is awaited there and since when, as the guard keeps it."""
+    [found] = ops.desk.rows("SELECT head_sha, awaited, since FROM hub.core_pull_wait")
+    return tuple(found)
 
 
 def _head(ops: Ops, scene: Scene, role: str, at: datetime) -> None:
@@ -289,6 +301,7 @@ def test_the_words_are_those_of_the_neighbours() -> None:
         # a result the next step waits for wakes nobody, whatever the field `work` says (KONZEPT E-106)
         (wakes.Known("session", "idle", ("draft", "checks_running")), wakes.RUNS, "checks_running"),
         (wakes.Known("session", "idle", ("draft", "merge_state")), wakes.RUNS, "merge_state"),
+        (wakes.Known("session", "idle", ("draft", "checks_none")), wakes.RUNS, "checks_none"),  # they start themselves
         # ... but what comes before it is worked on meanwhile
         (wakes.Known("session", "idle", ("review1_missing", "checks_running")), None, "review1_missing"),
         # Review 1, the light checks, the heavy runs, their rows, Review 2
@@ -313,33 +326,37 @@ def test_who_has_the_next_step_and_its_word(found: wakes.Known | None, holder: s
     assert (wakes.holder(found), wakes.step(found)) == (holder, word)
 
 
-RUN, SINCE, CHANGED = (datetime(2026, 12, 31, hour, tzinfo=UTC) for hour in (8, 9, 10))
-"""When a check run began, since when the field `work` holds, and the newest change of the pull request."""
+RUN, SEEN = (datetime(2026, 12, 31, hour, tzinfo=UTC) for hour in (8, 9))
+"""When a check run began, and when a pass of the guard first saw the wait."""
+WORKER = "01a2ccc3-0000-7000-8000-000000000001"
+"""A session that works on the pull request."""
 
 
 @pytest.mark.parametrize(
-    ("actor", "kind", "blockers", "started", "since", "began"),
+    ("found", "awaited", "began"),
     [
-        ("ci", "running", ("checks_running",), RUN, SINCE, RUN),
-        ("ci", "running", ("checks_running",), None, SINCE, SINCE),  # queued checks and commit statuses name no start
-        ("ci", "running", ("checks_running",), None, None, CHANGED),
-        ("session", "idle", ("checks_running",), None, SINCE, CHANGED),  # `since` is that of the rest, not of the wait
-        ("session", "idle", ("merge_state",), None, SINCE, CHANGED),
-        ("hub", "ordered", (), None, SINCE, SINCE),
-        ("session", "running", ("checks_running",), RUN, SINCE, SINCE),  # a review runs beside the checks
+        (wakes.Known("ci", "running", ("checks_running",), running_since=RUN), "checks_running", RUN),
+        (wakes.Known("ci", "running", ("checks_running",)), "checks_running", SEEN),  # queued checks name no start
+        (wakes.Known("session", "idle", ("checks_running",)), "checks_running", SEEN),
+        (wakes.Known("hub", "waiting", ("checks_running",), running_since=RUN), "checks_running", RUN),
+        (wakes.Known("session", "running", ("checks_running",), running_since=RUN, by=WORKER), WORKER, SEEN),
+        (wakes.Known("session", "running", ("merge_state",), by=WORKER), WORKER, SEEN),
+        (wakes.Known("session", "idle", ("draft",), rows="pending"), "heavy_rows", SEEN),
+        (wakes.Known("hub", "waiting", ("review1_missing",)), "review1_missing", SEEN),
+        # a push to the base takes a finished head from any of these to any other: one wait
+        (wakes.Known("session", "idle", ("draft", "merge_state")), "merge", SEEN),
+        (wakes.Known("merge", "waiting", ("draft",)), "merge", SEEN),
+        (wakes.Known("merge", "waiting"), "merge", SEEN),
     ],
 )
-def test_the_age_of_what_runs_is_its_own(  # noqa: PLR0917 - the cases
-    actor: str,
-    kind: str,
-    blockers: tuple[str, ...],
-    started: datetime | None,
-    since: datetime | None,
-    began: datetime,
-) -> None:
-    """Red before: all but a check run counted from the task's last turn."""
-    found = wakes.Known(actor, kind, blockers, running_since=started, since=since, changed=CHANGED)
-    assert wakes.began(found) == began
+def test_what_is_awaited_and_since_when(found: wakes.Known, awaited: str, began: datetime) -> None:
+    assert wakes.awaited(found) == awaited
+    assert wakes.began(replace(found, waited=SEEN)) == began
+
+
+def test_nothing_is_awaited_where_a_session_or_a_person_has_the_step() -> None:
+    assert wakes.awaited(wakes.Known("session", "idle", ("draft",))) is None
+    assert wakes.awaited(wakes.Known("person", "owner", ("release",))) is None
     assert wakes.began(None) is None
 
 
@@ -357,6 +374,13 @@ def test_the_word_draft_claims_no_more_than_the_draft_state() -> None:
     named = pull.text("notice", REPO, NUMBER, HEAD, next_step="draft")
     assert "meet what its Ready still needs" in named
     assert "only" not in pull.NEXT["draft"]
+
+
+def test_no_session_is_told_to_start_the_light_checks() -> None:
+    """They start by themselves after Review 1. Red before: the notice asked the session to start them."""
+    named = pull.NEXT["checks_none"]
+    assert "start by themselves once Review 1 of exactly this head stands without a defect" in named
+    assert "start none by hand" in named
 
 
 def test_the_words_of_the_rows_claim_no_red_row() -> None:
@@ -409,6 +433,61 @@ def test_a_session_that_goes_on_by_itself_is_not_woken_before(ops: Ops, column: 
         assert _sweep(ops, at) == {"left": 1}
     assert _kinds(ops, scene) == []
     assert _sweep(ops, until + timedelta(minutes=1)) == {"notice": 1}
+
+
+def test_a_session_that_waits_for_quota_without_a_known_end_is_left_alone(ops: Ops) -> None:
+    """Red before: its device was called silent although the attention record names the wait. Once the record names it
+    no more, the session's reason alone, which outlives the wait, hides no silent device."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _session(ops, scene.session, "suspended", at)
+    ops.desk.execute(
+        "UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s AND wait_until IS NULL",
+        scene.session,
+    )
+    record = "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s"
+    ops.desk.execute(record, "blocked", "quota_wait", scene.task)
+    for hours in (2, 5):
+        assert _sweep(ops, at + timedelta(hours=hours)) == {"left": 1}
+    assert _kinds(ops, scene) == [("notice", "draft")]
+    ops.desk.execute(record, "done", "idle", scene.task)
+    assert _sweep(ops, at + timedelta(hours=5)) == {"unheard": 1}
+
+
+def test_a_silence_is_shown_for_the_present_head_only(ops: Ops) -> None:
+    """Red before: the record showed the silence at a head that is gone. The notice of the new head tells at once that
+    the device is still silent, since the time the silence really began."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    at = ordered + store.REPEAT_AFTER
+    assert _sweep(ops, at) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    _moved(ops, scene, "draft")
+    _recheck(ops)
+    assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"notice": 1}
+    assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, at + timedelta(minutes=2)) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    silences = ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'")
+    assert silences == [(ordered,), (ordered,)]
+
+
+def test_a_head_somebody_else_moves_does_not_hide_a_silent_device(ops: Ops) -> None:
+    """Red before: each new head brought a new notice, whose hour began anew, so the silence was never seen."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    _moved(ops, scene, "draft")
+    assert _sweep(ops, ordered + timedelta(minutes=40)) == {"notice": 1}
+    assert _sweep(ops, ordered + timedelta(minutes=59)) == {"told": 1}
+    assert _sweep(ops, ordered + store.REPEAT_AFTER) == {"unheard": 1}
+    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(ordered,)]
 
 
 def test_a_notice_no_device_takes_is_shown_to_a_person(ops: Ops) -> None:
@@ -502,11 +581,131 @@ def test_a_running_step_is_not_disturbed_and_counts_as_lost_after_an_hour(ops: O
     """Red before: a step that began while the task rested for hours counted as lost at once."""
     scene = _idle(ops)
     began = scene.ended + rested
-    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running", since=began)
-    assert _sweep(ops, began + LATER) == {"left": 1}
-    assert _sweep(ops, began + store.REPEAT_AFTER - timedelta(minutes=1)) == {"left": 1}
-    assert _sweep(ops, began + store.REPEAT_AFTER + timedelta(minutes=1)) == {"notice": 1}
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    for minutes in (0, 11, 59):
+        assert _sweep(ops, began + timedelta(minutes=minutes)) == {"left": 1}
+    assert _sweep(ops, began + store.REPEAT_AFTER) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "checks_running")]
+
+
+def test_the_same_wait_begins_anew_on_a_task_that_rests_for_long(ops: Ops) -> None:
+    """The checks of the head ran once and end; hours later they run again at the same head, and the task is not told
+    at once that they are overdue."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, scene.ended) == {"left": 1}
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    assert _sweep(ops, scene.ended + timedelta(minutes=20)) == {"left": 1}
+    assert _waits(ops) == (HEAD, None, None)
+    began = scene.ended + timedelta(hours=5)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    for minutes in (0, 59):
+        assert _sweep(ops, began + timedelta(minutes=minutes)) == {"left": 1}
+    assert _waits(ops) == (HEAD, "checks_running", began)
+    assert _sweep(ops, began + store.REPEAT_AFTER) == {"notice": 1}
+
+
+def test_a_wait_is_dated_while_the_task_works(ops: Ops) -> None:
+    """A wait that hangs since the middle of a turn is no new one when the turn ends."""
+    scene = _idle(ops)
+    _session(ops, scene.session, "working", scene.ended)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, scene.ended) == {"left": 1}
+    _session(ops, scene.session, "idle", scene.ended + timedelta(minutes=45))
+    assert _sweep(ops, scene.ended + timedelta(minutes=59)) == {"left": 1}
+    assert _sweep(ops, scene.ended + store.REPEAT_AFTER) == {"notice": 1}
+
+
+BASE_MOVES = timedelta(minutes=5)
+"""The time between two pushes to the base, as on a busy `develop`."""
+
+
+@pytest.mark.parametrize(
+    ("blockers", "actor", "kind", "rows", "word"),
+    [
+        (("draft", "checks_running"), "ci", "running", None, "checks_running"),
+        (("draft", "checks_none"), "session", "idle", None, "checks_none"),
+        (("draft", "merge_state"), "ci", "waiting", None, "merge_state"),
+        (("draft",), "session", "idle", "pending", "heavy_rows"),
+        ((), "merge", "waiting", None, "merge"),
+    ],
+)
+def test_a_wait_that_hangs_ends_while_the_base_moves(  # noqa: PLR0917 - the cases
+    ops: Ops, blockers: tuple[str, ...], actor: str, kind: str, rows: str | None, word: str
+) -> None:
+    """Red before: every push to the base moved the beginning of the wait, so with one an hour the task was never woken
+    and never reached the limit. Now it is woken after the hour, and the limit names the step."""
+    scene = _idle(ops)
+    if rows is not None:
+        _rows(ops, scene, rows)
+
+    def moved(at: datetime) -> dict[str, int]:
+        _base_moved(ops, scene, at)
+        _shown(ops, scene, *blockers, actor=actor, kind=kind)
+        return _sweep(ops, at)
+
+    def quiet_until(at: datetime, end: datetime) -> datetime:
+        while at < end:
+            assert set(moved(at)) <= {"left", "told"}
+            at += BASE_MOVES
+        return end
+
+    at = quiet_until(scene.ended, scene.ended + store.REPEAT_AFTER)
+    for _ in range(wakes.MAX_WAKES):
+        assert moved(at) == {"notice": 1}
+        _delivered(ops, scene.session, at)
+        at = quiet_until(at + BASE_MOVES, at + store.REPEAT_AFTER)
+    assert moved(at) == {"limit": 1}
+    assert _kinds(ops, scene) == [("notice", word)] * wakes.MAX_WAKES + [("limit", word)]
+    assert _record(ops, scene) == UNFINISHED
+    assert _waits(ops)[2] == scene.ended
+
+
+def test_a_merge_that_hangs_ends_while_the_base_sends_it_back_to_its_merge_state(ops: Ops) -> None:
+    """Each push to the base makes GitHub work out the merge state again, and the guard may see that instead of the
+    merge of the hub: both are the end of the work, so the wait keeps its beginning."""
+    scene = _idle(ops)
+    for number in range(12):
+        at = scene.ended + number * BASE_MOVES
+        _base_moved(ops, scene, at)
+        _shown(ops, scene, *(("merge_state",) if number % 2 else ()), actor="hub", kind="waiting")
+        assert _sweep(ops, at) == {"left": 1}
+    assert _sweep(ops, scene.ended + store.REPEAT_AFTER) == {"notice": 1}
+
+
+@pytest.mark.parametrize(
+    ("blockers", "actor", "kind"),
+    [(("release",), "person", "owner"), (("draft", "checks_running"), "ci", "running")],
+    ids=["a person has it", "it runs"],
+)
+def test_a_next_step_that_is_outdated_for_a_moment_orders_nothing(
+    ops: Ops, blockers: tuple[str, ...], actor: str, kind: str
+) -> None:
+    """Red before: a pass between a push to the base and the hub's next look at the pull request gave a wake with the
+    general text for a step no session has."""
+    scene = _idle(ops)
+    _shown(ops, scene, *blockers, actor=actor, kind=kind)
+    assert _sweep(ops, scene.ended) == {"left": 1}
+    for minutes in (11, 25, 40):  # each time outdated anew, never for long
+        at = scene.ended + timedelta(minutes=minutes)
+        _base_moved(ops, scene, at)
+        assert _sweep(ops, at) == {"left": 1}
+        assert _sweep(ops, at + store.GUARD_AFTER - timedelta(minutes=1)) == {"left": 1}
+        _shown(ops, scene, *blockers, actor=actor, kind=kind)
+        assert _sweep(ops, at + store.GUARD_AFTER) == {"left": 1}
+    assert _kinds(ops, scene) == []
+
+
+def test_an_outdated_next_step_records_no_limit_without_a_step(ops: Ops) -> None:
+    """Red before: the limit fell into the moment in which the step was not known, and named none."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    _base_moved(ops, scene, at)
+    assert _sweep(ops, at) == {"left": 1}
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"limit": 1}
+    assert _kinds(ops, scene)[-1] == ("limit", "draft")
 
 
 @pytest.mark.parametrize("began", [timedelta(minutes=-55), timedelta(hours=2)], ids=["before the turn ended", "later"])
@@ -711,11 +910,16 @@ def test_the_record_ends_only_with_a_step_no_agent_has() -> None:
 
 @pytest.mark.parametrize("stored", ["none", "outdated"])
 def test_without_a_present_next_step_the_notice_keeps_its_text_and_the_limit_holds(ops: Ops, stored: str) -> None:
+    """One that stays outdated, while the base goes on moving, silences the task for no longer than `GUARD_AFTER`."""
     scene = _idle(ops)
+    at = scene.ended + LATER
     if stored == "outdated":
         _shown(ops, scene, "release", actor="person", kind="owner")
-        ops.desk.execute("UPDATE hub.core_pull_shown SET changed_at = changed_at - interval '1 second'")
-    at, text = _woken(ops, scene, scene.ended + LATER)
+        for minutes in (0, 4, 9):
+            _base_moved(ops, scene, at + timedelta(minutes=minutes))
+            assert _sweep(ops, at + timedelta(minutes=minutes)) == {"left": 1}
+        at += store.GUARD_AFTER
+    at, text = _woken(ops, scene, at)
     assert text == pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     at, _text = _woken(ops, scene, at)
     assert _sweep(ops, at) == {"limit": 1}

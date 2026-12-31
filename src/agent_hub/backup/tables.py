@@ -959,6 +959,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
     ),
+    "core_pull_wait": (
+        "what the next step of an open pull request waits for and since when the guard sees it (migration"
+        " 20261231071500_core_pull_order_limit), derived: the first pass of the restored hub's job openpulls.sweep dates"
+        " the present wait again"
+    ),
     "covered_pull_shown": (
         "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"

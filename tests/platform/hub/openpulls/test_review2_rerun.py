@@ -260,7 +260,7 @@ def test_what_comes_before_the_new_review2_is_named_first(ops: Ops) -> None:
 def test_a_check_that_runs_holds_the_order_of_the_new_review2(ops: Ops) -> None:
     """Red before: the session was sent to Review 2 while the light checks of the head ran."""
     scene = _own_with_another_model(ops)
-    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running", since=scene.ended)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
     assert _sweep(ops, scene.ended + LATER) == {"left": 1}
     _shown(ops, scene, "draft")  # they passed
     assert _sweep(ops, scene.ended + LATER) == {"notice": 1}

@@ -774,6 +774,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_pull_shown": ("entity", "at most one per core pull request, what a list shows of it (ADR-1516)"),
+        "core_pull_wait": ("entity", "at most one per core pull request, what its next step waits for (ADR-1517)"),
         "covered_repo": ("entity", "one per repository of a covered GitHub owner and organization, never removed"),
         "covered_pull": ("entity", "one per pull request seen open in a covered repository (ADR-4518)"),
         "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
@@ -999,7 +1000,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "per pull request and open step the guard of open pull requests leaves unattended at most `MAX_WAKES`"
             " notices or starts and one `limit`, over all steps at most `MAX_TOTAL`, until its task pushes work of its"
-            " own or a person writes to it, and one `unheard` per notice no device took (ADR-1517 section 10), at most"
+            " own or a person writes to it, and one `unheard` per head and silence of a device (ADR-1517 section 10), at most"
             " one per `REPEAT_AFTER` (an hour), plus one notice or start per head whose Review 2"
             " names another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section"
             " 9), and one `gave_up`, `waits` and `no_task` each; a new head"
