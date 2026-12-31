@@ -111,7 +111,9 @@ _NAMED_BY = (
     " CROSS JOIN LATERAL jsonb_array_elements_text(" + holds.NAMED + ") n"
     " JOIN hub.core_pull e ON e.repo_id = f.repo_id AND e.number = n::integer AND e.state = 'open')"
     " SELECT d.number, ARRAY(SELECT n::integer FROM hub.core_pull_facts f CROSS JOIN LATERAL"
-    " jsonb_array_elements_text(" + holds.NAMED + ") n WHERE f.repo_id = %(repo)s AND f.number = d.number), "
+    " jsonb_array_elements_text("
+    + holds.NAMED
+    + ") n WHERE f.repo_id = %(repo)s AND f.number = d.number), "
     + store.led("%(repo)s", "d.number")
     + f" FROM (SELECT number FROM named LIMIT {RING_MAX}) d"
 )

@@ -100,9 +100,7 @@ NAMED: LiteralString = (
 )
 """The kept numbers (`AFTER_PULLS`) of the facts `f`, an empty list for a build without them."""
 _EARLIER: LiteralString = (
-    "EXISTS (SELECT 1 FROM jsonb_array_elements_text("
-    + NAMED
-    + ") n JOIN hub.core_pull e ON e.repo_id = p.repo_id"
+    "EXISTS (SELECT 1 FROM jsonb_array_elements_text(" + NAMED + ") n JOIN hub.core_pull e ON e.repo_id = p.repo_id"
     " AND e.number = n::integer WHERE e.state = 'open')"
 )
 FACTS: LiteralString = (
