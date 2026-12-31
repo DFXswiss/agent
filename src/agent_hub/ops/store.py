@@ -143,8 +143,10 @@ def _holds(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
     if row is None or row[:6] != (item.kind, item.ref, item.name, item.state, item.colour, dict(item.value)):
         return False
     end = row[6]
+    if item.colour == GREY and end == item.stale_at:  # never measured, or a measurement that has ended for good
+        return True
     if end is None or item.stale_at is None:
-        return end is item.stale_at
+        return False
     return bool(end > now and timedelta(0) <= item.stale_at - end < timedelta(seconds=RENEW_SECONDS))
 
 

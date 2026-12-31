@@ -1,6 +1,7 @@
 """U-HUB-ops (collect): what the hub itself knows for the operations page (`agent_hub.ops.collect`, 08-monitoring.md
 section 8): each state of each source with its colour, a source that is not configured or has no current figure grey,
-and the state of a device exactly as the platform overview judges it."""
+and the state of a device exactly as the platform overview judges it; and the one line of a registered operations source
+from its stored results (`agent_hub.ops.sources`)."""
 
 from __future__ import annotations
 
@@ -20,8 +21,8 @@ from agent_hub.health import backup, subscriptions
 from agent_hub.health.backup import BackupState
 from agent_hub.health.subscriptions import SubscriptionState, Waiting
 from agent_hub.loki import client
-from agent_hub.ops import collect
-from agent_hub.ops.store import GREEN, GREY, RED, YELLOW, Item
+from agent_hub.ops import collect, sources
+from agent_hub.ops.store import COLOURS, GREEN, GREY, RED, YELLOW, Item
 from agent_hub.platform import fleet, fleet_state
 from agent_hub.storage import textfile
 from tests.platform.hub.conftest import FIXED_NOW
@@ -47,6 +48,51 @@ def test_every_state_of_a_source_has_a_colour() -> None:
     assert set(collect.DEVICE_COLOURS) == set(fleet_state.STATES)
     assert set(collect.BACKUP_COLOURS) | {backup.UNKNOWN} == set(backup.SEVERITY)
     assert set(collect.SUBSCRIPTION_COLOURS) == {subscriptions.OK, subscriptions.WAITING}
+
+
+def result(kind: str, colour: str, state: str = "ok", *, seconds: float = 180, ahead: float = 0) -> dict[str, Any]:
+    """A result as the list of the operations sources answers it, stored now by a clock `ahead` of the hub's."""
+    end, at = FIXED_NOW + timedelta(seconds=seconds), FIXED_NOW + timedelta(seconds=ahead)
+    return {"kind": kind, "state": state, "colour": colour, "measured_at": format_time(at), "stale_at": format_time(end)}
+
+
+def of_source(*results: dict[str, Any], kind: str = "hub_env") -> Item:
+    return sources.source_item({"id": "a", "kind": kind, "name": "hub-env-a", "items": list(results)})
+
+
+def test_the_worst_result_decides_the_line_of_a_source() -> None:
+    """Red, yellow, grey, green, and of equal ones the first; missing or old data keeps a source from being green."""
+    assert set(sources.WORST_FIRST) == set(COLOURS)
+    good, old = result("hub", GREEN), result("backup", GREY, "outdated")
+    never = {**result("log_access", GREY, "not_reported"), "measured_at": None, "stale_at": None}
+    high, full = result("host", YELLOW, "high"), result("host", RED, "full")
+    for given, state, colour, deciding in (
+        ([good, old, high, full], "full", RED, "host"),
+        ([good, old, high], "high", YELLOW, "host"),
+        ([good, old, never], "outdated", GREY, "backup"),
+        ([good, never], "not_reported", GREY, "log_access"),
+        ([good, result("tunnel", RED, "unreachable"), full], "unreachable", RED, "tunnel"),
+    ):
+        found = of_source(*given)
+        assert (*shown(found), found.value) == (state, colour, {"result": deciding})
+        assert (found.key, found.kind, found.ref, found.name) == ("hub_env:a", "hub_env", "a", "hub-env-a")
+    assert (of_source(good, never).measured_at, of_source(good, never).stale_at) == (None, None)
+    alone = of_source(result("live_tests", RED, "failed", seconds=93_600), kind="live_tests")
+    assert (*shown(alone), alone.value) == ("failed", RED, {})  # its only result needs no name
+
+
+def test_a_green_source_is_as_old_as_its_oldest_result_and_ends_with_the_first() -> None:
+    found = of_source(result("hub", GREEN), result("log_access", GREEN, seconds=600))
+    assert (*shown(found), found.value) == ("ok", GREEN, {})
+    # the log access counts for 15 minutes, so with 10 of them left it was measured 5 minutes ago at the latest
+    assert found.measured_at == FIXED_NOW - timedelta(minutes=5)
+    assert found.stale_at == FIXED_NOW + timedelta(minutes=3)
+
+
+def test_a_reporter_whose_clock_is_ahead_never_ends_the_pass() -> None:
+    """Its result counts from its arrival, so its end may lie before the time it names."""
+    found = of_source(result("host", RED, "full", ahead=300))
+    assert valid(found, 180)
 
 
 @pytest.mark.parametrize(

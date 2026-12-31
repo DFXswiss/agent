@@ -15,7 +15,23 @@ export type OperationsOrder = 'state' | 'kind';
 /** The most items the hub answers. */
 export const OPERATIONS_MAX = 500;
 /** The kinds and the states the page has words for; any other - of a newer hub or a further writer - reads as "other". */
-const KINDS: readonly string[] = ['device', 'hub', 'database', 'volume', 'backup', 'subscriptions', 'log_access'];
+const KINDS: readonly string[] = [
+  'device',
+  'hub',
+  'database',
+  'volume',
+  'backup',
+  'subscriptions',
+  'log_access',
+  'hub_env',
+  'live_tests',
+];
+/** The registered operations sources (ADR-4755): one line here, every result on their own page. */
+const SOURCE_KINDS: readonly string[] = ['hub_env', 'live_tests'];
+/** The results of a hub environment, one of which decides its line. */
+const RESULTS: readonly string[] = ['hub', 'postgres', 'tunnel', 'backup', 'host', 'log_access'];
+/** The state of a source whose result has ended; it says itself that it is old. */
+const OUTDATED = 'outdated';
 const STATES: readonly string[] = [
   'ok',
   'online',
@@ -30,11 +46,23 @@ const STATES: readonly string[] = [
   'waiting',
   'unknown',
   'not_measured',
+  'not_reported',
+  OUTDATED,
+  'unreachable',
+  'failing',
+  'high',
+  'full',
+  'passed',
+  'not_checked',
 ];
 
 /** The code itself where the catalog has a word for it, else `other`. */
 export const kindWord = (kind: string): string => (KINDS.includes(kind) ? kind : 'other');
 export const stateWord = (state: string): string => (STATES.includes(state) ? state : 'other');
+export const isSource = ({ kind }: { readonly kind: string }): boolean => SOURCE_KINDS.includes(kind);
+/** The result that decides the line of a source, null where the hub names none the catalog has a word for. */
+export const decidingResult = ({ value }: { readonly value: Readonly<Record<string, unknown>> }): string | null =>
+  typeof value.result === 'string' && RESULTS.includes(value.result) ? value.result : null;
 
 export interface OperationsItem {
   readonly key: string;
@@ -132,6 +160,9 @@ export async function loadOperations(
 /** Whether what was measured no longer holds at `now`. */
 export const isOld = ({ staleAt }: { readonly staleAt: number | null }, now: number): boolean =>
   staleAt !== null && staleAt <= now;
+
+/** Whether the state of an item is only its last known one at `now`; "out of date" is no state that was once known. */
+export const isLastKnown = (item: OperationsItem, now: number): boolean => isOld(item, now) && item.state !== OUTDATED;
 
 /** The colour of an item at `now`: grey once its end has passed. */
 export const colourAt = (item: OperationsItem, now: number): Colour => (isOld(item, now) ? 'grey' : item.colour);

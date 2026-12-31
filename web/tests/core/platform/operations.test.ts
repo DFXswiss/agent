@@ -7,7 +7,10 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import {
   COLOURS,
   colourAt,
+  decidingResult,
+  isLastKnown,
   isOld,
+  isSource,
   kindWord,
   loadOperations,
   nextEnd,
@@ -115,6 +118,21 @@ describe('the items of the operations page', () => {
   it('has a neutral word for what it does not know', () => {
     expect([kindWord('volume'), kindWord('probe')]).toEqual(['volume', 'other']);
     expect([stateWord('critical'), stateWord('odd')]).toEqual(['critical', 'other']);
+  });
+
+  it('knows an operations source, the result that decides its line and that "out of date" was never a known state', () => {
+    expect(['hub_env', 'live_tests', 'device', 'hub'].map((kind) => isSource({ kind }))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    const values = [{ result: 'host' }, { result: 'odd' }, { result: 5 }, {}];
+    expect(values.map((value) => decidingResult({ value }))).toEqual(['host', null, null, null]);
+    const items = ['ok', 'outdated'].map((state) => ({ ...ITEM, state }));
+    const found = parseOperations({ ...ANSWER, items }, ASKED).items;
+    expect(found.map((item) => isLastKnown(item, ASKED + 49_999))).toEqual([false, false]);
+    expect(found.map((item) => isLastKnown(item, ASKED + 50_000))).toEqual([true, false]);
   });
 
   type Case = [name: string, body: unknown];

@@ -3,25 +3,33 @@
 `GET /v1/platform/operations` is asked `RUNS` times in each order with the full page of `LISTED_MAX` items; every single
 request is timed by the hub and printed. A pass of `ops.collect`, which runs outside every request, is measured as the
 work `ops.collect` of the response times (`measured-work.csv`): the slowest statement of the job, because the bound
-holds for each statement and the pass takes a few more with more devices. No time fails this test (docs/a38.md); the
+holds for each statement and the pass takes a few more with more devices. The work `ops.sources` is measured alike, with
+as many live sources as the hub takes. No time fails this test (docs/a38.md); the
 list of the response times judges both."""
 
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 
 import pytest
 
 from agent_hub.http import limits, timing
 from agent_hub.ops import jobs, store
+from agent_hub.opssources import store as registered
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
+from tests.platform.hub.opssources.test_ops_sources import PATH as SOURCES_PATH
+from tests.platform.hub.opssources.test_ops_sources import add
 from tests.platform.hub.quiet import quiet
 
 PATH = "/v1/platform/operations"
 WORK = "ops.collect"
+SOURCES_WORK = "ops.sources"
+RETIRED = 60
+"""Retired sources, whose rows stay (E-66)."""
 DEVICES = 1000
 RUNS = 30
 COPIES = """
@@ -70,3 +78,34 @@ def test_the_page_and_the_collection_at_volume(
     (route,) = [found for found in fresh.snapshot().routes if found.route == PATH]
     assert route.count == RUNS * len(store.ORDERS)
     print(f"{PATH}: the slowest of {route.count} requests {route.largest * 1000:.2f} ms, {route.over} over the bound")
+
+
+@pytest.mark.timing
+def test_the_sources_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The work `ops.sources`: as many live sources as the hub takes beside retired ones, every result renewed before
+    each pass, so each pass writes every item."""
+    for kind in limits.PER_MINUTE:
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    operator = admin(watch)
+    for number in range(RETIRED):
+        source = add(operator, f"hub-env-old-{number}")
+        assert operator.browser.post(f"{SOURCES_PATH}/{source['id']}/retire", json={}).status_code == 200
+    for number in range(registered.MAX_LIVE):
+        add(operator, f"hub-env-{number}")
+    context = watch.hub.app.state.hub
+    fresh = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", fresh)
+    for _run in range(5):
+        watch.hub.clock.advance(60)
+        now = watch.now()
+        watch.desk.execute(
+            "UPDATE hub.ops_report SET state = 'ok', colour = 'green', measured_at = %s, received_at = %s, stale_at = %s",
+            now,
+            now,
+            now + timedelta(minutes=3),
+        )
+        with timing.attributed(SOURCES_WORK):
+            assert jobs.store_sources(context) == registered.MAX_LIVE
+    statements = [found for found in fresh.snapshot().statements if SOURCES_WORK in found.owner]
+    assert statements
+    measured(SOURCES_WORK, max(found.largest for found in statements), "the slowest statement of the passes")

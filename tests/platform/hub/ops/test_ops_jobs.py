@@ -1,9 +1,9 @@
 """U-HUB-ops (jobs): the passes that fill the operations page (`agent_hub.ops.jobs`, ADR-4753) and everything that
 wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
 or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
-the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement. That a
-release closes or opens a device wakes it as well is tested with the release
-(`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
+the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement; and the
+items of the registered operations sources with what wakes their own job. That a release closes or opens a device wakes
+the collection as well is tested with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import pytest
 
 from agent_hub import signals
 from agent_hub.config import LokiLogin
+from agent_hub.crypto.encoding import format_time
 from agent_hub.health import backup, subscriptions
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import signals as health_signals
@@ -24,7 +25,7 @@ from agent_hub.health.backup import BackupState
 from agent_hub.health.subscriptions import SubscriptionState, Waiting
 from agent_hub.loki import client
 from agent_hub.models import candidate_rows, pending
-from agent_hub.ops import COLLECT_JOB, SPACING_SECONDS, collect, jobs, store
+from agent_hub.ops import COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
 from agent_hub.ops import signals as ops_signals
 from agent_hub.ops.store import GREEN, GREY, RED
 from agent_hub.outbox.handlers_metrics import REACHABLE
@@ -38,6 +39,10 @@ from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_device_pause import close
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.ops.support import colours, item, person, read, told, write
+from tests.platform.hub.opssources.test_ops_sources import PATH as SOURCES_PATH
+from tests.platform.hub.opssources.test_ops_sources import Network, add, healthy, host, live, log_access, send
+from tests.platform.hub.opssources.test_ops_sources import job as probe_pass
+from tests.platform.hub.orgs.support import Actor
 
 
 @pytest.fixture
@@ -49,12 +54,15 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
         found.append((name, after))
         return True
 
-    for place in ("device.routes", "health.jobs", "health.signals", "ops.jobs", "ops.signals", "platform.routes"):
+    places = ("device.routes", "health.jobs", "health.signals", "ops.jobs", "ops.signals", "platform.routes")
+    for place in (*places, "opssources.store"):
         monkeypatch.setattr(f"agent_hub.{place}.wake", record)
     return found
 
 
 NOW = [(COLLECT_JOB, 0.0)]
+SOURCES = [(SOURCES_JOB, 0.0)]
+ROUTE = "/v1/platform/operations"
 
 
 def context_of(hub: HubHarness, **settings: Any) -> Any:
@@ -65,7 +73,9 @@ def context_of(hub: HubHarness, **settings: Any) -> Any:
 
 def test_the_jobs_and_the_subscriber_are_discovered() -> None:
     found = {job.name: job for job in dict(discover(JOBS))["ops"]}
-    assert set(found) == {"ops.collect", "ops.log_access"}
+    assert set(found) == {"ops.collect", "ops.sources", "ops.log_access"}
+    assert (found["ops.sources"].interval_seconds, found["ops.sources"].wakeable) == (60.0, True)
+    assert found["ops.sources"].spacing_seconds == SPACING_SECONDS
     assert (found["ops.collect"].interval_seconds, found["ops.collect"].wakeable) == (15.0, True)
     assert found["ops.log_access"].interval_seconds == 300.0
     names = ("device.presence", "device.capacity", REACHABLE)
@@ -163,6 +173,103 @@ def test_the_log_access_is_stored_by_its_own_job(
     changes = zip(states[1:], states[:-1], strict=True)
     assert [row[1:] for row in rows] == [("hub", {"state": new, "from_state": old}) for new, old in changes]
     assert rows[2][0] == failed_at
+
+
+# --- the registered operations sources --------------------------------------------------------------------------------
+
+
+def lines(user: Actor) -> dict[str, dict[str, Any]]:
+    """The items of the page by their names, as the route answers this person."""
+    response = user.browser.get(ROUTE)
+    assert response.status_code == 200, response.text
+    return {found["name"]: found for found in response.json()["items"]}
+
+
+def test_every_live_source_has_one_line_from_its_stored_results(watch: Watch, network: Network) -> None:
+    context, operator = context_of(watch.hub), admin(watch)
+    assert jobs.store_sources(context) == 0
+    assert lines(operator) == {}  # an empty database stays empty
+    env, tests = add(operator), add(operator, "live-a", "live_tests")
+    assert jobs.store_sources(context) == 2
+    begun = lines(operator)
+    assert {(found["state"], found["colour"], found["measured_at"]) for found in begun.values()} == {
+        ("not_reported", GREY, None)
+    }
+    assert {name: found["kind"] for name, found in begun.items()} == {"hub-env-a": "hub_env", "live-a": "live_tests"}
+    network(healthy)
+    assert probe_pass(watch)
+    for token, body in ((env["token"], host(watch)), (env["token"], log_access(watch)), (tests["token"], live(watch))):
+        assert send(watch, token, body).json() == {"status": "stored"}
+    jobs.store_sources(context)
+    good = lines(operator)
+    assert {name: (found["state"], found["colour"], found["value"]) for name, found in good.items()} == {
+        "hub-env-a": ("ok", GREEN, {}),
+        "live-a": ("passed", GREEN, {}),
+    }
+    assert good["hub-env-a"]["measured_at"] == format_time(watch.now())
+    assert good["hub-env-a"]["stale_at"] == format_time(watch.now() + timedelta(minutes=3))
+    watch.hub.clock.advance(60)
+    assert send(watch, env["token"], log_access(watch, ok=False)).status_code == 200
+    jobs.store_sources(context)
+    failed = lines(operator)["hub-env-a"]
+    assert (failed["state"], failed["colour"], failed["value"]) == ("failed", RED, {"result": "log_access"})
+    refused = watch.admin.browser.get(ROUTE)  # no platform role: nothing of a source is said
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert operator.browser.post(f"{SOURCES_PATH}/{env['id']}/retire", json={}).status_code == 200
+    assert jobs.store_sources(context) == 1
+    assert set(lines(operator)) == {"live-a"}
+
+
+def test_an_old_report_is_grey_and_said_once(
+    watch: Watch, published: MemoryPublisher, woken: list[tuple[str, float]]
+) -> None:
+    context, operator = context_of(watch.hub), admin(watch)
+    tests = add(operator, "live-a", "live_tests")
+    assert send(watch, tests["token"], live(watch)).status_code == 200
+    jobs.store_sources(context)
+    key = f"live_tests:{tests['id']}"
+    assert colours(watch.hub) == {key: GREEN}
+    woken.clear()
+    watch.hub.clock.advance(26 * 3600 - 30)
+    jobs.store_sources(context)
+    assert woken == [(SOURCES_JOB, pytest.approx(30 + jobs.EXPIRY_MARGIN_SECONDS))]  # due when it ends
+    watch.hub.clock.advance(30)
+    assert colours(watch.hub) == {key: GREY}  # also before any pass
+    told(published)
+    woken.clear()
+    jobs.store_sources(context)
+    (old,) = read(watch.hub)["items"]
+    assert (old["state"], old["colour"]) == ("outdated", GREY)
+    assert old["measured_at"] is not None
+    assert told(published) == [UUID(operator.id)]
+    watch.hub.clock.advance(1)
+    jobs.store_sources(context)
+    assert told(published) == []  # it stays as it is: nothing to say
+    assert woken == []
+
+
+def test_every_stored_result_and_every_change_of_the_sources_wakes_their_job(
+    watch: Watch, network: Network, woken: list[tuple[str, float]]
+) -> None:
+    network(healthy)
+    operator = admin(watch)
+    woken.clear()
+    assert not probe_pass(watch)
+    assert woken == []  # nothing stored, nothing woken
+    env = add(operator)
+    assert woken == SOURCES
+    woken.clear()
+    first = host(watch)
+    watch.hub.clock.advance(1)
+    for body, wakes in ((host(watch), SOURCES), (first, [])):  # the second is superseded
+        assert send(watch, env["token"], body).status_code == 200
+        assert woken == wakes
+        woken.clear()
+    assert probe_pass(watch)
+    assert woken == SOURCES  # once for all results of the pass
+    woken.clear()
+    assert operator.browser.post(f"{SOURCES_PATH}/{env['id']}/retire", json={}).status_code == 200
+    assert woken == SOURCES
 
 
 # --- what wakes the collection ---------------------------------------------------------------------------------------

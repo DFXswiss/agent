@@ -754,8 +754,8 @@ def register(tree: Tree) -> None:
         group,
         "operations",
         _platform_operations,
-        "the state of every item in operation: devices, hub, database, data volume, backup, log access (platform"
-        " admins)",
+        "the state of every item in operation: devices, hub, database, data volume, backup, log access, operations"
+        " sources (platform admins)",
         example="agent-platform platform operations [--order kind]",
         words="betrieb betriebsübersicht zustand störung ampel operations dashboard status health backup",
         trim="first",

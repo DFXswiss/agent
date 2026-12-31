@@ -7,6 +7,7 @@ ADR-027 section 3 (additive), ADR-4753.
 - New endpoint: `GET /v1/platform/operations` (`platform-operations`), right `platform:admin`: the items of the operations page as their writers stored them, `order=state` (the worst first) or `order=kind`, at most `limit` (1 to 500) of them, with the kept number of items per colour (`summary`), the hub's clock (`as_of`) and `truncated`.
   A colour holds until the item's `stale_at`; a reader shows the item grey from then on.
   `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
+- The kinds `hub_env` and `live_tests` are the registered operations sources (ADR-4755), one item each with the state of its worst stored result; `value.result` names that result where the source has several.
 
 ## Live channel
 

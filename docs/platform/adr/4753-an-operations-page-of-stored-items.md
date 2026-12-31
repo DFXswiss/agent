@@ -4,7 +4,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: Every item of the operation is one stored row with its state, its colour and the end of its validity; one job collects what the hub knows already, one route reads the rows, one content-free frame tells an open page that something changed or was measured again.
+- Summary: Every item of the operation is one stored row with its state, its colour and the end of its validity; jobs collect what the hub knows already and the stored results of the registered sources, one route reads the rows, one content-free frame tells an open page that something changed or was measured again.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -56,8 +56,14 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    The operations page shows one line of state per item, and a device missing there would make it no overview of the operation.
    The line shows the state and the age of its value, for an offline device its last contact, and no other value of the device.
    It links to the page of the device on the platform overview, the one place of its other values.
-9. **No feature switch.**
-   The page is on wherever the hub runs this version.
+9. **A registered operations source is one line with its worst result.**
+   The job `ops.sources` reads the stored results of [ADR-4755](4755-operations-sources-are-registered-and-report-to-the-hub.md) and writes one item per live source, of the kinds `hub_env` and `live_tests`.
+   Red goes before yellow, yellow before grey and grey before green, so a missing or old result keeps a source from being green; the line names the result that decided.
+   What stores a result, registers a source or retires one wakes the job after its commit, so the line follows by the event; the end of a result makes a pass due as well.
+   One line per result would be up to seven for each environment: the ten worst items would then be one failed environment, and the numbers per colour would count results instead of things.
+   The results stand on `/platform/operations/sources`, to which the line links; that the state stands in both places is the exception of decision 8, extended to the sources.
+10. **No feature switch.**
+    The page is on wherever the hub runs this version.
 
 ## Consequences
 
@@ -75,4 +81,5 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 - **Keep the stored colour without an end**: a stopped job would leave its last green for good.
 - **A row per colour count, counted by the page**: neither a request nor a client counts (E-101).
 - **Let the page ask every few seconds, as the platform overview does, or shortly before the first end**: E-105 wants the event.
+- **One line per result of a source**: see decision 9.
 - **One job for everything**: a log store that answers slowly would hold up the state of the devices for up to 20 seconds.

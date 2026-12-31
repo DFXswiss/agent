@@ -1,7 +1,7 @@
 // The items of the operations page (06-web.md section 7.8) as the page (the ten worst) and its list page show them: what
 // an item is called, its colour as the ring with its word, its state in words with the few figures the hub stores beside
-// it, and the age of the measurement. A device is named here and led to its own page, which holds everything else of it
-// (REVIEW.md "Every view in one place"). An item whose time has ended is grey, and its state reads as the last known one.
+// it, and the age of the measurement. A device is named here and led to its own page, and an operations source to the
+// page of the sources, which hold everything else of them (REVIEW.md "Every view in one place"). An item whose time has ended is grey, and its state reads as the last known one.
 import '../../../core/i18n/lazy/platform-operations';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,7 +10,9 @@ import { formatPercent } from '../../../core/monitoring/units';
 import {
   type Colour,
   colourAt,
-  isOld,
+  decidingResult,
+  isLastKnown,
+  isSource,
   kindWord,
   type OperationsItem,
   stateWord,
@@ -39,7 +41,7 @@ export interface OperationsRow {
 }
 
 export const operationsRows = (items: readonly OperationsItem[], now: number): readonly OperationsRow[] =>
-  items.map((item) => ({ item, colour: colourAt(item, now), old: isOld(item, now) }));
+  items.map((item) => ({ item, colour: colourAt(item, now), old: isLastKnown(item, now) }));
 
 export const rowKey = (row: OperationsRow): string => row.item.key;
 export const rowAttributes = (row: OperationsRow) => ({
@@ -47,6 +49,12 @@ export const rowAttributes = (row: OperationsRow) => ({
   'data-kind': row.item.kind,
   'data-colour': row.colour,
 });
+
+/** The page that holds everything else of an item: a device has its own, the operations sources share theirs. */
+function pageOf(item: OperationsItem): string | null {
+  if (isSource(item)) return '/platform/operations/sources';
+  return item.kind === 'device' && item.ref !== null ? `/platform/fleet/${encodeURIComponent(item.ref)}` : null;
+}
 
 /** What an item is called: its name with its number among those of one name, else its kind. */
 function ItemName({ item }: { readonly item: OperationsItem }) {
@@ -58,14 +66,11 @@ function ItemName({ item }: { readonly item: OperationsItem }) {
     typeof number === 'number'
       ? t('platform-operations.numbered', { name: plain, number: formatNumber(number, locale) })
       : plain;
+  const page = pageOf(item);
   return (
     <span className="flex min-w-0 flex-col">
-      {item.kind === 'device' && item.ref !== null ? (
-        <Link
-          className={`${ROW_HIT} [overflow-wrap:anywhere]`}
-          to={`/platform/fleet/${encodeURIComponent(item.ref)}`}
-          data-testid="platform-operations.item.link"
-        >
+      {page !== null ? (
+        <Link className={`${ROW_HIT} [overflow-wrap:anywhere]`} to={page} data-testid="platform-operations.item.link">
           {name}
         </Link>
       ) : (
@@ -87,8 +92,12 @@ function Figures({ item }: { readonly item: OperationsItem }) {
   const { t, locale } = useI18n();
   const { used_percent: used, waiting, version, last_seen_at: seen, last_success_at: good } = item.value;
   const at = typeof seen === 'string' ? Date.parse(seen) : typeof good === 'string' ? Date.parse(good) : NaN;
+  const result = decidingResult(item);
   return (
     <>
+      {result !== null && (
+        <span data-testid="platform-operations.item.result">{t(`platform-operations.result.${result}`)}</span>
+      )}
       {typeof used === 'number' && (
         <span>{t('platform-operations.value.used', { percent: formatPercent(used / 100, locale) })}</span>
       )}

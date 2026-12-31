@@ -1,10 +1,10 @@
 {
   "as_of": "2026-12-31T10:00:05.000Z",
   "summary": {
-    "total": 3,
+    "total": 4,
     "green": 1,
     "yellow": 0,
-    "red": 1,
+    "red": 2,
     "grey": 1,
     "measured_at": "2026-12-31T10:00:00.000Z",
     "stale_at": "2026-12-31T10:01:00.000Z"
@@ -26,6 +26,20 @@
       "measured_at": "2026-12-31T10:00:00.000Z",
       "stale_at": "2026-12-31T10:01:00.000Z",
       "changed_at": "2026-12-31T09:13:00.000Z"
+    },
+    {
+      "key": "hub_env:01930002-0000-7000-8000-000000000003",
+      "kind": "hub_env",
+      "ref": "01930002-0000-7000-8000-000000000003",
+      "name": "hub-env-a",
+      "state": "unreachable",
+      "colour": "red",
+      "value": {
+        "result": "hub"
+      },
+      "measured_at": "2026-12-31T09:59:30.000Z",
+      "stale_at": "2026-12-31T10:02:30.000Z",
+      "changed_at": "2026-12-31T09:40:30.000Z"
     },
     {
       "key": "backup",

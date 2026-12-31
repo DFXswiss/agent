@@ -216,6 +216,40 @@ describe('the operations page', () => {
     expect(document.body.textContent).not.toMatch(/probe|odd|c0ffee|log_access/);
   });
 
+  it('shows a registered operations source with one line that leads to the page of the sources', async () => {
+    const w = await world();
+    const source = (key: string, colour: string, state: string, fields: Fields = {}) =>
+      item(key, colour, { kind: 'hub_env', name: key, state, ...fields });
+    const ended = { stale_at: formatTime(NOW - 1), measured_at: formatTime(NOW - 180_001) };
+    w.client.on(ROUTE, () =>
+      answer([
+        source('hub-env-a', 'red', 'unreachable', { value: { result: 'hub' } }),
+        source('hub-env-b', 'grey', 'outdated', { value: { result: 'host' }, ...ended }),
+        source('hub-env-c', 'grey', 'not_reported', {
+          value: { result: 'odd' },
+          measured_at: null,
+          stale_at: null,
+        }),
+        source('live-a', 'green', 'passed', { kind: 'live_tests' }),
+      ]),
+    );
+    await open(w);
+    const said = (part: string) => rows().map((row) => text(row, part));
+    expect(said('link')).toEqual(['hub-env-a', 'hub-env-b', 'hub-env-c', 'live-a']);
+    const links = rows().map((row) => within(row).getByTestId('platform-operations.item.link').getAttribute('href'));
+    expect(new Set(links)).toEqual(new Set(['/platform/operations/sources']));
+    expect(said('kind')).toEqual(['Hub environment', 'Hub environment', 'Hub environment', 'Live tests']);
+    // an ended result is out of date, not "last known: out of date"
+    expect(said('state')).toEqual(['Not reachable', 'Out of date', 'Nothing reported yet', 'Passed']);
+    expect(said('result')).toEqual(['concerns the hub', 'concerns the machine', null, null]);
+    expect(said('age')[1]).toBe('3 min ago');
+    expect(said('age')[2]).toBe('never');
+    expect(colours()).toEqual(['red', 'grey', 'grey', 'green']);
+    await pass(60_000);
+    expect(colours()).toEqual(['grey', 'grey', 'grey', 'grey']);
+    expect(said('state')[3]).toBe('Last known: Passed');
+  });
+
   it('is never green past the end of a measurement, also when no newer read succeeds', async () => {
     const w = await world();
     const first = answer([item('a', 'green'), item('b', 'red', { stale_at: formatTime(NOW + 600_000) })]);
