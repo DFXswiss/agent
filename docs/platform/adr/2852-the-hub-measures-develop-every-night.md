@@ -11,6 +11,7 @@ Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a 
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
 Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
 Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a line that changes the maximum a person set for its row, or brings a new row a higher one than the default, stays out (point 8).
+Amended on 2026-12-31 ([#4771](https://github.com/DFXswiss/agent/pull/4771)): so does a new row without a maximum in a list that has them, and one whose name stands in a line of develop the hub cannot read (point 8).
 Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub sends each text of its pull request once more, so an older one that arrives late does not stay (point 15).
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 
@@ -65,7 +66,9 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
    A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished; the one exception is a value of production a row takes back (point 18).
    So does a line that sets or extends an ignore, or whose good result did not end one.
    So does a line that changes, adds or drops the maximum of its row or the reason of it (`max_ms`, `max_reason`), which a person sets; the hub compares the two as they are written, with their quotes, and judges no result by them.
-   A row that gets its first line in the file may have a maximum of at most 500 ms there, the default of the owner's rule of 2026-12-30, and no reason: a person writes the reason a higher one needs, and the pull request of a run does not run the check of the lists that asks for it (point 17).
+   Below a header with the maxima, a row that gets its first line in the file has a maximum of at most 500 ms there, the default of the owner's rule of 2026-12-30, and no reason: a person writes the reason a higher one needs, and the pull request of a run does not run the check of the lists that asks for it (point 17).
+   Such a first line without a maximum stays out, because the repositories' checks of the lists are red for it; below a header without the maxima none is needed.
+   A line of develop the hub cannot read counts as the line of every row whose name stands in it, so no row gets a second line.
    A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
    A line is exactly one readable record without a line break or another control character; the hub keeps no other one.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
