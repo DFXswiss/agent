@@ -531,7 +531,7 @@ def test_a_hub_that_leads_names_the_person_once_nobody_started_the_checks_of_a_f
 
 
 def test_the_end_of_a_fork_s_wait_does_not_move_while_its_facts_are_unread() -> None:
-    """The 15 minutes run on over a pass that reads no facts, so the first one that reads them again names the person."""
+    """The 15 minutes run on over a pass that reads no facts, so the first that reads them again names the person."""
     fork = _on_a_fork(records=True, leads=True)
     named = step(fork, State())
     assert (named.wait_reason, named.wait_until) == ("fork_head", NOW + timedelta(minutes=15))

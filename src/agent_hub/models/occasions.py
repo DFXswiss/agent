@@ -86,7 +86,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.subscriptions.shared import KINDS as SUBSCRIPTION_KINDS
-from agent_hub.subscriptions.shared import SERVES_OWNER, admin_orgs_of, admin_private_of, released_in
+from agent_hub.subscriptions.shared import SERVES_OWNER, Release, admin_orgs_of, admin_private_of, released_in
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -275,14 +275,36 @@ def _with_private(connection: Connection, served: Iterable[str], config: HubConf
     return sorted(found | set(admin_private_of(connection, sorted(found), on=on)))
 
 
-def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> list[UUID]:
+class Seen:
+    """What a drain of `agent_hub.models.pending` knows already within one read of open rows. Every one of these rows
+    was committed with its fact before the read, so whatever was read after it holds for all of them."""
+
+    def __init__(self) -> None:
+        self.looked: dict[UUID, datetime] = {}
+        """The sessions looked at or decided since the read, with the time they were judged at."""
+        self.released: dict[tuple[str, ...], list[Release]] = {}
+        """The subscriptions released for some organizations (`released_in`), read once per read of rows."""
+
+    def covers(self, session: UUID, fact: datetime) -> bool:
+        """The session was judged at a time that is not before `fact`: looking at it for `fact` finds nothing new."""
+        at = self.looked.get(session)
+        return at is not None and at >= fact
+
+
+def unserved(
+    connection: Connection,
+    keys: Sequence[str],
+    config: HubConfig,
+    verified: access.Verified | None = None,
+    seen: Seen | None = None,
+) -> list[UUID]:
     """The live sessions without an access that a new reading of the accesses `keys` (`limits.ACCESS_KEY`) may serve,
     by ID: for an owner's own subscription (`own:<owner>`, or `own:<family>:<owner>` of a further program's family)
     the owner's sessions; for a further subscription the sessions of the organizations the one rule releases it for
     (`released_in`, as `_waiting_for`), and those of its owner while its use names the own sessions (`_OWN_USE_OF`). An
     order without an access is no placement and names no access key (`access.applies`), so no reading of an access leads
     to its session by that key. The platform log is verified only when a session without an access exists and a key
-    needs it."""
+    needs it. `verified` and `seen`: the platform state and the releases the caller's drain read already."""
     orgs = [str(row[0]) for row in connection.execute(_WITHOUT_ORGS).fetchall()]
     if not orgs:
         return []
@@ -293,16 +315,26 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
         owners += [str(row[0]) for row in connection.execute(_OWN_USE_OF, (sorted(records),)).fetchall()]
     found = set(_sessions(connection, _WITHOUT_OF, owners))
     if records:
-        platform = platform_state(connection, config.platform_root_key)
-        asked = _asked(connection, orgs, config)
-        released = released_in(connection, asked, platform, kinds=SUBSCRIPTION_KINDS)
+        kept = Seen() if seen is None else seen
+        asked = tuple(_asked(connection, orgs, config))
+        if asked not in kept.released:
+            platform = (verified or access.platform_once(config.platform_root_key))(connection)
+            kept.released[asked] = released_in(connection, asked, platform, kinds=SUBSCRIPTION_KINDS)
+        released = kept.released[asked]
         served = {org for release in released if str(release.id) in records for org in release.orgs()}
         found.update(_sessions(connection, _WITHOUT_IN, _with_private(connection, served, config)))
     return sorted(found)
 
 
 def serving(
-    connection: Connection, keys: Sequence[str], now: datetime, config: HubConfig, verified: access.Pass
+    connection: Connection,
+    keys: Sequence[str],
+    now: datetime,
+    config: HubConfig,
+    verified: access.Pass,
+    *,
+    fact: datetime,
+    seen: Seen | None = None,
 ) -> list[UUID]:
     """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
     the block of one (trigger `observation`): the live sessions without an access they may serve (`unserved`) whose
@@ -310,10 +342,19 @@ def serving(
     a record, a subscription used up without a known release -, and nothing else would tell: its
     order names no access. Each session is looked at without any lock first (`access.changes`, with the pass
     `verified` of the caller: the platform state, each organization's figure and the open holds are read once):
-    readings arrive all the time, and a session whose order stays takes no lock."""
-    found = unserved(connection, keys, config)
+    readings arrive all the time, and a session whose order stays takes no lock. One that `seen` covers for the time
+    `fact` of the readings is not looked at again: the readings of many subscriptions concern the same sessions."""
+    seen = Seen() if seen is None else seen
+    asked = unserved(connection, keys, config, verified, seen)
+    found = [session for session in asked if not seen.covers(session, fact)]
     verified.holds.expect(found)
-    return [session for session in found if access.changes(connection, session, now, verified)]
+    changed: list[UUID] = []
+    for session in found:
+        if access.changes(connection, session, now, verified):
+            changed.append(session)
+        else:
+            seen.looked[session] = now
+    return changed
 
 
 def review(context: Any) -> int:

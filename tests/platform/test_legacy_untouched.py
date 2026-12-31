@@ -69,6 +69,8 @@ PLATFORM_PREFIXES = (
     "launcher/",
     "e2e/platform/",
     ".github/workflows/platform-",
+    # the requirements of single units (KONZEPT E-108, docs/a38.md "Rules documents")
+    "rules/",
 )
 # `.agent/ci.json`: the checks the platform CI runs for this repository (ADR-817); it runs scripts/agent_ci_check.py.
 # `.agent/migration-ids.json`: the migration series that take IDs instead of numbers (ADR-504 section 7 step 2)

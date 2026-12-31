@@ -134,9 +134,55 @@ def test_every_build_of_a_push_reaches_a_step_within_a_second(
     assert all(min(at for at in decided if at >= built) - built < 1 for built in builds)
 
 
+@pytest.mark.parametrize("gaps", [(0.0,), (0.25,), (0.0, 0.7)], ids=["at once", "a little later", "another meanwhile"])
+def test_an_event_during_the_rest_and_the_retry_of_a_step_is_decided_within_a_second(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, gaps: tuple[float, ...]
+) -> None:
+    """Events `gaps` seconds after a step of the task: the pass they wake finds the task at rest, and the pass after the
+    rest finds it held by another transaction. Both waits together, on a clock of the test's own, leave the step of each
+    event under a second, also of one that comes while the task is held."""
+    now = base._now(ops)
+    task, _session, repo = _task(ops)
+    steps, clock, due = _steps(monkeypatch), [100.0], cast(list[float], [])
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+    for module in (noted, jobs):
+        monkeypatch.setattr(module, "wake", lambda _name, after=0.0: due.append(clock[0] + after))
+    _built(repo, base.NUMBER)
+    jobs.step_noted(_context(ops, now))
+    assert len(steps) == 1
+    due.clear()  # the timer of the pass that just ran
+    events = [clock[0] + gap for gap in gaps]
+    rested = clock[0] + jobs.REST_S
+    left, ways, decided = list(events), cast(list[str], []), cast(list[float], [])
+    while left or due:
+        if left and (not due or left[0] <= min(due)):
+            clock[0] = left.pop(0)
+            _built(repo, base.NUMBER)
+            continue
+        due.remove(earliest := min(due))
+        clock[0] = max(clock[0], earliest + 1e-6)  # a timer never ends early
+        before = len(steps)
+        if clock[0] >= rested and "held" not in ways:
+            with transaction(ops.hub.pool) as other:
+                other.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+                jobs.step_noted(_context(ops, now))
+            assert len(steps) == before
+            ways.append("held")
+            continue
+        jobs.step_noted(_context(ops, now))
+        if len(steps) > before:
+            decided.append(clock[0])
+        ways.append("stepped" if len(steps) > before else "rests" if jobs._waiting else "nothing noted")
+    assert ways[:3] == ["rests", "held", "stepped"]
+    assert set(ways[3:]) <= {"nothing noted"}  # the timer of an event the retry took along
+    assert len(decided) == 1
+    assert all(0 < decided[0] - event < 1 for event in events)
+
+
 def test_no_wait_of_the_job_adds_up_to_a_second() -> None:
     assert noted.SETTLE_S + jobs.REST_S < 1
     assert noted.SETTLE_S + jobs.HELD_S < 1
+    assert jobs.REST_S + jobs.HELD_S < 1
 
 
 def test_a_failed_read_of_the_tasks_loses_no_note(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

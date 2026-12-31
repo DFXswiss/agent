@@ -46,7 +46,7 @@ def alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 def records(ops: Ops) -> list[tuple[int, str]]:
     """The closing records of the hub: the number and the head of each."""
-    return ops.desk.rows("SELECT number, head_sha FROM hub.pull_record WHERE kind = 'closing' ORDER BY number")
+    return list(ops.desk.rows("SELECT number, head_sha FROM hub.pull_record WHERE kind = 'closing' ORDER BY number"))
 
 
 def test_a_persons_cancel_reaches_the_step_without_a_sweep(ops: Ops) -> None:

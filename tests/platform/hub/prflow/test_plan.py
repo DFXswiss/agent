@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.coordinator import light, machine
-from agent_hub.prflow import facts, measured, runs, store, unled
+from agent_hub.prflow import measured, runs, store, unled
 from agent_hub.prflow import plan as planner
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
@@ -463,7 +463,7 @@ def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
     for minute in range(120):
         now = NOW + timedelta(minutes=minute)
         done = store.read_done(kept, pull, now, records=True)
-        built = replace(missing, proven_at=now - facts.UNSEEN)  # the most a build of this moment proves
+        built = replace(missing, proven_at=now)  # the most a build of this moment proves: GitHub itself was asked
         for intent in plan(current, built, FULL, done, now=now, budget=9).intents:
             if planner.hub_starts(intent):
                 limited = len(started) < refused
@@ -501,7 +501,7 @@ def _follows(repo: str, attempts: list[Attempt]) -> tuple[planner.Intent, dateti
     for minutes in OFFSETS:
         now = last + timedelta(minutes=minutes)
         done = store.read_done(_recorded(attempts, now), pull, now, records=True)
-        built = replace(missing, proven_at=now - facts.UNSEEN)  # the most a build of this moment proves
+        built = replace(missing, proven_at=now)  # the most a build of this moment proves: GitHub itself was asked
         for intent in plan(current, built, FULL, done, now=now, budget=9).intents:
             if planner.hub_starts(intent) or intent.detail.get("reason") == "ci_lost":
                 return intent, now
