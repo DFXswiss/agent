@@ -484,8 +484,8 @@ def _session_reason(connection: Connection, case: Case) -> _Session:  # noqa: PL
     ended = connection.execute(_TURN_REASON, (case.session_id, case.turn_seq)).fetchone()
     # a stop by the model provider is the reason of a turn end, not a pause (ADR-4581): such a turn had no reason
     # before, and the case goes on as it did then
-    reason = None if ended is None or ended[0] in MODEL_STOP_REASONS else ended[0]
-    if state != "idle" or held or reason is not None:
+    pause = None if ended is None or ended[0] in MODEL_STOP_REASONS else ended[0]
+    if state != "idle" or held or pause is not None:
         return _Session("paused", device)
     stopped, interrupted = failover.held(connection, case.session_id)
     if stopped or interrupted:
