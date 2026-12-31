@@ -244,7 +244,7 @@ REASONS |= {
 }
 STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
 """The reasons of the task's attention record that are a finding of the same name (module docstring)."""
-TAKING =frozenset({"idle", "suspended", "resuming"})
+TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind
 the running turn on purpose."""
