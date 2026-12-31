@@ -15,7 +15,8 @@
     ["interval_seconds", "integer"],
     ["due_at", "timestamp with time zone"],
     ["first_seen_at", "timestamp with time zone"],
-    ["incomplete_since", "timestamp with time zone"]
+    ["incomplete_since", "timestamp with time zone"],
+    ["only_created", "boolean"]
   ],
   "unique": [
     "org_id, full_name"
@@ -26,7 +27,8 @@
   ],
   "defaults": [
     ["archived", "false"],
-    ["interval_seconds", "1800"]
+    ["interval_seconds", "1800"],
+    ["only_created", "false"]
   ],
   "plaintext_allowed": [
     "default_branch"
@@ -36,7 +38,8 @@
     "columns": [
       "one repository of a GitHub owner whose webhook posts to the hub, beside the core repositories, with what the hub",
       "reads of it and when (ADR-4518, migration 20261230120622_covered_pulls)",
-      "migration 20261231013000_covered_follow_up: since when a reading of its open pull requests lacks one of them"
+      "migration 20261231013000_covered_follow_up: since when a reading of its open pull requests lacks one of them",
+      "migration 20261231064500_created_pulls: whether the hub keeps only the pull requests the platform created (ADR-4675)"
     ],
     "plaintext_allowed": [
       "the name of the default branch, as hub.core_repo keeps it (ADR-4518, migration 20261230120622_covered_pulls)"
