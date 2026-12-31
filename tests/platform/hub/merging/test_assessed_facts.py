@@ -8,7 +8,7 @@ writer are the fakes of `support`; the facts, the pull request and the branch ar
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
@@ -20,11 +20,15 @@ from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
 from agent_hub.merging import executor, policy, requests
+from agent_hub.release import gate, trust
 from agent_hub.release import review as release_review
-from agent_hub.release import text as release_text
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, Engine, Writer, repo_id, set_pull
-from tests.platform.hub.merging.test_executor import queued, row_of, run, running, state
+from tests.platform.hub.merging.test_executor import queued, run, running, state
+from tests.platform.hub.release.support import NUMBER as RELEASE
+from tests.platform.hub.release.support import facts as release_facts
+from tests.platform.hub.release.support import github_facts
+from tests.platform.hub.release.test_release_review import Release
 from tests.platform.hub.tasks.support import audit_rows
 
 NUMBER = 61
@@ -118,10 +122,10 @@ def outdated(checkpoints: Checkpoints) -> None:
     set_pull(checkpoints, NUMBER, changed_at=checkpoints.outbox.hub.clock() + timedelta(seconds=1))
 
 
-def built_anew(checkpoints: Checkpoints) -> None:
+def built_anew(checkpoints: Checkpoints, number: int = NUMBER) -> None:
     """Another build is kept: what it judged is not what the request was assessed on."""
     checkpoints.outbox.desk.execute(
-        "UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 second' WHERE number = %s", NUMBER
+        "UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 second' WHERE number = %s", number
     )
 
 
@@ -245,25 +249,50 @@ def test_facts_that_keep_moving_hold_no_request_for_ever(checkpoints: Checkpoint
     assert list(blockers) == [policy.FACTS_PENDING]
 
 
-def test_a_release_whose_facts_keep_moving_ends_as_one_without_them(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The reason of the release's own wait (`executor._release_held`), not that of a feature's assessment."""
-    _engine, ident = scened(checkpoints)
-    row = list(row_of(checkpoints, ident))
-    row[executor.ORIGIN] = release_text.ORIGIN
-    ended: list[tuple[Any, ...]] = []
+@pytest.fixture
+def release(checkpoints: Checkpoints, platform: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[Release]:
+    """An ordered release whose GitHub approval was given. The platform runs no light checks here, so the facts of the
+    release suites name no tip; the trust and the relying party are forgotten again, as the release suites do."""
+    monkeypatch.setattr(light, "platform_runs", lambda _repo: False)
+    found = Release(checkpoints)
+    assert found.answer(found.ordered(gate.REQUIRED), "given") == (200, {})
+    yield found
+    gate.forget()
+    trust.install(None)
 
-    def conclude(_connection: Any, _row: Any, outcome: str, reason: str, _now: Any, **named: Any) -> str:
-        ended.append((outcome, reason, named))
-        return reason
 
-    monkeypatch.setattr(executor, "_facts_limit", lambda _connection, _row: -1)
-    monkeypatch.setattr(executor, "_conclude", conclude)
-    hub = checkpoints.outbox.hub
-    with hub.pool.connection() as connection, connection.transaction():
-        assert executor._facts_gone(connection, tuple(row), hub.clock()) == release_review.FACTS_MISSING
-    assert ended == [("refused", release_review.FACTS_MISSING, {})]
+def released(release: Release, writer: Sending, race: Callable[[], None] | None, *, at: str, after: float) -> Any:
+    """What a pass `after` seconds makes of the release on fresh facts; `race` runs `at` the assessment, after it read
+    them, or while the writer fetches its token."""
+    release.hub.clock.advance(after)
+    release_facts(release.checkpoints)
+    github_facts(release.checkpoints)
+    engine = Judging(scene=release.checkpoints, during=race if at == "assessment" else None)
+    writer.during = race if at == "token" else None
+    found = release.run(engine, writer, after=executor.FACTS_RECHECK_SECONDS + 1)
+    assert len(engine.assessed) == 1
+    return found
+
+
+@pytest.mark.parametrize("at", ["assessment", "token"])
+def test_a_release_whose_facts_keep_moving_ends_as_one_without_them(release: Release, at: str) -> None:
+    """Within the limit of its GitHub approval it waits like every other request; beyond it the reason is that of the
+    release's own wait (`executor._release_held`), not a feature's `assessment_failed`."""
+    writer = Sending()
+    limit = executor.REVIEW_WAIT_SECONDS + executor.REVIEW_GRACE_SECONDS
+
+    def race() -> None:
+        built_anew(release.checkpoints, RELEASE)
+
+    assert released(release, writer, race, at=at, after=0) == ("queued", policy.FACTS_PENDING, 0)
+    assert released(release, writer, race, at=at, after=limit) == ("refused", release_review.FACTS_MISSING, 0)
+    assert writer.sent == []
+
+
+def test_a_release_whose_facts_stay_is_sent_once(release: Release) -> None:
+    writer = Sending()
+    assert released(release, writer, None, at="assessment", after=0) == ("merged", None, 0)
+    assert len(writer.sent) == 1
 
 
 def test_an_assessment_that_names_no_generation_asks_nothing_more() -> None:
