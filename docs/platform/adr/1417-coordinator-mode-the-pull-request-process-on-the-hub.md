@@ -672,7 +672,14 @@ DFXswiss/agent#2927, whose branch is in a fork, waited six hours in `checks` as 
 The hub never starts the light checks of a fork's head, since its workflow files would run with the repository's secrets, so nothing could end that wait.
 
 - While a light workflow has no run on the head of a fork, `checks` names the reason `fork_head` instead of `light_missing`.
-  It has no limit and leads to no job: the page of the pull request and the audit row name it, and nobody is asked.
+  It leads to no job: the page of the pull request and the audit row name it, and no session is asked.
+- While the hub leads, that wait lasts at most `LIGHT_WAIT` (15 minutes) and shows its end (amended on 2026-12-31, gap G25 of [coordinator-investigation.md](../coordinator-investigation.md)).
+  Then the reason is `person_merge` ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)), and the list of the open pull requests names a person as the one who acts next.
+  Before, the wait had no end, and the list named the session, which can do nothing about it.
+  - The bound is the time every light check gets for its first run, so a person who starts the checks at once is never named.
+  - No job goes to the session: nothing it does ends this wait, so a job would come again for ever.
+  - No check counts as passed: the step stays `checks`, and Ready and the merge need the same checks as before.
+  - A task the hub does not lead keeps `fork_head` without an end.
 - The hub does not move the change into a branch of the repository by itself.
   `CONTRIBUTING.md` leaves that to a person with write access, and a rule of security is not loosened for a report.
 - Once the light checks have a run on the head, the step goes on as for every other pull request, and its limit of six hours begins then.
