@@ -293,8 +293,8 @@ async def answered(vms: WorkVms, tool: str, arguments: dict[str, Any], *errors: 
 
 
 def test_a_status_whose_answer_arrived_leaves_nothing_for_the_next_call(world: World) -> None:
-    """Review 2 of #4660: after a slow lookup the failure arrived and was kept as well, because the time for the job list
-    counted as if the guest had gone."""
+    """Review 2 of #4660: after a slow lookup the failure arrived and was kept as well, because the time for the job
+    list counted as if the guest had gone."""
 
     async def body(vms: WorkVms) -> None:
         await vms.request(session(), {"cpus": 4})
