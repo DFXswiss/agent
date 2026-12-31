@@ -6,6 +6,7 @@ meanwhile keeps the newer line, so the commit never takes back a result of devel
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
 entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
+A row that left it is named as such and not as a newer one (`Carried.gone`).
 A line of develop that is not one readable record may be the line of any row whose name stands in it. Such a row gets no
 second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`). Below a header that
 is none of the list (`lists.header`) nothing is entered at all, because nobody can say which columns a line needs there.
@@ -32,13 +33,14 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 @dataclass(frozen=True)
 class Carried:
     """The text of the list with the changes, the entries whose line is another one by now, the changes the list does
-    not take (`_fits`), and those of a row whose only line on develop, or the header above it, nobody can read: these
-    rows stay as they were."""
+    not take (`_fits`), those of a row whose only line on develop, or the header above it, nobody can read, and those of
+    a row that is no longer in the list: these rows stay as they were."""
 
     text: str
     newer: tuple[str, ...]
     refused: tuple[Change, ...] = ()
     unreadable: tuple[Change, ...] = ()
+    gone: tuple[Change, ...] = ()
 
 
 def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
@@ -47,13 +49,15 @@ def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
     plain = _plain(lines)
     places = {line: at for at, line in enumerate(plain)}
     named, odd = _read(plain)
-    newer, refused, unreadable, added = [], [], [], []
+    newer, refused, unreadable, gone, added = [], [], [], [], []
     for change in changes:
         header, at = lists.header(change.list, plain[0]), places.get(change.was)
         if at is None and change.entry not in named and _in(odd, change.entry):
             unreadable.append(change)
-        elif at is None and (change.entry in named or not (entries and _never(change.was))):
+        elif at is None and change.entry in named:
             newer.append(change.entry)
+        elif at is None and not (entries and _never(change.was)):
+            gone.append(change)
         elif header is None:
             unreadable.append(change)
         elif not _fits(change, len(header), new=at is None):
@@ -64,7 +68,7 @@ def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
             lines[at] = change.becomes + lines[at][len(plain[at]) :]
     for change in added:
         _insert(lines, change, apart="" in plain[1:-1])
-    return Carried("\n".join(lines), tuple(newer), tuple(refused), tuple(unreadable))
+    return Carried("\n".join(lines), tuple(newer), tuple(refused), tuple(unreadable), tuple(gone))
 
 
 def _plain(lines: list[str]) -> list[str]:

@@ -248,11 +248,14 @@ def test_a_line_nobody_can_read_leaves_the_rows_it_does_not_name_alone() -> None
 
 
 def test_a_row_that_left_the_list_does_not_come_back() -> None:
-    carried = carry(LIST, [change("gone", "gone,pass", "gone,fail")], entries=True)
-    assert (carried.text, carried.newer) == (LIST, ("gone",))
+    """It is named as gone, not as one with a newer value."""
+    left = change("gone", "gone,pass", "gone,fail")
+    for entries in (True, False):
+        carried = carry(LIST, [left], entries=entries)
+        assert (carried.text, carried.newer, carried.unreadable, carried.gone) == (LIST, (), (), (left,))
 
 
 def test_a_row_that_never_ran_and_left_a_list_without_entries_does_not_come_back() -> None:
     new = change("gone", "gone,0,0,", "gone,1,2,pass")
     carried = carry(LIST, [new], entries=False)
-    assert (carried.text, carried.newer) == (LIST, ("gone",))
+    assert (carried.text, carried.newer, carried.gone) == (LIST, (), (new,))

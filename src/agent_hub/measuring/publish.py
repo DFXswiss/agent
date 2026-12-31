@@ -372,10 +372,14 @@ def _write(
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
     def words(
-        newer: Mapping[str, tuple[str, ...]], refused: Sequence[store.Change], unreadable: Sequence[store.Change]
+        newer: Mapping[str, tuple[str, ...]],
+        refused: Sequence[store.Change],
+        unreadable: Sequence[store.Change],
+        gone: Sequence[store.Change],
     ) -> tuple[str, str]:
         out = {(one.list, one.entry): "" for one in refused}
         out |= {(one.list, one.entry): text.UNREADABLE for one in unreadable}
+        out |= {(one.list, one.entry): text.GONE for one in gone}
         said = facts(run, rows, len(earlier.difference(out)), out)
         return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
 

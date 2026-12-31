@@ -21,10 +21,14 @@ B = Change("test-results", "b", "b,pass", "b,fail")
 
 
 def text(
-    newer: Mapping[str, tuple[str, ...]], refused: Sequence[Change], unreadable: Sequence[Change]
+    newer: Mapping[str, tuple[str, ...]],
+    refused: Sequence[Change],
+    unreadable: Sequence[Change],
+    gone: Sequence[Change],
 ) -> tuple[str, str]:
     out = f", refused: {[one.entry for one in refused]}" if refused else ""
     out += f", unreadable: {[one.entry for one in unreadable]}" if unreadable else ""
+    out += f", gone: {[one.entry for one in gone]}" if gone else ""
     return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}{out}"
 
 
@@ -224,6 +228,16 @@ def test_a_row_a_line_nobody_can_read_holds_back_is_named_apart_and_alone_writes
     write(github, A, B)
     assert github.branch().files[TESTS] == held.replace("b,pass", "b,fail")
     assert github.pulls[0]["body"] == "newer: [], unreadable: ['a']"
+
+
+def test_a_row_that_left_the_list_is_named_apart_and_alone_writes_nothing() -> None:
+    left = HEAD + "b,pass\n"
+    github = GitHub({**FILES, TESTS: left})
+    assert refusal(github, A) == writer.NOTHING_CHANGED
+    assert github.writes == []
+    write(github, A, B)
+    assert github.branch().files[TESTS] == left.replace("b,pass", "b,fail")
+    assert github.pulls[0]["body"] == "newer: [], gone: ['a']"
 
 
 def test_a_repository_without_develop_or_with_an_unreadable_answer_is_named() -> None:

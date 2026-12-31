@@ -415,11 +415,23 @@ def test_a_row_of_an_earlier_run_such_a_line_holds_back_is_not_finished_either(
     assert not any("Newer on develop" in line for line in body)
 
 
-@pytest.mark.parametrize("case", ["unreadable", "unsound"])
+def test_a_row_that_left_the_list_is_not_finished_and_says_so(scene: Scene) -> None:
+    """Nobody renewed it on develop, and it is not counted as entered."""
+    scene.github.develop(files(green="fail"))
+    scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TESTS] == f"{RUNS}{ran('green', AT, 'pass')}\n"
+    body = scene.body()
+    assert {"- Test runs: 1 green, 0 red", "**Not finished: 1**", f"| `red` | {text.GONE} |"} <= set(body)
+    assert not any("Newer on develop" in line or "From good to bad" in line for line in body)
+
+
+@pytest.mark.parametrize("case", ["unreadable", "gone", "unsound"])
 def test_a_run_none_of_whose_lines_can_be_entered_has_nothing_to_propose(scene: Scene, case: str) -> None:
-    """Each line of develop needs repair, or none the VM brought says what it measured."""
-    if case == "unreadable":
-        scene.github.develop({**files(), TESTS: f"{RUNS}{torn(ran('red', OLD, 'pass'))}\n"})
+    """Each line of develop needs repair or is gone, or none the VM brought says what it measured."""
+    if case != "unsound":
+        held = f"{torn(ran('red', OLD, 'pass'))}\n" if case == "unreadable" else ""
+        scene.github.develop({**files(), TESTS: f"{RUNS}{held}"})
         run = scene.run(result("red", "fail", "pass"))
     else:
         was, becomes = ran("red", OLD, "pass"), ran("red", AT, "pass")
