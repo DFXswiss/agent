@@ -74,8 +74,15 @@ RUN_S = 0.3
 SECONDS = 90
 DRAIN_S = 180
 SLICE_S = 0.1
-OTHER_EVERY_S = 1.0
-"""Beside the operations each device writes one bundle of other items this often (`Device.others`)."""
+OTHER_EVERY_S = 2.0
+"""Beside the operations each device writes one bundle of other items this often (`Device.others`): about two items a
+second, as in production (12,600 in ten minutes on 2026-12-31, 12:42 UTC)."""
+METER_EVERY_S = 5.0
+METERED = 50
+"""The runner's meter: every `METER_EVERY_S` one `runtime` item for each holder of a running VM, in one push. So about
+four of five items are of this kind, as in production then (54,080 of 66,700, 81 %)."""
+CHARGED = 6
+"""The devices that are platform devices whose VMs are charged; the others are the organization's (`--charged`)."""
 HUB_CORES, DATABASE_CORES = {0, 1}, {2, 3}
 MAX_ITEMS, HEADROOM, LEAST = 500, 4, 32
 """The size of a runner's batch (`agent_runner.sync.push`)."""
@@ -153,32 +160,42 @@ class Device:
 
     def others(self) -> list[Json]:
         """What a session writes beside its operations: an output, use, a measurement, and in turn an audited status."""
-        from agent_hub.crypto.encoding import format_time
         from tests.platform.hub.outbox.support import item, sample, usage_body
 
         outbox, session = self.ops.outbox, self.sessions[self.turn % SESSIONS]
         self.turn += 1
-        end = outbox.hub.clock()
         task = outbox.scene.sessions[session][0]
-        ran = {
-            "session_id": session,
-            "vm_id": f"vm-{self.index:08x}",
-            "vm_kind": "session",
-            "size": "session",
-            "from": format_time(end - timedelta(seconds=5)),
-            "to": format_time(end),
-            "runtime_ms": 5000,
-        }
         found = [
             outbox.event(0, outbox.scene.session_event(self.actor, session)),
-            item(0, "usage", usage_body(session)),
+            item(0, "usage", {**usage_body(session), "access_origin": "own"}),
             item(0, "metrics", {"samples": [sample("session", session, outbox.now())]}),
-            item(0, "runtime", ran),
             outbox.event(0, outbox.scene.session_event(self.actor, session)),
         ]
         if self.turn % 4 == 0:
             status = outbox.scene.wg_event(self.actor, "session.status", task=task, session=session)
             found.append(outbox.event(0, status))
+        return found
+
+    def metered(self) -> list[Json]:
+        """One tick of the runner's meter (`agent_runner.billing.meter`): a `runtime` item for each holder."""
+        from agent_hub.crypto.encoding import format_time
+        from tests.platform.hub.outbox.support import item
+
+        end = datetime.now(UTC)
+        ran = {
+            "vm_kind": "session",
+            "cpus": 2,
+            "memory_mib": 4096,
+            "disk_gib": 30,
+            "from": format_time(end - timedelta(seconds=METER_EVERY_S)),
+            "to": format_time(end),
+            "runtime_ms": int(METER_EVERY_S * 1000),
+            "triggered_by": self.ops.scene.writer.id,
+        }
+        found = []
+        for at in range(METERED):
+            holder = {"session_id": self.sessions[at % SESSIONS], "vm_id": f"vm-{self.index:04x}{at:04x}"}
+            found.append(item(0, "runtime", {**ran, **holder}))
         return found
 
     def write(self, *items: Json, ends: str | None = None) -> None:
@@ -247,8 +264,30 @@ class Device:
         self.write(event, step("succeeded", result_event_id=result["header"]["id"]), ends=operation)
 
 
-def build(database: Any, operations: int, bundles: int) -> tuple[list[Device], str]:
-    """An organization with the devices, their sessions and everything they will send."""
+def charge(desk: Any, devices: list[str], now: datetime) -> None:
+    """`devices` as platform devices whose VMs are charged, a price list and an exchange rate in force."""
+    from psycopg.types.json import Jsonb
+    from tests.platform.hub.billing.support import package_list
+
+    desk.execute(
+        "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6' WHERE id = ANY(%s::uuid[])", devices
+    )
+    desk.execute(
+        "INSERT INTO hub.price_list (version, valid_from, document, created_at) VALUES (1, %s, %s, %s)",
+        now - timedelta(days=1),
+        Jsonb(package_list()),
+        now,
+    )
+    desk.execute(
+        "INSERT INTO hub.fx_rate (n, day, chf_per_usd_e8, source, set_at, actor)"
+        " VALUES (1, %s, 88120000, 'BAZG', %s, 'operator')",
+        (now - timedelta(days=2)).date(),
+        now,
+    )
+
+
+def build(database: Any, operations: int, bundles: int, charged: int) -> tuple[list[Device], str]:
+    """An organization with the devices, their sessions and everything they will send but the meter's items."""
     from agent_core.record.connection import parse_connection_string
     from agent_hub.config import load_config
     from agent_hub.crypto.encoding import format_time
@@ -285,6 +324,8 @@ def build(database: Any, operations: int, bundles: int) -> tuple[list[Device], s
             desk.execute(
                 "UPDATE hub.device SET owner_org = %s WHERE id = ANY(%s::uuid[])", desk.org, [a.id for a in actors]
             )
+            if charged:
+                charge(desk, [actor.id for actor in actors[:charged]], started)
             devices = []
             for index, actor in enumerate(actors):
                 desk.online(actor)
@@ -423,6 +464,8 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
             thread.start()
         gaps, started = random.Random(f"operations {rate}"), time.perf_counter()
         due, others, asked = started, started, []
+        # the meters of the devices tick apart, as their runners started apart
+        ticks = [started + METER_EVERY_S * at / len(devices) for at in range(len(devices))]
         while True:
             now = time.perf_counter()
             if now >= started + seconds:
@@ -432,12 +475,16 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
                     if device.bundles:
                         device.write(*device.bundles.popleft())
                 others += OTHER_EVERY_S
+            for at, tick in enumerate(ticks):
+                if now >= tick:
+                    devices[at].write(*devices[at].metered())
+                    ticks[at] += METER_EVERY_S
             if now >= due:
                 device = devices[len(asked) % len(devices)]
                 if device.registrations:
                     asked.append(working.submit(device.operate, client))
                 due += gaps.expovariate(rate / 60)
-            time.sleep(max(0.0, min(due, others) - time.perf_counter()))
+            time.sleep(max(0.0, min(due, others, *ticks) - time.perf_counter()))
         left = sum(len(device.queue) for device in devices)
         open_operations = sum(not one.done() for one in asked) + sum(len(device.begun) for device in devices)
         for one in asked:
@@ -460,6 +507,11 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
     stored = [count for device in devices for count in device.stored]
     print(f"\nOperations asked: {len(asked)}; when the load ended {open_operations} were open and {left} items queued,")
     print(f"which took {drained:.1f} s more. Items a push stored: mean {sum(stored) / max(1, len(stored)):.1f}")
+    kinds: Counter[str] = Counter()
+    for name, count in answers.items():
+        if name.endswith(" ok"):
+            kinds[name.split()[0]] += count
+    print(f"Share of the `runtime` items among the stored ones: {kinds['runtime'] / max(1, kinds.total()):.0%}")
     print(f"Lag of an item in the queue of its device: {spread([lag for d in devices for lag in d.lags])}")
     ends = [end for device in devices for end in device.ends]
     print(f"From the registration to the stored end (it runs {RUN_S} s): {spread(ends)}")
@@ -484,6 +536,7 @@ def main() -> int:
     parser.add_argument("--title", default="hub")
     parser.add_argument("--events", type=int, default=EVENTS, help="the events in the database")
     parser.add_argument("--database-cores", type=int, default=len(DATABASE_CORES), help="the cores of the database")
+    parser.add_argument("--charged", type=int, default=CHARGED, help="the devices whose VMs are charged")
     parser.add_argument("--seconds", type=float, default=SECONDS)
     parser.add_argument("--phases", nargs="+", default=["65", "65+100x2", "65+100x4"])
     options = parser.parse_args()
@@ -499,7 +552,8 @@ def main() -> int:
     each = int(sum(rate * options.seconds / 60 * 1.3 for rate in rates) / DEVICES) + 5
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        devices, org = build(database, each, int(options.seconds / OTHER_EVERY_S + 2) * len(rates))
+        bundles = int(options.seconds / OTHER_EVERY_S + 2) * len(rates)
+        devices, org = build(database, each, bundles, min(options.charged, DEVICES))
         fill(database, org, devices[0].ops.scene.wg, options.events)
         load.present(database)
         cores = set(range(min(DATABASE_CORES), min(DATABASE_CORES) + options.database_cores))

@@ -947,7 +947,7 @@ def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> E
     return effects
 
 
-def _shortened(planned:Sequence[Planned], limit: int) -> int:
+def _shortened(planned: Sequence[Planned], limit: int) -> int:
     """How many of `planned` a part of at most `limit` new items takes: up to the first new item over it."""
     taken = 0
     for at, entry in enumerate(planned):

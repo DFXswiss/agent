@@ -1,0 +1,155 @@
+"""U-HUB-billing-together (ADR-1191): the runtime charges of a push are read for once and written in one statement
+(`agent_hub.billing.charges`).
+
+- The stored rows are those the items booked one by one, over two prices, two exchange rates and every kind of person.
+- The statements of a push do not grow with its charged items, and these share a part with events.
+- A charge the key refuses adds to no sum.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.billing import charges
+from agent_hub.crypto.encoding import format_time
+from agent_hub.outbox import process, runtime
+from agent_hub.outbox.bodies import RawItem
+from tests.platform.hub.billing.support import Bill, package_list, price_list
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import item
+from tests.platform.hub.outbox.test_push_end import WHOLE, Sent, sent
+
+__all__ = ["sent"]
+
+STORED = {
+    "charge": "SELECT org_id::text, wg_id::text, task_id::text, session_id::text, device_id::text, origin_seq, part,"
+    " kind, at, amount_micro_usd, price_version, quantity::text, fx_n, fx_day, chf_per_usd_e8, amount_micro_chf,"
+    " triggered_by::text FROM hub.charge ORDER BY origin_seq, part",
+    "pending": "SELECT c.origin_seq, p.org_id::text, p.amount_micro_usd FROM hub.charge_pending p"
+    " JOIN hub.charge c ON c.id = p.charge_id ORDER BY 1",
+    "daily": "SELECT t::text FROM hub.charge_daily t ORDER BY 1",
+    "person": "SELECT t::text FROM hub.charge_person_daily t ORDER BY 1",
+    "figures": "SELECT session_id::text, sum(charged_micro_usd) FROM hub.session_figure_delta GROUP BY 1 ORDER BY 1",
+}
+
+
+def _stored(connection: Any) -> dict[str, list[tuple[Any, ...]]]:
+    return {name: connection.execute(query).fetchall() for name, query in STORED.items()}
+
+
+def _held(bill: Bill, seq: int, session: str, ago: timedelta = timedelta(0), **fields: Any) -> Json:
+    """A `runtime` item of 5 s that ended `ago`, as a runner of the VM packages sends it."""
+    end = bill.hub.clock() - ago
+    body: Json = {
+        "session_id": session,
+        "vm_id": "vm-0000c001",
+        "vm_kind": "session",
+        "cpus": 2,
+        "memory_mib": 4096,
+        "disk_gib": 30,
+        "from": format_time(end - timedelta(seconds=5)),
+        "to": format_time(end),
+        "runtime_ms": 5000,
+        "triggered_by": None,
+    }
+    return item(seq, "runtime", {**body, **fields})
+
+
+def test_a_push_stores_the_charges_its_items_booked_one_by_one(bill: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
+    outbox, scene = bill.meter.outbox, bill.scene
+    bill.platform()
+    task, first = bill.meter.session("platform")
+    _other, second = bill.meter.session("platform")
+    scene.append(scene.writer, scene.prompt(scene.writer, task))
+    now = bill.hub.clock()
+    bill.add_prices(price_list(), now - timedelta(days=2), version=1)
+    change = now - timedelta(minutes=2)
+    bill.add_prices(price_list(), change, version=2)
+    bill.add_prices(package_list(), change, version=3)  # begins with version 2: the higher one is in force
+    bill.set_rate((now - timedelta(days=2)).date().isoformat(), 88_120_000)
+    bill.set_rate(now.date().isoformat(), 91_000_000)
+    writer, stranger = scene.writer.id, scene.stranger.id
+    items = [
+        _held(bill, 1, second),
+        _held(bill, 2, first, triggered_by=writer),
+        _held(bill, 3, first, triggered_by=stranger),  # wrote no prompt
+        _held(bill, 4, second, triggered_by=writer),  # wrote none of this task
+        _held(bill, 5, first, timedelta(minutes=5), triggered_by=writer),  # the first price
+        _held(bill, 6, first, timedelta(minutes=2)),  # ends as the second one begins
+        _held(bill, 7, second, timedelta(days=1), vm_kind="work", vm_id="wvm-0000c002"),  # the first exchange rate
+        _held(bill, 8, second, timedelta(days=3)),  # before the first price: free
+        _held(bill, 9, first, triggered_by=writer, runtime_ms=1),
+        item(10, "runtime", {**_held(bill, 10, first)["body"], "runtime_ms": 5001}),  # longer than its interval
+    ]
+    root = bill.hub.config.platform_root_key
+    with (
+        monkeypatch.context() as patch,
+        bill.hub.pool.connection() as connection,
+        connection.transaction(force_rollback=True),
+    ):
+        patch.setattr(runtime, "_quiet", lambda _push, _body: False)  # every item books its own charge, as before
+        for found in items:
+            raw = [RawItem.model_validate(found)]
+            process.process(connection, UUID(bill.device.id), raw, now=now, root_key=root)
+        wanted = _stored(connection)
+    answers = outbox.push(*items, pace=False).json()["results"]
+    assert [answer["status"] for answer in answers] == ["ok"] * 9 + ["rejected"]
+    with bill.hub.pool.connection() as connection:
+        stored = _stored(connection)
+    assert stored == wanted
+    assert [row[5] for row in stored["charge"]] == [1, 2, 3, 4, 5, 6, 7, 9]
+    assert {row[5]: row[10] for row in stored["charge"]} == {1: 3, 2: 3, 3: 3, 4: 3, 5: 1, 6: 3, 7: 1, 9: 3}
+    assert [row[5] for row in stored["charge"] if row[16] is not None] == [2, 5, 9]
+    assert len({row[12] for row in stored["charge"]}) == 2  # two exchange rates
+
+
+def test_the_statements_of_a_push_do_not_grow_with_its_charged_items(bill: Bill, sent: Sent) -> None:
+    outbox = bill.meter.outbox
+    bill.platform()
+    bill.add_prices()
+    sessions = [bill.meter.session("platform")[1] for _ in range(5)]
+    outbox.ok(outbox.output(1, sessions[0]), _held(bill, 2, sessions[0]))
+    seq, found = 2, {}
+    for vms in (1, 10, 50):
+        items = [outbox.output(seq + 1, sessions[0])]
+        items += [
+            _held(bill, seq + 2 + vm, sessions[vm % 5], vm_id=f"vm-0000c1{vm:02x}", triggered_by=bill.scene.writer.id)
+            for vm in range(vms)
+        ]
+        items.append(outbox.output(seq + 2 + vms, sessions[0]))  # an event behind them ends no part
+        seq += len(items)
+        sent.runs.clear()
+        assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
+        assert sent.runs == [WHOLE]
+        assert sent.all.count(charges.WRITE) == 1
+        assert not [text for text in sent.all if "SAVEPOINT" in text.upper()]
+        found[vms] = len(sent.all)
+    print(f"statements of a push with 1, 10 and 50 charged runtime items: {found}")
+    assert len(set(found.values())) == 1, found
+    assert len(bill.charges()) == 1 + 1 + 10 + 50
+
+
+def test_a_charge_the_key_refuses_adds_to_no_sum(bill: Bill) -> None:
+    outbox = bill.meter.outbox
+    bill.platform()
+    bill.add_prices()
+    session = bill.meter.session("platform")[1]
+    bill.execute(
+        "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
+        " amount_micro_usd, price_version, quantity) SELECT %s, org_id, wg_id, task_id, id, %s, 1, 'runtime', %s, 1, 1,"
+        " '{}' FROM hub.session WHERE id = %s",
+        new_id(),
+        bill.device.id,
+        bill.hub.clock(),
+        session,
+    )
+    outbox.ok(_held(bill, 1, session), _held(bill, 2, session))
+    [(amount, held)] = bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_daily")
+    assert (len(bill.charges()), held) == (2, 5000)
+    assert bill.pending() == amount == bill.charges()[-1][1]
+    assert bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_person_daily") == [(amount, 5000)]

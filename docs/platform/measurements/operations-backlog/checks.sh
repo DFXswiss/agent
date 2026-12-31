@@ -54,6 +54,7 @@ TESTS=(
   tests/platform/hub/outbox/test_{early_items,push_end,rules,items,unlogged_kinds,copies_in_flight}.py
   tests/platform/hub/outbox/test_{runtime_batch,runtime_push_hold}.py
   tests/platform/hub/audit/test_turns.py
+  tests/platform/hub/billing/test_{charges_together,bookings,routes,reservations,fx,packages,prices}.py
   tests/platform/hub/operations/test_{waiting,outbox,register,push_report_lane}.py
   tests/platform/hub/macbooking/test_{lock_order,holder_end}.py
   tests/platform/hub/events/test_{event_batch,append}.py

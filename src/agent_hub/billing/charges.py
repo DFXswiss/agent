@@ -1,0 +1,162 @@
+"""The runtime charges of one push, read for and written together (ADR-1191, task 01a2cba7).
+
+A runner's meter sends one `runtime` item per holder of every running VM every 5 s, so most items of a device's outbox
+are of this kind. On a platform device whose VMs are charged each of them used to run statements of its own: a
+savepoint, the price list with its whole document parsed again, the exchange rate, the person of the item and four
+writes. Such an item could not stand beside an event either, so a push that alternated between the two ended after a few
+items.
+
+- `read` gets what the charges of a push need in one pipeline before the first item runs (`agent_hub.outbox.runtime`):
+  the price lists in force over the items' times, the exchange rate of each time and, for each session with the person
+  an item names, the user the consumption belongs to. The price lists are append-only and never start in the past, so
+  one added meanwhile starts after every one of these times.
+- `write` stores the charges with the rows that follow from them - the pending charge, the day's sum, the person's sum -
+  in one statement at the end of the push (`agent_hub.outbox.base.ItemContext.together`). A charge the key refuses
+  (`device_id, origin_seq, part`) adds to none of them, as when each item wrote its own rows.
+
+The rules of a charge - what is charged, by which price - are those of `agent_hub.billing.outbox`. The items of a
+dedicated Mac and those of a session unknown when the push read are booked there one by one.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.billing import fx, prices
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.ids import uuid7
+
+if TYPE_CHECKING:
+    from agent_hub.outbox.base import PushContext
+    from agent_hub.outbox.bodies import RuntimeBody
+
+Connection = psycopg.Connection[Any]
+
+PERSONS = (
+    "SELECT q.session_id, q.person, u.id FROM unnest(%s::uuid[], %s::uuid[]) AS q (session_id, person)"
+    " JOIN hub.session s ON s.id = q.session_id"
+    " CROSS JOIN LATERAL (SELECT COALESCE((SELECT a.user_id FROM hub.agent a WHERE a.id = q.person), q.person) AS id) u"
+    " CROSS JOIN LATERAL (SELECT 1 FROM hub.event e JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
+    " WHERE e.task_id = s.task_id AND e.kind = 'prompt'"
+    " AND (e.author_id = u.id OR e.author_id IN (SELECT id FROM hub.agent WHERE user_id = u.id)) LIMIT 1) wrote"
+)
+"""`agent_hub.billing.outbox.attributed` for many items: per session and person an item names the user that person acts
+for, when that user or one of the user's agents wrote a prompt of the session's task. The `LIMIT` keeps the search one
+probe of a task's prompts per pair, never a scan of all prompts."""
+
+WRITE = (
+    "WITH added AS (INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, part, kind,"
+    " at, amount_micro_usd, price_version, quantity, fx_n, fx_day, chf_per_usd_e8, amount_micro_chf, triggered_by)"
+    " SELECT r.id, r.org_id, r.wg_id, r.task_id, r.session_id, %s::uuid, r.origin_seq, 0, 'runtime', r.at, r.amount,"
+    " r.price_version, r.quantity::jsonb, r.fx_n, r.fx_day, r.rate, r.chf, r.person"
+    " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::bigint[], %s::timestamptz[],"
+    " %s::bigint[], %s::integer[], %s::text[], %s::integer[], %s::date[], %s::bigint[], %s::bigint[], %s::uuid[])"
+    " AS r (id, org_id, wg_id, task_id, session_id, origin_seq, at, amount, price_version, quantity, fx_n, fx_day,"
+    " rate, chf, person) ORDER BY r.origin_seq ON CONFLICT (device_id, origin_seq, part) DO NOTHING"
+    " RETURNING id, org_id, wg_id, device_id, (at AT TIME ZONE 'UTC')::date AS day, amount_micro_usd,"
+    " (quantity->>'runtime_ms')::bigint AS held, triggered_by),"
+    " pending AS (INSERT INTO hub.charge_pending (charge_id, org_id, amount_micro_usd)"
+    " SELECT id, org_id, amount_micro_usd FROM added),"
+    " daily AS (INSERT INTO hub.charge_daily (org_id, day, wg_id, device_id, kind, amount_micro_usd, quantity)"
+    " SELECT org_id, day, wg_id, device_id, 'runtime', sum(amount_micro_usd), sum(held) FROM added"
+    " GROUP BY org_id, day, wg_id, device_id ORDER BY org_id, day, wg_id"
+    " ON CONFLICT (org_id, day, wg_id, device_id, kind) DO UPDATE"
+    " SET amount_micro_usd = hub.charge_daily.amount_micro_usd + EXCLUDED.amount_micro_usd,"
+    " quantity = hub.charge_daily.quantity + EXCLUDED.quantity)"
+    " INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
+    " SELECT org_id, day, COALESCE(triggered_by, %s::uuid), 'runtime', sum(amount_micro_usd), sum(held) FROM added"
+    " GROUP BY 1, 2, 3 ORDER BY 1, 2, 3 ON CONFLICT (org_id, day, user_id, kind) DO UPDATE"
+    " SET amount_micro_usd = hub.charge_person_daily.amount_micro_usd + EXCLUDED.amount_micro_usd,"
+    " quantity = hub.charge_person_daily.quantity + EXCLUDED.quantity"
+)
+"""The charges and what follows from them (module docstring). Only the rows of `charge_person_daily` are written by
+pushes of other devices as well: locked in the order of their key."""
+
+
+@dataclass(frozen=True)
+class Known:
+    """What the charges of a push's `runtime` items need (`read`)."""
+
+    versions: Sequence[prices.Version] = ()
+    """The price lists in force at any of the items' times, in the order they begin; of two that begin at once the
+    higher version last."""
+    rates: Mapping[datetime, fx.Rate] | None = None
+    persons: Mapping[tuple[str, str], UUID] | None = None
+
+    def version(self, at: datetime) -> prices.Version | None:
+        """`agent_hub.billing.prices.in_force` at one of the times `read` was asked for."""
+        return next((found for found in reversed(self.versions) if found.valid_from <= at), None)
+
+    def rate(self, at: datetime) -> fx.Rate | None:
+        """`agent_hub.billing.fx.rate_for` at one of the times `read` was asked for."""
+        return (self.rates or {}).get(at)
+
+    def person(self, session: str, named: str | None) -> UUID | None:
+        """`agent_hub.billing.outbox.attributed` for the session's task and the person an item names."""
+        return None if named is None else (self.persons or {}).get((session, named))
+
+
+@dataclass(frozen=True)
+class Charge:
+    """The charge of one `runtime` item (part 0), left for the end of its push (`write`)."""
+
+    ids: tuple[UUID, UUID, UUID, UUID]
+    """The organization, the workgroup, the task and the session."""
+    origin_seq: int
+    at: datetime
+    amount: int
+    version: int
+    quantity: Mapping[str, Any]
+    rate: fx.Rate | None
+    person: UUID | None
+
+
+def read(connection: Connection, bodies: Collection[RuntimeBody], now: datetime) -> Known:
+    """What the charges of the `runtime` items `bodies` need, in one pipeline (module docstring). An item whose end is
+    no real date is refused before it is charged (`agent_hub.billing.outbox.book_runtime`)."""
+    times = sorted({at for body in bodies if (at := _charged_at(body, now)) is not None})
+    if not times:
+        return Known()
+    named = sorted({(body.bearer_id, body.triggered_by) for body in bodies if body.triggered_by is not None})
+    with connection.pipeline():
+        versions = prices.between_sent(connection, times[0], times[-1])
+        rates = fx.rates_sent(connection, times)
+        asked = connection.execute(PERSONS, ([s for s, _p in named], [p for _s, p in named])) if named else None
+    persons = {} if asked is None else {(str(session), str(person)): user for session, person, user in asked.fetchall()}
+    return Known(versions(), rates(), persons)
+
+
+def _charged_at(body: RuntimeBody, now: datetime) -> datetime | None:
+    try:
+        return min(parse_time(body.to), now)
+    except CryptoError:
+        return None
+
+
+def write(push: PushContext, rows: list[Charge]) -> None:
+    """The writer of the charges the push's items left (`WRITE`), one statement whatever their number."""
+    values = [
+        (
+            uuid7(int(row.at.timestamp() * 1000)),
+            *row.ids,
+            row.origin_seq,
+            row.at,
+            row.amount,
+            row.version,
+            json.dumps(dict(row.quantity)),
+            *fx.converted(row.rate, row.amount),
+            row.person,
+        )
+        for row in rows
+    ]
+    unattributed = UUID(int=0)  # `agent_hub.billing.outbox.UNATTRIBUTED`: a primary key holds no NULL
+    columns = [list(column) for column in zip(*values, strict=True)]
+    push.connection.execute(WRITE, [push.device, *columns, unattributed])

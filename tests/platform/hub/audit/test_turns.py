@@ -5,20 +5,36 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import pytest
 
+from agent_core.record.connection import parse_connection_string
 from agent_hub.audit import turns
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.db.pool import DEVICE_POOL_MAX
+from agent_hub.db.pool import DEVICE_POOL_MAX, open_pool
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.lock_waits import LIMIT, STEP
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.outbox.conftest import desk, fleet, fresh_chains, fresh_state, outbox, published, world
 from tests.platform.hub.outbox.support import Outbox
 
 __all__ = ["desk", "fleet", "fresh_chains", "fresh_state", "outbox", "published", "world"]
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[Any]:
+    """The hub's pool with as many connections as the served hub's device lane. The four of the other suites' pool
+    would bound the waiting registrations themselves, and leave no connection to look at them."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=DEVICE_POOL_MAX)
+    try:
+        yield pool
+    finally:
+        pool.close()
 
 
 def test_no_more_than_the_turns_run_at_once_in_the_order_of_the_calls() -> None:
@@ -102,21 +118,35 @@ def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_cal
     outbox: Outbox, fleet: Fleet
 ) -> None:
     """Another writer holds the audit lock and more registrations arrive than the pool has connections: only their turns
-    wait in the database, and all of them are answered once the lock is free."""
+    wait in the database, another call gets a connection at once, and all of them are answered once the lock is
+    free."""
     ops = Ops(outbox, fleet)
     session = ops.session()[1]
     bodies = [ops.request(session) for _ in range(DEVICE_POOL_MAX + 2)]
-    pool = ops.hub.pool
+    pool, most = ops.hub.pool, turns.REGISTRATIONS.most
     with ThreadPoolExecutor(len(bodies)) as callers:
         with pool.connection() as other, other.transaction():
             other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
             answers = [callers.submit(ops.register, body) for body in bodies]
-            until_waiting(pool, what="the registrations (for the audit lock)")
-            threading.Event().wait(0.5)
-            waiting = other.execute(
-                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",
-                (AUDIT_LOCK,),
-            ).fetchone()
-        assert waiting is not None
-        assert 1 <= waiting[0] <= turns.REGISTRATIONS.most
+            # asked on the holder's own connection: the wait for the scene needs none of the pool it judges
+            until = time.monotonic() + LIMIT
+            while _waiting(other) < most:
+                early = [answer.result().text for answer in answers if answer.done()]
+                assert not early, f"registrations ended before the audit lock: {early}"
+                assert time.monotonic() < until, f"{_waiting(other)} of {most} registrations wait for the audit lock"
+                time.sleep(STEP)
+            time.sleep(0.5)
+            assert _waiting(other) == most
+            with pool.connection(timeout=5) as beside:
+                assert beside.execute("SELECT 1").fetchone() == (1,)
         assert [answer.result(30).json() for answer in answers] == [{"state": "accepted"}] * len(bodies)
+
+
+def _waiting(connection: Any) -> int:
+    """How many transactions of this database wait for the audit lock now."""
+    found = connection.execute(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s"
+        " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+        (AUDIT_LOCK,),
+    ).fetchone()
+    return int(found[0])

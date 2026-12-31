@@ -137,6 +137,9 @@ Decision:
 5. The tasks of the reported steps are settled once a part, after its last item, and a step sends its statements in two pipelines.
    Every answer the hub waits for behind the audit lock also costs a wait for the interpreter, so the lock is held for fewer of them.
    A task whose operation begins and ends in one part keeps no transition in between.
+6. The `runtime` items of a charged device are read for and booked once a part, as those of every other device (`agent_hub.billing.charges`).
+   Four of five items in production are of this kind, and each of them ran its own statements and ended a part beside an event.
+   The items of a dedicated Mac stay as they were: they follow the rows of a booking.
 
 Rejected:
 
