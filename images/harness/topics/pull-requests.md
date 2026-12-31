@@ -34,10 +34,14 @@ In this order, before you write the first file:
 
 ## A fork
 
-- When the account may only read the repository, branch, commit and push go to its fork by themselves.
+- When the account may only read the repository, the platform writes with another account of the task that may write
+  it, and only without one branch, commit and push go to a fork.
   Keep naming the original repository.
-- `repo_read_only` means that no fork can be used either: finish what needs no write, then say in your answer what
-  you did not do and why.
+- An answer with `fork_notice` means a fork: no light check starts there and the hub does not merge it.
+  Do not wait for the checks; say in your answer what the notice names.
+- `repo_read_only` with a `github_identity` in its message: request the operation again with that identity.
+  Without one no fork can be used either: finish what needs no write, then say in your answer what you did not do
+  and why.
 
 ## Work on top of another pull request
 
