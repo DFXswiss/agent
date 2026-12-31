@@ -1140,6 +1140,7 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:person",
         "held:stage",
         "held:asked",
+        "held:rules_release",
     }
 
 
