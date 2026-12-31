@@ -94,7 +94,7 @@ def _count(context: Any, org: UUID) -> str:
 def _after_failure() -> float:
     """The wait after one more failed pass (module docstring)."""
     # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
-    wait = min(AGAIN_SECONDS * 2 ** min(_failed[0], 16), INTERVAL_SECONDS)
+    wait: float = min(AGAIN_SECONDS * 2 ** min(_failed[0], 16), INTERVAL_SECONDS)
     _failed[0] += 1
     return wait
 

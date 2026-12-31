@@ -746,7 +746,9 @@ def test_the_safety_net_logs_a_changed_access_whose_event_was_lost(
     world, org = bars_world(desk, seed, monkeypatch), UUID(str(desk.scene.org))
     monkeypatch.setattr(readers, "ASKED", readers.Asked())
     row = {"wg": world.wg, "user": str(desk.scene.reader.id)}
-    change = "UPDATE hub.wg_access SET revoked_seq = %s WHERE wg_id = %%(wg)s AND user_id = %%(user)s"
+
+    def revoked(seq: str) -> None:
+        seed.run(f"UPDATE hub.wg_access SET revoked_seq = {seq} WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
 
     def lost() -> int:
         caplog.clear()
@@ -755,9 +757,9 @@ def test_the_safety_net_logs_a_changed_access_whose_event_was_lost(
         return caplog.text.count("event lost")
 
     assert lost() == 0
-    seed.run(change % "granted_seq + 1", row)
+    revoked("granted_seq + 1")
     assert (lost(), lost()) == (1, 0)
-    seed.run(change % "NULL", row)
+    revoked("NULL")
     readers.ask(org)
     assert lost() == 0
 
