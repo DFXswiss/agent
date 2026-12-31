@@ -371,6 +371,15 @@ def _suite(run: Any) -> Check | None:
     )
 
 
+def _keep(found: dict[tuple[str, str, str], Check], check: Check) -> None:
+    """Keep `check` in `found` as the one of its kind, workflow and name: the last one listed, but of two check runs the
+    one with the higher ID, since GitHub may list a newer run that goes before an earlier one that ended."""
+    key = (check.kind, check.workflow, check.name)
+    held = found.get(key)
+    if held is None or check.kind != "check_run" or held.github_id <= check.github_id:
+        found[key] = check
+
+
 def parse_checks(nodes: Sequence[Any]) -> list[Check]:
     """The check runs, their suites and the commit statuses of one page of a head's rollup contexts, without the check
     runs of the hub's own App that only show a run (`agent_hub.dfx_app.display`, ADR-3794)."""
@@ -413,7 +422,7 @@ def parse_checks(nodes: Sequence[Any]) -> list[Check]:
             raise AnswerInvalid("context")
         for check in checks:
             if check is not None:
-                found[(check.kind, check.workflow, check.name)] = check
+                _keep(found, check)
     return list(found.values())
 
 
@@ -429,7 +438,7 @@ def branch_checks(nodes: Sequence[Any]) -> list[Check]:
         except AnswerInvalid:
             continue
         for check in checks:
-            found[(check.kind, check.workflow, check.name)] = check
+            _keep(found, check)
     return list(found.values())
 
 

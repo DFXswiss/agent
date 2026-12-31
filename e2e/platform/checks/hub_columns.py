@@ -100,7 +100,7 @@ CATEGORIES: dict[str, str] = {
     "corelists": "The lists of test results and response times of a core repository (ADR-2784) and the tests it skips "
     "(ADR-3234): paths, names of test runs and endpoints, results, times",
     "measuring": "Measuring runs of a core repository (ADR-2852): commits, test runs, endpoints, the lines the "
-    "repository's own script printed, the download links of a run",
+    "repository's own script printed, the text of its pull request, the download links of a run",
     "conflictfix": "Orders to fix a merge conflict of a core pull request (ADR-1088): commits, base branch, the text "
     "the hub built, state, session, times",
     "overview": "Repository overview (ADR-1035, no longer written): entry IDs, opaque tags, states, counts, times; "
@@ -268,7 +268,7 @@ device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory
   free_milli:number free_binding:code free_cpu_milli:number free_memory_milli:number free_disk_milli:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids disconnected_at:time
-  runner_reported:flag reported_states:json@tasks
+  runner_reported:flag reported_states:json@tasks worked_at:json@tasks
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
   credential_id:uuid
@@ -650,6 +650,8 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
   priority:number result:json
+ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
+  asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
   state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag past_review:flag
   unserved_by:uuid by_admin:flag waiting:code by_hub:flag
@@ -919,7 +921,7 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
   enter_job_id:uuid was:clear becomes:clear milliseconds:number
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
-  beside_heads:codes follows_sha:code text_base:code
+  beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
   device_cores:number total_vms:number total_cores:number
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear

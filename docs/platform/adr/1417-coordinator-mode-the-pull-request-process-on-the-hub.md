@@ -367,6 +367,7 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
   Such a job is undelivered, or delivered to a session while the hub has received no `working` transition of that session since the delivery (`store._running`): the device reports a delivery as soon as the guest registered the prompt, before the session's `working` arrives, and a `suspended` session it resumed for the prompt reports `resuming` and `idle` before it.
   That hold ends at the latest `DELIVERY_BOUND` (15 minutes) after the delivery, also when no `working` comes; the newest `working` is read through the partial index `session_transition_working`.
   The decisions of a pass are taken in order, the newest pull request first; only a new `hand_back` waits while another pull request of the task holds such a job, and its state stays as it was.
+  A job for the rows of the heavy runs that stale facts hide ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9) is handed over in no turn, so a new `hand_back` does not wait for it (amended on 2026-12-31).
   One rule keeps a delivered job whose turn may still run: a decision that does not keep that job (the same job, `store._keeps`) is not taken and its state stays as it was until the hold ends, whatever the machine did with the job.
   It may have dropped it - by `closed` (closed or merged), a new head or the start (no pull request the hub keeps) - or replaced it with a new job of its own pull request (a review result, an invalid record, a red light check, a write given back, a wait that ran out).
   A kept pull request that is closed, merged or whose link is gone is under the same rule before it is decided `closed` or dropped.
@@ -428,6 +429,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   The state drops out once the link has an outcome or the hub keeps the pull request closed.
   A hand-back whose job was delivered and whose turn may still run is kept until that turn can no longer run, and holds another hand-back of the task meanwhile (since [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) no other job; `store._held_backs`, the rule of a kept pull request that is no longer open).
   It is a job like every other: after the machine's own jobs, once the turn of no other job of the task may still run (`store._one_job`), listed until it is delivered, a session started for it when the task's session is gone (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
+  A job for the rows of the heavy runs that stale facts hide is not among these other jobs ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9; amended on 2026-12-31).
   A hand-back not confirmed within `DELIVERY_BOUND` becomes `overdue` once, as every job of the addendum "No silent stall": one row with `reason` `undelivered`, and the device is told again (`store._unconfirmed`).
   Amended by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): it is told again without an end, at growing intervals, and a resting session that never takes it is replaced.
 - **The job.**
@@ -675,6 +677,8 @@ The hub never starts the light checks of a fork's head, since its workflow files
   `CONTRIBUTING.md` leaves that to a person with write access, and a rule of security is not loosened for a report.
 - Once the light checks have a run on the head, the step goes on as for every other pull request, and its limit of six hours begins then.
 - The driver state keeps the wait (`fork_wait`): a pass whose facts cannot be read names that reason, but neither ends the wait nor asks.
+  The job for the rows of the heavy runs ends the wait as a run does, because it comes only after every light check of the head passed (amended on 2026-12-31).
+  From then on the head has the limits of every other pull request, also while its facts cannot be read.
   A state stored before that field has the wait when it names `fork_head` in `checks`.
 
 ## Addendum 2026-12-27: A session leaves the mode on

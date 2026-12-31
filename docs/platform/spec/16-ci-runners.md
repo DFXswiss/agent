@@ -2383,6 +2383,14 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
    `aggregate` (`agent/ci` alone); the
    runbook ci-controller.md §9 names the switch.
+   **As check runs** ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)): the setting `reports` chooses `statuses` (default), `check_runs` (the target) or `both`, and everything above holds for check runs with the same texts.
+   A check that waits is `queued`, one that runs `in_progress`, one that ended `completed` with `success`, `failure` or, for every `error`, `cancelled`.
+   Each phase that begins is a new check run, created in that phase, and the run before it is ended as `cancelled`; a new text or the end updates the run.
+   `agent/ci` stays `in_progress` between two checks of a head.
+   `<spool>/check-runs.json` (mode 0600) keeps over a restart which runs are the controller's; a creation without an answer is looked for before another one is sent.
+   After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
+   Where GitHub refuses check runs (`403`), the report goes out as a commit status (`ci.check_run_forbidden`).
+   Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty).
    The app's account is no setting: the controller reads the app's slug at GitHub
@@ -2496,7 +2504,7 @@ Labels are
 closed codes only, and that one commit SHA.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
-requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
+requests, contents, tarball with the codeload redirect, commit statuses, check runs, missing permissions, faults), the runner area
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
@@ -2640,7 +2648,7 @@ A pass starts the runs first and records the nights afterwards, so a record that
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
-   A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone.
+   A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone, with the commit and the text the run kept and without a read of GitHub.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
@@ -2653,8 +2661,9 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
    The question counts only from a platform device with a workgroup in an organization whose repository the platform checks; an organization's own device never silences the hub.
    No switch decides that, so stopping the service or losing its device hands over by itself.
    Time in which the hub was down itself does not count, and a hub that leads goes on leading after its own restart.
-   A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so no status stays pending.
+   A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so none of its check runs stays unfinished.
    That holds at once, also in the middle of a pass: the hub takes each head and each start only while it still leads, and a controller's question waits for that one step.
+   Those a device's controller left when it stopped the hub ends once it leads (`cicontrol.checkruns.close`), as `cancelled`, never as passed.
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
@@ -2663,7 +2672,8 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
    The output goes to the task of the pull request as before and never into the queue.
    A restart of the device's runner hands the check over to the next one (step 5 of section 18.1); one it still cuts runs again each time and counts as no run (`ci_retry.UNCOUNTED`).
-5. **Write**: the statuses `agent/<check>`, `agent/ci` and `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
+5. **Write**: the check runs `agent/<check>` and `agent/ci`, the status `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
+   A check that waits is `queued`, one that runs `in_progress`, and one that ended `completed` ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)); a commit status of one of these names is written only where one stands on the head already.
    `agent/migrations` is written only as `success`; a head whose migrations do not fit gets none, and the merge refuses it by the hub's own judgement, also beside a green status.
 
 ### 18.2 Release `develop` → `main`
@@ -2786,7 +2796,7 @@ Repository permissions: Pull requests: write (reading the open pull requests, th
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
 directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`).
-Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10).
+Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10, ADR-4550).
 An app created
 before 2026-12-06 holds Pull requests: read: an owner of the organisation raises it to write in the app's settings and
 approves the changed permissions of each installation (runbook ci-controller.md); until then the controller checks as
@@ -2986,7 +2996,8 @@ for Review 1; without a rule it is still not checked.
   repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,reports=<mode>][,release=<head>><base>]...`, the
   fixed task of each, D-12; no size for the checks, which name their own `cpus` in `.agent/ci.json` (the former
   `size=` is refused `vm_size_invalid`; a `size` of an older configuration is ignored with a logged warning);
-  `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
+  `statuses=` the commit statuses of its heads and `reports=` (`statuses`, `check_runs` or `both`) whether they are
+  commit statuses or check runs, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
   `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit; the former `build=` and
   `build_cpus=` are refused `build_rule_central`, §18.8), `task_url`, `poll_seconds`, `socket`, `spool`, `images` and
   `app.key_file` (`<base>/app.pem`).

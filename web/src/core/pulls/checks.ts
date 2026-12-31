@@ -11,7 +11,7 @@
 //   the hub holds no merge state of GitHub or one that is not current for the head and base; `head_repo` the pull
 //   request's own repository, since the hub keeps no head repository (a fork's conflict is offered as fixable, its
 //   session finds out when it pushes, ADR-084 section 4); `url` GitHub's address of the pull request; `opened_by` its
-//   author; `migrations` the commit status `agent/migrations` of its head (ADR-386, `migrationStatus`).
+//   author; `migrations` the check `agent/migrations` of its head (ADR-386, `migrationStatus`).
 import { isRecord } from '../registry';
 import { isInt, matches } from '../requests/bodies';
 
@@ -25,10 +25,10 @@ const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 /** The largest number of a pull request the contracts allow. */
 const NUMBER_MAX = 2 ** 31 - 1;
-/** The commit status of the migration check of a head (ADR-386 section 2, `agent_runner.ci.migrations`). */
+/** The name of the migration check of a head (ADR-386 section 2, `agent_runner.ci.migrations`). */
 export const MIGRATIONS_CONTEXT = 'agent/migrations';
 
-/** What the commit status `agent/migrations` of the head says (`migrationStatus`). */
+/** What the check `agent/migrations` of the head says (`migrationStatus`). */
 export type MigrationStatus = 'passed' | 'failed' | 'pending';
 
 /** The state of the hub's reader of a repository when it is not `ok` (`GET /v1/orgs/{org}/pulls/summary`; ADR-1137
@@ -64,7 +64,7 @@ export interface PullState {
   readonly updated_at: string;
   /** The GitHub login that opened the pull request (ADR-113); null when unknown. */
   readonly opened_by?: string | null;
-  /** The commit status `agent/migrations` of the head; absent when the head has none (a base without series). */
+  /** The check `agent/migrations` of the head; absent when the head has none (a base without series). */
   readonly migrations?: MigrationStatus;
   /** The hub's reader of the repository when it is not `ok` (`HubReader`); absent while it reads. */
   readonly reader?: HubReader;
@@ -107,16 +107,40 @@ export const isHubPull = (value: unknown): value is HubPull =>
   text(value.updated_at) &&
   (value.checks === undefined || Array.isArray(value.checks));
 
-/** The commit status `agent/migrations` among the `checks` of a head: `passed` for `success`, `failed` for `failure`
- * or `error`, `pending` while it runs; undefined without one. */
-export function migrationStatus(checks: readonly unknown[] | undefined): MigrationStatus | undefined {
-  const found = (checks ?? []).find(
-    (item) => isRecord(item) && item.kind === 'status' && item.name === MIGRATIONS_CONTEXT,
+/** Whether an entry of `checks` is the migration check: its commit status, or its check run, which belongs to no
+ * workflow of GitHub Actions (the CI controller reports a check in either form, ADR-871 section 10). */
+const isMigrationCheck = (item: unknown): item is Record<string, unknown> =>
+  isRecord(item) &&
+  item.name === MIGRATIONS_CONTEXT &&
+  (item.kind === 'status' || (item.kind === 'check_run' && item.workflow === ''));
+
+/** How much later than an unfinished check run a green status must be to count alone (`agent_hub.automerge.hubfacts`,
+ * `APART_S`). */
+const APART_MS = 60_000;
+
+const timeOf = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : Number.NaN);
+
+/** Whether an unfinished check run was left behind: a green status of the name is clearly newer. A time that is missing
+ * compares as false, so the run counts. */
+const outlived = (item: Record<string, unknown>, all: readonly Record<string, unknown>[]): boolean =>
+  item.kind === 'check_run' &&
+  (item.conclusion ?? null) === null &&
+  all.some(
+    (other) =>
+      other.kind === 'status' &&
+      other.conclusion === 'success' &&
+      timeOf(other.started_at) - timeOf(item.started_at) > APART_MS,
   );
-  if (!isRecord(found)) return undefined;
-  if (found.conclusion === 'success') return 'passed';
-  if (found.conclusion === 'failure' || found.conclusion === 'error') return 'failed';
-  return 'pending';
+
+/** What the check `agent/migrations` among the `checks` of a head says, as a commit status, a check run or both:
+ * `failed` when one of them ended without `success`, else `pending` while one has no result, else `passed`; undefined
+ * without one. An unfinished check run a newer green status outlived does not count (`outlived`). */
+export function migrationStatus(checks: readonly unknown[] | undefined): MigrationStatus | undefined {
+  const named = (checks ?? []).filter(isMigrationCheck);
+  const found = named.filter((item) => !outlived(item, named)).map((item) => item.conclusion ?? null);
+  if (found.length === 0) return undefined;
+  if (found.some((conclusion) => conclusion !== null && conclusion !== 'success')) return 'failed';
+  return found.includes(null) ? 'pending' : 'passed';
 }
 
 /** The hub's row of the pull request `ref` in the view's form (module comment). */

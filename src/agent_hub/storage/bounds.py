@@ -902,8 +902,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "merge_review": (
             "record",
-            "one per change of the review facts a device reported for a merged pull-request link: a few per merged"
-            " link, kept by decision (E-66, ADR-1153), append-only",
+            "one per change of the review facts a device reported for a merged pull-request link, and at most one that"
+            " a device reported its merge: a few per merged link, kept by decision (E-66, ADR-1153), append-only",
         ),
         "task_supervision": (
             "record",
@@ -1601,6 +1601,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per run of a check of such a head (20261230133000_hub_ci_controller): the command of the"
             " base branch and metadata, never code of the head; ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_report": (
+            "record",
+            "one per check run the hub's CI controller created on such a head (ADR-4550, 20261230184500_hub_ci_report):"
+            " a few for each check; ended, never deleted (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
