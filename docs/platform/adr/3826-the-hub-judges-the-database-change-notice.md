@@ -236,7 +236,11 @@ Point 3 of the amendment above is extended, and points 2 to 6 are new; the rest 
    A repository without the file pays at most two requests for the file and one for the commit for each tip, never one for each build.
 5. **Other uses of GitHub's recorded base as the tip (new).**
    The review rules bind by `REVIEW.md` at the tip where the build knows it (`rules.guard.guarded` with `rules_at`); the history of a reviewed head stays compared with the recorded base, after which every commit of the pull request is.
-   The pull request watch names the kept tip of the listed base as `base_sha` and in `text_mark` (`agent_hub.contexts.watch`), so a moved base is noticed while the head stays.
+   Where the tip answers `404` for `REVIEW.md`, the recorded base decides (`guard_reviews.guard_reviews`), since that answer may be GitHub's lag right after a push and is kept for the commit; so it never lifts the rules by itself.
+   The price is that rules the base removed bind until GitHub's recorded base moves, as before this amendment, and that a lagging answer for a file the push added leaves the rules unbound until the next push to the base.
+   The rule of two answers of point 4 is not taken here: a clean review would read as missing for its 30 seconds after each push to the base of a repository without the file.
+   The pull request watch names the kept tip of the listed base as the `base_sha` of a conflict (`agent_hub.contexts.watch`), so a conflict with a moved base is noticed while the head stays.
+   Its `text_mark` keeps GitHub's recorded base, since a push to the base changes no title or text and would make those of every open pull request into it due again.
    Auto-fix takes the listed tip for the base a current merge state holds for ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
    The names of the heavy checks, whose leftover statuses count nowhere ([ADR-4552](4552-no-heavy-check-runs-in-the-ci.md)), come from the definition at the tip too (`hubfacts._heavy`): at the recorded base, a check the base names heavy only since then would hold every open head by its leftover for good.
    A heavy check the base removed since would do the same at the tip alone, because no controller posts on its context any more.

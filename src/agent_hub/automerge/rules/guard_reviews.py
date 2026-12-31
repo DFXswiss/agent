@@ -401,11 +401,15 @@ async def guard_reviews(
     2026-12-23); `classes` the switch `finding_classes` (ADR-2294: a v2 block counts `merge_blockers` in place of
     `blocks_merge`). `rules_at` the tip of the base branch: whether REVIEW.md binds is a matter of the base as it is
     now, and GitHub's `base.sha` does not follow the branch (#4601, as the device's gate judges it, ADR-871 section 7);
-    None where the caller does not know the tip, then the base GitHub recorded. The history of the reviewed heads is
-    compared with the recorded base either way: every commit of the pull request is after it. A failure of the copied
-    code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
+    None where the caller does not know the tip, then the base GitHub recorded. A tip without the file binds as the
+    recorded base does: GitHub may answer `404` for a file of a commit it was just pushed, and that answer is kept, so
+    it alone never lifts the rules. The history of the reviewed heads is compared with the recorded base either way:
+    every commit of the pull request is after it. A failure of the copied code fails closed (`GuardReviews()`); only
+    `RateLimited` is raised."""
     try:
         rules_bound = await review_rules_bound(get, repo, rules_at or snap.base_sha)
+        if rules_bound is False and rules_at not in (None, snap.base_sha):
+            rules_bound = await review_rules_bound(get, repo, snap.base_sha)
         committed_at = await head_committed_at(get, repo, head)
         if rules_bound is None or committed_at is None or snap.head_sha != head:
             return GuardReviews()

@@ -222,8 +222,8 @@ One row per distinct call site: one endpoint in one function.
 | H-33 | src/agent_hub/automerge/rules/guard.py | `_files` | REST | `GET …/pulls/{n}/files` | Facts build | Once per build, same address as H-16 | Reader, core bucket, always counted (note 1), once per base and head SHA (note 7) | Markdown-only and carry rules of the reviews | Per head |
 | H-34 | src/agent_hub/automerge/rules/guard.py | `_timeline` | REST | `GET …/issues/{n}/timeline?per_page=100&page=` | Facts build | Once per build × pages ≤ 20 | Reader, core bucket, 304 free (note 1) | Fact `draft_hold` | Seconds to a minute |
 | H-35 | src/agent_hub/automerge/rules/guard_reviews.py | `head_committed_at` | REST | `GET …/commits/{sha}` | Facts build, review counting | Once per head and per declared older head | Reader, core bucket, 304 free (note 1) | Whether a review comment is newer than its head | Per head, immutable |
-| H-36 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/contents/REVIEW.md?ref={base_sha}` | Facts build | Once per build | Reader, core bucket, 304 free (note 1) | Whether review rules bind the base | Per base SHA, immutable |
-| H-37 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/commits/{base_sha}` | Facts build, when REVIEW.md is missing | At most once per build | Reader, core bucket, 304 free (note 1) | Tells a missing file from a missing commit | Immutable |
+| H-36 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/contents/REVIEW.md?ref={base_sha}` | Facts build | Once per build, twice where the tip lacks it (note 7) | Reader, core bucket, 304 free (note 1) | Whether review rules bind the base | Per base SHA, immutable |
+| H-37 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/commits/{base_sha}` | Facts build, when REVIEW.md is missing | At most twice per build (note 7) | Reader, core bucket, 304 free (note 1) | Tells a missing file from a missing commit | Immutable |
 | H-38 | src/agent_hub/automerge/rules/guard_reviews.py | `history_relation` | REST | `GET …/compare/{earlier}...{later}` | Facts build, for a review of an older head | 2 per covering review head | Reader, core bucket, 304 free (note 1) | Whether an older review still covers the head | Per pair, immutable |
 | H-39 | src/agent_hub/automerge/rules/visual_copy.py | `_tree` | REST | `GET …/git/trees/{sha}` | Facts build, visual baseline carry via `drive` | Per path step of the baseline directory | Reader, core bucket, 304 free (note 1) | Carry of a review over a baseline-only commit | Immutable |
 | H-40 | src/agent_hub/automerge/rules/visual_copy.py | `_poster` | REST | `GET …/collaborators/{login}/permission` | Same carry | Once per approving comment | Reader, core bucket, 304 free (note 1) | Whether the approver may write | Minutes |
@@ -306,7 +306,7 @@ One row per distinct call site: one endpoint in one function.
 | H-121 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.post` | REST | `POST …/statuses/{sha}` | `cicontrol.statuses` 5 s, a changed check or head whose name has a commit status there already (#4534, ADR-4550) | Per change of `agent/<check>` and `agent/ci`, never twice the same; none on another head | WRITE; DFX Agent App `status.hub` | The statuses the merge asks for | Not replaceable |
 | H-122 | src/agent_hub/cicontrol/migrations.py | `Writer.post` | REST | `POST …/statuses/{sha}` | `cicontrol.migrations` 15 s, a head whose migrations fit and that has no such status (#4534) | Once per head | WRITE; DFX Agent App `status.hub` | The status `agent/migrations` | Not replaceable |
 | H-123 | src/agent_hub/cicontrol/releases.py | `Opener.ahead`, `Opener.open` | REST | `GET …/compare/{base}...{head}?per_page=1`, `POST …/pulls` | `cicontrol.releases` 30 s, no open release pull request and two different commits (#4534) | Per pair of commits, again after 10 min | WRITE; DFX Agent App `pull.release` | The release pull request | Not replaceable |
-| H-124 | src/agent_hub/automerge/hubfacts.py | `_tip` | REST | `GET …/git/ref/heads/{base}` | Facts build of a repository of `light.PLATFORM` (#4579) | Twice per build, at first and at its last read; once for a Ready that keeps the facts of the draft while GitHub says `unstable` (`_ready_answer`, #4601) | Reader, core bucket, 304 free (note 1) | The commit at which the definition of the checks is read | Now: a push may change the definition |
+| H-124 | src/agent_hub/automerge/hubfacts.py | `_tip` | REST | `GET …/git/ref/heads/{base}` | Facts build of a repository of `light.PLATFORM` (#4579) | Twice per build, at first and at its last read; once per `unstable` Ready (note 7) | Reader, core bucket, 304 free (note 1) | The commit at which the definition of the checks is read | Now: a push may change the definition |
 | H-125 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `cicontrol.statuses` 5 s, a changed check or head, a run a device left (ADR-4550) | Four per name and head, one per change of words; budget of note 11 | WRITE; DFX Agent App `ci.checks` | The check runs `agent/<check>` and `agent/ci` the merge asks for | Not replaceable |
 
 Notes:
@@ -353,6 +353,7 @@ Notes:
    Amended on 2026-12-31 (#4601): `.agent/ci.json` at a commit's SHA is missing for good only at a second `404`, at least `hubfacts.DEFINITION_SETTLES_S` 30 s after the first (`hubfacts.AppRead._defines`), with no request in between.
    The file is read at the base's tip, and also at the recorded base only while a status or a check run of the App that did not pass stands on a name the tip does not define (`hubfacts._heavy`); a commit's file is kept, so this costs one request per recorded base.
    So a repository without the file costs at most two counted reads of it and one of the commit for each tip of the base.
+   `REVIEW.md` (H-36) is read at that tip too, and where it is missing there also at the recorded base (`guard_reviews.guard_reviews`): one read of the file and at most one of the commit (H-37) per recorded base, both kept.
    Measured in `tests/platform/hub/automerge/test_hubfacts_requests.py`.
    Amended on 2026-12-27 (#3107): `hubfacts.SETTLED` also keeps git trees and files and directories at a commit's SHA, and keeps of a commit or a comparison only what the rules read.
    After a push to the base the comparison of a pull (H-16, H-33, H-41, H-46) comes from the kept one and the comparison of the two bases, one counted read for all pulls of the base (`hubfacts._rebased`).
@@ -379,6 +380,7 @@ Notes:
    Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.
    When GitHub made another merge commit at the Ready, those three are asked of both, so 7 requests; the hub's own rows prove them only once the ledger looked about 65 seconds beyond the Ready.
    Only a merge state `unstable` adds the checks of the head.
+   Amended on 2026-12-31 (#4601): in a repository of `light.PLATFORM` such an `unstable` Ready asks once for the tip of the base as well (H-124, `hubfacts._ready_answer`), to leave out the leftovers of heavy checks.
    Since #4477 a Ready of a head that may lack a lost delivery of a check is built whole, with the requests of a build after such a loss.
    A Ready during a rebuild of the mirror is built whole as well, also without a loss, with the requests of a build that asks GitHub.
    Every other Ready costs what it did.
@@ -651,7 +653,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass (note 25) |
 | H-118 | 2 × dispatched runs on such heads, 1 × check runs no row names, within the 380 per hour of the shared budget (note 11) |
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
-| H-124 | 2 × the builds of B of repositories of `light.PLATFORM`; counted once per move of the base and client, else `304` |
+| H-124 | 2 × builds of B of `light.PLATFORM`, 1 × its unstable Ready (note 7); one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
 
 Notes to the formulas:
