@@ -36,17 +36,21 @@ import json
 import logging
 import re
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
+from agent_hub.stream.backlog import Backlog
 
 LOG = logging.getLogger("agent_hub.stream")
+BEATS = "heartbeat"
+"""The key of a socket's heartbeats in its backlog."""
 HINT_BUFFER = 256
 MAX_FRAME_BYTES = 64 * 1024
 REFUSAL_BUFFER = 256
@@ -220,9 +224,8 @@ class DeviceSocket:
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
     run_relay: bool = False
     """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
-    states: dict[str, str] | None = field(default_factory=dict)
-    """The states of the device's sessions as its newest heartbeat frame names them (`receive_loop`), None when it says
-    that the device could not read them."""
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    """The hub's clock, which gives each heartbeat the time it arrived at."""
     _hints: deque[str] = field(default_factory=deque)
     _refusals: deque[str] = field(default_factory=deque)
     _lanes: deque[deque[str]] = field(default_factory=deque)
@@ -291,9 +294,20 @@ class DeviceSocket:
             self._wake.clear()
             await self._wake.wait()
 
-    async def receive_loop(self, window: float, on_heartbeat: Any, on_frame: Any = None) -> None:
+    async def _beat(
+        self, on_heartbeat: Any, capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime
+    ) -> None:
+        """Record one heartbeat with what its own frame named and the time it arrived at, unless the socket ended while
+        it waited for its turn."""
+        if self.close_code is None and not await on_heartbeat(capacity, states, arrived):
+            self.close(POLICY)
+
+    async def receive_loop(
+        self, window: float, on_heartbeat: Any, on_frame: Any = None, backlog: Backlog | None = None
+    ) -> None:
         """Read heartbeats, and the frames of placed runs' streams (`run.*`, handed to `on_frame`), until the device
-        leaves, stays silent for `window` seconds or sends an invalid frame."""
+        leaves, stays silent for `window` seconds or sends an invalid frame. With `backlog` the next frame is read while
+        a heartbeat is still written; the heartbeats keep their order."""
         while self.close_code is None:
             try:
                 message = await asyncio.wait_for(self.websocket.receive(), window)
@@ -317,10 +331,12 @@ class DeviceSocket:
                     return
                 continue
             try:
-                capacity, self.states = read_heartbeat(text)
+                capacity, states = read_heartbeat(text)
             except FrameInvalid:
                 self.close(POLICY)
                 return
-            if not await on_heartbeat(capacity):
-                self.close(POLICY)
-                return
+            beat = partial(self._beat, on_heartbeat, capacity, states, self.clock())
+            if backlog is None:
+                await beat()
+            else:
+                await backlog.add(BEATS, beat)

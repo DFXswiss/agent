@@ -9,6 +9,9 @@ in the clear by one of two tables: its tag is named by the device (`hub.pr_link_
 registered with its head (`hub.pull_record_pull`). A name a member gives proves no creation. One whose repository no
 device named is an opaque tag to the hub and cannot be kept.
 
+A release pull request the CI controller of a device opened has none of these rows: its registration keeps it here at
+once (`keep`), because the merge, the review records and the start of checks read them as the work of a task.
+
 The job `pulls.covered_created` (`run_job`) begins by the event (`wake`): such a row was registered, a link's outcome
 was stored, or the hub can no longer read a repository. Every `PASS_SECONDS` it also runs as the safety net, and what
 such a pass takes in or ends without a wake is logged as a loss of the event path (`LOST_METRIC`), except what the first
@@ -21,12 +24,18 @@ walk after a start of the hub finds.
    reader's job is woken for it. One the platform already knows as ended, with no link that goes on, is left out.
 2. **Its repository** gets a row of `hub.covered_repo`. Without an owner webhook it is `only_created`: the hub reads
    the platform's own pull requests one by one (`mark`) and never lists the others. The hub reads only for the
-   organization of its own installation; in any other one the repository is `not_installed`.
+   organization of its own installation; in any other one the repository is `not_installed`, and `not_configured`
+   beside it says that the organization has an installation this hub has no reader for (`READERLESS`).
 3. **Never ready by an old answer** (`UNREADY`): where the hub cannot read the repository, or its newest answer is too
    old, the stored merge state is not current.
 4. **Ended elsewhere** (`ENDED`): in a repository the hub cannot read, the end a device reported of the link counts,
    once no link of the pull request goes on.
 5. A repository whose last such pull request ended is `retired` (`RETIRED`).
+
+**Reopened** (`reopened`, `REVIVE`): without an owner webhook no event says that a closed pull request is open again, so
+the reader asks GitHub for each of them once in `REOPENED_SECONDS` during `REOPENED_WINDOW` after its close, one a pass
+and only with points to spare (`agent_hub.pulls.covered.reader`). One that is open again brings its retired repository
+back.
 """
 
 from __future__ import annotations
@@ -69,6 +78,13 @@ STALE_SECONDS = 600
 """An answer older than this, or than twice the repository's interval, makes no pull request ready."""
 READING_SECONDS = 30
 """A read GitHub was asked for longer ago than this has ended (`reader.PASS_LIMIT_SECONDS`)."""
+REOPENED_WINDOW = timedelta(days=7)
+"""How long after its close a pull request is asked for again: about 500 points of GitHub's budget for each."""
+REOPENED_SECONDS = 1800
+"""GitHub is asked at most once in this time for a closed one, the quiet lane of the reader."""
+REOPENED_MAX = 1
+"""The closed ones a pass of the reader asks for at most, a timed and a woken one alike. What bounds the cost of all of
+them is `REOPENED_SECONDS`, two asks an hour for each, and the floor of the budget (`reader.FLOOR`)."""
 
 INVOLVED: LiteralString = (
     "WITH part AS MATERIALIZED (SELECT i.created_at, i.id, i.wg_id, i.epoch, i.tag, i.at, i.session_id"
@@ -90,7 +106,9 @@ REGISTERED: LiteralString = (
 )
 """One batch of the pull requests registered with their head, without an organization where no creation is known: the
 newest registration may be a push, so the creation is looked up by its tag."""
-_ROWS: LiteralString = "jsonb_to_recordset(%(rows)s) AS v(id uuid, org_id uuid, repo text, name text, number integer,"
+_ROWS: LiteralString = (
+    "jsonb_to_recordset(%(rows)s) AS v(id uuid, org_id uuid, repo text, name text, head text, number integer,"
+)
 KNOWN: LiteralString = (
     "SELECT v.org_id, v.repo, coalesce(m.full_name, v.repo), v.number, v.at FROM "
     + _ROWS
@@ -126,8 +144,10 @@ organization the reader reads for (`agent_hub.github_access.scope_of`): in any o
 KEEP_PULL: LiteralString = (
     "INSERT INTO hub.covered_pull AS p (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
     " created_at, updated_at, changed_at, due_at, platform) SELECT v.id, v.org_id, c.id, v.number, %(title)s,"
-    " %(unread)s, false, 'open', %(unread)s, %(unread)s, coalesce((SELECT q.head_sha FROM hub.pull_record_pull q"
-    " WHERE q.org_id = v.org_id AND q.repo = v.repo AND q.number = v.number), repeat('0', 40)), v.at, %(epoch)s, v.at,"
+    " %(unread)s, false, 'open', %(unread)s, %(unread)s, coalesce(v.head,"
+    " (SELECT q.head_sha FROM hub.pull_record_pull q"
+    " WHERE q.org_id = v.org_id AND q.repo IN (v.repo, v.name) AND q.number = v.number"
+    " ORDER BY q.repo = v.name DESC LIMIT 1), repeat('0', 40)), v.at, %(epoch)s, v.at,"
     " %(now)s, true FROM "
     + _ROWS
     + " at timestamptz) JOIN hub.covered_repo c ON c.org_id = v.org_id AND c.full_name = v.name"
@@ -157,6 +177,17 @@ RETIRED: LiteralString = (
     " (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform"
     " AND p.state = 'open')"
 )
+READERLESS: LiteralString = (
+    "UPDATE hub.covered_repo u SET read_failure = CASE WHEN f.own THEN 'not_configured' END FROM (SELECT c.id,"
+    " c.org_id <> %(home)s::uuid AND EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_app a"
+    " ON a.identity_id = k.id WHERE k.owner_id = c.org_id AND k.owner_kind = 'org' AND k.kind = 'github'"
+    " AND a.installation_id IS NOT NULL) AS own FROM hub.covered_repo c WHERE c.state = 'not_installed') f"
+    " WHERE u.id = f.id AND f.own <> (u.read_failure IS NOT DISTINCT FROM 'not_configured')"
+)
+"""Of the repositories no installation of this hub reaches: whether their organization named an installation of its own
+(`agent_hub.github.identities`). This hub reads with the installations of one organization, so it has no reader for that
+one; whether that installation reaches the repository is not known. An organization that names or takes back its
+installation is followed by the next timed pass."""
 
 
 @dataclass
@@ -189,11 +220,29 @@ def wake() -> None:
     wake_job(JOB)
 
 
+def wake_kept() -> None:
+    """After the commit of `keep`: the next pass settles the reason of its repository, and the reader reads the new row
+    at once."""
+    wake()
+    wake_job(READ_JOB)
+
+
+def keep(connection: Any, org_id: UUID, pull: tuple[str, int], head: str, *, now: datetime, home: str | None) -> bool:
+    """Keep the release pull request `pull` (`owner/name`, number) at `head`, which no operation's registration names
+    (module docstring); False when the hub keeps it already, a listed core repository's reader included."""
+    return bool(_take(connection, [(org_id, pull[0].lower(), pull[1], now)], now, home, head=head))
+
+
 def _take(
-    connection: Any, found: Collection[tuple[UUID, str, int, datetime]], now: datetime, home: str | None
+    connection: Any,
+    found: Collection[tuple[UUID, str, int, datetime]],
+    now: datetime,
+    home: str | None,
+    *,
+    head: str | None = None,
 ) -> list[UUID]:
     """Take the pull requests `found` (organization, repository, number and time of the registration) in; their rows.
-    `home` as in `KEEP_REPO`."""
+    `home` as in `KEEP_REPO`; `head` is that of the one pull request of `keep`."""
     once = {(org, repo, number): at for org, repo, number, at in found}
     asked = [
         {"org_id": str(org), "repo": repo, "number": number, "at": at.isoformat()}
@@ -202,10 +251,14 @@ def _take(
     missing = connection.execute(KNOWN, {"rows": Jsonb(asked)}).fetchall() if asked else []
     if not missing:
         return []
-    pulls = [
+    first: dict[tuple[UUID, str, int], tuple[str, datetime]] = {}
+    for org, repo, name, number, at in sorted(missing, key=lambda row: row[4], reverse=True):
+        first[org, name, number] = (repo, at)  # the old and the new name of a repository are one: its oldest one stays
+    named = [
         {"id": new_id(now), "org_id": str(org), "repo": repo, "name": name, "number": number, "at": at.isoformat()}
-        for org, repo, name, number, at in missing
+        for (org, name, number), (repo, at) in first.items()
     ]
+    pulls = [{**pull, "head": head} for pull in named]
     names = {(pull["org_id"], pull["name"]): {**pull, "id": new_id(now)} for pull in pulls}
     connection.execute(KEEP_REPO, {"rows": Jsonb(list(names.values())), "now": now, "home": home})
     values = {"rows": Jsonb(pulls), "title": UNREAD_TITLE, "unread": UNREAD, "epoch": EPOCH, "now": now}
@@ -256,6 +309,8 @@ def run_job(context: Any) -> int:
         connection.execute(UNREADY, {"now": now, "stale": STALE_SECONDS})
         ended = [cast(UUID, row[0]) for row in connection.execute(ENDED, {"now": now}).fetchall()]
         connection.execute(RETIRED)
+        if home is not None:
+            connection.execute(READERLESS, {"home": home})
     late += ended if all(start.caught_up for start in starts) else []
     if late and STATE.wakes == STATE.seen:
         LOG.warning(
@@ -358,6 +413,62 @@ def write_answered(connection: Any, repo: store.Repo, now: datetime) -> None:
     connection.execute(ANSWERED, {"id": repo.id, "now": now})
 
 
+_ENDED_LATELY: LiteralString = (
+    " p.org_id = %(org)s AND p.platform AND p.state = 'closed' AND p.closed_at > %(since)s"
+    " AND coalesce(p.asked_at, '-infinity') <= %(before)s"
+)
+QUIET_REPOS: LiteralString = (
+    "SELECT "
+    + store.REPO_COLUMNS
+    + " FROM hub.covered_repo c WHERE c.id IN (SELECT p.repo_id FROM hub.covered_pull p WHERE"
+    + _ENDED_LATELY
+    + ") AND c.state IN ('covered', 'retired') AND NOT EXISTS (SELECT 1 FROM hub.github_hook h WHERE h.kind = 'owner'"
+    " AND h.owner = split_part(c.full_name, '/', 1) AND (h.retired_at IS NULL OR h.retired_at > %(now)s))"
+)
+"""The repositories no webhook tells of with a closed pull request to ask for."""
+REOPENED: LiteralString = (
+    "SELECT p.repo_id, p.number FROM hub.covered_pull p WHERE"
+    + _ENDED_LATELY
+    + " AND p.repo_id = ANY(%(repos)s) ORDER BY p.asked_at NULLS FIRST, p.id LIMIT %(limit)s"
+)
+ASKED: LiteralString = (
+    "UPDATE hub.covered_pull SET asked_at = %(now)s WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND state = 'closed'"
+)
+REVIVE: LiteralString = (
+    "UPDATE hub.covered_repo c SET state = 'covered', only_created = true, due_at = %(now)s, read_at = %(now)s,"
+    " reconciled_at = NULL, incomplete_since = NULL, read_error = NULL, read_failure = NULL WHERE c.id = %(id)s"
+    " AND c.state = 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
+    " AND p.repo_id = c.id AND p.platform AND p.state = 'open')"
+)
+
+
+def _lately(org_id: UUID | str, now: datetime) -> dict[str, Any]:
+    before = now - timedelta(seconds=REOPENED_SECONDS)
+    return {"org": org_id, "now": now, "since": now - REOPENED_WINDOW, "before": before}
+
+
+def quiet_repositories(connection: Any, org_id: UUID | str, now: datetime) -> list[store.Repo]:
+    """The repositories without an owner webhook, also retired ones, with a closed pull request the platform created
+    that GitHub is asked for again now (module docstring, "Reopened")."""
+    return [store.Repo(*row) for row in connection.execute(QUIET_REPOS, _lately(org_id, now)).fetchall()]
+
+
+def reopened(connection: Any, org_id: UUID | str, repos: Collection[UUID], now: datetime) -> list[tuple[UUID, int]]:
+    """The closed pull requests of `repos` a pass asks GitHub for, the one asked longest ago first; each counts as asked
+    from now on, whatever GitHub answers: `asked_at` is all a failed ask moves."""
+    asked = {**_lately(org_id, now), "repos": list(repos), "limit": REOPENED_MAX}
+    found = [(cast(UUID, repo), int(number)) for repo, number in connection.execute(REOPENED, asked).fetchall()]
+    for repo, number in found:
+        connection.execute(ASKED, {"repo": repo, "number": number, "now": now})
+    return found
+
+
+def revive(connection: Any, repo: store.Repo, now: datetime) -> None:
+    """A retired repository with an open pull request the platform created is read again."""
+    connection.execute(REVIVE, {"id": repo.id, "now": now})
+
+
 # ------------------------------------------------------------------------------------------------- the set of the hub
 
 FLAG: LiteralString = (
@@ -371,6 +482,16 @@ MOVED: LiteralString = (
     " AND n.org_id = o.org_id AND n.full_name = v.new AND p.repo_id = o.id AND p.platform AND p.state = 'open'"
     " AND NOT EXISTS (SELECT 1 FROM hub.covered_pull x WHERE x.repo_id = n.id AND x.number = p.number)"
 )
+JOINED: LiteralString = (
+    "WITH pair AS MATERIALIZED (SELECT p.id AS old, x.id AS new FROM jsonb_to_recordset(%(rows)s) AS v(old text,"
+    " new text) JOIN hub.covered_repo o ON o.org_id = %(org)s AND o.full_name = v.old"
+    " JOIN hub.covered_repo n ON n.org_id = o.org_id AND n.full_name = v.new"
+    " JOIN hub.covered_pull p ON p.repo_id = o.id AND p.platform AND p.state = 'open'"
+    " JOIN hub.covered_pull x ON x.repo_id = n.id AND x.number = p.number)"
+    " UPDATE hub.covered_pull u SET platform = (u.id = pair.new) FROM pair WHERE u.id IN (pair.old, pair.new)"
+)
+"""A delivery stored the pull request under the new name before the rename was settled: that row is the newer one, so it
+keeps its state and is the platform's from now on, and the one under the old name is so no longer."""
 
 
 def settle(connection: Any, org_id: UUID, active: Collection[str], moved: Mapping[str, str], now: datetime) -> None:
@@ -379,5 +500,6 @@ def settle(connection: Any, org_id: UUID, active: Collection[str], moved: Mappin
     (`moved`, by the old one)."""
     if moved:
         rows = [{"old": old, "new": new} for old, new in sorted(moved.items())]
+        connection.execute(JOINED, {"org": org_id, "rows": Jsonb(rows)})
         connection.execute(MOVED, {"org": org_id, "rows": Jsonb(rows), "now": now})
     connection.execute(FLAG, {"org": org_id, "active": sorted(active), "now": now})
