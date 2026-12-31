@@ -147,8 +147,10 @@ class Pending:
     attempts: int = 0
 
 
-def _signal(effects: Effects) -> None:
-    """Record the signal of the worker once per `Effects`."""
+def announce(effects: Effects) -> None:
+    """Record the signal once per `Effects`: with every row, and without one when a provider's block of an access began
+    or ended while no live session is on it, because the number of waiting subscriptions depends on the block as well
+    (`agent_hub.health.signals`, ADR-4753). A drain without an open row reads once and decides nothing."""
     if (SIGNAL, {}) not in effects.signals:
         effects.signal(SIGNAL)
 
@@ -167,7 +169,7 @@ def _write(  # noqa: PLR0917 - the columns of one row
 ) -> None:
     """Write the open rows of `subjects` in the caller's transaction and record the signal once per `Effects`."""
     connection.execute(_UPSERT, (occasion, trigger, user, kind, record, removed, at, sorted(set(subjects))))
-    _signal(effects)
+    announce(effects)
 
 
 def owner(connection: Connection, effects: Effects, user: UUID, at: datetime) -> None:
@@ -187,7 +189,7 @@ def sessions(connection: Connection, effects: Effects, found: Sequence[UUID], tr
     if not found:
         return
     connection.execute(_UPSERT_SESSIONS, (trigger, at, sorted({str(session) for session in found})))
-    _signal(effects)
+    announce(effects)
 
 
 def owners(connection: Connection, keys: Sequence[str]) -> dict[str, UUID | None]:

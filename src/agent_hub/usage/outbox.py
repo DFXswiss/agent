@@ -176,7 +176,8 @@ RELEASE_LIMIT = (
 )
 REPORTED = "subscription.reported"
 """The internal signal of an accepted `quota` item, after the commit of its push: what the subscriptions of `owner_id`
-need (`hub.subscription_need`), or their readings, were stored, changed or cleared (`agent_hub.health.signals`)."""
+need (`hub.subscription_need`), their readings or their failures were stored, changed or cleared
+(`agent_hub.health.signals`). The job `subscriptions.outcomes` sends it for the failures it names."""
 PLATFORM = "platform"
 PROVIDER_COST = "provider"
 
@@ -304,6 +305,7 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     record = subscription or outcomes.primary(item.connection, owner, kind)
     if record is not None and body.failure is not None:
         outcomes.fail(item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device)
+        item.after.append(partial(_tell, owner))  # a first outcome lists the record, with a need stored before
     elif record is not None:
         outcomes.ended(item.connection, record=record, owner=owner, kind=kind, at=fetched)
     return body.failure is not None

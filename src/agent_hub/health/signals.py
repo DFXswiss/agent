@@ -2,12 +2,13 @@
 how many subscriptions wait for their owner (`agent_hub.health.subscriptions`) runs the job that counts them now,
 instead of up to `subscriptions.REFRESH_SECONDS` later:
 
-- `subscription.reported` (`agent_hub.usage.outbox`): a device's report stored, changed or cleared the need or the
-  reading of a subscription of `owner_id`; only the owner the job counts wakes it;
+- `subscription.reported` (`agent_hub.usage.outbox`): a device's report stored, changed or cleared the need, the
+  reading or the failure of a subscription of `owner_id`, or the job `subscriptions.outcomes` named the failure of one
+  no device reported in time (a first outcome lists the record); only the owner the job counts wakes it;
 - `access.candidate_rows` (`agent_hub.models.candidate_rows`): a subscription record or its use was written, or an entry
   of a membership log or of the platform log, on which the verdict of a record depends;
-- `access.pending` (`agent_hub.models.pending`): the access of sessions is decided again, because the provider blocked a
-  subscription, a block ended or a record was stored.
+- `access.pending` (`agent_hub.models.pending`): the provider blocked a subscription, a block ended or a record was
+  stored, whether or not a live session is on it (`pending.announce`).
 
 The subscribers only wake the job, whose passes keep `agent_hub.ops.SPACING_SECONDS` apart, and never hold up the
 emitter."""

@@ -15,9 +15,10 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import signals
 from agent_hub.central import store as central_store
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.subscriptions import accounts, addresses, hours, outcomes, store, summary, usage
+from agent_hub.subscriptions import accounts, addresses, hours, jobs, outcomes, store, summary, usage
 from agent_hub.subscriptions import history as samples
 from agent_hub.subscriptions.shared import Shared, usable_by
 from agent_hub.usage import outbox as usage_outbox
@@ -446,6 +447,31 @@ def test_a_record_no_device_reported_about_shows_that_after_the_wait(meter: Mete
         assert outcomes.expire(connection, late) == []
         assert outcomes.failures(connection, [record])[UUID(record)]["cause"] == outcomes.NO_DEVICE
         assert outcomes.pending(connection, [record]) == set()
+
+
+def test_a_first_failure_is_announced(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It lists a record whose need may be stored already, so the number of the waiting ones is counted again at once
+    (`agent_hub.health.signals`, ADR-4753): a device's report and the hub's own cause, once per owner and pass."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    reported = _record(meter, writer)
+    late = [_record(meter, reader), _record(meter, reader)]
+    told: list[str] = []
+    emit = signals.emit
+
+    def heard(name: str, **ids: Any) -> int:
+        if name == usage_outbox.REPORTED:
+            told.append(str(ids["owner_id"]))
+        return emit(name, **ids)
+
+    monkeypatch.setattr(signals, "emit", heard)
+    assert meter.status("quota", _failure(writer, "unreachable", meter.time(-1), reported), meter.low) == ("ok", None)
+    assert told == [str(writer.id)]
+    told.clear()
+    meter.hub.clock.advance(outcomes.WAIT.total_seconds() + 1)
+    assert jobs.expire_outcomes(meter.hub) == len(late)
+    assert told == [str(reader.id)]
+    assert jobs.expire_outcomes(meter.hub) == 0
+    assert told == [str(reader.id)]
 
 
 def test_the_failure_goes_with_its_record(meter: Meter) -> None:

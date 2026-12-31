@@ -46,6 +46,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
@@ -62,6 +63,7 @@ from agent_hub.subscriptions import (
     verdict,
 )
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
+from agent_hub.usage.outbox import REPORTED
 
 LOG = logging.getLogger("agent_hub")
 OUTCOME_SECONDS = 15.0
@@ -313,11 +315,14 @@ def prune_rotations(context: Any) -> int:
 
 def expire_outcomes(context: Any) -> int:
     """Name the failure `no_device` for every subscription no device reported an outcome of in time
-    (`outcomes.expire`), one bounded statement per transaction; the number of records."""
+    (`outcomes.expire`), one bounded statement per transaction; the number of records. The failure lists a record, so
+    each owner is announced as after a device's report (`REPORTED`, ADR-4753)."""
     ended = 0
     while True:
         with transaction(context.pool) as connection:
             found = outcomes.expire(connection, context.clock())
+        for owner in sorted({owner for _record, owner in found}):
+            signals.emit(REPORTED, owner_id=owner)
         ended += len(found)
         if len(found) < outcomes.EXPIRED_AT_ONCE:
             return ended

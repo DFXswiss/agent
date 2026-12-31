@@ -325,6 +325,8 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     # at the periodic review (`limits.rate_limited`, `access.RATE_LIMITED`), which adds nothing to this push (ADR-1191)
     if key is not None and set(made) - {limits.DEFERRED}:
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
+    if limits.BLOCKED in made:
+        pending.announce(item.effects)  # also when no live session is on the access any more
 
 
 LOGS_READ = "logs_read"
@@ -368,6 +370,7 @@ def usage_item(item: ItemContext, body: UsageBody) -> None:
         item.push.took_shared_row()  # the limit of an access, and the pending decisions below
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
         _serve(item, [key], trigger=access.OBSERVATION)
+        pending.announce(item.effects)  # also when neither left a row: the end of the block is a change by itself
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:
