@@ -724,7 +724,7 @@ def test_the_pages_are_told_once_per_organization_by_the_first_pass_that_ends(
     link_pass(checkpoints)
     assert told() == before  # a wake without an organization tells nobody
     for _ in range(2):
-        linkstates.wake([pages])
+        linkstates.wake_to_tell([pages])
     with hub.pool.connection() as holder:
         holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
         assert link_pass(checkpoints) == 0
@@ -764,7 +764,7 @@ def test_the_pages_of_a_workgroup_whose_rows_are_not_stored_are_told_by_the_firs
         return 0, {}
 
     before = told()
-    linkstates.wake([(org, wg), (UUID(str(other[0])), UUID(str(other[1])))])
+    linkstates.wake_to_tell([(org, wg), (UUID(str(other[0])), UUID(str(other[1])))])
     woken.clear()
     with monkeypatch.context() as broken:
         broken.setattr(linkstates, "refresh", failing)

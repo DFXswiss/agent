@@ -8,12 +8,14 @@ changed only with a device's report, and a finished draft showed `draft`, whatev
 from __future__ import annotations
 
 from collections.abc import Iterator
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg_pool import PoolTimeout
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import check_details, hubdecide, hubfacts, ignores, selfmerge, store
@@ -169,8 +171,11 @@ UNMARKED = [
     ("ended", False, "ready_stopped"),
     ("ended", True, "ready_stopped"),
     ("ended_once", True, "draft"),  # the hub tries again
+    ("ended_once", False, "draft"),
     ("last_runs", True, "draft"),  # the third try still waits for its write, or wrote
+    ("last_runs", False, "draft"),  # another link of the pull request asked for it
     ("orphaned", True, "draft"),
+    ("last_orphaned", False, "draft"),
 ]
 
 
@@ -180,8 +185,9 @@ def test_a_finished_draft_the_hub_does_not_mark_ready_says_why(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: str, reason: str, way: str, *, marked: bool
 ) -> None:
     """Red before: each of them showed `draft`, whose next step says that the hub marks it ready."""
-    ended = {"ended": "failed", "ended_once": "failed", "orphaned": readying.ORPHANED}.get(case)
-    tries = readying.MAX_ATTEMPTS if case in ("ended", "last_runs") else 1
+    orphaned = dict.fromkeys(("orphaned", "last_orphaned"), readying.ORPHANED)
+    ended = {"ended": "failed", "ended_once": "failed", **orphaned}.get(case)
+    tries = readying.MAX_ATTEMPTS if case in ("ended", "last_runs", "last_orphaned") else 1
     monkeypatch.setattr(readying, "ordered", lambda *_args, **_options: readying.NOT_NOW)
     monkeypatch.setattr(readying, "writes_for", lambda _org: case != "no_writer")
     monkeypatch.setattr(readying, "failed", lambda *_args, **_options: ended)
@@ -345,7 +351,8 @@ def test_a_kept_decision_shows_something_new_only_with_another_state_or_reason()
 def test_an_error_keeps_the_names_for_the_next_sweep_and_tells_of_those_it_has(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str]
 ) -> None:
-    """Red before: an error other than a lock lost every pull request the sweep had taken."""
+    """Red before: an error other than a lock lost every pull request the sweep had taken. Only the pull request of the
+    failed link waits again."""
     task, _session, _identity = ready(checkpoints)
     core_repo(checkpoints)
     draft(checkpoints, **ROWS_OPEN)
@@ -366,9 +373,89 @@ def test_an_error_keeps_the_names_for_the_next_sweep_and_tells_of_those_it_has(
     hub = checkpoints.outbox.desk.hub
     with pytest.raises(psycopg.errors.QueryCanceled):
         hubdecide._name_left(hub.pool, hub.clock)
-    assert list(hubdecide._UNNAMED) == pulls
+    assert list(hubdecide._UNNAMED) == [pull_of(checkpoints)]
     assert woken == [linkstates.JOB]  # the first link is named, and its page learns of it
     assert hubdecide._name_left(hub.pool, hub.clock) == 1
+    assert hubdecide._UNNAMED == {}
+
+
+def reasons_of(checkpoints: Checkpoints) -> dict[int, str]:
+    """The stored reason of each link, by its key epoch."""
+    return dict(checkpoints.outbox.desk.rows("SELECT epoch, reason FROM hub.auto_merge_state"))
+
+
+@pytest.mark.parametrize("way", ["build", "sweep"])
+def test_a_lasting_error_at_one_link_hides_no_other(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """Red before: the first link failed each time, so the one after it was never named. The error is still raised."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    draft(checkpoints, **ROWS_OPEN)
+    other_link(checkpoints, task, epoch=2, value="on")
+    real = hubdecide._name_one
+
+    def fails(connection: Any, key: Any, now: Any) -> hubdecide.Told | None:
+        if key[1] == 1:
+            raise psycopg.errors.QueryCanceled("invented")
+        return real(connection, key, now)
+
+    monkeypatch.setattr(hubdecide, "_name_one", fails)
+    hub = checkpoints.outbox.desk.hub
+    look = partial(name, checkpoints) if way == "build" else partial(hubdecide._name_left, hub.pool, hub.clock)
+    if way == "sweep":
+        hubdecide._unnamed(pull_of(checkpoints))
+    for _ in range(2):
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            look()
+        assert reasons_of(checkpoints) == {1: "guard", 2: "heavy_rows"}
+        assert list(hubdecide._UNNAMED) == ([pull_of(checkpoints)] if way == "sweep" else [])
+
+
+def test_without_a_free_connection_no_further_link_is_tried(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each further link would wait for a connection again; the next sweep names them."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    draft(checkpoints, **ROWS_OPEN)
+    other_link(checkpoints, task, epoch=2, value="on")
+    tried: list[Any] = []
+
+    def busy(_connection: Any, key: Any, now: Any) -> hubdecide.Told | None:
+        tried.append((key, now))
+        raise PoolTimeout("invented")
+
+    hub = checkpoints.outbox.desk.hub
+    hubdecide._unnamed(pull_of(checkpoints))
+    with monkeypatch.context() as patched:
+        patched.setattr(hubdecide, "_name_one", busy)
+        with pytest.raises(PoolTimeout):
+            hubdecide._name_left(hub.pool, hub.clock)
+    assert len(tried) == 1
+    assert list(hubdecide._UNNAMED) == [pull_of(checkpoints)]
+    assert hubdecide._name_left(hub.pool, hub.clock) == 2
+    assert reasons_of(checkpoints) == {1: "heavy_rows", 2: "heavy_rows"}
+
+
+def test_links_beyond_the_most_read_at_once_are_named_by_the_next_sweep(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: a link the limit cut off was forgotten. A pull request the links read went past is not kept."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    draft(checkpoints, **ROWS_OPEN)
+    other_link(checkpoints, task, epoch=2, value="on")
+    hub = checkpoints.outbox.desk.hub
+    with monkeypatch.context() as patched:
+        patched.setattr(hubdecide, "SCAN_LIMIT", 1)
+        pulls = [(UUID(int=1), 1), pull_of(checkpoints)]
+        assert hubdecide.name_waits(hub.pool, hub.clock, pulls) == 1
+    assert reasons_of(checkpoints)[1] == "heavy_rows"
+    assert reasons_of(checkpoints).get(2) != "heavy_rows"
+    assert list(hubdecide._UNNAMED) == [pull_of(checkpoints)]
+    assert hubdecide._name_left(hub.pool, hub.clock) == 1
+    assert reasons_of(checkpoints) == {1: "heavy_rows", 2: "heavy_rows"}
     assert hubdecide._UNNAMED == {}
 
 
@@ -580,6 +667,40 @@ def test_an_earlier_reason_without_facts_is_news_again_after_another_one(checkpo
     assert told() is None
     reasons = ["guard", "read_failed", "heavy_rows", "read_throttled", "read_failed"]
     assert events(checkpoints) == [("waiting", reason, None) for reason in reasons]
+
+
+@pytest.mark.parametrize(("reason", "changes"), [("heavy_rows", ROWS_OPEN), ("draft", {})])
+def test_a_reason_without_facts_is_news_again_after_a_report_that_read_the_draft(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, reason: str, changes: dict[str, Any]
+) -> None:
+    """`read_failed` told, a hold named, a report without facts that shows the same hold, `read_failed` again: told and
+    audited, as without the name. Red before: silent, since that report left the mark of the name."""
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    failed = "UPDATE hub.core_repo SET read_error = 'forbidden'"
+    desk.execute(failed)
+    [first] = full(checkpoints, merge_item(None))
+    assert first["tell"]["reason"] == "read_failed"
+    desk.execute("UPDATE hub.core_repo SET read_error = NULL")
+    draft(checkpoints, **changes)
+    assert name(checkpoints) == 1
+    assert state_of(checkpoints)[1] == reason
+    assert "read_failed" in noted(checkpoints)
+    desk.execute("UPDATE hub.core_pull SET draft = true WHERE number = %s", NUMBER)
+    desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day'")
+    selfmerge._BOUND[0] = True
+    same_head = {**merge_item(None), "auto_merge": {"attempt": None}}
+    [same] = full(checkpoints, same_head)
+    assert (same["reason"], same["tell"]) == (reason, None)
+    assert "read_failed" not in noted(checkpoints)
+    desk.execute(failed)
+    [again] = full(checkpoints, same_head)
+    assert (again["reason"], again["tell"]["reason"]) == ("read_failed", "read_failed")
+    [silent] = full(checkpoints, same_head)
+    assert silent["tell"] is None
+    assert events(checkpoints) == [("waiting", each, None) for each in ("guard", "read_failed", reason, "read_failed")]
 
 
 def test_what_held_the_draft_stays_shown_until_its_facts_are_built_again(checkpoints: Checkpoints) -> None:
@@ -800,6 +921,14 @@ def test_a_decision_without_facts_drops_the_mark(shows: str, reason: str, left: 
     store._without_facts(decision, state, reason, {})
     assert decision.state is not None
     assert (decision.state.reason, decision.state.noted) == (reason, left)
+
+
+def test_the_same_draft_without_facts_uses_the_marks_of_the_name_up() -> None:
+    state = store.State(store.WAITING, "draft", noted=["checks", "read_failed", store.OUTDATED])
+    decision = store.Decision(state, [])
+    store._without_facts(decision, state, "draft", {})
+    assert decision.state is not None
+    assert (decision.state.noted, decision.events, decision.waiting) == (["checks"], [], None)
 
 
 def test_a_marked_wait_for_the_hand_over_is_never_remembered(checkpoints: Checkpoints) -> None:

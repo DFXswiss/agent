@@ -196,7 +196,7 @@ AUTO_MERGE_PERSON = {
 """Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
 from merging and no person."""
 AUTO_MERGE_NEXT = {
-    "draft": "the hub marks it ready",
+    "draft": "the hub marks it ready once nothing else holds it",
     "draft_hold": "a person marks it ready",
     "review1": "the task repairs what a first review found, if there is one, and gets one without a merge blocker",
     "review2": "the task repairs what a second review found, if there is one, and gets one without a merge blocker",

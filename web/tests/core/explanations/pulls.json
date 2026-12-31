@@ -86,6 +86,7 @@
     "pulls.auto-merge.invalid.checks": "error",
     "pulls.auto-merge.invalid.quietMinutes": "error",
     "pulls.auto-merge.next.checks": "state",
+    "pulls.auto-merge.next.draft": "state",
     "pulls.auto-merge.next.heavy_rows": "state",
     "pulls.auto-merge.next.not_mergeable": "state",
     "pulls.auto-merge.next.ready_unread": "state",

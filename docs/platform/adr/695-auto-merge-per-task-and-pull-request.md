@@ -1167,8 +1167,9 @@ No decision about a merge reads the figure, and no condition changes.
 On 2026-12-31 eight finished pull requests showed only the reason `draft`, and all of them still owed the rows of the heavy runs.
 The hub was right to hold them, but `draft` comes before most conditions, so nobody saw why.
 
-A draft now shows the one thing that keeps the hub from marking it ready (`agent_hub.automerge.conditions.draft_reason`); `draft` itself stays only while nothing does.
-Of several the first in this order is named, always the same:
+A draft now shows the one thing that keeps the hub from marking it ready (`agent_hub.automerge.conditions.draft_reason`).
+`draft` itself stays only while the hub knows of nothing that holds it, which is also so while it has no facts of a new head; so its next step says that the hub marks it ready once nothing else holds it.
+Of several the first in this order is named, always the same; once it is gone the hub judges the remaining ones and names the next:
 
 1. what no work on the head lifts: `fork`, `release_base`, `base_not_allowed`;
 2. a person's hold: `draft_hold`;
@@ -1191,10 +1192,13 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
 - Only what is stored and shown changes: Ready, the start of the light checks, the notices to the task and the merge are still decided on the first missing condition.
 - The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
   It writes nothing while the reason stays, marks no notice as told and orders nothing.
+  An error at one link leaves the others named; that pull request, one whose row is locked and one beyond the links read at once are named by a later sweep.
 - A shown reason never changes a decision.
+  The list of what waits for a person reads the stored reason as well (`agent_hub.attention.pulls`): `refused`, `stopped` and the reasons why the hub cannot hand a merge over (`conditions.HAND_OVER`) say there that a person merges, and `approvals`, `named_checks` and `quiet_time` say what the link waits for.
+  It shows, and decides no merge.
   The one decision that rests on a stored reason is an order taken back (`outdated`): during a merge freeze such a link is left alone (`agent_hub.automerge.store._rests`), and the hub names nothing there either.
   Outside a freeze the hub names what is missing now, and `outdated`, or why it cannot hand the merge over, when nothing is; the mark `outdated` in `noted` then keeps what the last decision left (`_taken_back`).
-- After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake`).
+- After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake_to_tell`).
   The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
   While the rows of a workgroup cannot be stored, its frame waits for the first pass that stores them; the passes keep their interval, and no frame goes out meanwhile.
 - Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).

@@ -1012,7 +1012,7 @@ def _without_facts(decision: Decision, state: State, reason: str, detail: dict[s
     if reason not in READ_REASONS:
         # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide and
         # tell it; audited here once it changed, since the facts audit only what differs from the shown reason
-        noted = _audited(state.noted)
+        noted = _unmarked(state.noted or []) or None
         if not same:
             noted = _with(_unmarked(_noted(state, state.head_key)), reason)
             if not _repeats(state, state.head_key, reason):
@@ -1923,10 +1923,11 @@ def _not_marked(
     the Ready rule reads it (`readying.HELD`, ADR-1905: no review comment ends it), a draft hold or an approval policy
     the hub could not read, on which that rule refuses (`readying.refusal_of`: `facts_unavailable`,
     `review_unreadable`), no writer for the organization now (`readying.writes_for`, memory only), or every try of the
-    head ended without the write (`readying.MAX_ATTEMPTS`; the last one that still runs or wrote is no end). None while
-    the hub does mark it ready. `before` is the state the decision began with. Shown only: `_readied` and
-    `_ready_failed` decide with the same reads. One statement, the attempts of the head, and for a head marked readied
-    those of `_ready_failed` instead, which `looks` keeps."""
+    head ended without the write (`readying.MAX_ATTEMPTS`; the last one that still runs or wrote is no end, whichever
+    link of the pull request asked for it). None while the hub does mark it ready. `before` is the state the decision
+    began with. Shown only: `_readied` and `_ready_failed` decide with the same reads. One statement, the attempts of
+    the head; those of `_ready_failed`, which `looks` keeps, for a head marked readied and once the tries are used
+    up."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     hold = draft_hold.hold_for(kept.facts.get(hubfacts.READY_HOLD))
@@ -1938,10 +1939,12 @@ def _not_marked(
     if not readying.writes_for(org):
         return NO_READY_WRITER
     pull = (kept.repo_id, kept.number, kept.head_sha)
-    if before is not None and before.readied == facts.head_key:
-        ended = readying.failed(connection, *pull, now, looks=looks)
-        if ended is None or ended == readying.ORPHANED:
-            return None
+    marked = before is not None and before.readied == facts.head_key
+    if not marked and readying.attempts(connection, *pull, looks=looks) < readying.MAX_ATTEMPTS:
+        return None
+    # the last try may still run, also one another link of the pull request asked for: this link is not marked then
+    if readying.failed(connection, *pull, now, looks=looks) in (None, readying.ORPHANED):
+        return None
     return READY_ENDED if readying.attempts(connection, *pull, looks=looks) >= readying.MAX_ATTEMPTS else None
 
 
@@ -2060,9 +2063,11 @@ def _decided(
         unread = reads.reason_of(read, ordered=link.merge_order is not None)
         if unread[0] == DRAFT and _holds_draft(decision.state, read):
             # the reader's row knows only that it is a draft: what held this head by its last facts stays shown until
-            # the facts are built again
+            # the facts are built again. The hub reads the pull request, so the marks of the hub's pass are used up: a
+            # reason without facts is news again (`_without_facts`)
             held = cast(State, decision.state)
-            decision.state, decision.missing = replace(held, noted=_audited(held.noted)), DRAFT
+            decision.state = replace(held, noted=_unmarked(held.noted or []) or None)
+            decision.missing = DRAFT
             return None
     else:
         facts = _seen(facts, prefetched.reads.get(key))

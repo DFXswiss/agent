@@ -277,6 +277,7 @@ describe('the auto-merge of a linked pull request', () => {
         'still a draft: the hub cannot write for this organization right now. Next: a person marks it ready, or the hub once it can write again',
         'in three tries. Next: a person marks it ready',
         'which approval rules apply. Next: the hub reads it again, or a person marks it ready',
+        'the pull request is a draft. Next: the hub marks it ready once nothing else holds it',
       ],
     ],
     [
@@ -290,6 +291,7 @@ describe('the auto-merge of a linked pull request', () => {
         'der Hub kann für diese Organisation gerade nicht schreiben. Als Nächstes: eine Person nimmt ihn aus dem Entwurf, oder der Hub, sobald er wieder schreiben kann',
         'nicht aus dem Entwurf nehmen. Als Nächstes: eine Person nimmt ihn aus dem Entwurf',
         'welche Freigaberegeln gelten. Als Nächstes: der Hub liest es erneut, oder eine Person nimmt ihn aus dem Entwurf',
+        'der Pull Request ist ein Entwurf. Als Nächstes: der Hub nimmt ihn aus dem Entwurf, sobald ihn nichts anderes mehr aufhält',
       ],
     ],
   ] as const)(
@@ -301,10 +303,9 @@ describe('the auto-merge of a linked pull request', () => {
         { ...MERGE, reason: 'summary_missing' },
         { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 },
         { ...MERGE, reason: 'refused', refusals: 1 },
-        ...['review1', 'not_mergeable', 'ready_writer_unavailable', 'ready_stopped', 'ready_unread'].map((reason) => ({
-          ...MERGE,
-          reason,
-        })),
+        ...['review1', 'not_mergeable', 'ready_writer_unavailable', 'ready_stopped', 'ready_unread', 'draft'].map(
+          (reason) => ({ ...MERGE, reason }),
+        ),
       ];
       const served = [];
       for (const [at, auto_merge] of links.entries()) {

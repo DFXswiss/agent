@@ -109,6 +109,7 @@ from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 import psycopg
+from psycopg_pool import PoolTimeout
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.automerge import heads, hubfacts, metrics, owners, selfmerge, store, unlinked
@@ -1084,11 +1085,11 @@ def _tell_pages(told: set[Told]) -> None:
     """After the commits of a pass or of `name_waits`: the open pages of the organizations of `told`, of which a link
     shows another reason now, learn of it as of a device's report. The lists read the rows of the job
     `contexts.link_states`, so it begins now and sends one frame `pulls` per organization once those of the named
-    workgroups are stored (`linkstates.wake`). Nothing without a change."""
+    workgroups are stored (`linkstates.wake_to_tell`). Nothing without a change."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - `contexts` reaches this module through its imports
 
     if told:
-        linkstates.wake(told)
+        linkstates.wake_to_tell(told)
 
 
 def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) -> T:
@@ -1106,9 +1107,10 @@ def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) 
 
 
 _UNNAMED: dict[Pull, None] = {}
-"""The pull requests whose links `name_waits` could not name while another transaction held a lock, the oldest first:
-the next sweep names them (`_name_left`). Memory only, under `_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there
-or by a restart is named by its next changed build or a device's report."""
+"""The pull requests of which a link is still to be named, the oldest first: another transaction held a lock, or the
+links read at once did not reach it (`_name_links`), or an error ended its name in a sweep. The next sweep names them
+(`_name_left`). Memory only, under `_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there or by a restart is named
+by its next changed build or a device's report."""
 
 
 def _name_one(connection: Connection, key: Key, now: datetime) -> Told | None:
@@ -1127,34 +1129,59 @@ def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool 
     with a red check or a merge blocker of Review 2 is not finished (`_FINISHED_PULLS`) -, so their pages show it
     without a device's report (`store.name_wait`: it decides, orders and tells nothing). `passed`: a pass just read
     them (`decide_finished` with `pulls`), so those in the waiting list are named or due already. The links that
-    changed."""
-    if not merging_policy.hands_over():
-        return 0
-    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
-
+    changed; the first error of a link is raised once every other link had its turn."""
     with _WAITING_LOCK:
         wanted = [pull for pull in dict.fromkeys(pulls) if not (passed and pull in WAITING)]
-    if not wanted:
-        return 0
+    named, failed = _name_links(pool, clock, wanted, patient=patient)
+    if failed:
+        raise next(iter(failed.values()))
+    return named
+
+
+def _name_links(
+    pool: Any, clock: Any, pulls: list[Pull], *, patient: bool = False
+) -> tuple[int, dict[Pull, Exception]]:
+    """Name the links of `pulls` (`name_waits`), at most `SCAN_LIMIT` at once: the number of those that changed, and the
+    pull requests with a link whose name failed, each with its first error. An error ends only the name of its own link,
+    so a lasting one hides no other link; without a free connection of the pool none of the rest is tried. The pull
+    requests the links read do not reach in full, and those of a held lock, wait for the next sweep (`_unnamed`)."""
+    if not pulls or not merging_policy.hands_over():
+        return 0, {}
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
+
     now = clock()
-    of = {"repos": [pull[0] for pull in wanted], "numbers": [pull[1] for pull in wanted], "limit": SCAN_LIMIT}
+    of = {"repos": [pull[0] for pull in pulls], "numbers": [pull[1] for pull in pulls], "limit": SCAN_LIMIT}
     with transaction(pool) as connection:
         connection.execute(NO_JIT)
         rows = connection.execute(_LINKS_OF, of).fetchall()
+    if len(rows) >= SCAN_LIMIT:
+        # cut off at the pull request of the last link (its place counts from 1), which may have more; of each one at
+        # most `ROWS_PER_PULL` links are read, so every call gets through some
+        for pull in pulls[int(rows[-1][3]) - 1 :]:
+            _unnamed(pull)
     named: list[Told] = []
+    failed: dict[Pull, Exception] = {}
     try:
-        for wg, epoch, tag, _turn, repo, number in rows:
+        for place, (wg, epoch, tag, _turn, repo, number) in enumerate(rows):
+            pull = (repo, int(number))
             work = partial(_name_one, key=(str(wg), int(epoch), str(tag)), now=now)
             try:
                 told = _patiently(pool, work, patient=patient)
             except (AuditHeld, psycopg.errors.LockNotAvailable):
-                _unnamed((repo, int(number)))
-                continue
-            if told is not None:
-                named.append(told)
+                _unnamed(pull)
+            except PoolTimeout as error:
+                for left in rows[place:]:
+                    failed.setdefault((left[4], int(left[5])), error)
+                break
+            except Exception as error:  # the first one is raised by the caller once every other link had its turn
+                LOG.exception("automerge.hub_decide name of %s#%d failed", *pull)
+                failed.setdefault(pull, error)
+            else:
+                if told is not None:
+                    named.append(told)
     finally:
-        _tell_pages(set(named))  # also of those named before another error ends the call
-    return len(named)
+        _tell_pages(set(named))
+    return len(named), failed
 
 
 def _unnamed(pull: Pull) -> None:
@@ -1166,19 +1193,24 @@ def _unnamed(pull: Pull) -> None:
 
 
 def _name_left(pool: Any, clock: Any) -> int:
-    """Name the links an earlier call met a lock at (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; no statement
-    without any. After an error other than a lock all of them wait for the next sweep again: one named already changes
-    nothing then."""
+    """Name the links an earlier call left (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; no statement without any.
+    One with a link whose name failed waits again, behind the others, and its error is raised; all of them do when the
+    links could not be read."""
     with _WAITING_LOCK:
         left = list(itertools.islice(_UNNAMED, SCAN_LIMIT))
         for pull in left:
             del _UNNAMED[pull]
     try:
-        return name_waits(pool, clock, left) if left else 0
+        named, failed = _name_links(pool, clock, left)
     except Exception:
         for pull in left:
             _unnamed(pull)
         raise
+    for pull in failed:
+        _unnamed(pull)
+    if failed:
+        raise next(iter(failed.values()))
+    return named
 
 
 def wake_writers(events: Collection[str]) -> None:

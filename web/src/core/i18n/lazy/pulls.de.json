@@ -194,7 +194,7 @@
   "auto-merge.line": "Auto-Merge: {state}",
   "auto-merge.line.reason": "Auto-Merge: {state} – {reason}",
   "auto-merge.line.next": "{line}. Als Nächstes: {next}",
-  "auto-merge.next.draft": "der Hub nimmt ihn aus dem Entwurf",
+  "auto-merge.next.draft": "der Hub nimmt ihn aus dem Entwurf, sobald ihn nichts anderes mehr aufhält",
   "auto-merge.next.draft_hold": "eine Person nimmt ihn aus dem Entwurf",
   "auto-merge.next.review1": "der Task behebt, was ein erster Review fand, falls es einen gibt, und holt einen ohne Merge-Blocker",
   "auto-merge.next.review2": "der Task behebt, was ein zweiter Review fand, falls es einen gibt, und holt einen ohne Merge-Blocker",

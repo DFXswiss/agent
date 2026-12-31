@@ -109,11 +109,11 @@ with it, the walk of the next one works out.
 
 **What the pages are told** (`TELL`, ADR-695, addendum of 2026-12-31): the lists show the auto-merge reason of these
 rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one without a request
-(`agent_hub.automerge.hubdecide`) wakes the pass with each organization and the workgroup of the link (`wake`), and the
-pass that begins after it sends the frame `pulls` of the organization once, after the rows of the workgroup are stored.
-A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link is left
-to the next pass, leaves its own: they wait for the next pass without waking one, so a lasting error sends no frame, and
-the first pass that stores the rows sends one.
+(`agent_hub.automerge.hubdecide`) wakes the pass with each organization and the workgroup of the link (`wake_to_tell`),
+and the pass that begins after it sends the frame `pulls` of the organization once, after the rows of the workgroup are
+stored. A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link
+is left to the next pass, leaves its own: they wait for the next pass without waking one, so a lasting error sends no
+frame, and the first pass that stores the rows sends one.
 
 **What a rename left** (`pulls.linked.LEFT`): an end the old name put on another link's watch row that another
 transaction held at that moment. A pass takes it back first (`_retake`), without waiting for a row either, works those
@@ -1467,9 +1467,13 @@ def fill(context: Any) -> int:
             advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=FILL_JOB)
 
 
-def wake(tell: Iterable[tuple[UUID, UUID]] = ()) -> None:
-    """Begin the next pass now, after the commit of a change of a link; it sends the frame `pulls` of the organizations
-    of `tell` once the rows of the workgroup named with each are stored (module docstring, "What the pages are
-    told")."""
-    TELL.add(tell)
+def wake() -> None:
+    """Begin the next pass now, after the commit of a change of a link."""
     wake_job(JOB)
+
+
+def wake_to_tell(told: Iterable[tuple[UUID, UUID]]) -> None:
+    """`wake` after a change the hub made without a request: the pass sends the frame `pulls` of the organizations of
+    `told` once the rows of the workgroup named with each are stored (module docstring, "What the pages are told")."""
+    TELL.add(told)
+    wake()
