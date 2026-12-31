@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extended,
+  loadGivenUp,
   loadNights,
   loadRuns,
   nameOf,
@@ -95,6 +96,21 @@ describe('the reads of the measuring runs', () => {
       reason: 'no_room',
     };
     expect((await read()).givenUp).toEqual({ total: 12, rows: [row] });
+  });
+
+  it('reads the rows given up page by page', async () => {
+    const given = { given_up: { total: 12, rows: [givenUpRow('repository/contracts')] } };
+    const { t, asked } = await served(runPage([], { ...given, next_given_from: 10 }));
+    const page = await loadGivenUp(t.context, t.org, null);
+    expect(page).toMatchObject({ total: 12, rows: [{ entry: 'repository/contracts' }], next: '10' });
+    await loadGivenUp(t.context, t.org, page.next);
+    const path = `/v1/orgs/${t.org}/measuring-runs`;
+    expect(asked).toEqual([path, `${path}?given_from=10`]);
+  });
+
+  it('reads the rows given up of a hub from before them as none', async () => {
+    const { t } = await served(runPage([]));
+    expect(await loadGivenUp(t.context, t.org, null)).toEqual({ total: 0, rows: [], next: null });
   });
 
   it.each([

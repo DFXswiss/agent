@@ -6392,14 +6392,15 @@ It also keeps the nights without one, which the read only shows.
 The job `measuring.renew` starts a run of the rows of develop that would soon be too old (`night` and `started_by` null), at most three per row and expiry, with the audit row `measuring_run.start` of the hub and the detail `{reason: "renewal", rows}`.
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
-- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort`
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort&given_from`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
   - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}], setting:{task_id, free_percent}|null}`, ten runs per page, the newest first;
     `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
     The answer also has `nights:[{id, repo, alias, night, reason}]` and `next_nights_before`: the nights that passed without a run of a measured repository, ten per page, the newest first; `nights_before` is the `next_nights_before` of the page before;
     `nights_sort` is `newest` (as without it) or `oldest`, the order of the nights and of their pages, any other value `400 request_invalid`;
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
-    `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason}]}` are the rows of develop within the lead time, or too old already, that the hub starts no further run for, as the last pass of `measuring.renew` stored them: how many, and the ten that are too old first; `due_at` is when the row is too old;
+    `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason}]}` are the rows of develop within the lead time, or too old already, that the hub starts no further run for, as the last pass of `measuring.renew` stored them: how many, and ten per page, the first that is too old first; `due_at` is when the row is too old;
+    `given_from` is the `next_given_from` of the page before, a place in the stored rows (1 to 999999, any other value `400 request_invalid`); `next_given_from` is null on the last page;
     `reason` is why the last run did not renew it: `no_room`, `too_late`, `not_finished`, `not_entered`, `not_merged`, `pull_closed`, `not_taken`, `stopped`, or the reason of the run or of its VM (ADR-2852, "The renewal between the nights")
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`

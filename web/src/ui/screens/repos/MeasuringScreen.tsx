@@ -371,7 +371,7 @@ function Measuring({ org }: { readonly org: string }) {
               <Nights nights={page.nights} more={page.moreNights} allTo={`${measuringPath(org)}/nights/all`} />
             )}
           </div>
-          {page.givenUp.total > 0 && <GivenUpRows given={page.givenUp} />}
+          {page.givenUp.total > 0 && <GivenUpRows given={page.givenUp} allTo={`${measuringPath(org)}/given/all`} />}
           <Newest org={org} items={items} more={items.length > RUNS_SHOWN || page.next !== null} />
         </>
       )}

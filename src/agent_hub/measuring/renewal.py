@@ -54,7 +54,7 @@ TAKEN_OVER = timedelta(hours=1)
 """How long a merged pull request counts as the renewal of its rows, and one the hub did not read yet as open: by then
 the central synchronizer has read the new lists and the pull request."""
 SHOWN = 10
-"""The rows given up one answer names, the first that is too old first."""
+"""The rows given up on one page, the first that is too old first."""
 NOT_FINISHED, NOT_ENTERED = "not_finished", "not_entered"
 """The reasons of a row its run gave no result, or whose result it could not enter, when no VM names another one."""
 NOT_MERGED, PULL_CLOSED, NOT_TAKEN = "not_merged", "pull_closed", "not_taken"
@@ -95,6 +95,12 @@ _TRIED = (
     " ORDER BY t.due_at, c.full_name, c.alias, t.list, t.entry"
 )
 """The rows this job had runs for since the result the list still has, with how many and what became of the last one."""
+_SHOWN = (
+    "SELECT (given_up->>'total')::int, jsonb_path_query_array(given_up, '$.rows[$begin to $end]',"
+    " jsonb_build_object('begin', %(begin)s::int, 'end', %(end)s::int))"
+    " FROM hub.measuring_setting WHERE org_id = %(org)s"
+)
+"""One page of the stored rows given up; a place after the last one gives no row."""
 
 
 @dataclass(frozen=True)
@@ -187,7 +193,7 @@ def _keep(connection: store.Connection, org_id: UUID, now: datetime) -> None:
     if setting is None:
         return
     lost = given_up(connection, org_id, setting.lead, now)
-    answer = Jsonb({"total": len(lost), "rows": [row.described for row in lost[:SHOWN]]})
+    answer = Jsonb({"total": len(lost), "rows": [row.described for row in lost]})
     connection.execute(
         "UPDATE hub.measuring_setting SET given_up = %(answer)s"
         " WHERE org_id = %(org)s AND given_up IS DISTINCT FROM %(answer)s",
@@ -195,10 +201,14 @@ def _keep(connection: store.Connection, org_id: UUID, now: datetime) -> None:
     )
 
 
-def shown(connection: store.Connection, org_id: UUID) -> dict[str, Any]:
-    """The rows given up as the last pass stored them, none before the first one and without a setting."""
-    row = connection.execute("SELECT given_up FROM hub.measuring_setting WHERE org_id = %s", (org_id,)).fetchone()
-    return {"total": 0, "rows": []} if row is None or row[0] is None else dict(row[0])
+def shown(connection: store.Connection, org_id: UUID, begin: int = 0) -> tuple[dict[str, Any], int | None]:
+    """One page of the rows given up as the last pass stored them, from the place `begin`, and the place of the next
+    page, None on the last one; none before the first pass and without a setting."""
+    row = connection.execute(_SHOWN, {"org": org_id, "begin": begin, "end": begin + SHOWN - 1}).fetchone()
+    if row is None or row[0] is None:
+        return {"total": 0, "rows": []}, None
+    following = begin + SHOWN
+    return {"total": row[0], "rows": row[1]}, following if following < row[0] else None
 
 
 def _next_night(now: datetime) -> datetime:

@@ -3,7 +3,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort` | `org:member`: read of `org.measuring_runs` |
+| `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort&given_from` | `org:member`: `org.measuring_runs` |
 | `POST /v1/orgs/{org}/measuring-runs` | `org:admin`: audit `measuring_run.start` per run that began |
 | `POST /v1/orgs/{org}/measuring-runs/{id}/stop` | `org:admin`: audit `measuring_run.stop` |
 | `PUT /v1/orgs/{org}/measuring-setting` | `org:admin`: audit `measuring_setting.set` |
@@ -25,6 +25,7 @@ is done with it. Both write only the job and its rows, which are their own recor
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal, cast
@@ -150,6 +151,15 @@ def _cursor(name: str, value: str | None) -> UUID | None:
         raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
 
 
+def _place(name: str, value: str | None) -> int:
+    """The place in a stored list a page begins at, its beginning without one; any other text is refused."""
+    if value is None:
+        return 0
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", value):
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return int(value)
+
+
 @router.get("/v1/orgs/{org}/measuring-runs", auth="browser", right="org:member", read_resource="org.measuring_runs")
 async def get_runs(
     context: Context,
@@ -159,9 +169,11 @@ async def get_runs(
     before: str | None = None,
     nights_before: str | None = None,
     nights_sort: str | None = None,
+    given_from: str | None = None,
 ) -> dict[str, Any]:
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
     run, night = _cursor("before", before), _cursor("nights_before", nights_before)
+    begin = _place("given_from", given_from)
     if nights_sort is not None and nights_sort not in views.SORTS:
         raise HubError("request_invalid", detail={"pointers": ["/nights_sort"]})
 
@@ -171,12 +183,14 @@ async def get_runs(
         nights, earlier = read.nights(connection, org_id, night, oldest=nights_sort == views.OLDEST)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
         setting = settings.read(connection, org_id)
+        given_up, further = renewal.shown(connection, org_id, begin)
         return {
             "runs": runs,
             "next_before": following,
             "nights": nights,
             "next_nights_before": earlier,
-            "given_up": renewal.shown(connection, org_id),
+            "given_up": given_up,
+            "next_given_from": further,
             "repositories": measured,
             "setting": None if setting is None else setting.described,
         }

@@ -8,6 +8,7 @@
 //   hub starts no further run for although they are about to be too old.
 // - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason,
 //   the newest or the oldest first.
+// - `loadGivenUp`: the same read, one page of the rows the hub starts no further run for, the first too old first.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
 // - `stopRun`: `POST …/measuring-runs/{id}/stop`; `saveSetting`: `PUT /v1/orgs/{org}/measuring-setting`.
 //
@@ -99,6 +100,11 @@ export interface GivenUpRow extends Measured {
 export interface GivenUp {
   readonly total: number;
   readonly rows: readonly GivenUpRow[];
+}
+
+/** One page of them; `next` is the place of the page after it. */
+export interface GivenUpPage extends GivenUp {
+  readonly next: string | null;
 }
 
 export interface RunPage {
@@ -245,6 +251,14 @@ export function loadNights(
     }).toString();
     return nightsOf(record(await context.client.request('GET', `${path(org)}${params === '' ? '' : `?${params}`}`)));
   });
+}
+
+/** One page of the rows given up; `from` is the `next` of the page before. */
+export async function loadGivenUp(context: TasksContext, org: string, from: string | null): Promise<GivenUpPage> {
+  const query = from === null ? '' : `?${new URLSearchParams({ given_from: from }).toString()}`;
+  const body = record(await context.client.request('GET', `${path(org)}${query}`));
+  const next = orNull(body.next_given_from ?? null, count);
+  return { ...givenUp(body.given_up), next: next === null ? null : String(next) };
 }
 
 /** The newest page read again, with the pages after it as far as a run shown under way (`shown`) stands on one of them:

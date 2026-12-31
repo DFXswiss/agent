@@ -212,7 +212,7 @@
       ]
     },
     "given_up": {
-      "description": "the rows of develop that are too old soon or already and that the hub starts no further run for, because every try to renew them failed: how many there are, and the ten that are too old first; absent from a hub before this field",
+      "description": "the rows of develop that are too old soon or already and that the hub starts no further run for, because every try to renew them failed: how many there are, and one page of ten, the first that is too old first; absent from a hub before this field",
       "type": "object",
       "properties": {
         "total": {
@@ -273,6 +273,18 @@
         "rows"
       ],
       "additionalProperties": false
+    },
+    "next_given_from": {
+      "description": "the given_from of the next page of the rows given up, null on the last one; absent from a hub before this field",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "repositories": {
       "type": "array",

@@ -7,9 +7,9 @@
 -- measuring_run_renewal: those runs of a repository, by which the hub counts how often it tried a row already.
 --
 -- measuring_setting: `renew_hours` is how many hours before a row is too old the hub renews it. Every row, also one
--- written before this migration, gets the default. `given_up` holds the rows the hub starts no further run for, how
--- many and the first ten, as the page shows them (KONZEPT E-101): the job that renews writes it when it changed, null
--- before its first pass. The trigger of the table's history watches every column.
+-- written before this migration, gets the default. `given_up` holds the rows the hub starts no further run for and how
+-- many they are, as the pages show them (KONZEPT E-101): the job that renews writes it when it changed, null before its
+-- first pass. The trigger of the table's history watches every column.
 --
 -- Additive: the previous hub code reads a run without a night as one started by hand, writes none with neither cause,
 -- and its INSERT into measuring_setting gets the default.

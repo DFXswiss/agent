@@ -248,7 +248,7 @@ list page `/github/:owner/:repo/pull/:number/notes/:org` all, in more than one p
 its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
 `measuring_runs`: the measuring runs of the core repository of `core_pulls` (ADR-2852), one a night, so the page
 `/o/:org/repos/measuring/runs/all` has a dozen pages of the hub, and as many nights without one before them for
-`/o/:org/repos/measuring/nights/all`.
+`/o/:org/repos/measuring/nights/all` and as many rows the hub no longer renews for `/o/:org/repos/measuring/given/all`.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
@@ -2529,6 +2529,7 @@ class Seeder:
         self.core_lists(org, list_rows)
         self.pull_notes(org, task, notes)
         self.measuring_runs(org, runs)
+        self.measuring_given_up(org, task, runs)
 
     def core_lists(self, org: Org, count: int) -> None:
         """The branches of the core repository of `core_pulls` and on `develop` its two lists with `count` rows each, as
@@ -2609,6 +2610,31 @@ class Seeder:
                     (str(uuid7()), org.id, at.date(), nights.REASONS[index % len(nights.REASONS)], at, org.id)
                     for index, at in enumerate(silent)
                 ],
+            )
+
+    def measuring_given_up(self, org: Org, task: str, count: int) -> None:
+        """The setting of the measuring runs with `count` rows of develop the hub no longer renews, as the job
+        `measuring.renew` stores them (ADR-2852). A shrunken data set of 0 writes nothing."""
+        if count <= 0:
+            return
+        at = now()
+        rows = [
+            {
+                "repo": "dfxswiss/agent",
+                "alias": None,
+                "list": "test-results",
+                "entry": f"volume/{index:04}",
+                "due_at": format_time(at + timedelta(minutes=index)),
+                "tries": 3,
+                "reason": ("no_room", "too_late", "not_merged")[index % 3],
+            }
+            for index in range(count)
+        ]
+        with self.pool.connection() as connection:
+            connection.execute(
+                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at, given_up)"
+                " SELECT %s, t.id, 30, t.owner_id, %s, %s FROM hub.task t WHERE t.id = %s",
+                (org.id, at, Jsonb({"total": count, "rows": rows}), task),
             )
 
     def ci_starts(self, org: Org, founder: Actor, count: int) -> None:

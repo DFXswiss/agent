@@ -250,7 +250,8 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   The hub counts them from the runs it keeps, those of this job that measured the row and began after the result develop still has, so no counter can be lost and a new result begins a new count.
   After the third, or when a person stopped one, no further run starts for the row by itself, and the page and `measure list` name it with the reason of the last one (`given_up`).
   A start that cannot begin, because no task is set or the hub does not hold the lists, costs no try.
-- The job stores these rows, how many and the first ten, in `measuring_setting.given_up` when they changed, and a request only reads them ([E-101](../KONZEPT.md#e-101)).
+- The job stores these rows and how many they are in `measuring_setting.given_up` when they changed, and a request only reads one page of them ([E-101](../KONZEPT.md#e-101)).
+  The page of the runs shows the first three and leads to the list page of every one with the hub's number.
   So the page names a row at the first pass after its last run ended, at most five minutes later: that pass is what decides that no further run starts.
 - One transaction per repository takes the lock of its starts first and then reads, starts and plans, and writes the audit row `measuring_run.start` with the reason `renewal`.
   So two hubs at once start one run, and a hub that ends in between leaves a planned run with its audit row or nothing.

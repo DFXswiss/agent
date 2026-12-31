@@ -72,9 +72,14 @@ def test_list_shows_the_rows_given_up(tool: Tool, hub: HubFake, org: str) -> Non
     row = {"repo": "invented-org/core", "alias": None, "list": "test-results", "entry": "repository/contracts"}
     given_up = {"total": 1, "rows": [{**row, "due_at": "2027-01-14T00:20:48.000Z", "tries": 3, "reason": "no_room"}]}
     page: dict[str, Any] = {"runs": [], "next_before": None, "repositories": []}
-    answer(hub, "GET", ROUTE, {**page, "given_up": given_up})
+    asked = answer(hub, "GET", ROUTE, {**page, "given_up": given_up, "next_given_from": 10})
     code, shown = tool.run("measure", "list", "--org", org)
-    assert (code, shown["given_up"]) == (0, given_up)
+    assert (code, shown["given_up"], shown["next_given_from"]) == (0, given_up, 10)
+    assert tool.run("measure", "list", "--org", org, "--given-from", "10")[0] == 0
+    assert [query for _body, query in asked] == [{}, {"given_from": "10"}]
+    for place in ("0", "1000000"):
+        assert tool.run("measure", "list", "--org", org, "--given-from", place)[1]["argument"] == "given-from"
+    assert len(asked) == 2
 
 
 def test_list_names_no_row_given_up_of_a_hub_from_before_them(tool: Tool, hub: HubFake, org: str) -> None:

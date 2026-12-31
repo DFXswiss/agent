@@ -16,6 +16,8 @@
     "github-owner.problem.not_installed": "error",
     "github-owner.problem.other": "error",
     "measuring.empty": "empty",
+    "measuring.given.empty": "empty",
+    "measuring.given.failed": "error",
     "measuring.given.reason.no_room": "error",
     "measuring.given.reason.not_entered": "error",
     "measuring.given.reason.not_finished": "error",

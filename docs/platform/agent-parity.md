@@ -1546,8 +1546,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
-  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; the nights without a run with their reason and their list page `/nights/all`; ADR-2852)
-  - Command: `measure list --org --before --nights-before --nights-sort`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
+  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with state, counts and pull request; start, stop and the task and free share of the VMs for org admins; the nights without a run with their reason, list page `/nights/all`; the rows the hub no longer renews, list page `/given/all`; ADR-2852)
+  - Command: `measure list --org --before --nights-before --nights-sort --given-from`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
   - State: done
 - Action: measuring-bounds
   - Screen: screens/repos (the dialog of the setting on `/o/:org/repos/measuring`: how many measuring VMs with how many cores run at the same time, on one device and in all, for org admins; ADR-2852)

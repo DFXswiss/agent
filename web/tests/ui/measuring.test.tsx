@@ -15,6 +15,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { givenUpRow, OLDER, OLDEST, RUN, runPage, runRow, SETTING, TASK } from '../core/measuring/answers';
 import { type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 import { entry } from './ticketing-kit';
 
 const Pages = () => useRoutes(routes);
@@ -33,7 +34,9 @@ async function open(
   const further = { now: older ?? (() => runPage([runRow(OLDER, { night: null, started_by: t.me.id })])) };
   const reads: (string | null)[] = [];
   t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
-    const before = new URLSearchParams(target.split('?')[1] ?? '').get('before');
+    const asked = new URLSearchParams(target.split('?')[1] ?? '');
+    // the place of a further page, of the runs or of the rows given up
+    const before = asked.get('before') ?? asked.get('given_from');
     reads.push(before);
     if (answer.now === null) throw new HubError('unavailable', 503);
     return before === null ? answer.now : further.now();
@@ -259,7 +262,7 @@ describe('the page of the measuring runs', () => {
     expect(renewal).not.toHaveTextContent('Started by hand');
   });
 
-  it('shows the rows the hub no longer renews, with the reason and the number of the others', async () => {
+  it('shows the first rows the hub no longer renews, with the reason, and leads to every one', async () => {
     const rows = [
       givenUpRow('repository/contracts'),
       givenUpRow('GET /v1/me', { list: 'response-times', reason: 'odd', tries: 1 }),
@@ -276,8 +279,13 @@ describe('the page of the measuring runs', () => {
     expect(second).not.toHaveTextContent('odd');
     fireEvent.click(within(second!).getByRole('button', { name: 'Show the code' }));
     expect(second).toHaveTextContent('odd');
-    expect(others).toHaveLength(3);
-    expect(screen.getByTestId('measuring.given.more')).toHaveTextContent('Not shown here: 9');
+    expect(others).toHaveLength(1);
+    // the number is the hub's
+    fireEvent.click(screen.getByRole('link', { name: 'Show all 14' }));
+    await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(6));
+    expect(screen.getByTestId('measuring.given.all.title')).toHaveTextContent('All values no longer renewed');
+    fireEvent.click(screen.getByTestId('measuring.given.all.back'));
+    expect(await screen.findByTestId('measuring.repositories')).toBeInTheDocument();
   });
 
   it.each([
@@ -288,7 +296,49 @@ describe('the page of the measuring runs', () => {
     expect(await screen.findByTestId('measuring.repositories')).toBeInTheDocument();
     expect(screen.queryAllByTestId('measuring.given')).toHaveLength(total);
     expect(screen.queryAllByTestId('measuring.given.card')).toHaveLength(total);
-    expect(screen.queryByTestId('measuring.given.more')).toBeNull();
+    expect(screen.queryByTestId('measuring.given.first.show-all')).toBeNull();
+  });
+
+  it('lists every row no longer renewed, page by page, with search and filters and without a number', async () => {
+    const first = [givenUpRow('hub/1'), givenUpRow('GET /v1/me', { list: 'response-times', reason: 'too_late' })];
+    // the hub stored the list anew in between: a row of the first page stands on the second one as well
+    const second = [givenUpRow('hub/1'), givenUpRow('hub/2', { repo: null, alias: 'api' })];
+    const { reads } = await open(
+      runPage([], { given_up: { total: 3, rows: first }, next_given_from: 10 }),
+      {},
+      'en',
+      '/given/all',
+      () => runPage([], { given_up: { total: 3, rows: second } }),
+    );
+    expect(await screen.findAllByTestId('measuring.given')).toHaveLength(2);
+    readOn('measuring.given.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(3));
+    expect(reads).toEqual([null, '10']);
+    const first3 = () => screen.getAllByTestId('measuring.given').map((row) => row.textContent?.slice(0, 5));
+    expect(first3()).toEqual(['hub/1', 'GET /', 'hub/2']);
+    fireEvent.change(screen.getByTestId('measuring.given.all.sort'), { target: { value: 'repo' } });
+    await waitFor(() => expect(first3()).toEqual(['hub/2', 'hub/1', 'GET /']));
+    const only = async (text: string) => {
+      await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(1));
+      expect(screen.getByTestId('measuring.given')).toHaveTextContent(text);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+      await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(3));
+    };
+    fireEvent.change(screen.getByRole('combobox', { name: 'Kind' }), { target: { value: 'response-times' } });
+    await only('GET /v1/me');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Repository' }), { target: { value: 'api' } });
+    await only('hub/2');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'did not end in time' } });
+    await only('GET /v1/me');
+    expect(screen.queryByTestId('measuring.given.all.count')).toBeNull();
+  });
+
+  it('says that the rows no longer renewed could not be read, and that there is none', async () => {
+    const { answer } = await open(null, {}, 'en', '/given/all');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The values no longer renewed could not be read.');
+    answer.now = runPage([]);
+    fireEvent.click(screen.getByTestId('measuring.given.all.retry'));
+    expect(await screen.findByText('The hub still renews every value by itself.')).toBeInTheDocument();
   });
 
   it.each(['', '/runs/all'])('stops a run after the question (page "%s")', async (page) => {

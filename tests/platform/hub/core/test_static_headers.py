@@ -362,12 +362,14 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # settings (06-web.md section 12.3c); and the list pages of a task, of the versions of a whiteboard entry and of the
     # muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3), with the two of a
     # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
-    # GitHub identities with their free share (06-web.md section 4.0); and the nights without a measuring run (ADR-2852)
-    assert len(SPA_ROUTES) == 219
+    # GitHub identities with their free share (06-web.md section 4.0); and the nights without a measuring run with the
+    # rows the hub no longer renews (ADR-2852)
+    assert len(SPA_ROUTES) == 220
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
         "/o/{org}/repos/measuring/nights/all",
+        "/o/{org}/repos/measuring/given/all",
         "/o/{org}/w/{wg}/pulls/release-keys",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
@@ -673,6 +675,7 @@ PULL_REPO_PAGES = (
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring",
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/runs/all",
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/nights/all",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/given/all",
 )
 """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
 of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added

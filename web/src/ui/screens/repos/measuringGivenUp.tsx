@@ -1,19 +1,21 @@
-// The rows of develop the hub starts no further measuring run for (ADR-2852, "The renewal between the nights"), as the
-// card of `MeasuringScreen.tsx` shows them: they are about to be too old or are already, and every try to renew them
-// failed. The hub counts the tries and names the reason of the last one; the page only says it in a sentence.
+// The rows of develop the hub starts no further measuring run for (ADR-2852, "The renewal between the nights"), as both
+// of their places show them: the card of `MeasuringScreen.tsx` the first ones, `AllGivenUpScreen.tsx` every one. They
+// are about to be too old or are already, and every try to renew them failed. The hub counts the rows and the tries and
+// names the reason of the last one; the page only says it in a sentence.
 import '../../../core/i18n/lazy/measuring';
 import { formatNumber } from '../../../core/i18n';
 import { type GivenUp, type GivenUpRow, nameOf } from '../../../core/measuring/runs';
 import { Card } from '../../calm/Card';
 import { Info } from '../../calm/Info';
-import { OverviewList } from '../../calm/Overview';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { Code } from './measuringRuns';
 
-/** The rows the page shows, the first that is too old first; more would make it higher than a landing page may be. */
-const ROWS_SHOWN = 5;
+/** The rows the page shows, the first that is too old first, as many as of the nights: they stand on it beside the runs
+ *  and the nights, and a landing page may be 1.5 screens high (06-web.md, C2). */
+const ROWS_SHOWN = 3;
 /** The reasons with a sentence of their own, as `agent_hub.measuring.renewal` names them. */
 const KNOWN: ReadonlySet<string> = new Set([
   'no_room',
@@ -26,9 +28,16 @@ const KNOWN: ReadonlySet<string> = new Set([
   'stopped',
 ]);
 
-function GivenUpLine({ item }: RowProps<GivenUpRow>) {
+/** The key of the sentence of a reason. */
+export const givenUpReason = (reason: string): string =>
+  `measuring.given.reason.${KNOWN.has(reason) ? reason : 'other'}`;
+
+/** What tells one row from every other one. */
+export const givenUpKey = (item: GivenUpRow): string => `${nameOf(item)} ${item.list} ${item.entry}`;
+
+/** One row, as both places show it. */
+export function GivenUpLine({ item }: RowProps<GivenUpRow>) {
   const { t, locale } = useI18n();
-  const known = KNOWN.has(item.reason);
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="measuring.given" data-reason={item.reason}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
@@ -40,16 +49,15 @@ function GivenUpLine({ item }: RowProps<GivenUpRow>) {
         </span>
         <span className="text-gray-700">{t('measuring.given.tries', { tries: formatNumber(item.tries, locale) })}</span>
       </div>
-      <p className="text-gray-900">{t(`measuring.given.reason.${known ? item.reason : 'other'}`)}</p>
-      {!known && <Code code={item.reason} />}
+      <p className="text-gray-900">{t(givenUpReason(item.reason))}</p>
+      {!KNOWN.has(item.reason) && <Code code={item.reason} />}
     </div>
   );
 }
 
-/** The rows given up, with the number of those the card does not show. */
-export function GivenUpRows({ given }: { readonly given: GivenUp }) {
-  const { t, locale } = useI18n();
-  const more = given.total - Math.min(given.rows.length, ROWS_SHOWN);
+/** The first rows given up and the way to every one (`allTo`), with the hub's number of them. */
+export function GivenUpRows({ given, allTo }: { readonly given: GivenUp; readonly allTo: string }) {
+  const { t } = useI18n();
   return (
     <Card
       title={t('measuring.given')}
@@ -60,21 +68,18 @@ export function GivenUpRows({ given }: { readonly given: GivenUp }) {
       }
       testId="measuring.given.card"
     >
-      <div className="border-t border-gray-200 pb-2">
-        <OverviewList<GivenUpRow>
-          items={given.rows}
-          getKey={(item) => `${nameOf(item)} ${item.list} ${item.entry}`}
-          Row={GivenUpLine}
-          label={t('measuring.given')}
-          limit={ROWS_SHOWN}
-          framed={false}
-          testId="measuring.given.list"
-        />
-        {more > 0 && (
-          <p className="px-4 py-2 text-sm text-gray-700" data-testid="measuring.given.more">
-            {t('measuring.given.more', { count: formatNumber(more, locale) })}
-          </p>
-        )}
+      <div className="border-t border-gray-200 pb-2 [&_[data-testid='measuring.given.first.more']]:px-4">
+        <Overview total={given.total} bound={Infinity} limit={ROWS_SHOWN} allTo={allTo} testId="measuring.given.first">
+          <OverviewList<GivenUpRow>
+            items={given.rows}
+            getKey={givenUpKey}
+            Row={GivenUpLine}
+            label={t('measuring.given')}
+            limit={ROWS_SHOWN}
+            framed={false}
+            testId="measuring.given.list"
+          />
+        </Overview>
       </div>
     </Card>
   );

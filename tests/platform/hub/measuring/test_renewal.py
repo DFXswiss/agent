@@ -261,9 +261,15 @@ def test_the_page_names_the_rows_given_up_with_the_reason(desk: Desk, seed: Seed
     stored = desk.fleet.rows("SELECT given_up, xmin::text FROM hub.measuring_setting")
     assert renewed(desk, now) == 0
     assert desk.fleet.rows("SELECT given_up, xmin::text FROM hub.measuring_setting") == stored  # nothing written again
-    shown = listed(desk)["given_up"]
-    assert shown == stored[0][0]
+    page = listed(desk)
+    shown = page["given_up"]
     assert (shown["total"], [one["entry"] for one in shown["rows"]]) == (12, [f"old/{n:02}" for n in range(10)])
+    assert page["next_given_from"] == renewal.SHOWN
+    further = listed(desk, given_from=str(page["next_given_from"]))
+    assert shown["rows"] + further["given_up"]["rows"] == stored[0][0]["rows"]
+    assert (further["given_up"]["total"], further["next_given_from"]) == (12, None)
+    beyond = listed(desk, given_from="999999")
+    assert (beyond["given_up"], beyond["next_given_from"]) == ({"total": 12, "rows": []}, None)
     assert shown["rows"][0] == {
         "repo": CORE,
         "alias": None,
@@ -279,6 +285,11 @@ def test_the_page_names_the_rows_given_up_with_the_reason(desk: Desk, seed: Seed
     assert [one["entry"] for one in listed(desk)["given_up"]["rows"]] == ["old/11"]
     seed.run("UPDATE hub.measuring_setting SET org_id = gen_random_uuid()", {})  # another organization's
     assert listed(desk)["given_up"] == {"total": 0, "rows": []}
+
+
+@pytest.mark.parametrize("place", ["0", "-1", "1.5", "ten", "1000000", ""])
+def test_a_place_that_is_none_is_refused(desk: Desk, seed: Seed, place: str) -> None:
+    assert listed(desk, status=400, given_from=place)["detail"]["pointers"] == ["/given_from"]
 
 
 def test_rows_given_up_that_cannot_be_stored_hold_no_run(
