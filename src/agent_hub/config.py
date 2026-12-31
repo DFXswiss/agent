@@ -121,6 +121,8 @@ GIT_MIRROR_REPOS = "AGENT_HUB_GIT_MIRROR_REPOS"
 """Further repositories the Git mirror covers beside the core repositories, comma-separated `owner/name`."""
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
+RELAY_ORIGIN = "AGENT_HUB_RELAY_ORIGIN"
+"""The public origin of the hub's relay process (`agent_hub.relay.server`, its `AGENT_RELAY_ORIGIN`)."""
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -184,6 +186,7 @@ KNOWN_VARIABLES = frozenset(
         GIT_MIRROR_ORIGIN,
         GIT_MIRROR_REPOS,
         SLOW_REQUEST_MS,
+        RELAY_ORIGIN,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING", "AGENT_HUB_CAPACITY_MOVE"})
@@ -639,6 +642,10 @@ class HubConfig:
     """`AGENT_HUB_GIT_MIRROR_ORIGIN` and `…_REPOS`: the Git mirror the runner devices read commits from (ADR-4717);
     None = no ticket, no signal, every read goes to GitHub."""
 
+    relay_origin: str | None = None
+    """`AGENT_HUB_RELAY_ORIGIN`: `wss://<host>` of the hub's relay process; None = the streams between two devices pass
+    over the device sockets of this process."""
+
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
         return HubSigner.from_seed_hex(self.hub_key_id, self.signing_key)
@@ -729,6 +736,13 @@ def _setting(environ: Mapping[str, str], name: str, default: int, maximum: int) 
     if _BYTES_RE.fullmatch(value) is None or int(value) > maximum:
         raise ConfigError(f"{name} must be an integer from 0 to {maximum}")
     return int(value)
+
+
+def _relay_origin(environ: Mapping[str, str]) -> str | None:
+    value = _value(environ, RELAY_ORIGIN)
+    if value is not None and re.fullmatch(r"(wss|ws)://[a-z0-9.-]+(:[0-9]{1,5})?", value) is None:
+        raise ConfigError(f"{RELAY_ORIGIN} must be a ws or wss origin without a path")
+    return value
 
 
 def _budget(environ: Mapping[str, str]) -> Decimal | None:
@@ -1308,6 +1322,7 @@ def load_config(
         ),
         modes_test=_switch(environ, MODES_TEST),
         loki=_loki(environ),
+        relay_origin=_relay_origin(environ),
         features=features,
         commit=parse_commit(environ.get(COMMIT)),
         core_repos_org=core_repos_org,

@@ -653,6 +653,7 @@
       "BROWSE_RESERVE": "transport",
       "CALL_MARGIN": "transport",
       "CRYPT_TIMEOUT": "physics",
+      "DEVICE_SECONDS": "transport",
       "GUEST_MARGIN": "transport",
       "LINK_PHASE_SECONDS": "transport",
       "LIST_SECONDS": "transport",

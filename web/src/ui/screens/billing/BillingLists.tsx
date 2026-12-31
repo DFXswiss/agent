@@ -1,8 +1,8 @@
 // The list pages of the billing of an organization (12-billing.md section 9), below its page "Billing": every credit
 // entry, day with usage, workgroup, person, model price and market price, each in the order of the hub and read page by
 // page as the list is scrolled (`GET /v1/orgs/{org}/billing?part=…`, `GET /v1/orgs/{org}/market-prices`). The figures
-// are the hub's; the pages sum nothing. Each has a search and stands in the hub's order alone: it holds no other one of a
-// sum, and a page orders nothing itself (KONZEPT E-101).
+// are the hub's; the pages sum nothing. Each has a search and offers no other order: one of the rows read so far would
+// be computed while the page asks (KONZEPT E-101).
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
