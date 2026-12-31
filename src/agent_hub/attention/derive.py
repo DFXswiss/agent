@@ -810,16 +810,22 @@ def _idle(inputs: Inputs) -> Attention:
         return Attention(*MERGE) if inputs.pull == MERGE[1] else Attention(DONE, inputs.pull)
     if inputs.main_id is None:
         return Attention(DONE, UNSTARTED)
+    open_end = _open_end(inputs)
+    return Attention(DONE, IDLE) if open_end is None else _session(open_end, inputs.main_id)
+
+
+def _open_end(inputs: Inputs) -> Outcome | None:
+    """Rule 6 (ADR-4681): why the end of the last turn of a rested task is none, or what a close of it may lose; None
+    when nothing speaks against the end."""
     if inputs.ended_early:
-        return _session(ENDED_EARLY, inputs.main_id)
+        return ENDED_EARLY
     # an ended session's turn is no longer the question: nobody waits for what it would do next
     if inputs.end_unchecked and live(inputs.main_state):
-        return _session(END_UNCHECKED, inputs.main_id)
+        return END_UNCHECKED
     if inputs.result_unread and live(inputs.main_state):
-        return _session(RESULT_UNREAD, inputs.main_id)
-    if inputs.unsaved is not None:  # its files stay on the device after it ended as well
-        return _session((BLOCKED, inputs.unsaved), inputs.main_id)
-    return Attention(DONE, IDLE)
+        return RESULT_UNREAD
+    # its files stay on the device after it ended as well
+    return None if inputs.unsaved is None else (BLOCKED, inputs.unsaved)
 
 
 def _by_state(inputs: Inputs) -> Attention:
