@@ -312,21 +312,21 @@ def test_a_row_the_list_does_not_take_is_not_finished_and_not_entered() -> None:
     assert not any("Newer on develop" in line for line in body)
 
 
-def test_a_new_row_with_a_higher_maximum_stays_out_and_is_not_finished(scene: Scene) -> None:
+def test_a_new_row_with_a_higher_maximum_or_none_stays_out_and_is_not_finished(scene: Scene) -> None:
     header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
     held = took("GET /a", OLD, "10.0") + ",500,"
     folder = TIMES.removesuffix(".csv")
     scene.github.develop({**files(), TIMES: f"{header}{held}\n", f"{folder}/README.md": "What these files are."})
     lines = {
         name: (took(name, "0", "0") + maximum, took(name, AT, "11.0") + maximum)
-        for name, maximum in (("GET /in", ",500,"), ("GET /out", ",501,"))
+        for name, maximum in (("GET /in", ",500,"), ("GET /none", ",,"), ("GET /out", ",501,"))
     }
     scene.run(*((store.Report(TIME, name, "a line", "pass", 11.0), *pair) for name, pair in lines.items()))
     assert scene.publish() == 1
     assert scene.github.branch().files[TIMES] == f"{header}{held}\n{lines['GET /in'][1]}\n"
     body = scene.body()
     assert "- Endpoints and pages: 1 within 100 ms, 0 over 100 ms" in body
-    assert {"**Not finished: 1**", "| `GET /out` |"} <= set(body)
+    assert {"**Not finished: 2**", "| `GET /none` |", "| `GET /out` |"} <= set(body)
     assert not any("Newer on develop" in line for line in body)
 
 
