@@ -135,18 +135,18 @@ Of section 2:
 - The record `working/model_retry`, also during the 60 seconds in which the hub expects the runner's report, is a wait for the model provider.
 - The record `working/github_wait` is a wait for GitHub.
 - Neither of the two belongs to the category `working`, and `stop.continues` must not depend on that category.
-- A task with a stop by the model provider that nothing continues is not `idle` either: it waits for a person and is shown as that wait.
-  Which stored state carries this wait is decided by the state table in the ADR of the code pull request.
+- After a stop by the model provider that nothing continues, only a person can get the task going again, so `idle` is wrong here as well and the task shows a wait for a person.
+  The ADR of the code pull request settles in its state table how the hub stores this wait.
 
 The records `working/subagents` for a subagent on its way and `working/operation` for an operation that only waits ("Consequences for existing consumers", rule 5) are waits for the same reason.
 
 What stays:
 
-- A task whose work the platform will continue by itself is not shown as finished.
-  Under E-106 it is not `idle` either, but has a waiting state with its cause and its beginning.
-- The consumers listed under "Consequences for existing consumers" keep treating such a task as not finished: it is not booked as done, `task wait` goes on, and the records of a resting task do not appear for it.
+- Nobody is led to believe that a task has ended when the platform is going to resume it.
+  Under E-106 such a task shows its wait, with cause and beginning, instead of `working` or `idle`.
+- For the consumers listed under "Consequences for existing consumers" such a task is still open: it is not booked as done, `task wait` goes on, and the records of a resting task do not appear for it.
 - A stop by the model provider keeps the class of the refusal as its reason and the time of the stop.
-- One derivation in the hub, stored and read by every surface, stays the way.
+- The hub computes the state in one place and stores it, and all surfaces read what is stored.
 
 The built code still follows the text above until the code pull request with an ADR of its own lands.
 Until then this is an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)).

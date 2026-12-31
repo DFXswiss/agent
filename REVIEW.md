@@ -26,22 +26,22 @@ Each of these is such a finding as well:
 Not a defect: a periodic comparison beside a working event path that logs what it finds, a timer that only redraws what the page already holds (a countdown, the age of a value), a retry after a failure, and the sampling of a measured load, which is no event.
 Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
 
-## Hard rule: working is shown only while work really happens (E-106)
+## Hard rule: a wait is never presented as work (E-106)
 
-This is a rule of the owner of priority 1 ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-working-is-shown-only-while-work-really-happens)), and every review has to check it.
+This is a rule of the owner of priority 1 ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-a-wait-is-never-presented-as-work)), and every review has to check it.
 It says what a change must do, not what is built everywhere: the hub still counts several waits as work today.
-Follow every state of a task, a session, a subagent or an operation the diff touches from the place that derives it to every surface that shows it and every consumer that decides by it.
+For each state of a task, a session, a subagent or an operation the diff touches, trace the way from its derivation to all surfaces and to all code that acts on it.
 Where a path the diff adds or changes breaks the rule, report a finding of the class `merge_blocker` with the harm `rule`.
 Each of these is such a finding:
 
 - The change shows, stores, counts or reports as working something that only waits, whether the wait ends through the platform itself (a test VM, a free place, a start), an outside system (checks, GitHub, the model provider) or a person.
-- The change adds a wait without a state of its own, without its reason or without the time it began.
-- The change shows a waiting task as finished or idle, or lets a consumer act on it as if it were.
+- The change adds a wait that cannot be told from other states, or whose cause or beginning is missing.
+- The change lets a waiting task look done or `idle`, or makes code act as if it were.
 - The change fills a gap in the platform's knowledge with "working": an unreachable or silent device has to lead to a state that says "unknown".
-- The change adds a state of a session or of an operation without classifying it as work or as a wait.
-- The change lets a client or a single surface derive the state itself, or lets one surface answer differently from the others.
+- The change adds a state to a session or to an operation and leaves open whether it means work or a wait.
+- The change computes the state a second time, in a client or for a single surface, or makes two surfaces disagree.
 
-Not a defect: a task with a part that works and a part that waits is shown as working, while the waiting part stays visible with its reason and its start time.
+Not a defect: "working" for a task of which only one part really runs, as long as the user still sees which other parts wait, why and from what time on.
 Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
 
 ## Use what already exists

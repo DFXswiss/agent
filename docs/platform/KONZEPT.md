@@ -4860,7 +4860,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-106"></a>
 
-### E-106 – Working is shown only while work really happens
+### E-106 – A wait is never presented as work: what runs, what waits and what has ended differ on every surface
 
 - **Datum:** 2026-12-31
 - **Rule** (priority 1):
@@ -4868,11 +4868,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Only two facts prove it: a turn of a session that is running, or a machine that is busy with an operation right now.
      A test therefore counts from the moment its VM runs it, not from its request.
      Tasks, sessions and subagents are all measured by this.
-  2. **A wait has a state of its own.**
-     That state gives the cause of the wait and the moment it began.
+  2. **A wait names its cause and its beginning.**
+     Its state is reserved for waiting and carries both.
      Some waits end through the platform itself (a test VM, a free place, a start), some through an outside system (checks, GitHub, the model provider), and some only through a person.
      Neither a short duration nor a certain end turns a wait into work.
-  3. **Waiting is not finished.**
+  3. **A wait is not an end.**
      A waiting task has not ended and has not come to rest, so nothing may present it as done or as `idle`.
   4. **Not knowing is said.**
      An unreachable or silent device leaves open whether anything still runs there; the state shown is then "unknown", never "working".
@@ -4881,13 +4881,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   6. **Violations are defects of priority 1.**
      An existing one stands under [Offene Abweichungen](#d-offen) and justifies nothing; an added or changed path that breaks the rule is a merge blocker of every review.
 - **Bezug:** Sharpens [§6](#k-6): the state of a task is transparent only when it tells work from waiting.
-  Keeps [E-101](#e-101): the hub derives the state in the background and stores it, and no client derives it again.
-  Keeps [E-105](#e-105): a change of the state is pushed and reaches the page in under one second.
+  Keeps [E-101](#e-101): the state comes stored from the hub's background work, and clients only read it.
+  Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
   Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
-  What ADR-4581 gained stays: a task whose work the platform will continue by itself is not shown as finished or idle; it is shown as waiting.
-- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: working is shown only while work really happens").
+  Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
+- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
   Where the built state differs stands under [Offene Abweichungen](#d-offen).
-  The code follows in a pull request of its own, with an ADR that classifies every state of a session and of an operation as work or as a wait.
+  A later pull request brings the code; its ADR sorts the states of sessions and operations completely into work and waits.
 
 <a id="regel-pull-request-records"></a>
 
@@ -5256,8 +5256,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
 - Regel / Stelle: [E-106](#e-106) Waits shown as work
-  - Gebauter Stand heute (`develop` 29377111): By [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1 the hub stores a task as `working` also while a subagent of it is in a start-up state (`requested` to `prompt_delivering`) or `resuming`, and while an operation of a live session of it is `accepted` or `executing` (`agent_hub.sessions.derive.works_sql`).
-    An operation in these states may only wait: a `subagent.request` stays open while its subagent is still `requested`, and a `test.run` is `executing` while it queues for its VM.
+  - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
+    It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`.
+    Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
     The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
     The category `working` also holds the reasons `queued`, `starting`, `github_wait` and `model_retry`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
     The overview `working`, shown as "Running", counts all of them (`OVERVIEW`).
@@ -5267,17 +5268,19 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
     `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
     It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
-    The specification still states these waits as work, and the code pull request changes these texts with the code.
+    The following sections of the specification describe this built state and are corrected together with the code.
     [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait` and a pending continuation `working/model_retry`.
     Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
     [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` and `working/model_retry` as effects of the outbox item `session_wait` in section 6.1.
     [spec/05-runner.md](spec/05-runner.md) section 10.7 has the task show `working/model_retry` while a continuation is due.
     [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` and `paused` on the records `working/queued`, `working/starting` and `working/model_retry`.
     The same section describes the reasons `github_wait` and `model_retry` as category `working`.
-    Measured in production on 2026-12-31, about 09:00 UTC: 46 sessions stood in `requested`, the oldest for more than 20 minutes.
-    Of 81 tasks with the attention category `working`, 32 had no session in the state `working`.
-    Of these 32, 18 had only a session that waited for its start, 14 of them with the reason `operation` and 4 with `model_retry`; the other 14 are not examined yet
-  - Schließt: the code pull request that follows: one stored derivation in the hub with a state of its own for every wait, every consumer of the state checked, a finding of `diagnose` for a task that only waits, and the specification sections named above brought in line
+    A count in production shows the extent (2026-12-31, around 09:00 UTC).
+    The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
+    For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.
+    What the last 14 of the 32 were doing is unexamined.
+    The queue in `requested` was 46 sessions long at that time, and its oldest entry had been there for over 20 minutes
+  - Schließt: the code pull request: the hub stores each wait as a wait with cause and beginning, all code that acts on the state is gone through, `diagnose` reports a task that only waits, and the specification sections above are corrected
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

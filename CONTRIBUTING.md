@@ -54,7 +54,7 @@ The hub times an open event stream to the start of its response, and `GET /v1/st
 The rules on what the frontend may compute, show and connect to ("Priority 1 owner rules", "The frontend shows what the database holds" below) stay in force as well.
 The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text that names an interval as the way of an event is superseded as far as it contradicts it.
 
-## Hard rule: working is shown only while work really happens
+## Hard rule: a wait is never presented as work
 
 This rule of priority 1 binds every change in this repository.
 
@@ -62,11 +62,11 @@ This rule of priority 1 binds every change in this repository.
    Only two facts prove it: a turn of a session that is running, or a machine that is busy with an operation right now.
    A test therefore counts from the moment its VM runs it, not from its request.
    Tasks, sessions and subagents are all measured by this.
-2. **Every wait has a state of its own.**
-   That state gives the cause of the wait and the moment it began.
+2. **A wait names its cause and its beginning.**
+   Its state is reserved for waiting and carries both.
    Some waits end through the platform itself (a test VM, a free place, a start), some through an outside system (checks, GitHub, the model provider), and some only through a person.
    Neither a short duration nor a certain end turns a wait into work.
-3. **Waiting is neither finished nor idle.**
+3. **A wait is not an end.**
    A waiting task has not ended and has not come to rest, so nothing may present it as done or as `idle`.
 4. **Not knowing is said.**
    An unreachable or silent device leaves open whether anything still runs there; the state shown is then "unknown", never "working".
@@ -80,12 +80,14 @@ This rule of priority 1 binds every change in this repository.
 The points above say what has to hold; the built state does not meet them everywhere yet.
 
 - The hub derives the state in one place, stores it ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)) and pushes each change of it ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105)).
-  No client and no single surface derives it again.
-- Every state of a session and of an operation is classified as work or as a wait, and a wait names what it waits for.
-  A change that adds a state classifies it in the same change.
-- An operation that is accepted or open is not work by that alone: it works only while a machine carries it out, and until then it waits, for example for its VM or for the start of a subagent.
-- A task with one part that works and another that waits is working, and the waiting part stays visible with its reason and its start time.
-- No consumer that decides by the state may take a waiting task for a finished or an idle one: the wake of a session, auto-merge, the coordinator, the supervision, the capacity and `task wait` are such consumers.
+  Clients and surfaces read this stored state and compute none themselves.
+- For sessions and operations, each state means either work or a wait; whoever adds one decides that in the same change and names the cause of a wait.
+- The states `accepted` and `executing` of an operation prove nothing by themselves.
+  As long as no machine is busy with it, for example because its VM or its subagent has not started, the operation is a wait.
+- One part in real work is enough for a task to be shown as working.
+  Its other parts do not vanish behind that: whichever of them waits is still listed, with the cause and the beginning of its wait.
+- Code that acts on the state must know a wait from an end and from rest, so that a wait alone never makes it launch, halt, complete or merge something.
+  This concerns `task wait`, the capacity, the supervision, the coordinator, auto-merge and the wake of a session.
 - What the built state does differently today is a defect, listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
 
 The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text that counts a wait as work is superseded as far as it contradicts it.
@@ -717,7 +719,7 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   Whoever GitHub would refuse stays refused, and no session and no agent goes around a refusal of the platform.
 - The state "working" needs proof that a turn or an operation is running at that moment ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106)).
   A wait appears as a wait, with its cause and its beginning, and never as work, as idle or as finished; what the platform does not know appears as unknown.
-  The full rule is the section [Hard rule: working is shown only while work really happens](#hard-rule-working-is-shown-only-while-work-really-happens) above.
+  The full rule is the section [Hard rule: a wait is never presented as work](#hard-rule-a-wait-is-never-presented-as-work) above.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 
