@@ -73,19 +73,19 @@ Answers = dict[str, tuple[int, Any]]
 
 
 @cache
-def _bodies() -> Mapping[str, Any]:
-    """`{route without parameter names: a valid request body of its contract}`."""
+def _requests() -> Mapping[str, tuple[str, Any]]:
+    """`{route without parameter names: ("body" or "query", a valid request of its contract)}`."""
     found = {}
     registry = contracts_registry()
     for endpoint in endpoints():
         row = endpoint.row
-        if row["method"] not in table.WRITING or row["request"] is None or row["request_kind"] != "body":
+        if row["method"] not in table.WRITING or row["request"] is None:
             continue
         valid = registry.fixtures(row["request"])["valid"]
         chosen = next((path for path in valid if path.stem == "basic"), valid[0] if valid else None)
         if chosen is not None:
-            body = json.loads(chosen.read_text(encoding="utf-8"))
-            found[PARAM.sub("{}", f"{row['method']} {row['path']}")] = body
+            request = json.loads(chosen.read_text(encoding="utf-8"))
+            found[PARAM.sub("{}", f"{row['method']} {row['path']}")] = (row["request_kind"], request)
     return found
 
 
@@ -131,7 +131,7 @@ def _routes() -> list[str]:
 def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
     """`{route: (status, plain answer)}` of one request per route by `client`. The clock moves on between two requests,
     so the limit of requests per minute is met by no side."""
-    bodies = _bodies()
+    requests = _requests()
     made: dict[str, str] = {}
     answers = {}
 
@@ -143,9 +143,12 @@ def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
 
     for route in _routes():
         method, path = route.split(" ", 1)
+        kind, request = requests.get(PARAM.sub("{}", route), ("body", {}))
         options: Json = {"extensions": NO_CONTRACT}
+        if kind == "query":
+            options["params"] = _placed(request, known)
         if method != "DELETE":
-            options["json"] = _placed(bodies.get(PARAM.sub("{}", route), {}), known)
+            options["json"] = _placed(request, known) if kind == "body" else {}
         response = client.request(method, PARAM.sub(value, path), **options)
         body = response.json() if response.content else None
         answers[route] = (response.status_code, plain(body, {**stage.names, **{i: f"<{n}>" for n, i in made.items()}}))
