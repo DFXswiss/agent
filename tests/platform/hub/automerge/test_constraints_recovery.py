@@ -1,30 +1,36 @@
 """U-HUB-automerge (ADR-1316 D-7, amendment of 2026-12-31): a save of the workgroup's settings never stops its merges
 silently.
 
-Through the hub's own routes, its own pass (`hubdecide.decide_finished`) and its merge executor:
+Through the hub's own routes, its own pass (`hubdecide.sweep`, `hubdecide.decide_finished`) and its merge executor:
 
 - a save by the person's connected agent ends in the same merge as the same save by the person;
 - a save whose publication was lost leaves the merges waiting with the cause and the repair by name; the publication at
   any later time repairs it without a new settings event, and the hub takes the waiting merges up again itself;
+- so it does with the merges people ordered that were refused for nothing else meanwhile (`agent_hub.merging.resume`),
+  and with no other refused one;
 - disputed constraints hold the merges until the next settings event;
-- the organization's admins are told once per settings event, and never for a normal save.
+- the organization's admins are told once per settings event, whether a merge waits or not, and never for a normal
+  save.
 
 Red on the old state: the agent's publication was `not_settings_author`, nothing named the cause and nobody was told."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge import hubdecide, selfmerge, unlinked
+from agent_hub.db import migrate
 from agent_hub.features import Switches
 from agent_hub.mergepolicy import constraints
 from agent_hub.mergepolicy.kept import BLOCKERS, REPAIRS, told
-from agent_hub.merging import executor, policy
-from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.merging import executor, policy, resume
+from agent_hub.merging.requests import COLUMNS, REASON_TEXTS
 from agent_hub.notifications import constraints as alarm
 from agent_hub.notifications import signals as notification_signals
 from tests.platform.hub.automerge.test_decision import decided, events, facts, merge_item, ready, shown
@@ -33,7 +39,7 @@ from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requ
 from tests.platform.hub.automerge.test_merge_owners import PROTECTED, creator, named, unlink
 from tests.platform.hub.automerge.test_selfmerge import switched
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.merging.support import Engine, Writer
+from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, grants_path, pull, set_pull
 from tests.platform.hub.merging.test_merge_constraints import MISMATCH, STALE, body, connected_agent, publish, state
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -46,7 +52,7 @@ def bound(checkpoints: Checkpoints) -> Iterator[None]:
     """The notification worker of the running hub, and the process's memory of this module's subjects empty."""
 
     def clear() -> None:
-        for memory in (hubdecide.WAITING, unlinked.TOLD, unlinked.LEFT, alarm._SEEN):
+        for memory in (hubdecide.WAITING, unlinked.TOLD, unlinked.LEFT):
             memory.clear()
         selfmerge.bind(Switches("prd"))
 
@@ -84,22 +90,28 @@ def alarms(checkpoints: Checkpoints) -> list[tuple[str, str]]:
     return sorted((str(row[0]), str(row[1])) for row in rows)
 
 
-def one_each(checkpoints: Checkpoints, ref: str) -> list[tuple[str, str]]:
-    """Exactly one notification `ref` for every admin of the organization (`alarms`): the scene's admin and the owner
-    of the link's task, whom the scene makes an admin so the hub merges their pull requests (`support.by_admin`)."""
+def one_each(checkpoints: Checkpoints, ref: str, admins: int = 2) -> list[tuple[str, str]]:
+    """Exactly one notification `ref` for every admin of the organization (`alarms`): the scene's admin and, with a
+    link, the owner of its task, whom the scene makes an admin so the hub merges their pull requests
+    (`support.by_admin`)."""
     desk = checkpoints.outbox.desk
     rows = desk.rows(
         "SELECT principal_id::text FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'", desk.org
     )
     found = sorted((ref, str(row[0])) for row in rows)
     assert (ref, checkpoints.scene.admin.id) in found
-    assert len(found) == 2
+    assert len(found) == admins
     return found
 
 
 def later(checkpoints: Checkpoints) -> None:
     """The time a publication that follows its save has passed (`constraints.GRACE`)."""
     checkpoints.outbox.hub.clock.advance(alarm.GRACE.total_seconds() + 1)
+
+
+def sweep(checkpoints: Checkpoints) -> int:
+    """The whole pass of the hub's job `automerge.hub_decide`."""
+    return hubdecide.sweep(checkpoints.outbox.hub.app.state.hub)
 
 
 def waits(checkpoints: Checkpoints) -> None:
@@ -148,13 +160,15 @@ def test_a_lost_publication_is_named_told_and_repaired_later_and_the_merge_resum
     assert "agent-platform wg settings publish --wg <wg_id>" in REPAIRS["stale"]
     assert all(text.isascii() and text.isprintable() and len(text) <= 200 for text in REPAIRS.values())
     assert events(checkpoints)[-1] == ("waiting", UNJUDGED, "stale")
+    sweep(checkpoints)
     assert alarms(checkpoints) == []  # the publication may still be on its way
     later(checkpoints)
     waits(checkpoints)
+    sweep(checkpoints)
     told_once = one_each(checkpoints, f"stale:{seq}")
     assert alarms(checkpoints) == told_once
-    alarm._SEEN.clear()  # another process of the hub, or a restart: still at most once
     waits(checkpoints)
+    sweep(checkpoints)
     assert alarms(checkpoints) == told_once
     finished(checkpoints, facts())
     assert hub_pass(checkpoints) == 0
@@ -189,11 +203,40 @@ def test_a_merge_that_first_waits_right_after_the_save_tells_the_admins_later_wi
     assert audited[-1] == ("waiting", UNJUDGED, "stale")
     assert alarms(checkpoints) == []
     checkpoints.outbox.hub.clock.advance(hubdecide.TRIED_SECONDS + 1)
-    assert hub_pass(checkpoints) == 0
+    assert sweep(checkpoints) == 0
     assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
     waits(checkpoints)  # a device's report finds the cause named already
     assert events(checkpoints) == audited
 
+
+def test_a_lost_publication_is_told_by_the_pass_when_no_merge_waits(checkpoints: Checkpoints) -> None:
+    """Red before the stored state: only a waiting or refused merge told the admins, so a workgroup without one found
+    out at its next merge. Two processes that tell at the same moment tell once (`told_seq`)."""
+    scene, context = checkpoints.scene, checkpoints.outbox.hub.app.state.hub
+    seq, _event = saved(checkpoints, scene.writer)
+    sweep(checkpoints)
+    assert alarms(checkpoints) == []
+    later(checkpoints)
+    wg = UUID(str(scene.wg))
+    with ThreadPoolExecutor(2) as processes:
+        list(processes.map(lambda _: alarm._work(context, wg), range(2)))
+    told_once = one_each(checkpoints, f"stale:{seq}", admins=1)
+    assert alarms(checkpoints) == told_once
+    with context.pool.connection() as connection:
+        assert connection.execute(alarm._UNTOLD, (context.clock(), alarm.PER_PASS)).fetchall() == []
+    sweep(checkpoints)
+    assert alarms(checkpoints) == told_once
+    newer, ident = saved(checkpoints, scene.writer)  # another settings event: its publication is lost too
+    later(checkpoints)
+    sweep(checkpoints)
+    sweep(checkpoints)
+    assert alarms(checkpoints) == sorted([*told_once, (f"stale:{newer}", scene.admin.id)])
+    assert publish(checkpoints, body(newer, ident))[0] == 200
+    latest, last = saved(checkpoints, scene.writer)
+    assert publish(checkpoints, body(latest, last))[0] == 200  # a normal save
+    later(checkpoints)
+    sweep(checkpoints)
+    assert len(alarms(checkpoints)) == 2  # the publication ended the telling
 
 def test_the_hubs_own_pass_names_a_new_cause_of_the_same_wait(checkpoints: Checkpoints) -> None:
     """A lost publication, then a dispute: the link shows the repair of the dispute without a device's report."""
@@ -228,6 +271,7 @@ def test_disputed_constraints_hold_the_merges_until_the_next_save(checkpoints: C
     assert events(checkpoints)[-1] == ("waiting", UNJUDGED, "disputed")
     later(checkpoints)
     waits(checkpoints)
+    sweep(checkpoints)
     assert alarms(checkpoints) == told_once
     newer, ident = saved(checkpoints, scene.writer)
     waits(checkpoints)  # the cause changed: shown and audited again
@@ -259,15 +303,18 @@ def test_what_no_admin_is_told_of(checkpoints: Checkpoints) -> None:
     core_repo(checkpoints, keep=False)
     waits(checkpoints)
     assert shown(checkpoints)["detail"] == told("unpublished")
+    later(checkpoints)
+    sweep(checkpoints)
     older, event = saved(checkpoints, checkpoints.scene.writer)
     saved(checkpoints, checkpoints.scene.writer)
     assert publish(checkpoints, body(older, event)) == STALE
+    sweep(checkpoints)
     assert alarms(checkpoints) == []
 
 
 def test_a_refused_request_names_the_cause_and_its_repair(checkpoints: Checkpoints) -> None:
     """The settings are saved between the hand-over and the assessment: the request ends with the rule `merge_criteria`
-    and, right behind it, the cause; the admins are told by it as well. The publication lets the hub order the same head
+    and, right behind it, the cause; the admins are told by the pass. The publication lets the hub order the same head
     again by itself."""
     engine, writer = Engine(refuse=("merge_criteria", "checks")), Writer()
     merging_policy_configure(engine)
@@ -282,6 +329,7 @@ def test_a_refused_request_names_the_cause_and_its_repair(checkpoints: Checkpoin
     [(found, blockers)] = checkpoints.outbox.desk.rows("SELECT state, blockers FROM hub.merge_request")
     assert (found, blockers) == ("refused", ["merge_criteria", "merge_criteria_stale", "checks"])
     assert REASON_TEXTS[BLOCKERS["stale"]] == REPAIRS["stale"]
+    sweep(checkpoints)
     assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
     finished(checkpoints, facts())
     hub_pass(checkpoints)  # takes the refusal of the request
@@ -301,6 +349,7 @@ def test_a_pull_request_without_a_link_names_the_cause_as_well(checkpoints: Chec
     assert hub_pass(checkpoints) == 0
     rows = audit_rows(checkpoints.outbox.desk, unlinked.AUDIT)
     assert [(row[3]["reason"], row[3].get("cause")) for row in rows] == [(UNJUDGED, "stale")]
+    sweep(checkpoints)
     assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
     assert publish(checkpoints, body(seq, event))[0] == 200
     assert hub_pass(checkpoints) == 1
@@ -312,5 +361,191 @@ def test_the_causes_of_several_workgroups_are_read_at_once(checkpoints: Checkpoi
     with hub.pool.connection() as connection:
         found = constraints.causes(connection, [wg, unknown])
     assert (found[wg].state, found[wg].scope_seq) == ("stale", seq)
-    assert found[wg].received_at is not None
+    assert found[wg].since is not None
+    assert found[unknown] == constraints.NOTHING
     assert found[unknown].state == "unpublished"
+    # a pass over pull requests without a link reads a workgroup's once: what it read already needs no connection
+    assert unlinked._cause(cast(Any, None), wg, found) == "stale"
+
+
+# ---------------------------------------------------------------------------------------------- the ordered merges
+
+
+class Judging(Engine):
+    """A decision engine that asks the hub's own check of the constraints (`constraints.KeptCriteria`) for each request,
+    and refuses the pull requests of `also` for another rule as well."""
+
+    def __init__(self, checkpoints: Checkpoints, also: tuple[int, ...] = ()) -> None:
+        super().__init__()
+        self.hub, self.also = checkpoints.outbox.hub, also
+        self.during = self.judge
+
+    def judge(self) -> None:
+        with self.hub.pool.connection() as connection:
+            reason = constraints.KeptCriteria(self.hub.clock)(connection, self.seen[-1])
+        other = ("checks",) if self.seen[-1].number in self.also else ()
+        self.refuse = (*(() if reason is None else (reason,)), *other)
+
+
+def ordered(checkpoints: Checkpoints, number: int, actor: Any = None, *, key: str | None = None) -> str:
+    """The merge of pull request `number` ordered by `actor` (the scene's admin) through the route; the request."""
+    status, made = ask(checkpoints, actor or checkpoints.scene.admin, number, key)
+    assert (status, made["state"]) == (200, "queued"), made
+    checkpoints.outbox.hub.clock.advance(1)
+    return str(made["id"])
+
+
+def executed(checkpoints: Checkpoints, engine: Engine, writer: Writer) -> None:
+    """The merge executor until it has nothing left to do (one request of a base per pass)."""
+    hub = checkpoints.outbox.hub
+    for _ in range(10):
+        if executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer) == 0:
+            return
+    pytest.fail("the executor never came to rest")
+
+
+def ends(checkpoints: Checkpoints) -> dict[str, tuple[str, str | None]]:
+    rows = checkpoints.outbox.desk.rows("SELECT id::text, state, reason FROM hub.merge_request")
+    return {str(row[0]): (str(row[1]), row[2]) for row in rows}
+
+
+def told_of(checkpoints: Checkpoints, request: str) -> list[str]:
+    """The events the audit has of the request, in order."""
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT detail ->> 'event' FROM hub.audit WHERE action = 'pr.merge_request' AND target_id = %s ORDER BY seq",
+        request,
+    )
+    return [str(row[0]) for row in rows]
+
+
+REFUSED = ("refused", "assessment_failed")
+
+
+def test_an_ordered_merge_refused_only_for_stale_constraints_merges_by_itself_after_the_publication(
+    checkpoints: Checkpoints,
+) -> None:
+    """Red before: the refusal was final, and the person had to order the merge again. Not taken up again: a request
+    refused before the constraints stopped being current, one whose head moved, one of a closed pull request, one with
+    another blocker, and an older one of a pull request ordered again since."""
+    engine, writer, scene = Judging(checkpoints, also=(73,)), Writer(), checkpoints.scene
+    merging_policy_configure(engine)
+    for number in (70, 71, 72, 73, 74, 75):
+        pull(checkpoints, number)
+    assert publish(checkpoints, body())[0] == 200
+    first, event = saved(checkpoints, scene.writer)
+    early = ordered(checkpoints, 70)
+    executed(checkpoints, engine, writer)
+    set_pull(checkpoints, 70, head_sha="d" * 40)
+    assert publish(checkpoints, body(first, event))[0] == 200
+    sweep(checkpoints)
+    assert ends(checkpoints) == {early: REFUSED}  # its head was another one then
+    set_pull(checkpoints, 70, head_sha=HEAD)
+
+    checkpoints.outbox.hub.clock.advance(5)
+    seq, event = saved(checkpoints, scene.writer)
+    plain, moved = ordered(checkpoints, 71, key="key-of-71"), ordered(checkpoints, 72)
+    other, closed, older = ordered(checkpoints, 73), ordered(checkpoints, 75), ordered(checkpoints, 74)
+    executed(checkpoints, engine, writer)
+    newer = ordered(checkpoints, 74)
+    executed(checkpoints, engine, writer)
+    everyone = (early, plain, moved, other, closed, older, newer)
+    assert ends(checkpoints) == dict.fromkeys(everyone, REFUSED)
+    [(blockers,)] = checkpoints.outbox.desk.rows("SELECT blockers FROM hub.merge_request WHERE id = %s", plain)
+    assert blockers == ["merge_criteria", BLOCKERS["stale"]]
+    set_pull(checkpoints, 72, head_sha="d" * 40)
+    set_pull(checkpoints, 75, state="closed")
+    sweep(checkpoints)
+    assert ends(checkpoints) == dict.fromkeys(everyone, REFUSED)  # nothing while the constraints are stale
+
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    sweep(checkpoints)
+    again = dict.fromkeys((plain, newer), ("queued", None))
+    assert ends(checkpoints) == dict.fromkeys((early, moved, other, closed, older), REFUSED) | again
+    assert told_of(checkpoints, plain) == ["queued", "claimed", "refused", "requeued"]
+    assert checkpoints.outbox.desk.rows("SELECT held_since FROM hub.wg_merge_constraints_state") == [(None,)]
+    assessed = len(engine.assessed)
+    executed(checkpoints, engine, writer)
+    assert sorted(call[0] for call in writer.calls) == sorted((plain, newer))
+    assert len(engine.assessed) == assessed + 2  # judged again from the start
+    merged = dict.fromkeys((plain, newer), ("merged", None))
+    assert ends(checkpoints) == dict.fromkeys((early, moved, other, closed, older), REFUSED) | merged
+    status, same = ask(checkpoints, scene.admin, 71, "key-of-71")
+    assert (status, same["id"], same["state"]) == (200, plain, "merged")  # the client's one request
+
+
+def test_a_merge_taken_up_again_passes_every_gate_anew(checkpoints: Checkpoints) -> None:
+    """The grant that covered the order ended while the constraints were stale: nothing is merged on it."""
+    engine, writer, scene = Judging(checkpoints), Writer(), checkpoints.scene
+    merging_policy_configure(engine)
+    pull(checkpoints, 76)
+    status, covers = grant(checkpoints, scene.writer.id)
+    assert status == 200, covers
+    seq, event = saved(checkpoints, scene.writer)
+    request = ordered(checkpoints, 76, scene.writer)
+    executed(checkpoints, engine, writer)
+    assert ends(checkpoints) == {request: REFUSED}
+    assert scene.admin.browser.post(f"{grants_path(checkpoints)}/{covers['id']}/revoke").status_code == 200
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    sweep(checkpoints)
+    assert ends(checkpoints) == {request: ("queued", None)}
+    executed(checkpoints, engine, writer)
+    assert ends(checkpoints) == {request: ("refused", "grant_revoked")}
+    assert writer.calls == []
+
+
+def test_a_publication_during_the_assessment_refuses_nothing(checkpoints: Checkpoints) -> None:
+    """The constraints become current between the assessment and its end: the request is assessed again instead of
+    being refused for a cause that is gone, which no later publication would repair."""
+    engine, writer = Judging(checkpoints), Writer()
+    merging_policy_configure(engine)
+    pull(checkpoints, 77)
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
+    request = ordered(checkpoints, 77)
+
+    def overtaken() -> None:
+        engine.judge()
+        if len(engine.assessed) == 1:
+            assert publish(checkpoints, body(seq, event))[0] == 200
+
+    engine.during = overtaken
+    executed(checkpoints, engine, writer)
+    assert ends(checkpoints) == {request: ("merged", None)}
+    assert told_of(checkpoints, request) == ["queued", "claimed", "requeued", "claimed", "merged"]
+
+
+def test_a_pass_takes_up_a_bounded_number_and_the_next_one_the_rest(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The place of the next page lies in the database, so it survives a restart; the waiting time for the hub's facts
+    counts from the moment a request was taken up again."""
+    monkeypatch.setattr(resume, "PER_PASS", 1)
+    engine, writer, hub = Judging(checkpoints), Writer(), checkpoints.outbox.hub
+    merging_policy_configure(engine)
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
+    requests_: list[str] = []
+    for number in (78, 79):
+        pull(checkpoints, number)
+        requests_.append(ordered(checkpoints, number))
+        executed(checkpoints, engine, writer)
+    hub.clock.advance(3600)
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    assert resume.take_up(hub.pool, hub.clock) == 1
+    assert ends(checkpoints) == {requests_[0]: ("queued", None), requests_[1]: REFUSED}
+    assert resume.take_up(hub.pool, hub.clock) == 1
+    resume.take_up(hub.pool, hub.clock)
+    assert ends(checkpoints) == dict.fromkeys(requests_, ("queued", None))
+    assert checkpoints.outbox.desk.rows("SELECT held_since FROM hub.wg_merge_constraints_state") == [(None,)]
+    with hub.pool.connection() as connection:
+        row = connection.execute(
+            f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s", (requests_[0],)
+        ).fetchone()
+        assert row is not None
+        assert executor._facts_limit(connection, row) >= executor.FACTS_WAIT_SECONDS + 3600
+
+
+def test_the_index_of_the_refused_merges_holds_what_the_pass_reads() -> None:
+    """`resume.HELD` and the predicate of the partial index are one rule, with the codes of `kept.BLOCKERS`."""
+    name = "20261231214900_merge_request_held.sql"
+    text = " ".join(Path(migrate.__file__).with_name("migrations").joinpath(name).read_text().split())
+    assert f"WHERE {resume.HELD.replace('m.', '')};" in text
+    assert all(f"'{code}'" in resume.HELD for code in BLOCKERS.values())

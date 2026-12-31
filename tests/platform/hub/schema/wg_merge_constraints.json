@@ -16,7 +16,13 @@
     ["disputed_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["wg_merge_constraints_state", "O", ["row", "insert", "update"], "wg_merge_constraints_state_kept"]
+  ],
   "notes": {
+    "triggers": [
+      "a publication or a dispute moves the stored state (KONZEPT E-101, migration 20261231214800_merge_constraints_state)"
+    ],
     "columns": [
       "the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219132049_wg_merge_constraints)"
     ],

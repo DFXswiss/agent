@@ -251,7 +251,6 @@ from agent_hub.merging import freeze as merge_freeze
 from agent_hub.merging import grants as merge_grants
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
-from agent_hub.notifications import constraints as constraints_alarm
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
 from agent_hub.orgs import rights
 
@@ -1592,16 +1591,14 @@ def _judged(connection: Connection, link: Link, memo: Prefetched) -> bool:
     return memo.judged[wg]
 
 
-def _cause(connection: Connection, link: Link, memo: Prefetched, now: datetime) -> str | None:
+def _cause(connection: Connection, link: Link, memo: Prefetched) -> str | None:
     """Why the hub keeps no current constraints of the link's workgroup that is not judged (`mergepolicy.kept`), None
     when it does and the settings themselves (passed verdicts, separate duties) leave the merge to a person. One
-    statement per report for every such workgroup (`Prefetched.causes`); the organization's admins learn of it
-    (`agent_hub.notifications.constraints.noticed`: no statement here)."""
+    statement per report for every such workgroup (`Prefetched.causes`)."""
     if link.wg_id not in memo.causes:
         unjudged = {UUID(wg) for wg, judged in memo.judged.items() if not judged}
         memo.causes.update(wg_constraints.causes(connection, unjudged | {link.wg_id}))
     cause = memo.causes[link.wg_id]
-    constraints_alarm.noticed(link.wg_id, cause, now)
     return None if cause.state == wg_kept.CURRENT else cause.state
 
 
@@ -1768,7 +1765,7 @@ def _hand_over(
     ordered = cast(State, decision.ordered)
     held = _unhandable(connection, link, found, memo)
     if held is not None:
-        cause = _cause(connection, link, memo, now) if held == CONSTRAINTS_UNJUDGED else None
+        cause = _cause(connection, link, memo) if held == CONSTRAINTS_UNJUDGED else None
         _not_handed(decision, link.state, ordered, held, cause)
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
@@ -1962,7 +1959,7 @@ def _settled(
     if not same or state.reason != CONSTRAINTS_UNJUDGED:
         return same
     # the same reason for another cause (a dispute after a lost publication) names another repair
-    cause = _cause(connection, link, memo, now)
+    cause = _cause(connection, link, memo)
     return state.detail == (None if cause is None else wg_kept.told(cause))
 
 
@@ -2090,7 +2087,7 @@ def name_wait(
     else:
         return False
     # the cause of a wait for the workgroup's constraints is part of the wait, as a report leaves it (`_not_handed`)
-    cause = _cause(connection, link, known, now) if reason == CONSTRAINTS_UNJUDGED else None
+    cause = _cause(connection, link, known) if reason == CONSTRAINTS_UNJUDGED else None
     detail = None if cause is None else wg_kept.told(cause)
     shown = (state.head_key, state.reason, state.class_reason)
     if shown == (facts.head_key, reason, why) and (reason != CONSTRAINTS_UNJUDGED or state.detail == detail):

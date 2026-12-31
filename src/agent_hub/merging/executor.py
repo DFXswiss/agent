@@ -137,7 +137,6 @@ from agent_hub.mergepolicy import constraints, kept
 from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, ProofLost, Writer, Written
-from agent_hub.notifications import constraints as constraints_alarm
 from agent_hub.orgs import rights
 from agent_hub.release import exception as release_exception
 from agent_hub.release import gate as release_gate
@@ -529,7 +528,7 @@ def _end(
 def _requeue(
     connection: Connection,
     row: tuple[Any, ...],
-    reason: str,
+    reason: str | None,
     now: datetime,
     *,
     attempt: bool,
@@ -858,13 +857,23 @@ def _review_limit(review: release_review.Review) -> int:
     return REVIEW_WAIT_SECONDS + (REVIEW_GRACE_SECONDS if given else 0)
 
 
+_RESUMED_AFTER = (
+    "SELECT coalesce(ceil(extract(epoch FROM resumed_at - created_at)), 0) FROM hub.merge_request WHERE id = %s"
+)
+"""How many seconds after its creation a request was last taken up again, 0 for one that never was: the primary key."""
+
+
 def _facts_limit(connection: Connection, row: tuple[Any, ...]) -> int:
     """How long a request waits for the hub's facts of its head from its creation: `FACTS_WAIT_SECONDS`, and a release
     request as long as for its GitHub approval, whether it waits for that or for the facts that count it: an approval
-    given at the very end makes the reader build the facts anew (`release.review.reread`)."""
-    if row[ORIGIN] != release_text.ORIGIN:
+    given at the very end makes the reader build the facts anew (`release.review.reread`). A person's request taken up
+    again (`merging.resume`) waits the same time from then on (`_RESUMED_AFTER`)."""
+    if row[ORIGIN] == release_text.ORIGIN:
+        return _review_limit(release_review.of_merge(connection, row[ID]))
+    if row[ORIGIN] != requests.API:
         return FACTS_WAIT_SECONDS
-    return _review_limit(release_review.of_merge(connection, row[ID]))
+    found = connection.execute(_RESUMED_AFTER, (row[ID],)).fetchone()
+    return FACTS_WAIT_SECONDS + (0 if found is None else int(found[0]))
 
 
 def _review_moved(row: tuple[Any, ...], review: release_review.Review, built: datetime | None) -> bool:
@@ -1088,18 +1097,29 @@ def _since_assessed(connection: Connection, row: tuple[Any, ...], assessment: As
     return policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None
 
 
-def _with_cause(connection: Connection, wg: UUID, reasons: tuple[str, ...], now: datetime) -> tuple[str, ...]:
+CONSTRAINTS_CAME = "constraints_came"
+"""What `_cleared` answers for a request whose only failing rule was `merge_criteria` when the constraints became current
+between its assessment and its end (`_came`): back to `queued` without an attempt and without a reason."""
+
+
+def _with_cause(reasons: tuple[str, ...], cause: constraints.Cause | None) -> tuple[str, ...]:
     """The failing rules of a refused request with, right behind `merge_criteria`, why the hub keeps no current
     constraints of the workgroup (`mergepolicy.kept.BLOCKERS`, whose sentence names the repair); unchanged when it
-    keeps them. The organization's admins learn of it (`agent_hub.notifications.constraints`)."""
-    if constraints.CRITERIA not in reasons:
-        return reasons
-    cause = constraints.causes(connection, [wg])[wg]
-    constraints_alarm.noticed(wg, cause, now)
-    if cause.state not in kept.BLOCKERS:
+    keeps them (`cause` None for a request that does not fail that rule)."""
+    if cause is None or cause.state not in kept.BLOCKERS:
         return reasons
     at = reasons.index(constraints.CRITERIA) + 1
     return (*reasons[:at], kept.BLOCKERS[cause.state], *reasons[at:])
+
+
+def _came(row: tuple[Any, ...], reasons: tuple[str, ...], cause: constraints.Cause | None) -> bool:
+    """Whether a publication made the workgroup's constraints current while the request was assessed, and nothing else
+    of it failed: the refusal would name a cause that is gone, and no later publication would take it up again
+    (`merging.resume`). Only for one that became current since shortly before the claim (`RECHECK_SECONDS`), so a
+    request the rule refuses for any other reason is refused."""
+    if cause is None or cause.state != kept.CURRENT or cause.since is None or reasons != (constraints.CRITERIA,):
+        return False
+    return cause.since > cast(datetime, row[UPDATED]) - timedelta(seconds=RECHECK_SECONDS)
 
 
 def _cleared(
@@ -1153,7 +1173,12 @@ def _cleared(
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
             reason = held if named else _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
-            reasons = _with_cause(connection, cast(UUID, fresh[WG]), reasons, now)
+            unkept = constraints.CRITERIA in reasons
+            cause = constraints.settled_cause(connection, cast(UUID, fresh[WG])) if unkept else None
+            if _came(fresh, reasons, cause):
+                _requeue(connection, fresh, None, now, attempt=False)
+                return CONSTRAINTS_CAME
+            reasons = _with_cause(reasons, cause)
         elif reason is None and assessment is not None:
             reason = _since_assessed(connection, fresh, assessment, now)
             reasons = (BLOCKED,) if reason == FAILED else ()

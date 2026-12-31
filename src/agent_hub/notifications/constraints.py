@@ -8,37 +8,35 @@ settings event, whatever its causes. The row is content-free like every notifica
 workgroup without settings event and publication (`unpublished`) alarms nobody: nothing was lost, and every merge that
 waits for it says so.
 
-Told by an occurrence, never by a timer:
+Two ways lead here:
 
 - **At once** (`told_now`, called by `PUT /v1/workgroups/{wg}/merge-constraints` after its transaction): a publication
   was refused because its sender wrote the newest settings event neither themselves nor through their connected agent
   (`not_settings_author`), or publications of one event differ and the constraints are disputed. A publication for an
   event that is not the newest (`settings_stale`) alarms nobody: the save that overtook it publishes its own.
-- **At the first merge that waits or is refused for it** (`noticed`, called where `automerge.store`,
-  `automerge.unlinked` and `merging.executor` read the cause): the save whose publication never came. Every normal save
-  is `stale` for the moment between its event and its publication, so a merge decided in that moment alarms nobody
-  (`GRACE`): the waiting merge is decided again, and the alarm comes then if the publication still did not. That needs
-  no further event: the hub's own pass (`automerge.hubdecide.sweep`) decides a waiting pull request again after
-  `hubdecide.TRIED_SECONDS`, one without a link after `unlinked.LEFT_SECONDS`.
+- **By the hub's own pass** (`overdue`, called by `automerge.hubdecide.sweep`): the save whose publication never came,
+  whether a merge waits for it or not, and what the first way lost to a restart. Every normal save is `stale` for the
+  moment between its event and its publication, so the pass takes only a state that lasts longer than `GRACE`. It reads
+  one indexed statement over the stored states (`_UNTOLD`, `hub.wg_merge_constraints_state`).
 
-Neither costs the request or the pass a statement: both only queue the work on the notification worker
-(`agent_hub.notifications.signals.queue`), which reads the state again in a transaction of its own, so constraints
-repaired meanwhile alarm nobody, and an outcome the caller rolls back tells nothing untrue.
+Both only queue the work on the notification worker (`agent_hub.notifications.signals.queue`), which locks the stored
+state and reads it again in a transaction of its own (`rule`): constraints repaired meanwhile alarm nobody, an outcome
+the caller rolls back tells nothing untrue, and `told_seq`, written with the notifications, lets no second pass and no
+other process tell the same event again. A notification already written stays when the constraints are current again,
+like every other one: the notifications have no state "resolved".
 """
 
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.db.pool import transaction
 from agent_hub.mergepolicy import kept
-from agent_hub.mergepolicy.constraints import Cause, causes
 
 if TYPE_CHECKING:
     from agent_hub.notifications.rules import Notification
@@ -49,21 +47,24 @@ KIND = "workgroup.merge_constraints"
 TOLD = (kept.STALE, kept.DISPUTED)
 """The causes the admins are told of."""
 GRACE = timedelta(seconds=60)
-"""How long after the hub received a settings event a merge that waits for its constraints alarms nobody (`noticed`):
-the client that saved the settings publishes them with its next request."""
-_SEEN: dict[UUID, int] = {}
-"""The settings event (`scope_seq`) of each workgroup whose admins were told, as this process knows it: a workgroup
-whose merges keep waiting queues no work again. A miss costs one keyed read of the worker (`_ADMINS`)."""
-_SEEN_LOCK = threading.Lock()
+"""How long constraints may stay not current before the pass alarms (`overdue`): the client that saved the settings
+publishes them with its next request."""
+PER_PASS = 50
+"""The most workgroups one pass tells of, the longest waiting first; the next pass (`hubdecide.SWEEP_SECONDS`) takes the
+next ones."""
+_UNTOLD = (
+    "SELECT wg_id FROM hub.wg_merge_constraints_state WHERE state <> 'current' AND told_seq IS DISTINCT FROM newest_seq"
+    " AND since < %s ORDER BY since LIMIT %s"
+)
+"""The workgroups whose admins were not told of the newest settings event: the partial index
+`wg_merge_constraints_state_untold`, which holds only them."""
+_STATE = "SELECT state, newest_seq, told_seq FROM hub.wg_merge_constraints_state WHERE wg_id = %s FOR UPDATE"
+_TOLD = "UPDATE hub.wg_merge_constraints_state SET told_seq = %s WHERE wg_id = %s"
 _ADMINS = (
     "SELECT w.org_id, m.principal_id FROM hub.wg w JOIN hub.org_member m ON m.org_id = w.org_id"
-    " AND m.kind = 'user' AND m.role = 'admin' AND m.removed_seq IS NULL WHERE w.id = %(wg)s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.notification n WHERE n.kind = 'workgroup.merge_constraints'"
-    " AND n.recipient_id = m.principal_id AND n.wg_id = w.id AND n.ref = ANY(%(refs)s::text[]))"
-    " ORDER BY m.principal_id"
+    " AND m.kind = 'user' AND m.role = 'admin' AND m.removed_seq IS NULL WHERE w.id = %s ORDER BY m.principal_id"
 )
-"""The admins of the workgroup's organization not told of the settings event yet, whatever its cause was then (index
-`notification_merge_constraints`)."""
+"""The admins of the workgroup's organization."""
 
 
 def reference(cause: str, scope_seq: int) -> str:
@@ -72,20 +73,18 @@ def reference(cause: str, scope_seq: int) -> str:
 
 
 def rule(connection: Connection, wg: UUID, now: datetime) -> list[Notification]:
-    """`workgroup.merge_constraints` to the admins who were not told of the newest settings event (module docstring),
-    by what the hub keeps now."""
+    """`workgroup.merge_constraints` to the admins of the workgroup's organization by what the hub keeps now, unless
+    they were told of the newest settings event already (module docstring)."""
     from agent_hub.notifications.rules import _write  # noqa: PLC0415 - `rules` reaches this module through its imports
 
-    found = causes(connection, [wg])[wg]
-    if found.state not in TOLD:
+    found = connection.execute(_STATE, (wg,)).fetchone()
+    if found is None or found[0] not in TOLD or found[1] == found[2]:
         return []
-    refs = [reference(cause, found.scope_seq) for cause in TOLD]
+    ref = reference(str(found[0]), int(found[1]))
     written: list[Notification] = []
-    for org, admin in connection.execute(_ADMINS, {"wg": wg, "refs": refs}).fetchall():
-        ref = reference(found.state, found.scope_seq)
+    for org, admin in connection.execute(_ADMINS, (wg,)).fetchall():
         written += _write(connection, admin, KIND, now, org_id=org, wg_id=wg, ref=ref)
-    with _SEEN_LOCK:
-        _SEEN[wg] = found.scope_seq
+    connection.execute(_TOLD, (found[1], wg))
     return written
 
 
@@ -106,11 +105,11 @@ def told_now(wg: UUID) -> None:
     signals.queue(lambda context: _work(context, wg))
 
 
-def noticed(wg: UUID, cause: Cause, now: datetime) -> None:
-    """A merge of the workgroup waits or was refused for `cause` (module docstring): memory only, no statement."""
-    if cause.state not in TOLD or (cause.received_at is not None and now - cause.received_at < GRACE):
-        return
-    with _SEEN_LOCK:
-        if _SEEN.get(wg) == cause.scope_seq:
-            return
-    told_now(wg)
+def overdue(pool: Any, now: datetime) -> int:
+    """Tell the admins of every workgroup whose constraints are not current for longer than `GRACE` (module docstring),
+    at most `PER_PASS`; how many workgroups were queued."""
+    with transaction(pool) as connection:
+        found = connection.execute(_UNTOLD, (now - GRACE, PER_PASS)).fetchall()
+    for (wg,) in found:
+        told_now(cast(UUID, wg))
+    return len(found)

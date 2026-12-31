@@ -284,23 +284,35 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   Disputed constraints stay disputed until the next settings event.
 - **State.**
   `GET /v1/workgroups/{wg}/merge-constraints` answers `state`: `current`; `stale`, the newest settings event has no published constraints; `disputed`, two publications of that event differ; `unpublished`, there is neither a settings event nor a publication.
+  The state lies stored ([E-101](../KONZEPT.md#e-101)): `hub.wg_merge_constraints_state`, one row per workgroup (hub migration `20261231214800_merge_constraints_state`), `unpublished` being no row.
+  Two triggers of the database write it in the transaction of the change itself, on the insert of a `settings.workgroup` event and on every publication or dispute.
+  A trigger and no code of the routes, because every writer moves it then: both ways the hub takes events, the previous hub code during a deploy, and a restore.
 - **Cause.**
   Every merge that waits or is refused for it names the cause and the step that repairs it (`agent_hub.mergepolicy.kept`):
   a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
   The reasons themselves keep their names.
 - **Alarm.**
-  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes, by an occurrence and never by a timer.
+  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes.
   A publication refused for its author and a dispute tell them at once.
-  An event whose publication never came tells them at the first merge that waits or is refused for it, but not within 60 seconds of the event: every save is `stale` between its event and its publication, and a waiting merge is decided again anyway.
-  A merge that first waited within these 60 seconds needs no further event: the hub's own pass (`hubdecide.sweep`) decides every waiting pull request again after `TRIED_SECONDS`, one without a link after `unlinked.LEFT_SECONDS`, and that decision tells the admins.
-  A merge a person ordered themselves that is refused within these 60 seconds names the cause to that person and tells no admin by itself.
+  An event whose publication never came is told by the hub's own pass (`hubdecide.sweep`) once the state lasts longer than 60 seconds, whether a merge waits for it or not: every save is `stale` between its event and its publication.
+  The pass asks one statement over the workgroups nobody was told of (partial index `wg_merge_constraints_state_untold`), at most 50 per pass, and queues the telling on the notification worker.
+  The settings event the admins were told of is kept in the row (`told_seq`), written with the notifications under the lock of the row, so neither a second pass nor another process tells it again.
+  A publication that makes the constraints current ends the telling; a notification already written stays, since notifications have no resolved state.
+  After the migration the admins of a workgroup that is stale by then are told once.
   `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
 - **Live.**
   A settings event the hub took and a publication that sets or disputes the kept constraints send the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after their commit, and an open page reads the constraints again.
   The settings event keeps its own frame `event` beside it.
 - **Resume.**
   A publication the hub accepts makes the merges that waited for it, or were refused only for it, due at once in the hub's own decision (`agent_hub.automerge.hubdecide.again`), as the workgroup's merge switch does.
-  A merge a person ordered through the API ends with its refusal and is asked again by that person.
+  A merge a person ordered through the API and that was refused only for it is taken up again as well (`agent_hub.merging.resume`, in the same pass, which the publication wakes).
+  - The same request goes back from `refused` to `queued`, audited `requeued`, and its next claim decides everything again: rights, grant, head, base, freeze, policy version and the whole assessment.
+    A new request would need a key of its own, and the client that repeats its order with the first key would find the refusal; so the refusal is final for every other reason and not for this one.
+  - Only a request whose blockers are exactly `merge_criteria` and its cause, refused since the constraints stopped being current (`held_since`), not cancelled, the newest one of its pull request, and the pull request open at the pinned base and head.
+  - At most 50 refusals per workgroup and pass by a partial index (`merge_request_held`); `held_since` moves on behind them, so the rest follows and a restart loses nothing.
+  - Its wait for the hub's facts counts from then on (`merge_request.resumed_at`).
+  - A refusal and a publication never miss each other: the executor waits for a publication on its way before it refuses for this rule, and a request whose constraints became current during its assessment is assessed again.
+  - The hub's own merges are ordered anew by the decision above, and a release is renewed by its approval (ADR-1821), so neither is taken up here.
 - **Not done.**
   The settings event and its publication stay two requests: one transaction for both would put the constraints in the clear into the route of sealed events, and the parts above repair and show every lost second request.
 

@@ -80,6 +80,8 @@ READ_AUDIT = "read.workgroup.merge_requests"
 OUTSIDE = policy.OUTSIDE
 """The origin of the hub's merge of a pull request outside the core repositories (`agent_hub.records.outside_merge`,
 switch `pull_records_outside_hub`): its facts are the row of `hub.pull_record_pull` (`OUTSIDE_PULL`), not `PULL`."""
+API = "api"
+"""The origin of a merge a person ordered through the Agent API (`create`, `for_task`)."""
 COORDINATOR = "coordinator"
 """The origin of a merge the hub's pull request orchestration hands over (ADR-1661 step 4, `agent_hub.prflow.handoff`):
 its assessor reads no link, so the executor checks what a link asks for (`coordinator_hold`)."""
@@ -1208,7 +1210,7 @@ def _request(
         base=base,
         head=head_sha,
         actor=user,
-        origin="api",
+        origin=API,
         grant=grant,
         order=None,
         key=key,

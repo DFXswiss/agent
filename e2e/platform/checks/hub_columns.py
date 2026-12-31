@@ -954,7 +954,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
-  owner_exempt:flag unconfirmed_at:time
+  owner_exempt:flag unconfirmed_at:time resumed_at:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
@@ -1227,6 +1227,8 @@ wg_hub_leads: modes | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:tim
 wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_id:uuid passed_verdicts:number
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time
+wg_merge_constraints_state: corepulls | wg_id:uuid state:code newest_seq:number since:time told_seq:number
+  held_since:time
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code

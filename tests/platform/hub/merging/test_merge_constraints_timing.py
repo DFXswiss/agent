@@ -5,9 +5,9 @@ executor's check (`constraints.KeptCriteria`) stays below 100 ms.
 Volume: 300,000 events of the measured workgroup's scope (`prompt`), all after its settings events, so a read of the
 newest settings event that walks the scope's primary key backwards passes all of them (the index `event_wg_settings`
 answers it with one probe); 20,000 settings events of 20,000 other workgroup scopes, each with its kept constraints
-(`hub.wg_merge_constraints`), 20,000 merge requests of other workgroups, 20,000 notifications
-(`workgroup.merge_constraints`) of the organization's admin for other workgroups, and the measured request's pull
-request with its kept facts and 60 check runs of its head among 20,000 check runs of other heads.
+(`hub.wg_merge_constraints`) and its stored state, a quarter of them stale and nobody told, 20,000 merge requests of
+other workgroups, 20,000 ordered merges of one workgroup refused only for its constraints, and the measured request's
+pull request with its kept facts and 60 check runs of its head among 20,000 check runs of other heads.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
@@ -26,6 +26,7 @@ events and without a clock."""
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from agent_hub.mergepolicy import constraints
+from agent_hub.merging import resume
 from agent_hub.notifications import constraints as alarm
 from agent_hub.profiles.model import ORCHESTRATOR
 from tests.platform.hub.agents.support import stored_agent
@@ -68,16 +70,29 @@ SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'hub', '
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n <= 60 THEN %(head)s ELSE md5(n::text) || repeat('0', 8) END,
   'check_run', 'check-' || n, 'completed', 'success', n, now() FROM generate_series(1, 20000) n;
-INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, ref, created_at)
-SELECT {V7}, %(admin)s, 'workgroup.merge_constraints', %(org)s, {V7}, 'stale:' || n, now()
-  FROM generate_series(1, 20000) n;
-ANALYZE hub.notification;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, created_at, updated_at, ended_at, reason, blockers)
+SELECT {V7}, %(org)s, %(held)s, 'dfxswiss/held', n, 'develop', repeat('a', 40), 'user', %(user)s, 'api', {V7}, 'v1',
+  'held-key-' || n, 'refused', now(), now(), now(), 'assessment_failed',
+  ARRAY['merge_criteria', 'merge_criteria_stale'] FROM generate_series(1, 20000) n;
+UPDATE hub.wg_merge_constraints_state SET state = 'stale', newest_seq = 2, since = now(), held_since = now()
+  WHERE wg_id <> %(wg)s AND get_byte(uuid_send(wg_id), 14) %% 4 = 0;
+ANALYZE hub.wg_merge_constraints_state;
 ANALYZE hub.event;
 ANALYZE hub.wg_merge_constraints;
 ANALYZE hub.merge_request;
 ANALYZE hub.core_check
 """
-SEEDED = ("hub.event", "hub.wg_merge_constraints", "hub.merge_request", "hub.core_check", "hub.notification")
+SEEDED = (
+    "hub.event",
+    "hub.wg_merge_constraints",
+    "hub.wg_merge_constraints_state",
+    "hub.merge_request",
+    "hub.core_check",
+)
+HELD_WG = UUID("01a2cddd-0000-7000-8000-000000000001")
+"""The workgroup whose 20,000 ordered merges were refused only for its constraints."""
+EPOCH, LATER = datetime(1970, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC)
 NUMBER = 77
 JOB_CALLS = 200
 """Executions of each statement of the executor's check, as many as the calls of a route: `figures` takes the 99th
@@ -168,7 +183,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "wg": str(desk.wg),
         "org": str(desk.org),
         "user": scene_.writer.id,
-        "admin": scene_.admin.id,
+        "held": HELD_WG,
         "sig": bytes(64),
         "start": int(start) + 1,  # the settings event below takes the first number
         "repo": repo_id(checkpoints),
@@ -300,7 +315,12 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_100_ms(
             (bench.session, checkpoints.scene.writer.id, ORCHESTRATOR),
         ),
         # the admins the notification worker tells (`agent_hub.notifications.constraints.rule`)
-        "notifications.constraints.ADMINS": (alarm._ADMINS, {"wg": wg, "refs": ["stale:1", "disputed:1"]}),
+        "notifications.constraints.STATE": (alarm._STATE, (wg,)),
+        "notifications.constraints.ADMINS": (alarm._ADMINS, (wg,)),
+        # what every pass of `automerge.hub_decide` asks: whom to tell, and which refused merges to take up again
+        "notifications.constraints.UNTOLD": (alarm._UNTOLD, (LATER, alarm.PER_PASS)),
+        "resume.RESTS": (resume._RESTS, (resume.WORKGROUPS,)),
+        "resume.PAGE": (resume._PAGE, (HELD_WG, EPOCH, resume.PER_PASS)),
     }
     with hub.pool.connection() as connection:
         for name, (statement, params) in statements.items():

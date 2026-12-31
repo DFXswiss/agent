@@ -5,7 +5,8 @@
 -- workgroup's newest settings event, so it merges nothing for it (`agent_hub.notifications.constraints`), told to the
 -- admins of the organization once per workgroup and settings event. The check is replaced NOT VALID like every earlier
 -- change of the kind list, reading the kinds it admits in the database it runs on (as 20261221150000_deploy_attention
--- does). `notification_merge_constraints` finds whether an admin was told of the event already.
+-- does). Of which settings event the admins were told is kept with the state of the constraints
+-- (20261231214800_merge_constraints_state).
 -- Additive: the previous hub code starts on this schema.
 
 DO $kinds$
@@ -24,6 +25,3 @@ BEGIN
     || ')) NOT VALID';
 END
 $kinds$;
-
-CREATE INDEX notification_merge_constraints ON hub.notification (wg_id, recipient_id, ref)
-  WHERE kind = 'workgroup.merge_constraints';

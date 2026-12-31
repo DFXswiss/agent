@@ -21,6 +21,9 @@ from collections.abc import Mapping
 
 CURRENT, STALE, DISPUTED, UNPUBLISHED = "current", "stale", "disputed", "unpublished"
 STATES = (CURRENT, STALE, DISPUTED, UNPUBLISHED)
+"""What the hub keeps for the newest settings event, stored in `hub.wg_merge_constraints_state` (`unpublished`: a
+workgroup without a row). A dispute is one of its own event: constraints of an older event are `stale` whatever they
+were."""
 
 COMMAND = "agent-platform wg settings publish --wg <wg_id>"
 """The command that publishes the newest settings' constraints again, without a new settings event."""
@@ -34,18 +37,6 @@ REPAIRS: Mapping[str, str] = {
 and the texts of `blockers`)."""
 BLOCKERS: Mapping[str, str] = {state: f"merge_criteria_{state}" for state in REPAIRS}
 """The code a refused merge request keeps behind `merge_criteria` for the cause."""
-
-
-def state_of(kept_seq: int | None, newest_seq: int | None, *, disputed: bool) -> str:
-    """What the hub keeps for the newest settings event (`STATES`), from the `scope_seq` the kept constraints mirror
-    (None: none kept), the newest settings event's (None or 0: none) and whether the kept ones are disputed. A dispute
-    is one of its own event: constraints of an older event are `stale` whatever they were."""
-    newest_seq = newest_seq or 0
-    if kept_seq is None:
-        return STALE if newest_seq else UNPUBLISHED
-    if kept_seq != newest_seq:
-        return STALE
-    return DISPUTED if disputed else CURRENT
 
 
 def told(state: str) -> dict[str, str]:
