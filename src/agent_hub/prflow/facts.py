@@ -36,8 +36,8 @@ The mapping:
 - `proven_at`: until when the facts prove what GitHub did not show, such as a run that never came
   (`hub.core_pull_facts.proven_at`): as far as the delivery ledger had compared GitHub's lists where the mirror answered
   the workflow runs, else when the build was taken, before it asked GitHub (`hubfacts._proven_at`); a renewal moves it
-  as far as the ledger is by then (`automerge.unchanged`). Never `built_at`, which a lost delivery may be older than, nor
-  `source_read_at`, the time of the pull request's row, which stands still while nothing changes.
+  as far as the ledger is by then (`automerge.unchanged`). Never `built_at`, since a delivery lost before it may still
+  be unknown then, nor `source_read_at`, the time of the pull request's row, which stands still while nothing changes.
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `send_back`: whether a pull request out of draft would go back to it for that hold (`send_back`, `FactsAssessor`):
@@ -107,8 +107,8 @@ _FACTS = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The statement while the switch `records_decide` is off: the one from before the switch, with the repository's name
-last (`_REPO`)."""
+"""The statement while the switch `records_decide` is off: the one from before the switch, with the time of the proof
+and the repository's name last (`_PROVEN`, `_REPO`)."""
 _FACTS_RECORDED = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS

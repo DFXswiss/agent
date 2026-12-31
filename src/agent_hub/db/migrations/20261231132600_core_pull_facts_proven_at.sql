@@ -8,9 +8,13 @@
 -- as the list is compared by then (`agent_hub.automerge.unchanged`). It is never later than `built_at`.
 --
 -- A null proves nothing: until the next build of a pull request fills it, the recovery waits for that build. Additive: no
--- existing row is rewritten, and the previous hub code starts on this schema and never names the column; what it leaves
--- behind is the older proof of an earlier build. A change of the time alone keeps no history version, as one of
--- `built_at`, so the history trigger is made anew with it.
+-- existing row is rewritten, and the previous hub code starts on this schema and never names the column. A change of the
+-- time alone keeps no history version, as one of `built_at`, so the history trigger is made anew with it.
+--
+-- Limit: where the previous code builds after this one (both run during a deployment, or a rollback), it replaces the
+-- facts and leaves the time of the earlier build. That time can be later than what its own build proves, when GitHub
+-- answered the earlier build and a mirror whose list was compared less far answered its own. This code then takes such
+-- facts for proven further than they are, until its own next build of the pull request replaces them.
 
 ALTER TABLE hub.core_pull_facts ADD COLUMN proven_at timestamptz;
 

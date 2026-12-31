@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -590,14 +591,26 @@ def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull
 
 def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
-    switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
+    switch, but for the columns both statements got since (`last`); only with it on the same statement with the review
+    columns (`review_columns.COLUMNS`, `NAMED`)."""
+    asked: list[str] = []
+
+    def execute(statement: str, _values: object) -> Any:
+        asked.append(statement)
+        return SimpleNamespace(fetchone=lambda: None)
+
+    connection = SimpleNamespace(execute=execute)
+    for records in (False, True):
+        assert facts.FactsAssessor(records=records).read(connection, UUID(int=1), 7, "develop") is None
+    assert asked == [facts._FACTS, facts._FACTS_RECORDED]
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
-    unchanged = f", {coordinator.UNCHANGED}, r.full_name"  # the repository's name last (`facts._REPO`)
-    assert columns.endswith(unchanged)
-    columns = columns.removesuffix(unchanged) + ", " + review_columns.COLUMNS
+    # the time of the proof and the repository's name last, read from the end of both (`facts._PROVEN`, `facts._REPO`)
+    last = f", {coordinator.UNCHANGED}, f.proven_at, r.full_name"
+    assert columns.endswith(last)
+    columns = columns.removesuffix(last) + ", " + review_columns.COLUMNS
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + scope + unchanged + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
+    assert columns + scope + last + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.replace(holds.FACTS, "").split(" FROM ", 1)[0]
     assert (
