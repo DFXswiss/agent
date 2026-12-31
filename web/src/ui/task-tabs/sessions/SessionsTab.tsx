@@ -35,7 +35,7 @@ import type { StoreState } from '../../../core/store/store';
 import { useNow } from '../../countdown/useNow';
 import { sessionVm } from '../../../core/tasks/placement';
 import { type LiveList, useLiveList } from '../../hooks/useLiveList';
-import { shownState, type Shown } from '../../../core/sessions/shown';
+import { shownState, type Shown as ShownRow } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
@@ -80,7 +80,7 @@ export const STATE_RING: Readonly<Record<string, RingKind>> = {
 
 /** The state of a session: its ring and its word; one that waits or whose device is silent never reads as working
  *  (`core/sessions/shown.ts`, ADR-4759). */
-export function SessionState({ row }: { readonly row: Shown }) {
+export function SessionState({ row }: { readonly row: ShownRow }) {
   const { t } = useI18n();
   const shown = shownState(row);
   return (

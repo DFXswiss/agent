@@ -70,9 +70,6 @@ export interface TaskRow {
   /** The step a person may take while the task waits for a place to run (contracts/changes/ATTENTION-STATE.md):
    *  assign a device, or let the platform choose; absent for every other task. */
   readonly waiting_action?: 'assign' | 'automatic';
-  /** The parts of the task that wait or whose device is silent, the oldest first (contracts/changes/TASK-WAITS.md;
-   *  `core/sessions/shown.ts` checks their form); absent from an older hub. */
-  readonly waits?: unknown;
   /** The number of pull requests linked to the task and of those without an outcome, as the hub counts them
    *  (contracts/changes/PR-LINKS.md); absent from an older hub. */
   readonly pr_links?: number;

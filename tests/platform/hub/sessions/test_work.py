@@ -164,13 +164,13 @@ def test_the_meaning_of_a_session(
 ) -> None:
     found = work.parts([row], None, NOW)
     assert found.works is works
-    expected = () if cause is None or since is None else (Wait(cause, since, until, SESSION),)
-    assert found.waits == expected
+    wait = None if cause is None or since is None else Wait(cause, since, until, SESSION)
+    assert found.waits == (() if wait is None else (wait,))
     # the meaning stored with the session and served with its row says the same
-    if works or cause is None:
+    if works or wait is None:
         named = work.meaning(work.WORK if works else work.REST)
     else:
-        named = work.meaning(work.UNKNOWN if cause == work.DEVICE_SILENT else work.WAIT, expected[0])
+        named = work.meaning(work.UNKNOWN if cause == work.DEVICE_SILENT else work.WAIT, wait)
     assert found.sessions == {str(SESSION): named}
     ends = work.SESSIONS[row[1]] == work.END
     assert work.served(row[1], named) == (work.meaning(work.END) if ends else named)

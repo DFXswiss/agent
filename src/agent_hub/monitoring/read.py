@@ -804,9 +804,7 @@ def _session_row(row: Sequence[Any]) -> Listed:
     return str(row[0]), str(row[1]), str(row[2]), str(row[3]), vm, served(row[3], row[-1])
 
 
-def _workvms_of(
-    connection: Connection, sessions: Iterable[Listed], now: datetime
-) -> list[tuple[str, str, str]]:
+def _workvms_of(connection: Connection, sessions: Iterable[Listed], now: datetime) -> list[tuple[str, str, str]]:
     """`(workvm_id, device_id, session_id)` of the work VMs of `sessions` sampled within the grace, newest sample
     first: the newest sample of each from `hub.metric_latest` (index `metric_latest_recent`, kept by the outbox handler
     in the transaction of the samples, rule E-87) instead of every raw sample of the grace (V57); the IDs as text from
