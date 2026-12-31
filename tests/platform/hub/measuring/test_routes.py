@@ -201,7 +201,7 @@ REFUSED = (
     f"UPDATE hub.core_list SET seen_sha = repeat('f', 40), refused_sha = '{refusal('response-times', 'f' * 40)}',"
     " refused = 'unreadable' WHERE branch = 'develop' AND list = 'response-times'"
 )
-"""The hub refused the newest list of response times: it holds the rows of the file before and reads this one no more."""
+"""The hub refused the newest list of response times: it holds the rows of the file before, not those of this one."""
 
 
 @pytest.mark.parametrize("code", ["unreadable", "too_large"])
@@ -214,7 +214,7 @@ def test_a_run_with_a_refused_list_fails_at_once(desk: Desk, seed: Seed, code: s
 
 
 def test_a_refusal_that_no_longer_holds_ends_no_run(desk: Desk, seed: Seed) -> None:
-    """The mark of a hub that read other columns, and one of a file GitHub fails on now: either is read once more."""
+    """While GitHub fails, the hub does not know the newest file; a mark of a hub with other columns is not its own."""
     seed.run(REFUSED, {})
     start(desk, CORE)
     seed.run("UPDATE hub.core_list SET failed_at = seen_at WHERE refused IS NOT NULL", {})

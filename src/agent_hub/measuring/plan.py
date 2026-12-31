@@ -243,8 +243,8 @@ class Waiting:
 
 def held(connection: store.Connection, repo_id: UUID, lists: list[str]) -> str | None:
     """Whether the hub holds the rows of these lists of a repository: None when it does, else the reason of a run that
-    waited for them too long, or one no wait changes: `LISTS_MOVED` and `LISTS_REFUSED`. `lists` lacks a list the hub has
-    not read (`_REPOSITORIES`), which is no change of the lists: `LISTS_NOT_READ`.
+    waited for them too long, or one no wait changes: `LISTS_MOVED` and `LISTS_REFUSED`. `lists` lacks a list the hub
+    has not read (`_REPOSITORIES`), which is no change of the lists: `LISTS_NOT_READ`.
 
     The reader keeps the blob IDs of the lists with the head they belong to, and the rows of a list with its ID in
     another transaction (`agent_hub.pulls.reader`); both write the row of the list. This transaction holds these rows,
