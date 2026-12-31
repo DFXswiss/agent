@@ -306,6 +306,26 @@ export function familyModels(list: OrgModels, family: string, kind?: string): Or
   return { ...list, models: catalog.filter((item) => item.family === FIRST_FAMILY) };
 }
 
+/** The family of the models that run on DFX access only. */
+export const DFX_FAMILY = 'openrouter';
+
+/**
+ * The models of the first program for a task without a pin. The hub's result for a model of DFX access only says what
+ * a new task gets, which that model pins to DFX access; a task without a pin is never pinned later and walks its
+ * owner's settings instead. What those settings do, the hub says in the model's access `platform`, so here that entry
+ * is the result: a model it bars is listed with the hub's reason and cannot be chosen.
+ */
+export function unpinnedModels(list: OrgModels): OrgModels {
+  const offered = familyModels(list, FIRST_FAMILY);
+  const models = offered.models.map((item) => {
+    const entry = item.family === DFX_FAMILY ? item.access.find((found) => found.kind === PLATFORM_KIND) : undefined;
+    const reason = entry?.available === false ? entry.reason : null;
+    if (reason === null) return item;
+    return { ...item, available: false, state: reason, until: null, selectable: false };
+  });
+  return { ...offered, models };
+}
+
 /** The models of `list` for a task whose program the hub chooses: those of both programs, in the hub's order. */
 export function automaticModels(list: OrgModels): OrgModels {
   const first = familyModels(list, FIRST_FAMILY);

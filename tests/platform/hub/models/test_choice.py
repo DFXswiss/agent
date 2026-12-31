@@ -626,9 +626,9 @@ def test_the_access_preference_decides_which_accesses_offer_a_model(keys: Keys) 
 def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: Keys) -> None:
     """The runner's crossing rules (ADR-081 section 1): while the caller has an own access the preference walks, the
     pool and DFX access serve a Claude model only with `fallback_own_to_dfx`. A model of DFX access only (family
-    `openrouter`) is judged by DFX access alone while the hub pins tasks (`multi_agent`): choosing it pins the task to
-    DFX access (`pinning.of_model`), so it stays selectable for a caller with an own access and without that
-    setting."""
+    `openrouter`) keeps its result for a picker while the hub pins tasks (`multi_agent`): choosing it pins a new task
+    to DFX access (`pinning.of_model`), so it stays selectable for a caller with an own access and without that
+    setting. Its entry `platform` still names the setting, which a task without a pin walks."""
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.issuer)
     operator = keys.bill.scene.reader.id
@@ -642,7 +642,7 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
     _record(keys, writer.id, "anthropic_api_key")
     found = _models(keys)
     for model in PLATFORM:  # every model of DFX access only, the further one of 2026-12-31 included
-        assert _access(found, model)["platform"] == (True, None, None)
+        assert _access(found, model)["platform"] == (False, "dfx_setting", None)
         assert _summary(found, model) == ("available", None, True)
     assert FLASH_1214 in PLATFORM
     assert _access(found, "claude-opus-4-8")["operator"] == (False, "dfx_setting", None)
@@ -653,7 +653,9 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
         " VALUES (%s, 'api_key', NULL, 'en', now())",
         writer.id,
     )
-    assert _summary(_models(keys), FLASH_1214) == ("available", None, True)
+    found = _models(keys)
+    assert _access(found, FLASH_1214)["platform"] == (False, "not_preferred", None)
+    assert _summary(found, FLASH_1214) == ("available", None, True)
     keys.execute("DELETE FROM hub.user_settings WHERE user_id = %s", writer.id)
     keys.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
@@ -661,6 +663,7 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
         writer.id,
     )
     found = _models(keys)
+    assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
     assert _summary(found, PLATFORM[0]) == ("available", None, True)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
 
@@ -692,7 +695,8 @@ def test_a_refused_own_subscription_offers_the_free_pool_but_no_paid_dfx_access(
     organization's free subscriptions serve without the fallback setting - and the paid DFX access stays
     `dfx_setting` for a Claude model until the owner allows it. (No Claude model runs on DFX access in the test
     catalog, so the rule shows in `_crossing` itself, `test_the_crossing_rules_of_the_list`; a model of DFX access only
-    is the person's explicit choice of that access and stays selectable.)"""
+    is the person's explicit choice of that access for a new task and stays selectable, while its entry names the
+    setting.)"""
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.issuer)
     operator = keys.bill.scene.reader.id
@@ -704,9 +708,9 @@ def test_a_refused_own_subscription_offers_the_free_pool_but_no_paid_dfx_access(
     found = _models(keys)
     assert _access(found, "claude-opus-4-8")["subscription"] == (False, "no_access", None)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
-    assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
+    assert _access(found, PLATFORM[0])["platform"] == (False, "dfx_setting", None)
     assert _summary(found, PLATFORM[0]) == ("available", None, True)
-    # with the opt-in of the owner nothing changes for it
+    # with the opt-in of the owner the entry serves as well
     keys.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
         " VALUES (%s, 'auto', NULL, 'en', now(), true)",

@@ -18,11 +18,11 @@ import { useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
 import {
-  FIRST_FAMILY,
   familyModels,
   LEGACY_FAMILIES,
   multiAgentOn,
   taskCombination,
+  unpinnedModels,
 } from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -48,10 +48,13 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   // a task without a pinned combination runs the first program: never a model of a relayed family (the hub refuses it)
   // a pinned task takes only a model its access kind runs: a task on DFX access the models of DFX access, never one
   // of a Claude access, and the other way round (the hub answers anything else `combination_fixed`)
+  // a task without a pin walks its owner's settings: a model of DFX access only is offered as those settings allow
   const offered =
     list === null
       ? null
-      : familyModels(list, pinned === null ? FIRST_FAMILY : pinned.provider_family, pinned?.access_kind);
+      : pinned === null
+        ? unpinnedModels(list)
+        : familyModels(list, pinned.provider_family, pinned.access_kind);
   const text = useModelText();
   const fallback = useDefaultModel();
   // what a task of its own without a model runs on: a task that never had an agent (no main session, whatever its

@@ -978,11 +978,15 @@ Decided by the pull request, each with its reason:
    A hosted orchestrator keeps the strict rule as well: it runs on a subscription of an organization only (section 13).
    Reason: the model names the access as exactly as the combination does, and a request that names the combination was accepted already.
 2. **Naming such a model is the choice of DFX access for that task.**
-   With the switch `multi_agent` on, `GET /v1/orgs/{org}/models` judges a model of the family `openrouter` by its own access alone: the owner's preference and the fallback settings do not bar it (`agent_hub.models.choice`).
-   It stays `unavailable` while DFX access itself cannot serve it: no credit, no platform key, no device.
+   With the switch `multi_agent` on, the result of `GET /v1/orgs/{org}/models` for a picker (`state`, `selectable`) judges a model of the family `openrouter` by DFX access alone: the owner's preference and the fallback settings do not bar it (`agent_hub.models.choice`).
+   It is not available while DFX access itself cannot serve it.
+   The model's entry `platform` still names what the preference and the fallback settings do (`not_preferred`, `dfx_setting`).
    The settings still decide for every session that names no such model, so no task moves to DFX access by itself.
    With the switch off the list is judged as before.
    Reason: the list said "not selectable" for a model the creation accepts, and the settings guard the silent change of the access, not a person's own choice.
+   **A task without a pin is the exception.**
+   It is never pinned later, so its sessions walk its owner's settings, and a model of DFX access those settings bar would end in `model_access_unavailable`.
+   A client offers such a task the model by its entry `platform`: barred there, it is listed with that reason and cannot be chosen (the web client: `unpinnedModels`).
 3. **The pin holds in both directions.**
    A task pinned like this runs every session and subagent on DFX access; a model of another family is refused with `409 combination_fixed`, and a subagent that names one is refused by its device.
    A task pinned to another family never takes a model of DFX access either.

@@ -2622,12 +2622,10 @@ def test_a_named_model_of_the_first_program_starts_on_paid_access_beside_a_login
 
 @both
 @CROSSES
-def test_the_model_picker_offers_a_model_of_dfx_access_beside_a_logged_out_own_subscription(
+def test_the_model_picker_bars_paid_access_beside_a_logged_out_own_subscription(
     keys: Keys, kind: str, crossing: bool
 ) -> None:
-    """Whatever the setting says, of whichever program the subscription is: only models of DFX access alone have an
-    entry of it, and naming one is the choice of DFX access for that task (ADR-1027, amendment of 2026-12-31). The
-    walk of a session that names none still bars it (the tests above)."""
+    """As the walk does, of whichever program the subscription is."""
     _dfx_key(keys, keys.org)
     _settings(keys, own_to_dfx=crossing)
 
@@ -2640,7 +2638,7 @@ def test_the_model_picker_offers_a_model_of_dfx_access_beside_a_logged_out_own_s
 
     assert platform() == {(True, None)}
     _logged_out(keys, _own(keys, kind, 10))
-    assert platform() == {(True, None)}
+    assert platform() == {(True, None) if crossing else (False, "dfx_setting")}
 
 
 @both

@@ -37,6 +37,7 @@ import {
   setAgentDefault,
   taskCombination,
   tripleOf,
+  unpinnedModels,
 } from '../../../src/core/tasks/combination';
 import { type OrgModels, parseOrgModels, setTaskModel } from '../../../src/core/tasks/models';
 import { prepareTask } from '../../../src/core/tasks/send';
@@ -473,6 +474,42 @@ describe('the models of a family', () => {
       first!.modelId,
       ...deepseek,
     ]);
+  });
+
+  it('offers a task without a pin a model of DFX access only as its owner’s settings allow, by the hub’s entry', () => {
+    // the hub's result of such a model is the one of a new task, which the model pins to DFX access; its entry
+    // `platform` says what the settings do, and a task without a pin walks those
+    const dfx = (id: string, platform: null | 'dfx_setting' | 'not_preferred', extra: object = {}) => ({
+      ...modelRow(id, id, [access('api_key', 'not_offered'), { ...access('platform', platform), ...extra }]),
+      provider_family: 'openrouter',
+    });
+    const list = parseOrgModels({
+      ...MODELS,
+      models: [
+        ...MODELS.models.map((item) => ({ ...item, provider_family: 'claude' })),
+        { ...modelRow('gpt-6.2-sol', 'Sol', [access('subscription', null)]), provider_family: 'openai' },
+        dfx('served', null),
+        dfx('barred', 'dfx_setting'),
+        dfx('outside', 'not_preferred'),
+        dfx('unnamed', null, { available: false }),
+        { ...modelRow('listless', 'listless', [access('api_key', 'not_offered')]), provider_family: 'openrouter' },
+      ],
+    });
+    const found = unpinnedModels(list);
+    expect(found.withheld).toEqual(list.withheld);
+    const claude = MODELS.models.length;
+    // the Claude models stay as the hub judged them, and no model of another program is offered
+    expect(found.models.slice(0, claude)).toEqual(list.models.slice(0, claude));
+    expect(found.models.slice(claude).map((item) => [item.modelId, item.state, item.selectable, item.available])).toEqual(
+      [
+        ['served', 'available', true, true],
+        ['barred', 'dfx_setting', false, false],
+        ['outside', 'not_preferred', false, false],
+        // an entry without a reason, and a model without the entry, keep the hub's result
+        ['unnamed', 'available', true, false],
+        ['listless', 'available', true, false],
+      ],
+    );
   });
 });
 

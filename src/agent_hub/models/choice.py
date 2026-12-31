@@ -62,9 +62,12 @@
   when the catalog allows it for a Claude access, else `openrouter` -, and the models of the relayed families
   follow. A model of the family `openrouter` runs on DFX access only, and a new task that names it is pinned to that
   access (`agent_hub.agents.pinning.of_model`: the choice of the model is the choice of DFX access for that task, as
-  naming the combination is), so the caller's preference and the crossing rules do not judge it: it is `available`
-  and `selectable` whenever DFX access is there for the organization, also for a caller with an own subscription or
-  API key and without `fallback_own_to_dfx` (`_model`). The models of the relayed families
+  naming the combination is), so the caller's preference and the crossing rules do not judge its result for a
+  picker: its `state` is `available` and it is `selectable` whenever DFX access is there for the organization, also
+  for a caller with an own subscription or API key and without `fallback_own_to_dfx` (`_model`). Its entry `platform`
+  still says what the preference and the crossing rules do (`not_preferred`, `dfx_setting`): a task without a pin
+  walks its owner's settings, so a client offers such a task the model only while that entry is available. The models
+  of the relayed families
   (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's. For `openai` the accesses
   `subscription`, `operator` and `api_key` are judged by the rules above, over the family's records (`_family_access`):
   the caller's own records under `CK`, and as the pool the records the organization - and for an admin's private
@@ -671,12 +674,13 @@ def _model(
         else:
             found.append(_entry(kind, available=accesses[kind], reason=NO_ACCESS))
     named = _catalog_family(catalog, model) if families else None
-    if named != combinations.OPENROUTER:
-        walked = PREFERRED.get(accesses["preference"], PREFERRED["auto"])
-        found = _crossing([_preferred(entry, walked) for entry in found], walked, accesses)
-    # else: a model of DFX access only pins its task to that access (`pinning.of_model`), so neither the caller's
-    # preference nor the crossing rules decide whether it may be chosen - only whether DFX access is there
-    state, until = _summary(found)
+    there = found
+    walked = PREFERRED.get(accesses["preference"], PREFERRED["auto"])
+    found = _crossing([_preferred(entry, walked) for entry in found], walked, accesses)
+    # a model of DFX access only pins its new task to that access (`pinning.of_model`), so neither the caller's
+    # preference nor the crossing rules decide whether it may be chosen - only whether DFX access is there; its
+    # entries still say what those settings do, which is what a task without a pin walks
+    state, until = _summary(there if named == combinations.OPENROUTER else found)
     family = {} if named is None else {"provider_family": named}
     return {
         **family,
