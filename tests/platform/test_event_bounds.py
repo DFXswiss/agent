@@ -50,7 +50,8 @@ ITEM_BOUNDS = {
     "metrics": "one sample round every 15 s, backlog bounded to 1000",
     "audit": "per denied hook, refused prompt, delivered ping, read or provider outside the allow-list",
     "wrap": "one per key wrap the device writes (key rotations)",
-    "runtime": "one per session and VM per billing.meter.TICK_S (5 s) on a platform device while the hub bills",
+    "runtime": "one per bearer and VM per billing.meter.ITEM_S (120 s), one more per change of what it measures and two"
+    " per full hour; at most billing.meter.MAX_ITEMS (10) per tick of 5 s",
     "session_wait": "one per change of a session's model wait (until, choice); unchanged states are not sent again",
     "job_memory": "one per ended job of a work VM (its memory timeline, at most 4320 points; JOB-TIMELINE)",
     "orchestrator_claim": "one per change of a handed-over orchestrator's measured claim or restore outcome (ADR-320)",

@@ -2207,6 +2207,7 @@
    "REPORT_MAX": "page"
   },
   "src/agent_runner/billing/meter.py": {
+   "MAX_ITEMS": "page",
    "MAX_ITEM_MS": "time"
   },
   "src/agent_runner/catchup/plan.py": {
@@ -3648,7 +3649,8 @@
    "str(text).lower()[:64]": "size"
   },
   "src/agent_hub/records/outside_write.py": {
-   "f'refused:revert_{refused.code}'[:64]": "size"
+   "f'refused:revert_{refused.code}'[:64]": "size",
+   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
