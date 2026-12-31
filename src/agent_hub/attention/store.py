@@ -224,7 +224,11 @@ _INPUTS = (
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
     " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
-    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active"
+    # the subagents that work now (ADR-4759): none of an open task that does not work, and none whose turn is held or on
+    # a silent device - an entry of `t.waits` of the session itself; the GitHub quota holds an operation, not the turn
+    " count(*) FILTER (WHERE depth > 0 AND state = 'working' AND t.state IN ('working', 'closed')"
+    " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(t.waits) AS h(wait) WHERE h.wait->>'session_id' = session.id::text"
+    " AND h.wait->>'operation_id' IS NULL AND h.wait->>'cause' <> 'github_wait')) AS subagents_active"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -429,7 +433,7 @@ def read_inputs_all(
 
 _CLOSED_INPUTS = (
     "SELECT t.id, t.state, t.state_reason, t.state_at, count(s.id) FILTER (WHERE s.depth > 0),"
-    " count(s.id) FILTER (WHERE s.depth > 0 AND s.state NOT IN ('stopped', 'failed'))"
+    " count(s.id) FILTER (WHERE s.depth > 0 AND s.state = 'working')"
     " FROM hub.task t LEFT JOIN hub.session s ON s.task_id = t.id WHERE t.id = ANY(%b::uuid[]) GROUP BY t.id"
 )
 """Of each task what the record of a closed one needs: its state, its last state change and the counters of its

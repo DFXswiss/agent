@@ -885,8 +885,10 @@ STATES = {
     "closed": "The task is closed. A prompt opens it again.",
     "idle": "The session finished its turn and waits for the next prompt.",
     "starting": "The session is starting in its work VM.",
+    "unknown": "The session's device does not answer, so nobody can say whether the session still works.",
 }
 WORKS = "The session works."
+PENDING = "Nothing of the task works now: it waits ({reason}) since {since} and goes on by itself."
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {
     "pull_late_silent": "the hub is late with the review of its pull request and names no reason",
@@ -919,6 +921,10 @@ RECORDS = {
         " model-consent --task {task}), otherwise it goes on by itself when the quota is back."
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
+    ("needs_decision", "model_refused"): (
+        "The model provider refused the session's last request, and nothing continues it by itself; a prompt continues"
+        " the task."
+    ),
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
     ("blocked", "urgency_hold"): (
         "The session is paused by its task's urgency while its organization's free subscription quota is low; it"
@@ -939,7 +945,7 @@ CATEGORIES = {
 
 def _record(row: dict[str, Any], record: object) -> str | None:
     """The words of the task's attention record (`RECORDS`, else `CATEGORIES`), None for a record of another task or
-    of a category that needs nobody (`working`, `done`)."""
+    of a category that needs nobody (`working`, `pending`, `unknown`, `done`)."""
     if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
         return None
     key = (str(record.get("category")), str(record.get("reason")))
@@ -963,10 +969,13 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:
     if said is not None:
         return said
     now = datetime.now(UTC)
-    if start_stuck(answer, now):
-        return f"The session's start is stuck: {REASONS['session_start_stuck']}"
+    slow = start_stuck(answer, now)
+    if slow is not None:
+        return f"The session's start is stuck: {slow['next']}"
     if resume_stuck(answer, now):
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
+    if state == "pending":
+        return PENDING.format(reason=row.get("state_reason") or "unknown cause", since=row.get("state_at"))
     return STATES.get(str(state), WORKS)
 
 

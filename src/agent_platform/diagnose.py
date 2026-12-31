@@ -17,10 +17,18 @@ of the preference `auto` or `subscription` then uses DFX access when the own acc
 `agent_platform.modelaccess.fallback_body`, defaults when the hub sends none). A missing API key stays one: an explicit
 `api_key` preference has no fallback (ADR-081 section 1).
 
-A running task whose newest session (by `created_at`) is still in `agent_starting` or `prompt_delivering` more than
-`STUCK_SECONDS` after it entered that state (its newest transition into it, else its creation) is
-`session_start_stuck` instead of `task_running`: its device has not handed the prompt to the agent yet, for example
-while it still catches up on the workgroup's events (05-runner.md section 2.3).
+A task is `task_running` only while it works (KONZEPT E-106, ADR-4759). One that only waits is `task_pending`
+(`task_starting` while its main session starts) with the causes and beginnings the hub names (`waits`), one whose device
+is silent is `device_silent`, one whose agent ended its turn is `task_idle`, and one whose turn the model provider
+refused without anything that continues it is `model_refused`. Only `task_running` and `task_idle` are healthy
+(`HEALTHY`): in every other case the caller learns what the task waits for.
+
+A session of an open task, the main one or a subagent, that is still on its way to its first turn longer than the limit
+of its state (`START_LIMITS`; since its newest transition into the state, else its creation) is a finding instead of
+those words, the one that waits longest: `session_queued` while no device took it, else `session_start_stuck` - its
+device has not handed the prompt to the agent yet, for example while it still catches up on the workgroup's events
+(05-runner.md section 2.3). The finding names the session, its place below the main agent, its state, since when and its
+age. A `scheduling` task keeps the finding of its reason, and gets this one beside it.
 
 A running task whose queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that could take it now
 (`TAKING`: `idle`, `suspended` or `resuming`, read from the task's `sessions` by the row's `session_id`) and that has
@@ -204,10 +212,32 @@ REASONS |= {
     "task_closed": "The task is closed; start a new task.",
     "task_waiting": "The task waits for the hub to schedule it; check again in a minute.",
     "task_running": "The task runs; nothing to do.",
+    "task_idle": (
+        "The agent ended its turn, and nothing of the task runs or waits. Read its answer (`agent-platform task show"
+        " --task <task_id>`); a new prompt continues the task."
+    ),
+    "task_pending": (
+        "Nothing of the task runs now: it waits and goes on by itself. `waits` names each cause and since when. Check"
+        " again later; a wait that grows for hours is worth a look at what it waits for."
+    ),
+    "task_starting": "The task's agent is starting and does not run yet; check again in a minute.",
+    "device_silent": (
+        "The device the task was running on does not answer, so nobody can say whether the task still runs. If the"
+        " device stays away, the platform continues the task on another one by itself."
+    ),
+    "model_refused": (
+        "The model provider refused the agent's last request, and nothing continues it by itself. Send a prompt to"
+        " continue the task (`agent-platform task prompt`); if the reason of the stop is a login or a bill, fix that"
+        " first."
+    ),
+    "session_queued": (
+        "A session of the task has waited for more than five minutes for a place on a device. It starts by itself as"
+        " soon as a device has room; `agent-platform device list` shows the devices and their load."
+    ),
     "session_start_stuck": (
-        "The task's session has waited on its device for more than ten minutes without its prompt reaching the agent"
-        " (the device may still be catching up on the workgroup's events). The hub ends a start that does not finish"
-        " and starts it again by itself; not to wait for that, end the session (`agent-platform session stop"
+        "A session of the task has been starting on its device for unusually long without its prompt reaching the"
+        " agent (the device may still be catching up on the workgroup's events). The hub ends a start that does not"
+        " finish and starts it again by itself; not to wait for that, end the session (`agent-platform session stop"
         " --session <session_id>`) and send the prompt again."
     ),
     "prompt_undelivered": (
@@ -248,17 +278,40 @@ PROMPT_WAIT_SECONDS = 120
 """How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
 delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes
 (`agent_hub.failover.watchdog.PROMPT_SECONDS`), which this package may not import."""
-_RUNNING = {"starting", "working", "idle", "running"}
-STARTING = frozenset({"agent_starting", "prompt_delivering"})
-"""Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
+_OF_STATE = {
+    "working": "task_running",
+    "running": "task_running",
+    "pending": "task_pending",
+    "unknown": "device_silent",
+    "starting": "task_starting",
+    "idle": "task_idle",
+}
+"""The finding of an open task that has a place, by its state (`contracts/enums/task-states.json`; `running` of a hub of
+an older release)."""
+HEALTHY = frozenset({"task_running", "task_idle"})
+"""The findings that need nobody and hide no wait."""
 RESUMING = "resuming"
+REQUESTED = "requested"
 STUCK_SECONDS = 600
-"""How long a session may stay in a state of `STARTING`, or `resuming`, before diagnose names it: above a slow but
-working start (5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and below
-the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resuming`), after which the hub ends the
+"""How long a session may stay in `agent_starting`, `prompt_delivering` or `resuming` before diagnose names it: above a
+slow but working start (5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and
+below the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resuming`), after which the hub ends the
 session as `stalled` and starts it again (a resumed one only when a prompt or an instruction of it is open).
 That window has another job - ending the session - and this package may not import the hub
 (tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
+QUEUED_SECONDS = 300
+"""The same for the steps before: a place, a VM and a sandbox take seconds, and the hub's watchdog ends a session that a
+device took and that stays in one of them after 600 s; one no device took has no limit there, so it is only named here.
+Half of that limit is above every ordinary step and still leaves time to act."""
+START_LIMITS = {
+    REQUESTED: QUEUED_SECONDS,
+    "vm_assigning": QUEUED_SECONDS,
+    "vm_ready": QUEUED_SECONDS,
+    "sandbox_ready": QUEUED_SECONDS,
+    "agent_starting": STUCK_SECONDS,
+    "prompt_delivering": STUCK_SECONDS,
+}
+"""Seconds a session may stay in each state before the agent has its prompt (`contracts/enums/session-states.json`)."""
 UNUSED, EXPIRED, UNREADABLE, MISSING = STATES = ("unused", "expired", "unreadable", "missing")
 """What keeps a provider's own logins from serving a session, the one closest to a usable login first (`_logins`)."""
 LOGIN_REASONS = frozenset(f"{entry.family}_{state}" for entry in SUBSCRIPTIONS for state in STATES)
@@ -420,18 +473,28 @@ def _entered(transitions: list[Any], state: object) -> datetime | None:
     return max((at for at in times if at is not None), default=None)
 
 
-def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
-    """The newest session of the task answer sits in a state of `STARTING` longer than `STUCK_SECONDS` (module
-    docstring)."""
-    found = _listed(answer)
-    if not found:
-        return False
-    created, session, transitions = max(found, key=lambda entry: entry[0])
-    state = session.get("state")
-    if state not in STARTING:
-        return False
-    since = _entered(transitions, state) or created
-    return (now - since).total_seconds() > STUCK_SECONDS
+def start_stuck(answer: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """The finding of the session of the task answer, the main one or a subagent, that is on its way to its first turn
+    longer than the limit of its state (`START_LIMITS`), the longest waiting one of several; None without one (module
+    docstring). An ended session is in no such state, and one of an earlier main session has ended."""
+    slow: list[tuple[datetime, dict[str, Any]]] = []
+    for created, session, transitions in _listed(answer):
+        limit = START_LIMITS.get(str(session.get("state")))
+        since = _entered(transitions, session.get("state")) or created
+        if limit is not None and (now - since).total_seconds() > limit:
+            slow.append((since, session))
+    if not slow:
+        return None
+    since, session = min(slow, key=lambda entry: entry[0])
+    queued = session.get("state") == REQUESTED and session.get("device_id") is None
+    return {
+        **finding("task", "session_queued" if queued else "session_start_stuck"),
+        "session_id": session.get("session_id"),
+        "agent_path": session.get("agent_path"),
+        "state": session.get("state"),
+        "since": since.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "age_seconds": int((now - since).total_seconds()),
+    }
 
 
 def resume_stuck(answer: dict[str, Any], now: datetime) -> bool:
@@ -492,21 +555,38 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
     return False
 
 
-def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
-    """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, else running."""
+def waits_of(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """The parts of the task that wait or are unknown, the oldest first, as the hub names them on the task row (`waits`,
+    contracts/changes/TASK-WAITS.md); empty from a hub of an older release."""
+    listed = row.get("waits")
+    return [dict(wait) for wait in listed if isinstance(wait, dict)] if isinstance(listed, list) else []
+
+
+def _refused(answer: dict[str, Any]) -> bool:
+    """The task's attention record names a refusal of the model provider that nothing continues (ADR-4581)."""
+    record = answer.get("attention")
+    return isinstance(record, dict) and record.get("reason") == "model_refused"
+
+
+def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    """The finding of an open task that has a place: a start that does not finish, a prompt that does not arrive, a
+    resume that does not finish, else what its state says (`_OF_STATE`) with everything of it that waits."""
     now = datetime.now(UTC)
-    if start_stuck(answer, now):
-        return finding("task", "session_start_stuck")
+    slow = start_stuck(answer, now)
+    if slow is not None:
+        return slow
     queue = account.call("GET", f"/v1/tasks/{segment(task)}/queue")
     if prompt_undelivered(queue, session_states(answer), now):
         return finding("task", "prompt_undelivered")
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
-    return finding("task", "task_running")
+    if row.get("state") == "idle" and _refused(answer):
+        return finding("task", "model_refused")
+    waits = waits_of(row)
+    return {**finding("task", _OF_STATE[str(row["state"])]), **({"waits": waits} if waits else {})}
 
 
-def _task(account: Account, task: str) -> dict[str, str]:
+def _task(account: Account, task: str) -> list[dict[str, Any]]:
     answer = account.call("GET", f"/v1/tasks/{segment(task)}")
     found_row = answer.get("task")
     row: dict[str, Any] = found_row if isinstance(found_row, dict) else {}
@@ -515,21 +595,20 @@ def _task(account: Account, task: str) -> dict[str, str]:
     last = transitions[-1] if isinstance(transitions, list) and transitions else {}
     reason = last.get("reason") if isinstance(last, dict) else None
     if state == "failed":
-        return finding("task", "task_failed")
+        return [finding("task", "task_failed")]
     if state == "closed":
-        return finding("task", "task_closed")
-    if state in _RUNNING:
-        return _running(account, task, answer)
+        return [finding("task", "task_closed")]
+    if state in _OF_STATE:
+        return [_open(account, task, answer, row)]
     waiting = row.get("state_reason") if state == "scheduling" else None
-    for found in (waiting, reason):
-        if isinstance(found, str) and found in WAITING:
-            return finding("task", found)
-    return finding("task", "task_waiting")
+    named = next((found for found in (waiting, reason) if isinstance(found, str) and found in WAITING), "task_waiting")
+    slow = start_stuck(answer, datetime.now(UTC))
+    return [finding("task", named), *([] if slow is None else [slow])]
 
 
 def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     me = account.me()
-    findings: list[dict[str, str]] = []
+    findings: list[dict[str, Any]] = []
     if not me.get("orgs"):
         findings.append(finding("organizations", "no_org"))
     settings = me.get("settings")
@@ -543,10 +622,10 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     findings += _devices(account)
     if task is not None:
         try:
-            findings.append(_task(account, task))
+            findings += _task(account, task)
         except PlatformError as error:
             if error.fields.get("hub_error") != "not_found":
                 raise
             raise PlatformError("invalid_argument", hub_error="not_found") from None
-    ok = all(item["reason"] == "task_running" for item in findings)
+    ok = all(item["reason"] in HEALTHY for item in findings)
     return {"healthy": ok, "model_access": access, "findings": findings}

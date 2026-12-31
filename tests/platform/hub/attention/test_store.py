@@ -343,10 +343,18 @@ def test_subagents_are_counted_and_keep_the_task_running(situation: Situation) -
     situation.ops.finish(operation)
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "working"), 1, 1)
+    # a subagent that waits for its place is not active
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "working"), 1, 0)
     situation.step(child, "working")
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "working"), 1, 1)
     situation.step(session, "idle")
     assert situation.kind(task) == ("working", "subagents")
+    situation.step(child, "idle")
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("done", "idle"), 1, 0)
     situation.step(child, "stopped")
     record = situation.record(task)
     assert record is not None

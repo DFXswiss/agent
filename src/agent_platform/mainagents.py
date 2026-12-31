@@ -3,7 +3,8 @@ web client's grouping "By person" of the home page and of the agent tree, 06-web
 
 - `agents people --org ORG [--after]`: one row per person with open main agents in the workgroups the user can read
   (`GET /v1/orgs/{org}/people/agents`, the caller first): the person's name (verified profile events), the number of
-  main agents, waiting for a decision, stuck, running, active subagents; `next_after` pages on.
+  main agents, waiting for a decision, stuck, running, waiting for something other than a person (`pending`), on a
+  silent device (`unknown`), and the subagents that work now; `next_after` pages on.
 - `agents list --org ORG [--owner me|USER] [--before]`: the open main agents of one person, newest activity first (`GET
   /v1/orgs/{org}/main-agents`), each with handle, name (`agentnames`), workgroup, state and attention, the task's GitHub
   identity (null = automatic: the task owner's own account where released, else a company or the operator's account) and
@@ -47,6 +48,9 @@ from agent_runner.crypto.log.state import WG
 
 PAGE_DEFAULT, PAGE_MAX = 50, 100
 COUNTS = ("agents", "needs_decision", "blocked", "working", "subagents_active")
+WAITS = ("pending", "unknown")
+"""Main agents that wait for something other than a person and those on a silent device (ADR-4759); a hub of an older
+release counts neither, and its row then leaves them out."""
 SUBAGENT_REQUEST = "subagent.request"
 
 
@@ -97,6 +101,7 @@ def people(account: Account, org: str, after: str | None, limit: int | None) -> 
                 "name": names.get(str(row["owner_id"])),
                 "you": row["owner_id"] == account.user_id,
                 **{key: row[key] for key in COUNTS},
+                **{key: row[key] for key in WAITS if _count(row.get(key))},
             }
             for row in rows
         ],

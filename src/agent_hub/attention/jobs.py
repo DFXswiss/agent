@@ -10,7 +10,8 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks with a
-record only a hub before ADR-4759 stored (`derive.BEFORE_4759`; none is left after the first pass). A wait whose time
+record only a hub before ADR-4759 stored (`derive.BEFORE_4759`, or active subagents of a task that does not work;
+none is left after the first passes). A wait whose time
 has passed is no matter of this job: the task state itself follows (`agent_hub.operations.jobs.settle_lagging`), and
 the record with it.
 A changed record is
@@ -76,8 +77,12 @@ _RECHECK = (
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " UNION SELECT a.task_id FROM hub.task_attention a"
     " JOIN unnest(%(categories)s::text[], %(reasons)s::text[]) AS k(category, reason)"
-    " ON k.category = a.category AND k.reason = a.reason ORDER BY 1"
+    " ON k.category = a.category AND k.reason = a.reason"
+    " UNION (SELECT a.task_id FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
+    " WHERE a.subagents_active > 0 AND t.state NOT IN ('working', 'closed') ORDER BY 1 LIMIT 100) ORDER BY 1"
 )
+"""The last part: a hub before ADR-4759 counted every subagent that had not ended as active, also of a task of which
+nothing works; at most 100 a pass, none once they are derived again."""
 
 
 _PULLED = (

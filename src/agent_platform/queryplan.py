@@ -54,9 +54,22 @@ NUMBER_MAX = 2**53 - 1
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 STATUSES = ("todo", "inProgress", "completed")
 URGENCIES = ("low", "normal", "high", "urgent")
-STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
-OVERVIEWS = ("working", "waiting", "no_agent")
-SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "pull", "result", "todo", "working")
+STATES = ("scheduling", "starting", "working", "pending", "unknown", "idle", "failed", "closed")
+OVERVIEWS = ("working", "pending", "unknown", "waiting", "no_agent")
+SITUATIONS = (
+    "answer",
+    "person",
+    "merge",
+    "decision",
+    "stuck",
+    "paused",
+    "pull",
+    "result",
+    "todo",
+    "unknown",
+    "pending",
+    "working",
+)
 LINK_KINDS = ("relates", "blocks", "duplicates")
 ISSUE_TYPES = ("epic", "story", "task", "bug", "subtask", "custom")
 CODES = (

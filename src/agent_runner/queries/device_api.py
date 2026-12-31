@@ -15,6 +15,9 @@ content of another one.
 KOR-52 (ADR-095 section 1): a task row may carry its `number` and a session row its `agent_path`, the handles of the
 main agent and its subagents. A hub of an older release sends neither (`number` None, no path); a value that breaks the
 contract drops the row like any other field (a path must also have one ordinal per level of the session's depth).
+
+ADR-4759: a task row names its state in `task_state` (`pending`, `unknown` among them), which the reads return; a hub of
+an older release sends `state` alone.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from agent_runner.queries.rights import ReadRefused, ReadScope
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
-TASK_STATES = frozenset({"scheduling", "starting", "working", "idle", "failed", "closed"})
+TASK_STATES = frozenset({"scheduling", "starting", "working", "pending", "unknown", "idle", "failed", "closed"})
 SESSION_STATES = frozenset(
     {
         "requested",
@@ -115,7 +118,8 @@ def task_row(scope: ReadScope, value: object, wg_id: str) -> TaskRow | None:
         task_id=value["task_id"],
         wg_id=wg_id,
         owner_id=value["owner_id"],
-        state=value["state"],
+        # the state itself (ADR-4759): `state` says `scheduling` for a state a runner of an earlier version does not know
+        state=value["task_state"] if value.get("task_state") in TASK_STATES else value["state"],
         created_at=value["created_at"],
         last_activity_at=value["last_activity_at"],
         number=number,
