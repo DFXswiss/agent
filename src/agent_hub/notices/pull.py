@@ -120,8 +120,8 @@ NEXT = {
     "checks_none": "no check ran for this head, so start its light checks",
     "checks_running": "a check of this head still has no result although it should have ended, so read it"
     " (`github.get_checks`) and start again what stands still",
-    "heavy_runs": "Review 1 and the light checks are done, so start the heavy runs the repository's rules ask for at this"
-    " head and enter their rows; one that already runs is only waited for",
+    "heavy_runs": "Review 1 and the light checks are done, so start the heavy runs the repository's rules ask for at"
+    " this head and enter their rows; one that already runs is only waited for",
     "heavy_rows": "a row of its heavy runs is missing, did not pass or is not judged yet, so read which one: repair the"
     " cause of a red one and enter the row of a new run, enter a missing one, and only wait for a judgement that is"
     " pending",
@@ -144,8 +144,8 @@ def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = Fals
     order of a head whose Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8),
     run Review 2 again with the model the hub decides for the base - its comment posted, or with `records` (the switch
     `records_decide`, docs/platform/pull-request-records.md, "When the comments end") its record given with
-    `review.verdict`. A step that comes before Review 2 (`BEFORE_REVIEW2`: a red check, a heavy run that is due) is named
-    first, and Review 2 runs at the head that follows from it. `close` says how it closes one that is no longer
+    `review.verdict`. A step that comes before Review 2 (`BEFORE_REVIEW2`: a red check, a heavy run that is due) is
+    named first, and Review 2 runs at the head that follows from it. `close` says how it closes one that is no longer
     wanted."""
     if review2_model is None:
         return (
@@ -155,8 +155,8 @@ def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = Fals
         )
     earlier = next_step in BEFORE_REVIEW2
     run = (
-        "Do that step now, and then each other one that comes before Review 2. Only then run Review 2 again, for exactly"
-        " the head the pull request has by then"
+        "Do that step now, and then each other one that comes before Review 2. Only then run Review 2 again, for"
+        " exactly the head the pull request has by then"
         if earlier
         else "Run Review 2 again for exactly this head now"
     )

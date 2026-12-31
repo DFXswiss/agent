@@ -39,12 +39,12 @@ A notice counts once a session got it; one no device took woke nobody. Then the 
 with the step nobody took. While that is the newest order of the pull request, the attention record of the idle task is
 `blocked/pulls_unfinished` (`limited`, `agent_hub.attention.store`), so a person sees it.
 
-**A silent device** (`silent`). A notice the device of the session did not take says nothing about the agent, so it is no
-`limit`: the guard records the order `unheard` once per silence, with the time the silence began (`silent_since`), and
-the attention record is `blocked/pulls_unheard` since that time: whether the agent still works is unknown. The silence
-begins with the latest of the notice, the end of the session's own wait and the end of its last turn (`turn_ended`). It
-ends once the session works again or the notice was handed; a device that is silent again after such a turn is recorded
-again.
+**A silent device** (`silent`). A notice the device of the session did not take says nothing about the agent, so it is
+no `limit`: the guard records the order `unheard` once per silence, with the time the silence began (`silent_since`),
+and the attention record is `blocked/pulls_unheard` since that time: whether the agent still works is unknown. The
+silence begins with the latest of the notice, the end of the session's own wait and the end of its last turn
+(`turn_ended`). It ends once the session works again or the notice was handed; a device that is silent again after such
+a turn is recorded again.
 
 This module imports nothing of the guard, since the attention record reads `limited` and `silent`.
 """
@@ -311,7 +311,7 @@ _TURN_ENDED = (
     " LIMIT 1) ORDER BY e.seq LIMIT 1"
 )
 """When the hub heard of the end of the session's last turn: the first transition after the newest `working` one, by the
-key of the transitions. The hub's time, as `silent` compares it, so a turn a device reports late counts as heard then."""
+key of the transitions. The hub's time, as `silent` compares it: a turn a device reports late counts as heard then."""
 
 
 def turn_ended(connection: Connection, session_id: UUID) -> datetime | None:

@@ -80,11 +80,11 @@ was not told of and the first order of a head whose Review 2 names another model
 and count.
 
 **A silent device** (section 10). A notice the session's device did not take within `REPEAT_AFTER` woke nobody, so it
-does not count, and it says nothing about the agent: the order `unheard` once per silence, audited `pr.unattended`, keeps
-since when the device is silent, and the attention record says that it is unknown whether the agent works. The silence
-begins with the latest of the notice, the end of the session's own wait and the end of its last turn, so a turn of the
-session ends it, and a device that is silent again after it is recorded again. The notice stays listed, and once it was
-handed the next wake follows as before.
+does not count, and it says nothing about the agent: the order `unheard` once per silence, audited `pr.unattended`,
+keeps since when the device is silent, and the attention record says that it is unknown whether the agent works. The
+silence begins with the latest of the notice, the end of the session's own wait and the end of its last turn, so a turn
+of the session ends it, and a device that is silent again after it is recorded again. The notice stays listed, and once
+it was handed the next wake follows as before.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
 alone (a person-wait) gets the order `waits`, and
@@ -950,9 +950,10 @@ def _ordered_step(
     online_seconds: int,
     effects: Effects,
 ) -> Step:
-    """The order of a pull request no other rule leaves alone (module docstring), none for an own one whose task a person
-    stopped (`_stopped`): first the once of a head whose Review 2 names another model ("Review 2 of another model"),
-    else a notice to the session whose turn has ended or a takeover, each naming that model while the head stays so."""
+    """The order of a pull request no other rule leaves alone (module docstring), none for an own one whose task a
+    person stopped (`_stopped`): first the once of a head whose Review 2 names another model ("Review 2 of another
+    model"), else a notice to the session whose turn has ended or a takeover, each naming that model while the head
+    stays so."""
     if pull.own and _stopped(connection, task, newest):
         return Step("left", why="stopped")
     model = review2_due(connection, pull)

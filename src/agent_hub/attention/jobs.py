@@ -133,8 +133,8 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 
 def _differs(reason: str, lack: str | None) -> bool:
-    """The record's reason no longer says what the pull requests of its task lack; one of `_HOLDING` holds until no agent
-    has the next step any more (`NO_AGENT_STEP`)."""
+    """The record's reason no longer says what the pull requests of its task lack; one of `_HOLDING` holds until no
+    agent has the next step any more (`NO_AGENT_STEP`)."""
     return lack in NO_AGENT_STEP if reason in _HOLDING else (lack or IDLE) != reason
 
 
