@@ -404,6 +404,33 @@ describe('the page of the measuring runs', () => {
     await waitFor(() => expect(pulls()).toEqual(['3', '2', '4']));
   });
 
+  it('orders by repository once the last page is read: a late and a failed page keep the order of the hub', async () => {
+    const api = { repo: null, alias: 'api' };
+    const waiting: { answer: (page: unknown) => void; fail: () => void }[] = [];
+    const late = () =>
+      new Promise((resolve, reject) =>
+        waiting.push({ answer: resolve, fail: () => reject(new HubError('unavailable', 503)) }),
+      );
+    const first = [runRow(RUN, { number: 4 }), runRow(OLDER, { repo: null, alias: 'bot', number: 3 })];
+    await open(runPage(first, { next_before: OLDER }), {}, 'en', '/runs/all', late);
+    const pulls = () => screen.getAllByTestId('measuring.run').map((run) => /#(\d)/.exec(run.textContent)?.[1]);
+    fireEvent.change(await screen.findByTestId('measuring.all.sort'), { target: { value: 'repo' } });
+    // the last page is late: the runs stand as the hub gave them, and the page says so
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(screen.getByTestId('measuring.all.reading')).toHaveTextContent('once the whole list is loaded');
+    expect(pulls()).toEqual(['4', '3']);
+    // it fails: still no order over a part of the list, and nothing is asked for again by itself
+    await act(async () => waiting[0]!.fail());
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(pulls()).toEqual(['4', '3']);
+    expect(waiting).toHaveLength(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.answer(runPage([runRow(OLDEST, { ...api, number: 2 })])));
+    await waitFor(() => expect(pulls()).toEqual(['2', '3', '4']));
+    expect(screen.queryByTestId('measuring.all.reading')).toBeNull();
+  });
+
   it('reads further pages, reads again and keeps the runs when a read fails', async () => {
     stubEnd();
     const { answer, reads } = await open(runPage([runRow(RUN)], { next_before: RUN }), {}, 'en', '/runs/all');

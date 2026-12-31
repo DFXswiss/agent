@@ -38,7 +38,9 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
-   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions),
+   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions)
+   with the condition that holds the head (`tree.HOLD`, `_hold`: no page and no command calls a pull request merge ready
+   while the decision holds it, `agent_hub.pulls.review_source.held_by`),
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). Beside
    them, for the page alone, stands the view of the merge conditions (`view_of`, KONZEPT E-101): the outcomes on the
@@ -96,7 +98,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge import check_details, holds, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import (
@@ -111,7 +113,7 @@ from agent_hub.jobs import wake
 from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess, branch_rules
 from agent_hub.merging import policy
-from agent_hub.merging.policy import Pinned
+from agent_hub.merging.policy import Generation, Pinned
 
 LOG = logging.getLogger("agent_hub.evaluation")
 
@@ -392,7 +394,8 @@ class Decision:
     request's current ones or a decision of newer inputs is stored (`_WRITE_GUARDED`, only while the switch
     `records_decide` is on), so this one is stale and nobody may act on it."""
     rules: dict[str, Any] | None = field(default=None, compare=False)
-    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`), None when it failed."""
+    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`) and, while it holds the head,
+    the condition that does (`tree.HOLD`); None when the assessment failed."""
     owned: bool = field(default=False, compare=False)
     """The assessment found the pull request to be a merge owner's and lifted that person's exemption (provenance
     `from_owner`); not stored, the merge executor reads it (`engine.judged`, `executor._owner_gone`)."""
@@ -407,6 +410,9 @@ class Decision:
     reviews: tuple[str, str, str] | None = field(default=None, compare=False)
     """Review 1 and Review 2 of the review columns (`review_columns.words`) and the time they were read, for the page
     (`tree.reviewed`); None while the switch `records_decide` is off."""
+    generation: Generation | None = field(default=None, compare=False)
+    """The generation of the kept facts in the very row the decision was taken on (`decided`), None without a build:
+    the merge executor writes only while exactly these are kept (`merging.policy.Assessment.generation`)."""
 
     def ready(self) -> str | None:
         """The head when the decision found it ready, as `agent_hub.attention.pulls` reads it: nothing is open, or only
@@ -437,6 +443,29 @@ def gates(switches: Switches) -> tuple[str, ...]:
     if not switches.enabled(MERGE_CRITERIA_HUB) or not engine.keeps_criteria():
         found.append(engine.CRITERIA)
     return tuple(found)
+
+
+def _hold(
+    rules: dict[str, Any],
+    blockers: Sequence[str],
+    repo: str,
+    base: str,
+    row: Sequence[Any],
+    *,
+    now: datetime,
+    classes: bool,
+) -> dict[str, Any] | None:
+    """The condition that holds the head, as every page and the command line name it (`tree.held`), from the same row
+    the decision is on. It is only the name of the first blocker: one that cannot be given is left out, a page then says
+    that the hub has not judged the head (`agent_hub.pulls.review_source.held_by`), and the decision stays."""
+    facts = row[4] if isinstance(row[4], dict) else {}
+    try:
+        details = tree.details_of(facts.get(check_details.KEY))
+        count = row[OPEN_BLOCKERS] if classes else None
+        return tree.held(rules, blockers, base=base, now=now, details=details, count=count)
+    except Exception as error:
+        LOG.warning("evaluation.decide hold repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
+        return None
 
 
 def _for_page[T](what: str, repo: str, number: int, made: Callable[[], T]) -> T | None:
@@ -626,13 +655,16 @@ def decision_of(
         blockers = (*hub_gates, *blockers)
         verdict = "blocked" if verdict in ("merge", "person") else verdict
     method = found.provenance.get("merge_method") if verdict in ("merge", "person") else None
+    hold = _hold(rules, blockers, repo, base, row, now=now, classes=classes)
+    # a dict of its own: `on_facts` builds `shown` from `rules`, and the view of the page never holds the hold
+    kept = rules if hold is None else {**rules, tree.HOLD: hold}
     return Decision(
         verdict,
         assessed,
         _blockers(blockers),
         method=method if isinstance(method, str) else None,
         stage=found.stage,
-        rules=rules,
+        rules=kept,
         owned=found.provenance.get("from_owner") is True,
         shown=_for_page("shown", repo, request.number, on_facts),
         aged=not judged,
@@ -657,6 +689,8 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     if row is None or row[18] != "open" or not row[19]:
         return None
     decision = decision_of(row, str(row[16]), str(row[17]), now, gates(switches), classes=classes, records=records)
+    # the row lacks the origin the executor's row begins with (`decision_of`)
+    decision = replace(decision, generation=engine.generation_of((ORIGIN, *row)))
     params = (
         repo_id,
         number,

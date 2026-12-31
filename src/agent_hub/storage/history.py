@@ -530,6 +530,26 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the newest result of a registered operations source (ADR-4755): every replaced one but the moving figures of a
+        # host, of which only a change of state is kept; selected by the source's own ID, which is no device's, so no
+        # organization's export carries it; the hub deletes no row
+        "ops_report": (
+            Kept(
+                (("device", "source_id"),),
+                ("source_id", "kind"),
+                watched=("state", "colour", "value"),
+                events="UPDATE",
+                when="OLD.kind <> 'host'",
+            ),
+            Kept(
+                (("device", "source_id"),),
+                ("source_id", "kind"),
+                watched=("state", "colour"),
+                events="UPDATE",
+                when="OLD.kind = 'host'",
+                suffix="history_host",
+            ),
+        ),
         # the CI controller of the hub (20261230133000_hub_ci_controller): the time a device's controller last asked,
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
@@ -1894,6 +1914,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; retired_at is set by a retire or a rotation, both audited (github_hook.retire,"
             " github_hook.create with rotated; 0100_github_webhooks)",
+        ),
+        "ops_source": (
+            "kept",
+            "never deleted; retired_at is set once by a platform operator, audited (ops_source.retire, ADR-4755)",
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),

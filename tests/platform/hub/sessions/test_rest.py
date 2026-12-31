@@ -141,7 +141,7 @@ def test_the_idle_subagent_that_fails_with_it_keeps_the_task_waiting(desk: Desk)
 
 
 def assert_started_again(desk: Desk, task: str, first: str) -> str:
-    """The platform started the main session again (ADR-371, `recovery._repeats_open`): one attempt that takes the
+    """The platform started the main session again (ADR-371, `recovery.repeats_open`): one attempt that takes the
     failed session's last instruction again (`redeliver_event_id`), the task `scheduling` (not `failed`), and the audit
     row `session.recovered` with the cause; the attempt's ID. While a subagent still works the task reads `working`."""
     assert rests(desk, task, first) is False
@@ -199,6 +199,30 @@ def test_an_idle_main_session_whose_agent_exited_with_a_subagent_at_work_is_star
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", "agent_exited")
     assert_started_again(desk, task, first)
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason", "again"),
+    [(False, "guest_unreachable", True), (True, "guest_unreachable", False), (True, "agent_exited", True)],
+)
+def test_a_task_in_the_mode_repeats_its_instruction_as_before(desk: Desk, mode: bool, reason: str, again: bool) -> None:
+    """ADR-4685: a resting main session with open work gets an attempt for every cause of the platform; a task whose
+    working mode has a driver of its own only for the cases of before."""
+    task, first = idle(desk)
+    if mode:
+        desk.execute(
+            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
+            " VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s, %s)",
+            task,
+            desk.scene.writer.id,
+            desk.hub.clock(),
+            desk.scene.writer.id,
+        )
+    operation_of(desk, first, "executing")
+    desk.hub.clock.advance(1)
+    desk.transition(first, "failed", reason)
+    assert len(mains(desk, task)) == (2 if again else 1)
+    assert len(audit_rows(desk, "session.recovered")) == int(again)
 
 
 def test_a_pause_for_a_reason_after_the_turn_keeps_the_task_failed(desk: Desk) -> None:

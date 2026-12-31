@@ -28,6 +28,7 @@ from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.conftest import desk, fresh_state, published
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 from tests.platform.hub.records.test_store import Explaining
 
@@ -296,6 +297,11 @@ def test_the_records_outside_take_a_limit_the_earlier_heads_and_name_their_total
     assert first["head_records"] == [current.api()]
     later = get(desk, path(desk) + "/records", limit="1", heads="earlier", before=first["next"])
     assert later == {"records": [old[0].api()], "next": None, "total": 2}
+    # LISTS-VIEWS-TIMES: both orders, as for a core pull request
+    target, earlier = path(desk) + "/records", {"heads": "earlier"}
+    listed = both_orders(desk.scene.reader.browser, target, "records", following="next", beside=earlier)
+    assert [item["id"] for item in listed] == [str(item.id) for item in (current, *old[::-1])]
+    both_orders(desk.scene.reader.browser, target, "records", following="next", heads="earlier")
 
 
 def test_a_repository_listed_only_for_the_overview_keeps_no_row(
