@@ -44,7 +44,8 @@ class Two:
 
 
 @pytest.fixture
-def two(scene: Scene) -> Iterator[Two]:    told.TOLD.clear()
+def two(scene: Scene) -> Iterator[Two]:
+    told.TOLD.clear()
     try:
         yield Two(scene)
     finally:
@@ -53,7 +54,8 @@ def two(scene: Scene) -> Iterator[Two]:    told.TOLD.clear()
         told.TOLD.clear()
 
 
-def change(scene: Scene, number: int, title: str, *, event: bool = True) -> None:    """A pull request changes at GitHub, and its delivery queues the hub's read."""
+def change(scene: Scene, number: int, title: str, *, event: bool = True) -> None:
+    """A pull request changes at GitHub, and its delivery queues the hub's read."""
     pull = scene.github.repos[NAME].pulls[number]
     pull.title, pull.updated = title, scene.clock().strftime("%Y-%m-%dT%H:%M:%SZ")
     if event:
@@ -61,7 +63,8 @@ def change(scene: Scene, number: int, title: str, *, event: bool = True) -> None
 
 
 @pytest.mark.parametrize("apart", [False, True])
-def test_two_readers_ask_github_as_often_as_the_one_did(scene: Scene, apart: bool) -> None:    """The same 75 seconds with one reader and with two: each repository is reconciled on its minute, and a change is
+def test_two_readers_ask_github_as_often_as_the_one_did(scene: Scene, apart: bool) -> None:
+    """The same 75 seconds with one reader and with two: each repository is reconciled on its minute, and a change is
     read once, also one whose event and whose reconciliation come in the same second."""
     pair = Two(scene) if apart else None
     try:
@@ -104,7 +107,8 @@ def test_a_change_without_an_event_is_read_by_the_reconciliation_and_announced(t
 def test_an_event_the_reconciliation_answered_meanwhile_is_not_read_again(two: Two) -> None:
     """The hub's reader was busy: what the other one read after the event is done, and a pull request GitHub never
     listed is read."""
-    scene = two.scene    for _ in range(4):
+    scene = two.scene
+    for _ in range(4):
         two.both()
     repo = scene.repo()
     change(scene, 12, "Read by the reconciliation")
@@ -123,7 +127,8 @@ def test_an_event_the_reconciliation_answered_meanwhile_is_not_read_again(two: T
 
 def test_only_the_later_of_two_readers_asks_again_for_a_merge_state(two: Two) -> None:
     """GitHub still computes when both have asked: the one that asked last goes on, the other's tries end."""
-    scene = two.scene    scene.github.repos[NAME].pulls[12].mergeable = "UNKNOWN"
+    scene = two.scene
+    scene.github.repos[NAME].pulls[12].mergeable = "UNKNOWN"
     reconciler.reconcile(scene.context)
     scene.clock.advance(2)
     reconciler.reconcile(scene.context)  # reads the three it found
@@ -146,7 +151,8 @@ def test_only_the_later_of_two_readers_asks_again_for_a_merge_state(two: Two) ->
 
 def test_an_answer_older_than_the_stored_one_writes_nothing(two: Two) -> None:
     """A read that began before the stored one ends after it: the row keeps the later answer."""
-    scene = two.scene    for _ in range(4):
+    scene = two.scene
+    for _ in range(4):
         two.both()
     change(scene, 12, "The later answer", event=False)
     repo, later = scene.repo(), scene.clock()
@@ -160,7 +166,8 @@ def test_an_answer_older_than_the_stored_one_writes_nothing(two: Two) -> None:
 def test_a_hold_of_either_reader_stops_both_and_every_repository_follows_it_at_once(two: Two) -> None:
     """Both read under one guard. A refusal of GitHub ends the reconciliation's pass, no pass asks while it lasts, and
     then every repository is due."""
-    scene = two.scene    scene.github.answers.append(httpx.Response(429, headers={"retry-after": "30"}))
+    scene = two.scene
+    scene.github.answers.append(httpx.Response(429, headers={"retry-after": "30"}))
     assert reconciler.reconcile(scene.context) == set()
     assert (two.job.was_held, two.job.reconciling) == (True, {})
     count = len(scene.github.queries)
@@ -188,6 +195,7 @@ def test_the_mirror_process_takes_the_reached_repositories_from_the_database(
     answer replaces the earlier one, and only the repositories it names are read."""
     scene = two.scene
     asks: list[int] = []
+
     def ask() -> frozenset[str]:
         asks.append(1)
         return frozenset({NAME})

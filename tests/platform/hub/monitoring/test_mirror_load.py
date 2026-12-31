@@ -24,7 +24,7 @@ import asyncio
 import dataclasses
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
@@ -289,17 +289,18 @@ def production_shape(watch: Watch) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize(
-    ("shape", "part", "wanted"),
+    ("largest", "part", "wanted"),
     [
-        pytest.param(production_shape, 400, BACKLOG / HOUR_S + REPORTS_PER_S, id="production"),
-        pytest.param(lambda watch: largest_reports(watch)[0], 60, 2 * REPORTS_PER_S, id="contract-maximum"),
+        pytest.param(False, 400, BACKLOG / HOUR_S + REPORTS_PER_S, id="production"),
+        pytest.param(True, 60, 2 * REPORTS_PER_S, id="contract-maximum"),
     ],
 )
 def test_the_fold_works_off_a_backlog_beside_a_busy_audit_lock(
     watch: Watch,
     writer: psycopg.Connection[Any],
     migrated_db: HubDatabase,
-    shape: Callable[[Watch], list[dict[str, Any]]],
+    *,
+    largest: bool,
     part: int,
     wanted: float,
 ) -> None:
@@ -307,7 +308,7 @@ def test_the_fold_works_off_a_backlog_beside_a_busy_audit_lock(
     `BACKLOG` reports of production's shape and those that arrive meanwhile in less than an hour, measured on a part of
     it; and of reports at the contract's maximum, each folded alone, at least twice as many as arrive. Each report is
     folded once."""
-    budgets = shape(watch)
+    budgets = largest_reports(watch)[0] if largest else production_shape(watch)
     assert report(watch, watch.shared, *budgets).status_code == 200
     writer.execute(
         "INSERT INTO hub.github_budget_report (device_id, received_at, budgets) SELECT r.device_id,"
