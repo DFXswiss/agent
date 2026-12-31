@@ -35,9 +35,9 @@ faster than a drain gets through them:
   that found a lock held is tried again after the others (`ROUNDS`), then by the next drain or the job; that is no
   failed attempt;
 - each drain writes one line `access.pending_drained`: the rows of its list, the sessions decided, unchanged and
-  combined, the rows left behind a held lock and the failed ones, the longest wait for the lock of the audit chain, the
-  age of the oldest row and how long the drain took. The hub's textfile names how long rows have been due while none was
-  closed (`agent_hub.models.pending_figures`), and an alert fires on it.
+  combined, the rows left behind a held lock and the failed ones, the longest decision of one session with its waits
+  for locks, the age of the oldest row and how long the drain took. The hub's textfile names how long rows have been
+  due while none was closed (`agent_hub.models.pending_figures`), and an alert fires on it.
 
 No start of a session waits here (#4724): the registration of a `subagent.request` decides the access of the child it
 places in its own transaction (`agent_hub.operations.children.create_child`). A row with the trigger `child`, which the
@@ -71,7 +71,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import BRIEF_WAIT, BRIEF_WAIT_MS, AuditHeld, brief_audit_lock
+from agent_hub.audit.chain import BRIEF_WAIT, BRIEF_WAIT_MS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, occasions
 from agent_hub.models.pending_claim import claimed
@@ -312,14 +312,19 @@ class Round:
     combined: int = 0
     held: int = 0
     failed: int = 0
-    longest_wait: float = 0.0
-    """The longest wait for the lock of the audit chain, in seconds."""
+    longest: float = 0.0
+    """The longest decision of one session with its waits for locks, in seconds."""
 
     def covers(self, session: UUID, row: Pending) -> bool:
         """The session was judged after the list was read, at a time not before the request of `row`: a second
         judgement for a row of that list would read the same facts."""
         judged = self.at.get(session)
         return judged is not None and judged >= row.requested_at
+
+
+def _bounded(connection: Connection) -> None:
+    """No lock of the rest of this transaction is waited for longer than `BRIEF_WAIT_MS` (`LockNotAvailable`)."""
+    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
 
 
 def _session(
@@ -333,7 +338,9 @@ def _session(
     work: Round,
 ) -> None:
     """Decide one session: a look without a lock first, and under the locks only when its order would change
-    (`access.changes`, as `occasions.review`). No lock is waited for longer than `BRIEF_WAIT_MS`."""
+    (`access.changes`, as `occasions.review`). No lock is waited for longer than `BRIEF_WAIT_MS`; the lock of the audit
+    chain is taken where the decision takes it, right before the task row, so nothing is read while it is held that
+    could be read before."""
     with connection.transaction():
         verified.holds.expect([session])
         changes = access.changes(connection, session, now, verified)
@@ -341,23 +348,23 @@ def _session(
         work.unchanged += 1
         return
     effects, notices = Effects(), list[Notification]()
-    with connection.transaction():
-        begun = time.perf_counter()
-        try:
-            brief_audit_lock(connection)
-        finally:
-            work.longest_wait = max(work.longest_wait, time.perf_counter() - begun)
-        access.decide_again(
-            connection,
-            [session],
-            now,
-            trigger=trigger,
-            effects=effects,
-            notices=notices,
-            verified=verified,
-            # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
-            after_answer=True,
-        )
+    begun = time.perf_counter()
+    try:
+        with connection.transaction():
+            _bounded(connection)
+            access.decide_again(
+                connection,
+                [session],
+                now,
+                trigger=trigger,
+                effects=effects,
+                notices=notices,
+                verified=verified,
+                # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
+                after_answer=True,
+            )
+    finally:
+        work.longest = max(work.longest, time.perf_counter() - begun)
     work.decided += 1
     effects.flush()
     publish_rows(notices, context.pool)
@@ -369,7 +376,7 @@ def _close(context: Any, connection: Connection, row: Pending, *, failed: bool) 
     closed = 0
     try:
         with connection.transaction():
-            connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
+            _bounded(connection)
             if failed:
                 connection.execute(_FAILED, (retry_at(context.clock(), row.attempts + 1), row.pos))
             else:
@@ -390,11 +397,10 @@ def _judged(
     failed = held = False
     try:
         with connection.transaction():
-            if row.occasion == CREDENTIAL:
-                # a stored record writes the audit rows of `renewed` while its sessions are found
-                brief_audit_lock(connection)
+            # a stored record writes the audit rows of `renewed` while its sessions are found
+            _bounded(connection)
             found = asked(connection, row, now, context.config, verified)
-    except (AuditHeld, psycopg.errors.LockNotAvailable):
+    except psycopg.errors.LockNotAvailable:
         found, held = [], True
     except Exception as error:
         LOG.warning(
@@ -408,7 +414,7 @@ def _judged(
             continue
         try:
             _session(context, connection, session, trigger=row.trigger, now=now, verified=verified, work=work)
-        except (AuditHeld, psycopg.errors.LockNotAvailable):
+        except psycopg.errors.LockNotAvailable:
             held = True
             continue
         except Exception as error:
@@ -471,14 +477,14 @@ def drain(context: Any, *, older_than: float | None = None) -> int:
         work.held = len(left)
         LOG.info(
             "access.pending_drained rows=%d decided=%d unchanged=%d combined=%d held=%d failed=%d"
-            " longest_wait_ms=%.1f oldest_seconds=%.1f seconds=%.1f",
+            " longest_ms=%.1f oldest_seconds=%.1f seconds=%.1f",
             len(listed),
             work.decided,
             work.unchanged,
             work.combined,
             work.held,
             work.failed,
-            work.longest_wait * 1000,
+            work.longest * 1000,
             (now - min(row.requested_at for row in listed)).total_seconds(),
             time.perf_counter() - begun,
         )

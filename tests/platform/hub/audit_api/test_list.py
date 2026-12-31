@@ -36,6 +36,7 @@ from agent_hub.audit.query import (
     history_count,
     list_account_audit,
     list_audit,
+    org_view,
     parse_window,
     task_tail_statement,
     task_window_statement,
@@ -944,6 +945,43 @@ def test_paging(watch: Watch) -> None:
     assert len(default["rows"]) == 50 or default["next_before"] is None
 
 
+def test_the_audit_of_an_org_is_read_oldest_first_page_by_page(watch: Watch) -> None:
+    """LISTS-VIEWS-DEVICES: a cursor belongs to its order, its filters and its time window, and names a place that is
+    no `seq`; `target` has no order."""
+    base = watch.now().replace(microsecond=0) - timedelta(hours=1)
+    shown = watch.mine.default_wg
+    added = [add(watch, "operation.accepted", watch.admin, wg=shown, at=base + timedelta(minutes=n)) for n in range(5)]
+    path = f"/v1/orgs/{watch.mine.id}/audit"
+    asked = {"action": "operation", "from": format_time(base), "limit": "2"}
+    for who in (watch.admin, watch.member):
+        found, before = list[int](), dict[str, str]()
+        for left in (3, 1, 0):
+            page = who.browser.get(path, params={**asked, "sort": "oldest", **before}).json()
+            found += seqs(page["rows"])
+            assert (len(added) - len(found), page["next_before"] is None) == (left, not left)
+            before = {"before": page["next_before"]}
+        assert found == added
+    client = watch.admin.browser
+    oldest = client.get(path, params={**asked, "sort": "oldest"}).json()["next_before"]
+    newest = client.get(path, params={**asked, "sort": "newest"}).json()
+    unnamed = client.get(path, params=asked).json()
+    assert newest["rows"] == unnamed["rows"]
+    assert unnamed["next_before"] == encode_before(added[3])  # the cursor of before
+    for query, pointer in (
+        ({"sort": "action"}, "/sort"),
+        ({"sort": "oldest", "target": "a target"}, "/sort"),
+        ({**asked, "before": oldest}, "/before"),
+        ({**asked, "sort": "newest", "before": oldest}, "/before"),
+        ({**asked, "sort": "oldest", "before": newest["next_before"]}, "/before"),
+        ({**asked, "sort": "newest", "before": unnamed["next_before"]}, "/before"),
+        ({**asked, "action": "read", "sort": "oldest", "before": oldest}, "/before"),
+        ({**asked, "wg": shown, "sort": "oldest", "before": oldest}, "/before"),
+        ({"action": "operation", "sort": "oldest", "before": oldest}, "/before"),
+    ):
+        response = client.get(path, params=query, extensions={"contract": False})
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [pointer]}), query
+
+
 @pytest.mark.parametrize(
     ("query", "pointer"),
     [
@@ -1020,6 +1058,14 @@ def test_the_cursor_of_a_search_has_one_form() -> None:
     assert decode_place(encode_place(SEQ_MAX + 1, begun)) == (SEQ_MAX, begun)
     assert encode_place(17, begun) == text  # a list that has reached a row needs no bound
     assert decode_place(b64u_encode(canonical({"newest": 16, "seq": 17, "wg": new_id()}))) == (17, None)
+    view, other = org_view("oldest", {}, Window()), org_view("newest", {}, Window())
+    viewed = replace(begun, view=bytes.fromhex(view))
+    for place, whole in ((17, replace(viewed, bound=b"")), (SEQ_MAX, viewed)):
+        named = encode_place(place, viewed, view=view)
+        assert decode_place(named, view=view) == (place, whole)
+        for wrong, asked in ((named, ""), (named, other), (text, view), (encode_before(17), view)):
+            with pytest.raises(HubError):
+                decode_place(wrong, view=asked)
     packed = searched.packed(17)
     forged = [
         packed[:1],
@@ -1035,6 +1081,7 @@ def test_the_cursor_of_a_search_has_one_form() -> None:
         begun.packed(SEQ_MAX)[:-1],
         begun.packed(SEQ_MAX) + b"\x00",
         begun.packed(SEQ_MAX)[: -bounds.SEALED + 1],
+        *(viewed.packed(17)[:end] for end in (1, 5, 9, 12)),
         canonical({"newest": 16, "seq": 0, "wg": new_id()}),
         canonical({"newest": 16, "seq": "17", "wg": new_id()}),
         canonical({"newest": 16, "seq": 17}),
@@ -1092,6 +1139,9 @@ def test_a_search_keeps_as_many_workgroups_as_a_cursor_holds() -> None:
         without = Search(b"digest").joined(places, 5000, 100)  # a later search of the list
         assert len(without.best) >= (15 if highest == SEQ_MAX else 50)
         assert len(encode_place(SEQ_MAX - 1, without)) <= paging.CURSOR_MAX
+        viewed = Search(b"digest", bound=sealed, view=bytes(8)).joined(places, 5000, 100)
+        assert 0 <= kept - len(viewed.best) <= 3  # the view of an order takes its bytes from the workgroups
+        assert len(encode_place(SEQ_MAX, viewed)) <= paging.CURSOR_MAX
     few = Search(b"digest").joined([(0, 9), (1, 0), (2, 7), (3, 8)], 4, 2)
     assert few == Search(b"digest", 4, 7, ((0, 9), (3, 8)))
     assert few.joined([(4, 7), (5, 3)], 6, 2) == replace(few, searched=6)

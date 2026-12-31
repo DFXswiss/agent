@@ -724,6 +724,14 @@ tests:
         alertname: agent-hub-start-undecided
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: hub-host, kind: order }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_undecided_seconds{server="hub-host", kind="order"}'
+        values: '6x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-undecided
+        exp_alerts: []
 
   # The queue of the access decisions: the hub counts how long nothing was closed; a busy queue that moves does not fire.
   - interval: 15s
@@ -737,6 +745,14 @@ tests:
         alertname: agent-hub-access-queue-still
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_access_pending_still_seconds{server="busy-hub"}'
+        values: '60x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-access-queue-still
+        exp_alerts: []
 
   # The hub's unclean starts (task 01a29f27): the hub counts the 24 hours itself, so the rule has no `for`. Two unclean
   # starts within the day fire at once; one (a host reboot) does not.

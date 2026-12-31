@@ -541,6 +541,72 @@ def test_a_recorded_only_file_outside_a_transaction_is_recorded_without_running(
     assert _index(migrated_db, "principal_created_outside") is None  # its statements never ran (nor the broken one)
 
 
+def _renumbered(db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Migration, str]:
+    """A database that applied `<ID>_first`, and the files of today: the same text under ID + 5, and another migration
+    that has the ID now."""
+    directory = _copy_migrations(tmp_path / "m")
+    old = directory / f"{ID}_first.sql"
+    old.write_text("-- old\nCREATE TABLE hub.renumbered_first (id int);\n", encoding="utf-8")
+    assert run_migrate(db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
+    checksum = hashlib.sha256(old.read_bytes()).hexdigest()
+    old.unlink()
+    (directory / f"{ID + 5}_first.sql").write_text(
+        "-- new\nCREATE TABLE hub.renumbered_first (id int);\n", encoding="utf-8"
+    )
+    (directory / f"{ID}_second.sql").write_text("CREATE TABLE hub.renumbered_second (id int);\n", encoding="utf-8")
+    monkeypatch.setattr(migrate, "RENUMBERED", ((f"{ID}_first", checksum, f"{ID + 5}_first"),))
+    today = next(item for item in load_migrations(directory) if item.version == ID + 5)
+    return directory, today, checksum
+
+
+def test_a_migration_that_got_another_id_keeps_its_row_and_does_not_run_again(
+    migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory, today, _ = _renumbered(migrated_db, tmp_path, monkeypatch)
+    env = migrated_db.migrate_env()
+    before = _versions(migrated_db)
+    assert run_plan(env, directory=directory, listing=True) == ([f"plan {COUNT + 1} 1", f"{ID} late"], 0)
+    assert _versions(migrated_db) == before  # the plan writes nothing
+    # the text of the first would fail a second time: its table exists
+    assert run_migrate(env, directory=directory) == (f"applied {COUNT + 2}", 0)
+    assert [row[:2] for row in _versions(migrated_db)[-2:]] == [(ID, "second"), (ID + 5, "first")]
+    assert _versions(migrated_db)[-1][2] == today.checksum
+    assert run_migrate(env, directory=directory) == (f"unchanged {COUNT + 2}", 0)
+    assert run_plan(env, directory=directory) == ([f"plan {COUNT + 2} 0"], 0)
+
+
+@pytest.mark.parametrize("other", ["bytes", "no file", "both applied"])
+def test_only_the_named_row_gets_the_id_of_today(
+    migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    directory, today, checksum = _renumbered(migrated_db, tmp_path, monkeypatch)
+    if other == "bytes":
+        monkeypatch.setattr(migrate, "RENUMBERED", ((f"{ID}_first", "0" * 64, today.stem),))
+    elif other == "no file":
+        (directory / f"{today.stem}.sql").unlink()
+    else:
+        applied = [(ID, "first", checksum), (today.version, today.name, today.checksum)]
+        assert migrate.renumbered(load_migrations(directory), applied) == {}
+        return
+    before = _versions(migrated_db)
+    assert run_plan(migrated_db.migrate_env(), directory=directory) == (["failed checksum"], 1)
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == ("failed checksum", 1)
+    assert _versions(migrated_db) == before
+
+
+def test_every_renumbered_migration_names_a_file_of_the_package() -> None:
+    """The checksum is that of the file of today with its old stem in the first line: the text itself did not change."""
+    stems = {migration.stem for migration in load_migrations()}
+    files = Path(migrate.__file__).parent / "migrations"
+    for old, checksum, today in migrate.RENUMBERED:
+        assert today in stems
+        assert old not in stems
+        assert old.split("_", 1)[1] == today.split("_", 1)[1]
+        head, rest = (files / f"{today}.sql").read_bytes().split(b"\n", 1)
+        applied = b"\n".join((head.replace(today.encode(), old.encode()), rest))
+        assert hashlib.sha256(applied).hexdigest() == checksum
+
+
 def test_a_file_outside_a_transaction_another_run_applied_meanwhile_is_not_run_again(
     migrated_db: HubDatabase, tmp_path: Path
 ) -> None:

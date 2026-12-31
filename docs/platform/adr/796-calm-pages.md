@@ -13,6 +13,7 @@ Amended 2026-12-26 for `/subscriptions` (section 13): the list of the subscripti
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): a text that explains how something works stands behind an i symbol beside it, the new criterion C15.
 Amended 2026-12-26 by the owner's order of the charts of the platform overview ([ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4; the amendment "the charts of the platform overview" at the end of the decision): the landing page `/platform/fleet` shows its two charts open at load (C6); every other criterion stays.
 Amended 2026-12-28 by [ADR-3861](3861-start-page-overview-only.md) (section 9): the start page is an overview only, without an overview list (C14), and one period filter stands above its summary.
+Amended 2026-12-31 by [ADR-4707](4707-period-of-the-start-page-in-the-header.md) (section 9): that period filter stands in the header, so the summary follows the head of the start page directly.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no

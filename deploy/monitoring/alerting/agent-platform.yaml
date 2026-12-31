@@ -3050,8 +3050,8 @@ groups:
             drain has closed one since. Running sessions keep the subscription
             they have, and no start waits for it. The hub's log line
             access.pending_drained names, per drain, the rows, the rows left
-            behind a held lock and the longest wait for the lock of the audit
-            chain; without that line no drain ends.
+            behind a held lock and the longest decision with its waits for
+            locks; without that line no drain ends.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
