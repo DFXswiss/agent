@@ -45,7 +45,7 @@ export const HELD: ReadonlyMap<string, string> = new Map([
   ],
   ['route:/o/:org/topics/:topic', '[data-testid="topic.shell"][data-read="true"] [data-testid="topic.summary.prefix"]'],
   // the overview of the pull requests (ADR-1516 section 15): the hub's stored figures of the setting's repositories,
-  // read at every visit, one answer per age side by side (`GET /v1/orgs/{org}/pulls/open-counts`). The in-app visit on
+  // read at every visit, one answer for the set filter (`GET /v1/orgs/{org}/pulls/open-counts`). The in-app visit on
   // the desktop and on the phone, both measured by this gate on 2026-12-30 with the same hub and data set: before, the
   // one page with its lists 56 and 153 ms, its slowest request 32 and 30 ms at the hub; after, the figures 37 and
   // 97 ms, the slowest request 22 and 19 ms

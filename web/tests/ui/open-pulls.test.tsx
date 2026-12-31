@@ -1463,13 +1463,13 @@ describe('the filter by responsible person', () => {
     });
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?person=${ada}`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
-    expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}&form=2`]);
+    expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}&form=3`]);
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
     readOn('open-pulls.repo.rows');
     await waitFor(() => expect(screen.getByTestId('open-pulls.repo.rows')).toHaveAttribute('data-total', '51'));
     expect(router.state.location.search).toBe(`?person=${ada}&pages=2`);
-    expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}&form=2`);
+    expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}&form=3`);
     // "All" through the shell's filter bar: the same pages, read without a person
     fireEvent.change(screen.getByRole('combobox', { name: 'Responsible person' }), { target: { value: '' } });
     await waitFor(() => expect(reads.at(-1)).toBe('repo=example-org%2Fapp&after=11'));

@@ -2,8 +2,22 @@
 // (`hub.job_memory`, 08-monitoring.md section 4.1), written into the lane's database on the superuser connection of
 // `AGENT_HUB_TEST_POSTGRES`. The device double has no route for that item, and the hub's answers are signed, so the
 // timeline comes from the hub itself and never from an answer of the browser.
-import { orgDatabase } from './open-history.ts';
-import { psql } from './release-gate.ts';
+import { onDatabase, psql } from './release-gate.ts';
+
+/** The lane's database: of the test hubs' throwaway databases, the one that holds the organization `org`. */
+function orgDatabase(org: string): string {
+  const admin = process.env.AGENT_HUB_TEST_POSTGRES!;
+  const names = psql(admin, "SELECT datname FROM pg_database WHERE datname LIKE 't\\_web\\_%'").split('\n');
+  for (const name of names) {
+    const connection = onDatabase(admin, name);
+    try {
+      if (psql(connection, `SELECT 1 FROM hub.org WHERE id = '${org}'::uuid`) === '1') return connection;
+    } catch {
+      // a database without the hub's tables (a role's or one still migrating)
+    }
+  }
+  throw new Error(`no test hub database holds the organization ${org}`);
+}
 
 /** Stores a timeline of `points` points 5 s apart for the job `job` (`j-…`) of the test run `run` (`tr-…`) of
  *  `session`, ended a minute ago: the job's memory rises, the memory available in the VM falls, the cores vary. */
