@@ -463,6 +463,7 @@ def test_a_row_of_many_sessions_stops_between_two_of_them_when_its_pass_is_over(
         return decide_again(connection, sessions, *args, **options)
 
     monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    monkeypatch.setattr(access, "changes", lambda *_args: True)  # the look before the lock finds a change in each
     monkeypatch.setattr(access, "decide_again", slow)
     for _ in range(2):
         assert pending.left_over(keys.hub) == 1
