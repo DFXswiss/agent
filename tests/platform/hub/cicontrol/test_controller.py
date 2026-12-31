@@ -36,6 +36,7 @@ from tests.platform.hub.cistart.support import device_open
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.merging.support import HEAD
 from tests.platform.hub.prflow.test_cistatus_timing import _each_call
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -339,7 +340,7 @@ def too_large(scene: Scene, count: int) -> None:
         " 'large-' || i, 19, c.command, c.cwd, 64, c.timeout_seconds, 1, 1, false, 'queued', c.not_before, c.created_at"
         " FROM hub.ci_check c, generate_series(1, %s) i WHERE c.name = 'checks' RETURNING id, head_id)"
         " INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at)"
-        " SELECT gen_random_uuid(), m.id, h.session_id, h.wg_id, 64, 0, 'requested', %s"
+        f" SELECT {V7}, m.id, h.session_id, h.wg_id, 64, 0, 'requested', %s"
         " FROM made m JOIN hub.ci_head h ON h.id = m.head_id",
         count,
         scene.hub.clock(),
