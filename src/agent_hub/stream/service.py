@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import logging
 import math
 import threading
@@ -65,6 +66,7 @@ from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs.turns import bound
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
@@ -72,7 +74,7 @@ from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.backlog import Asked, Backlog, Rows
-from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
+from agent_hub.stream.bus import RELAY_JOB, Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
@@ -235,6 +237,8 @@ class StreamService:
             on_message=self._on_message,
             on_gap=self._on_gap,
             connect=connect,
+            # a committed webhook delivery of GitHub: this process's relay hands it on now (`agent_hub.webhooks.jobs`)
+            on_delivery=functools.partial(wake_job, RELAY_JOB),
         )
 
     # --- lifecycle ---
@@ -935,9 +939,6 @@ class StreamService:
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
-            # the heartbeat cleared an offline time: the device is back for what depends on it, unless it just left
-            if result.returned and socket.close_code is None:
-                await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current
