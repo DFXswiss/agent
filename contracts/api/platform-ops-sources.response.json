@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-ops-sources.response.json",
   "title": "GET /v1/platform/ops-sources response",
-  "description": "The operations sources (ADR-4755), live ones first, at most 100 (`truncated` when older retired ones were left out), each with its stored results; never a token. A reader shows a result grey once its `stale_at` has passed.",
+  "description": "The operations sources (ADR-4755), live ones first, at most 100 (`truncated` when older retired ones were left out), each with its stored results; never a token. A result whose `stale_at` had passed when the hub answered is `outdated` and grey; a reader shows it so from that time on.",
   "type": "object",
   "properties": {
     "sources": {

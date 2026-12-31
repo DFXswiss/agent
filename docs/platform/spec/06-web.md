@@ -5215,11 +5215,13 @@ The data behind these three pages, as the hub delivers it (where each value stan
 
 Shown to platform admins as §7.6; anyone else gets the neutral "not available" page, and no read is made for them.
 The page lists every result of every registered source in one list: the source, what was measured, its state as a colour with a word, the measured values and when it was measured.
-It reads `GET /v1/platform/ops-sources` when it opens and again on the frame `platform_ops_sources`, never on a period.
-From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored.
-Since an unchanged result sends no frame, the page reads once more ten seconds before the earliest `stale_at` it holds and once when that passes, and never again for the same time.
+It reads `GET /v1/platform/ops-sources` when it opens, on each frame `platform_ops_sources`, after a reconnect of the live channel and when it is shown again; a hidden page reads nothing, and no timer reads.
+The hub sends that frame for every result it stores, also an unchanged one, so the new `measured_at` and `stale_at` arrive by the event.
+From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored; a timer in the browser redraws it then and makes no request.
+The value of a backup is the age of the last good one, with the exact time on demand (§12.3c C7), counted in the browser from the stored time.
 A retired source is not on the page; `agent-platform platform source list` names it.
-Without a source the page says so; it has no form, because sources are registered and retired with `agent-platform platform source`.
+Without a source the page says so.
+It has no form: a visible sentence says that sources are registered and retired with a command of the agent tool and links the guide (§12.3c C11, [hub-operation.md](../runbooks/hub-operation.md#27-the-operations-sources-adr-4755) section 2.7).
 
 ## 8. Integrations and settings
 

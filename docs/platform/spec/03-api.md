@@ -5214,8 +5214,9 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - `name` has lower-case letters, digits and hyphens, at most 63; a name a live source has is `409 conflict`, a 21st live source `413 quota_exceeded`.
   - `token` is the report token, answered only here.
 - `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{sources:[{id, kind, name, origin, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
-  - An item is `{kind, state, colour, value, measured_at, stale_at, changed_at}` as stored; every result a source should have is there from the start, grey and `not_reported`.
-  - A reader shows an item grey once its `stale_at` has passed, whatever colour is stored.
+  - An item is `{kind, state, colour, value, measured_at, stale_at, changed_at}`; every result a source should have is there from the start, grey and `not_reported`.
+  - An item whose `stale_at` has passed is answered `outdated` and grey, whatever is stored and whether or not the job has turned its row yet; a reader that keeps an answer shows it so from `stale_at` on.
+  - After every stored result, also an unchanged one, and after a register, a retire and an expiry the hub sends the frame `platform_ops_sources` (§5).
 - `POST /v1/platform/ops-sources/{id}/retire` (browser, `platform:operator`): `{}` → `{id, retired:true}`; an unknown or ended source is `404 not_found`; audit `ops_source.retire {kind}`.
 - `POST /v1/ops/reports` (`anon`, with the report token as `Authorization: Bearer <token>`, body at most 2 KiB): one of three closed bodies → `{status}`, `stored`, or `superseded` when the hub has a newer measurement.
   - `{kind:"host", at, cpu_ratio, mem_used_bytes, mem_total_bytes, disk_used_bytes, disk_total_bytes}` from a `hub_env`; `cpu_ratio` is the busy share of all cores from 0 to 1.
@@ -6472,7 +6473,7 @@ A refused client waits the
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `platform_ops_sources`
-  - Data: `{}`: the operations sources or the news of their results changed (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
+  - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 

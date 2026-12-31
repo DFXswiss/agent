@@ -208,6 +208,7 @@
     "platform-fleet.work-starts.summary.many": "state",
     "platform-fleet.work-starts.summary.one": "state",
     "platform-fleet.work-starts.unreported": "state",
+    "platform-ops-sources.manage": "action",
     "sublimits.empty": "empty",
     "sublimits.end.other_version": "state",
     "sublimits.end.version.untimed": "state",

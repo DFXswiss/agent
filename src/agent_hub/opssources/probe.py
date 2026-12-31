@@ -6,7 +6,10 @@ backup.
 (`public`), then the request goes to exactly that address with the name in `Host` and in the TLS check, so a second
 answer of the name server changes nothing; no redirect is followed, no proxy of the process is used, no secret is sent;
 the whole read ends after `TOTAL_SECONDS`, and an answer of more than `MAX_BODY` bytes or a packed one is
-none.
+none. Each read has a client and so a connection of its own: a pool knows a connection by its address alone, so two
+environments behind one public address could otherwise share one whose TLS check was for the other's name. The name is
+resolved on threads of the probe's own (`_names`): a name server that does not answer cannot be interrupted, and the
+default threads of the event loop would hold the end of the pass until it does.
 
 **What an answer says** (`health_results`, `backup_result`):
 
@@ -28,8 +31,10 @@ import json
 import re
 import socket
 from collections.abc import Awaitable, Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -37,11 +42,13 @@ import httpx
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.loki.client import tls_context
 from agent_hub.opssources.store import (
     BACKUP,
     GREEN,
     GREY,
     HUB,
+    MAX_LIVE,
     POSTGRES,
     RED,
     TUNNEL,
@@ -65,7 +72,9 @@ BACKUP_COLOURS: Mapping[str, str] = {"ok": GREEN, "degraded": YELLOW, "stale": R
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 transport: httpx.AsyncBaseTransport | None = None
-"""The transport of the probe's client; None: the network. Tests set one."""
+"""The transport of the probe's clients; None: the network. Tests set one."""
+_names = ThreadPoolExecutor(max_workers=MAX_LIVE, thread_name_prefix="ops-probe-name")
+"""Where names are resolved (module docstring): a thread for each environment of a pass."""
 
 
 def origin_valid(origin: str) -> bool:
@@ -91,8 +100,9 @@ def public(address: str) -> bool:
 
 
 async def resolve(host: str, port: int) -> list[str]:
-    """The addresses of `host`, IPv4 first."""
-    found = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    """The addresses of `host`, IPv4 first; a caller that stops waiting goes on at once (`_names`)."""
+    look = partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
+    found = await asyncio.get_running_loop().run_in_executor(_names, look)
     return [str(entry[4][0]) for entry in sorted(found, key=lambda entry: entry[0] != socket.AF_INET)]
 
 
@@ -113,7 +123,7 @@ class Answer:
         return code if isinstance(code, str) else None
 
 
-async def _read(client: httpx.AsyncClient, origin: str, path: str, resolver: Resolve) -> Answer | None:
+async def _read(origin: str, path: str, resolver: Resolve) -> Answer | None:
     parts = urlsplit(origin)
     host, port = str(parts.hostname), parts.port or 443
     addresses = await resolver(host, port)
@@ -121,7 +131,16 @@ async def _read(client: httpx.AsyncClient, origin: str, path: str, resolver: Res
         return None
     url = httpx.URL(scheme="https", host=addresses[0], port=port, path=path)
     headers = {"Host": parts.netloc, "Accept": "application/json", "Accept-Encoding": "identity"}
-    async with client.stream("GET", url, headers=headers, extensions={"sni_hostname": host}) as response:
+    async with (
+        httpx.AsyncClient(
+            transport=transport,
+            timeout=TOTAL_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+            verify=tls_context(),  # one per process, not one per client
+        ) as client,
+        client.stream("GET", url, headers=headers, extensions={"sni_hostname": host}) as response,
+    ):
         if response.headers.get("Content-Encoding", "identity").lower() != "identity":
             return None  # `aiter_bytes` decodes: a small packed answer could grow far past `MAX_BODY`
         raw = b""
@@ -136,11 +155,11 @@ async def _read(client: httpx.AsyncClient, origin: str, path: str, resolver: Res
     return Answer(response.status_code, body if isinstance(body, dict) else None)
 
 
-async def fetch(client: httpx.AsyncClient, origin: str, path: str, resolver: Resolve) -> Answer | None:
+async def fetch(origin: str, path: str, resolver: Resolve) -> Answer | None:
     """The answer of `origin` at `path` under the outbound rules (module docstring); None when there is none."""
     try:
         async with asyncio.timeout(TOTAL_SECONDS):
-            return await _read(client, origin, path, resolver)
+            return await _read(origin, path, resolver)
     except (OSError, UnicodeError, httpx.HTTPError, httpx.InvalidURL):  # TimeoutError is an OSError
         return None
 
@@ -191,18 +210,18 @@ def backup_result(answer: Answer | None, now: datetime) -> Result:
     return Result(BACKUP, status, colour, {} if last is None else {"last_success_at": last}, now)
 
 
-async def probe(origins: list[str], clock: Callable[[], datetime]) -> list[list[Result]]:
-    """The results of each origin, in their order. All are read side by side, so a pass ends after two reads at the
-    latest however many do not answer."""
+async def probe(origins: list[str], clock: Callable[[], datetime]) -> list[list[Result] | Exception]:
+    """The results of each origin, in their order, or the unexpected error its read ended with, which leaves the others
+    alone. All are read side by side, so a pass ends after two reads at the latest however many do not answer."""
     resolver = resolve
-    async with httpx.AsyncClient(
-        transport=transport, timeout=TOTAL_SECONDS, follow_redirects=False, trust_env=False
-    ) as client:
 
-        async def one(origin: str) -> list[Result]:
-            health = await fetch(client, origin, HEALTH_PATH, resolver)
+    async def one(origin: str) -> list[Result] | Exception:
+        try:
+            health = await fetch(origin, HEALTH_PATH, resolver)
             results = health_results(health, clock())
-            backup = None if health is None else await fetch(client, origin, BACKUP_PATH, resolver)
+            backup = None if health is None else await fetch(origin, BACKUP_PATH, resolver)
             return [*results, backup_result(backup, clock())]
+        except Exception as failure:
+            return failure
 
-        return list(await asyncio.gather(*(one(origin) for origin in origins)))
+    return list(await asyncio.gather(*(one(origin) for origin in origins)))

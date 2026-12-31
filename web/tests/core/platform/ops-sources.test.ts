@@ -1,13 +1,11 @@
 // U-WEB-ops-sources (06-web.md section 7.7, ADR-4755): the reader of the operations sources refuses every answer out
-// of form, a result is never green once its `stale_at` has passed or without one, and the times of the next reads.
+// of form, a result is never green once its `stale_at` has passed or without one, and when the next one ends.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   COLOURS,
-  LEAD_MS,
   nextEnd,
-  nextRead,
   type OpsResult,
   readOpsSources,
   RESULT_KINDS,
@@ -109,18 +107,10 @@ describe('shownResult', () => {
   });
 });
 
-describe('the next times', () => {
+describe('nextEnd', () => {
   it('names the first end that comes', () => {
     expect(nextEnd([], 0)).toBeNull();
     expect(nextEnd([5, 10], 10)).toBeNull();
     expect(nextEnd([5, 30, 20], 5)).toBe(20);
-  });
-
-  it('reads shortly before an end, once more at it and never after it', () => {
-    const end = 100_000;
-    expect(nextRead([end], 0)).toBe(end - LEAD_MS);
-    expect(nextRead([end], end - LEAD_MS)).toBe(end);
-    expect(nextRead([end], end)).toBeNull();
-    expect(nextRead([end, end - 5_000], 0)).toBe(end - 5_000 - LEAD_MS);
   });
 });

@@ -72,6 +72,8 @@ There
 are three hubs - DEV (`https://dev-agent.dfx.swiss`, branch `develop`), STG (`https://stg-agent.dfx.swiss`, branch
 `staging`) and production (`https://agent.dfx.swiss`, branch `main`) -, each with its own database and its own
 values; DEV and STG never get a secret, a key or data of production.
+The report token of an operations source (§2.7, [ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md) point 5) does not break this rule: it lies with the reporter on the host of the environment, never in the hub process of that environment or its settings (`AGENT_HUB_*`).
+It only writes the results of its own source at the hub that made it, and it reads nothing.
 An operator registers for a new environment:
 
 - What: `PUBLIC_URL`
@@ -512,7 +514,8 @@ All names here are invented; the real ones are entered with the command and neve
    `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
    `agent-platform platform source add --kind live_tests --name live-a`
 2. Each command prints the report token once.
-   Put it on the host of that environment into a file only the reporter can read, never into the settings of its hub (`AGENT_HUB_*`), a repository or a log.
+   Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
+   It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
 3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
 4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
    - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`

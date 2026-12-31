@@ -5,12 +5,14 @@
   environment with its public `origin`) or `live_tests` (the live tests of the platform, no origin). Its report token is
   answered once and only its SHA-256 is kept. A retired source keeps its row (E-66) and its name is free again.
 - `hub.ops_report`: the newest result per source and kind. The job `ops.probe` writes the kinds `PROBED`, the report
-  route the kinds `REPORTED`. `colour` and `stale_at` are stored: a result is green only from good data, and the pass of
-  the job turns a row whose `stale_at` has passed grey (`expire`), so an old result never stays green. A replaced result
-  is kept in `hub.row_history` (`agent_hub.storage.history`).
+  route the kinds `REPORTED`. `colour` and `stale_at` are stored: a result is green only from good data. The pass of the
+  job turns a row whose `stale_at` has passed grey (`expire`), and the list does the same between two passes
+  (`listed`), so no reader gets an old result as good. A replaced result is kept in `hub.row_history`
+  (`agent_hub.storage.history`).
 
-`put` answers whether the news of a row changed - its state or colour, or for every kind but the sampled `host` its
-value -, which is what the callers publish (`announce`)."""
+`put` answers whether it stored the result. The callers publish every stored one (`announce`), also one that says what
+the row said before: its new `measured_at` and `stale_at` reach the open pages by the event, which never ask for them
+on a period (E-105)."""
 
 from __future__ import annotations
 
@@ -64,7 +66,7 @@ MAX_LISTED = 100
 TOKEN_BYTES = 32
 MAX_TOKEN_CHARS = 200
 FRAME = "platform_ops_sources"
-"""The content-free frame of `GET /v1/stream` that says that the list changed."""
+"""The content-free frame of `GET /v1/stream` that says that the list has something new."""
 
 
 @dataclass(frozen=True)
@@ -150,25 +152,22 @@ def environments(connection: Any) -> list[Source]:
 
 
 PUT = (
-    "WITH before AS (SELECT r.state, r.colour, r.value FROM hub.ops_report r WHERE r.source_id = %(source)s"
-    " AND r.kind = %(kind)s FOR UPDATE)"
-    " UPDATE hub.ops_report r SET state = %(state)s, colour = %(colour)s, value = %(value)s,"
+    "UPDATE hub.ops_report r SET state = %(state)s, colour = %(colour)s, value = %(value)s,"
     " measured_at = %(measured)s, received_at = %(now)s, stale_at = %(stale)s,"
     " changed_at = CASE WHEN r.state <> %(state)s OR r.colour <> %(colour)s THEN %(now)s ELSE r.changed_at END"
-    " FROM before b, hub.ops_source s WHERE r.source_id = %(source)s AND r.kind = %(kind)s"
+    " FROM hub.ops_source s WHERE r.source_id = %(source)s AND r.kind = %(kind)s"
     " AND s.id = r.source_id AND s.retired_at IS NULL"
     " AND (r.measured_at IS NULL OR r.measured_at <= %(measured)s)"
-    " RETURNING b.state <> r.state OR b.colour <> r.colour OR (%(told)s AND b.value <> r.value)"
 )
-"""One row by its key, only of a live source and never by an older measurement; whether its news changed."""
+"""One row by its key, only of a live source and never by an older measurement."""
 
 
-def put(connection: Any, source: UUID, result: Result, now: datetime) -> bool | None:
-    """Store a result: whether its news changed, None when nothing was stored (the source was retired, or a newer
-    measurement is there). One whose `stale_at` has already passed is stored grey (`OUTDATED`)."""
+def put(connection: Any, source: UUID, result: Result, now: datetime) -> bool:
+    """Store a result: whether it was stored, which it is not when the source was retired or a newer measurement is
+    there. One whose `stale_at` has already passed is stored grey (`OUTDATED`)."""
     stale = min(result.measured_at, now) + STALE_AFTER[result.kind]
     fresh = now < stale
-    row = connection.execute(
+    found = connection.execute(
         PUT,
         {
             "source": source,
@@ -179,10 +178,9 @@ def put(connection: Any, source: UUID, result: Result, now: datetime) -> bool | 
             "measured": result.measured_at,
             "now": now,
             "stale": stale,
-            "told": result.kind != HOST,
         },
-    ).fetchone()
-    return None if row is None else bool(row[0])
+    )
+    return int(found.rowcount) == 1
 
 
 def expire(connection: Any, now: datetime) -> int:
@@ -207,22 +205,25 @@ LISTED = (
 """The sources and their stored rows in one statement, each source's results by the prefix of their primary key."""
 
 
-def _item(row: Mapping[str, Any], measured: Any, stale: Any, changed: datetime) -> dict[str, Any]:
+def _item(row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, changed: datetime) -> dict[str, Any]:
+    ended = {"state": OUTDATED, "colour": GREY} if stale is not None and stale <= now else {}
     return {
         **row,
+        **ended,
         "measured_at": None if measured is None else format_time(measured),
         "stale_at": None if stale is None else format_time(stale),
         "changed_at": format_time(changed),
     }
 
 
-def listed(connection: Any) -> dict[str, Any]:
+def listed(connection: Any, now: datetime) -> dict[str, Any]:
     """`{sources, truncated}`: the sources, live ones first, each with its stored results in the order of `EXPECTED`;
-    never a token or its digest."""
+    never a token or its digest. A result whose `stale_at` has passed at `now` is answered `OUTDATED` and grey, also
+    while its row waits for `expire`; its `changed_at` stays the stored one."""
     rows = connection.execute(LISTED, (MAX_LISTED + 1,)).fetchall()
     sources = []
     for source, kind, name, origin, created, retired, results, measured, stale, changed in rows[:MAX_LISTED]:
-        items = [_item(*parts) for parts in zip(results, measured, stale, changed, strict=True)]
+        items = [_item(row, now, *times) for row, *times in zip(results, measured, stale, changed, strict=True)]
         sources.append(
             {
                 "id": str(source),
@@ -246,6 +247,6 @@ def readers(connection: Any) -> list[UUID]:
 
 
 def announce(users: Iterable[UUID]) -> None:
-    """Tell the open pages of these people that the list changed (after the commit); the frame names nothing."""
+    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing."""
     for user in users:
         publish(Audience("user", user), FRAME, {})

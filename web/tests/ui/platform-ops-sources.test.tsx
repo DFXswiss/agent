@@ -1,19 +1,24 @@
 // U-WEB-ui-platform-ops-sources (06-web.md section 7.7, ADR-4755): the page and its menu entry only for platform
-// admins, with no read for anyone else; every result with its words and values; the empty list; a failed read; a result
-// that turns grey when it ends, also while no read succeeds; and the reads - on a frame, after a reconnect, when the
-// page is shown again, shortly before and at the end of a result, and never on a period.
+// admins, with no read for anyone else; every result with its words and values, the age of the last good backup among
+// them; how a source is registered; the empty list; a failed read; a result that turns grey when it ends, without a
+// read; and the reads - on a frame, after a reconnect and when the page is shown again, and never by a timer.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
-import { LEAD_MS } from '../../src/core/platform/ops-sources';
 import { frames } from '../../src/core/store/slices/opsSources';
 import { setPlatform } from '../../src/core/store/slices/orgs';
-import { PlatformOpsSourcesScreen } from '../../src/ui/screens/platform-ops-sources/PlatformOpsSourcesScreen';
+import {
+  PlatformOpsSourcesScreen,
+  SOURCES_GUIDE,
+} from '../../src/ui/screens/platform-ops-sources/PlatformOpsSourcesScreen';
 import { nav } from '../../src/ui/screens/platform-ops-sources/nav';
 import { orgWorld, type OrgWorld } from '../core/org/world';
+import { WEB_DIR } from '../helpers';
 import { mount } from './org-world';
 
 const PATH = '/platform/operations/sources';
@@ -93,7 +98,7 @@ describe('the operations sources', () => {
       answer(
         source('hub-env-a', [
           item('hub', 'unreachable', 'red'),
-          item('backup', 'ok', 'green', { last_success_at: formatTime(NOW - MINUTE) }),
+          item('backup', 'ok', 'green', { last_success_at: formatTime(NOW - 7 * 60 * MINUTE) }),
           item('host', 'high', 'yellow', { cpu_percent: 12, mem_percent: 81, disk_percent: 40 }),
           item('log_access', 'not_reported', 'grey', {}, null),
         ]),
@@ -108,7 +113,7 @@ describe('the operations sources', () => {
     expect(more).toEqual([]); // the retired source is not on the page
     expect(hub).toHaveTextContent('hub-env-a · Hub');
     expect(hub).toHaveTextContent('Not reachable through its public address');
-    expect(backup).toHaveTextContent('last good one');
+    expect(backup).toHaveTextContent('last good one 7 h ago');
     expect(host).toHaveTextContent('CPU 12 %, memory 81 %, disk 40 %');
     expect(log).toHaveTextContent('Nothing reported yet');
     expect(within(log!).queryByTestId('platform-ops-sources.item.measured')).toBeNull();
@@ -117,6 +122,32 @@ describe('the operations sources', () => {
     const tones = rows().map((row) => within(row).getByTestId('platform-ops-sources.item.state').dataset.tone);
     expect(tones).toEqual(['bad', 'good', 'warn', 'neutral', 'good']);
     expect(document.body.textContent).not.toContain('hub-a.example');
+    // the age counts on from the stored time, without a read
+    await pass(60 * MINUTE);
+    expect(rows()[1]).toHaveTextContent('last good one 8 h ago');
+    expect(w.client.of(READ)).toHaveLength(1);
+  });
+
+  it('says in a sentence that a command registers and retires a source, and links the guide', async () => {
+    const w = await world();
+    w.client.on(READ, () => answer());
+    mount(w, at, PATH);
+    await settle();
+    expect(screen.getByTestId('platform-ops-sources.manage')).toHaveTextContent(
+      'Sources are registered and retired with a command of the agent tool, not on this page.',
+    );
+    expect(screen.getByTestId('platform-ops-sources.guide')).toHaveAttribute('href', SOURCES_GUIDE);
+    // the link names a section the guide has
+    const [path, anchor] = SOURCES_GUIDE.split('/blob/develop/')[1]!.split('#');
+    const headings = readFileSync(join(WEB_DIR, '..', path!), 'utf8').match(/^#+ .*$/gm)!;
+    const anchors = headings.map((line) =>
+      line
+        .replace(/^#+ /, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9 -]/g, '')
+        .replaceAll(' ', '-'),
+    );
+    expect(anchors).toContain(anchor);
   });
 
   it('leaves a value out that was not measured', async () => {
@@ -147,7 +178,26 @@ describe('the operations sources', () => {
     expect(w.client.of(READ)).toHaveLength(1);
   });
 
-  it('turns a result grey when it ends, also while no read succeeds, and never reads on a period', async () => {
+  it('turns a result grey when it ends, without a read, and never reads by a timer', async () => {
+    const w = await world();
+    w.client.on(READ, () =>
+      answer(source('hub-env-a', [item('hub', 'ok', 'green'), item('host', 'ok', 'green', {}, 5 * MINUTE)])),
+    );
+    mount(w, at, PATH);
+    await settle();
+    const colours = () => rows().map((row) => row.dataset.colour);
+    await pass(3 * MINUTE - 1);
+    expect(colours()).toEqual(['green', 'green']);
+    await pass(1);
+    expect(colours()).toEqual(['grey', 'green']);
+    expect(rows()[0]).toHaveTextContent('Out of date');
+    await pass(2 * MINUTE);
+    expect(colours()).toEqual(['grey', 'grey']);
+    await pass(60 * MINUTE);
+    expect(w.client.of(READ)).toHaveLength(1);
+  });
+
+  it('keeps the rows below a failed read, which end on time and are read again on demand', async () => {
     const w = await world();
     let fail = false;
     w.client.on(READ, () => {
@@ -157,18 +207,12 @@ describe('the operations sources', () => {
     mount(w, at, PATH);
     await settle();
     fail = true;
-    expect(rows()[0]).toHaveAttribute('data-colour', 'green');
-    await pass(3 * MINUTE - LEAD_MS);
-    expect(w.client.of(READ)).toHaveLength(2);
-    expect(rows()[0]).toHaveAttribute('data-colour', 'green');
-    // the rows stay below the failure, which reads again on demand
+    act(() => frames.platform_ops_sources(w.store));
+    await settle();
     expect(screen.getByTestId('platform-ops-sources.failed')).toHaveAttribute('data-code', 'unavailable');
-    await pass(LEAD_MS);
+    expect(rows()[0]).toHaveAttribute('data-colour', 'green');
+    await pass(3 * MINUTE);
     expect(rows()[0]).toHaveAttribute('data-colour', 'grey');
-    expect(rows()[0]).toHaveTextContent('Out of date');
-    expect(w.client.of(READ)).toHaveLength(3);
-    await pass(60 * MINUTE);
-    expect(w.client.of(READ)).toHaveLength(3);
     fail = false;
     fireEvent.click(screen.getByTestId('platform-ops-sources.reload'));
     await settle();
@@ -176,14 +220,17 @@ describe('the operations sources', () => {
     expect(rows()[0]).toHaveAttribute('data-colour', 'green');
   });
 
-  it('stays green while the hub renews a result without a frame', async () => {
+  it('stays green while the frame of each renewed result brings its new times', async () => {
     const w = await world();
     w.client.on(READ, () => answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
     mount(w, at, PATH);
     await settle();
-    for (let step = 0; step < 20; step += 1) {
-      await pass(MINUTE / 2);
+    for (let step = 1; step <= 10; step += 1) {
+      await pass(MINUTE);
+      act(() => frames.platform_ops_sources(w.store));
+      await settle();
       expect(rows()[0]).toHaveAttribute('data-colour', 'green');
+      expect(w.client.of(READ)).toHaveLength(1 + step);
     }
   });
 
@@ -226,6 +273,7 @@ describe('the operations sources', () => {
     const reads = w.client.of(READ).length;
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    act(() => frames.platform_ops_sources(w.store));
     expect(w.client.of(READ)).toHaveLength(reads);
     visibility.mockReturnValue('visible');
     act(() => void document.dispatchEvent(new Event('visibilitychange')));

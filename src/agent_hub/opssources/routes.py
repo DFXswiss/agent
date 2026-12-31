@@ -15,7 +15,7 @@ unknown or retired token, and a token whose source may not send the reported kin
 without a detail, so an answer tells nothing about which sources exist. A body that is none of the three is `400
 request_invalid`, also without a detail. An accepted report overwrites the one row of its source and kind
 (`store.put`), never by an older measurement, and answers `{status}`: `stored`, or `superseded` when a newer one is
-there. The pages are told after the commit and only when the news of the row changed.
+there. The pages are told of every stored report after the commit, never of a superseded one.
 """
 
 from __future__ import annotations
@@ -112,11 +112,11 @@ async def post_source(body: SourceRequest, context: Context, principal: CurrentP
 
 @router.get(PATH, auth="browser", right="platform:admin", read_resource="platform.ops_sources")
 async def get_sources(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    user = _user(principal)
+    user, now = _user(principal), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
-        return store.listed(connection)
+        return store.listed(connection, now)
 
     return await _in_transaction(context, work)
 
@@ -174,9 +174,9 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
             raise _refused()
         if not in_time(result, now):
             raise HubError("request_invalid")
-        changed = store.put(connection, source.id, result, now)
-        users = store.readers(connection) if changed else []
-        return "superseded" if changed is None else "stored", users
+        if not store.put(connection, source.id, result, now):
+            return "superseded", []
+        return "stored", store.readers(connection)
 
     status, users = await _in_transaction(context, work)
     store.announce(users)

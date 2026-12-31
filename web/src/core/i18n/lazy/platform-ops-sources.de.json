@@ -1,6 +1,8 @@
 {
   "title": "Betriebsquellen",
   "info": "Jede registrierte Hub-Umgebung und die Live-Tests, je mit den neuesten Ergebnissen, wie der Hub sie gespeichert hat. Der Hub liest eine Umgebung einmal pro Minute über ihre öffentliche Adresse; die Maschine, der Log-Zugriff und die Live-Tests melden sich selbst beim Hub. Ein Ergebnis, das niemand rechtzeitig erneuert, wird grau und ist veraltet.",
+  "manage": "Quellen werden mit einem Befehl des Agent-Tools registriert und stillgelegt, nicht auf dieser Seite.",
+  "guide": "Anleitung: Betriebsquellen",
   "loading": "Wird geladen…",
   "failed": "Quellen nicht geladen: {reason}",
   "empty": "Noch keine Quelle registriert.",

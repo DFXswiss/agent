@@ -651,7 +651,7 @@
     },
     "data_platform_ops_sources": {
       "type": "object",
-      "description": "the registered operations sources or the news of their results changed (ADR-4755): reload GET /v1/platform/ops-sources; the frame names nothing",
+      "description": "an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755): reload GET /v1/platform/ops-sources; the frame names nothing",
       "properties": {},
       "additionalProperties": false
     },

@@ -2,11 +2,10 @@
 // source, a hub environment or the live tests, in one list - the source and what was measured, its state as a ring with
 // its word, the measured values and when they were measured. The page shows what the hub stored and contacts no
 // environment; a result is grey from the moment its `stale_at` passes (`shownResult`). Sources are registered and
-// retired with the command of the runbook, so the page has no form.
+// retired with a command, so the page has no form and says so with the way to the guide (06-web.md section 12.3c C11).
 import '../../../core/i18n/lazy/platform-ops-sources';
-import { useMemo } from 'react';
-import { exactTime } from '../../../core/calm/time';
-import { formatNumber, localTimeZone } from '../../../core/i18n';
+import { type ReactNode, useMemo } from 'react';
+import { formatNumber } from '../../../core/i18n';
 import {
   type Colour,
   type OpsResult,
@@ -17,16 +16,21 @@ import {
 import { type ColumnItem, ColumnRow } from '../../calm/ColumnRow';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
-import { ReadState } from '../../calm/ReadState';
+import { ReadState, type ReadStateProps, StaleFailure } from '../../calm/ReadState';
 import type { Column } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 import { NotAvailable } from '../errors/pages';
 import { sameValue } from '../members/lists';
 import { usePlatformAdmin } from '../platform-fleet/usePlatformAdmin';
 import { useOpsSources } from './useOpsSources';
+
+/** How sources are registered and retired and what reports to them, on GitHub. */
+export const SOURCES_GUIDE =
+  'https://github.com/DFXswiss/agent/blob/develop/docs/platform/runbooks/hub-operation.md#27-the-operations-sources-adr-4755';
 
 const TONE: Readonly<Record<Colour, Tone>> = { green: 'good', yellow: 'warn', red: 'bad', grey: 'neutral' };
 
@@ -48,11 +52,11 @@ const itemAttributes = ({ row }: Item) => ({
   'data-colour': row.colour,
 });
 
-/** The measured values of a result in words, null where it has none. */
-function useValue(): (item: OpsResult) => string | null {
+/** The measured values of a result in words, null where it has none; of a backup the age of the last good one, which
+ *  the time label counts on in the browser from the stored time. */
+function useValue(): (item: OpsResult) => ReactNode {
   const { t, locale } = useI18n();
   return useMemo(() => {
-    const options = { locale, timeZone: localTimeZone() };
     const numbers = (value: OpsResult['value'], ...keys: readonly string[]) => {
       const found = keys.map((key) => value[key]);
       return found.every((each) => typeof each === 'number')
@@ -62,7 +66,13 @@ function useValue(): (item: OpsResult) => string | null {
     return ({ kind, value }) => {
       if (kind === 'backup') {
         const last = typeof value.last_success_at === 'string' ? Date.parse(value.last_success_at) : Number.NaN;
-        return Number.isNaN(last) ? null : t('platform-ops-sources.value.backup', { time: exactTime(last, options) });
+        return Number.isNaN(last) ? null : (
+          <TimeSentence
+            text={(time) => t('platform-ops-sources.value.backup', { time })}
+            at={last}
+            testId="platform-ops-sources.item.backup"
+          />
+        );
       }
       if (kind === 'host') {
         const used = numbers(value, 'cpu_percent', 'mem_percent', 'disk_percent');
@@ -118,6 +128,25 @@ function useColumns(): readonly Column<Row>[] {
   );
 }
 
+/** How a source comes and goes: the page has no control for it (module comment). */
+function Manage() {
+  const { t } = useI18n();
+  return (
+    <p className="text-sm text-gray-600" data-testid="platform-ops-sources.manage">
+      {t('platform-ops-sources.manage')}{' '}
+      <a
+        className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-8"
+        href={SOURCES_GUIDE}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="platform-ops-sources.guide"
+      >
+        {t('platform-ops-sources.guide')}
+      </a>
+    </p>
+  );
+}
+
 export function PlatformOpsSourcesScreen() {
   const { t } = useI18n();
   const admin = usePlatformAdmin();
@@ -137,14 +166,12 @@ export function PlatformOpsSourcesScreen() {
       </p>
     );
   if (!admin) return <NotAvailable testId="platform-ops-sources.forbidden" />;
-  const state = (
-    <ReadState
-      read={{ answer: sources, error, reload }}
-      failed="platform-ops-sources.failed"
-      loading="platform-ops-sources.loading"
-      testId="platform-ops-sources"
-    />
-  );
+  const state: ReadStateProps = {
+    read: { answer: sources, error, reload },
+    failed: 'platform-ops-sources.failed',
+    loading: 'platform-ops-sources.loading',
+    testId: 'platform-ops-sources',
+  };
   return (
     <FullListPage<Item>
       listId="platform.ops-sources"
@@ -154,8 +181,13 @@ export function PlatformOpsSourcesScreen() {
           {t('platform-ops-sources.info')}
         </Info>
       }
-      // a failed re-read stands above the results read before
-      {...(sources !== null && error !== null && { intro: state })}
+      intro={
+        <>
+          <Manage />
+          {/* a failed re-read stands above the results read before */}
+          <StaleFailure {...state} />
+        </>
+      }
       items={items}
       getKey={itemKey}
       Row={ColumnRow}
@@ -165,7 +197,7 @@ export function PlatformOpsSourcesScreen() {
       ready={sources !== null}
       empty={
         sources === null ? (
-          state
+          <ReadState {...state} />
         ) : (
           <p className="text-gray-600" data-testid="platform-ops-sources.empty">
             {t('platform-ops-sources.empty')}

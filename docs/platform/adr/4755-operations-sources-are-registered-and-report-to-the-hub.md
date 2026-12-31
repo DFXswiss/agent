@@ -28,7 +28,9 @@ Status: Accepted (2026-12-31), on the owner's order of that day for an operation
 3. **The probe is bounded.**
    It speaks `https` only, follows no redirect and sends no secret.
    It resolves the name once, refuses it when any address is not public, and connects to exactly the address it checked.
-   One read ends after 8 seconds and takes at most 16 KiB.
+   One read ends after 8 seconds, the resolution of the name included, and takes at most 16 KiB.
+   Each read has a connection of its own, so two environments behind one public address never share one that was checked for the other's name.
+   An unexpected error of one environment is logged by its ID and holds up neither the others nor the expiry of old results.
 4. **What the outside cannot see is reported.**
    `POST /v1/ops/reports` takes three closed bodies: the use of the host, the log access, and the end of a run of the live tests.
    A report overwrites the one row of its source and kind, unless the hub has a newer measurement.
@@ -44,16 +46,16 @@ Status: Accepted (2026-12-31), on the owner's order of that day for an operation
 7. **Green needs good and fresh data.**
    The hub stores the colour and `stale_at` with each result, and a source begins with grey rows for everything it should have.
    Results of the probe and of the host count for 3 minutes, of the log access for 15 minutes and of the live tests for 26 hours, the slack of the daily backup.
-   The job turns an older row grey, and the page does the same at `stale_at` without waiting for the job.
+   The job turns an older row grey; the list answers it grey from `stale_at` on, also between two passes, and the page turns it grey at that moment by itself.
 8. **The bounds of the host are those of the data volume.**
    CPU, memory and disk are yellow from 80 % and red from 90 % ([08-monitoring.md](../spec/08-monitoring.md) section 5), and the worst of the three decides.
    The CPU has a closer rule for the start of sessions (`CPU_FULL_BUSY`), whose bound is 90 % as well.
 9. **A run of the live tests that checked nothing is grey.**
    Exit code 3, or a run without any test, is neither passed nor failed.
 10. **The page learns of changes by an event.**
-    When a state, a colour or a value other than the moving figures of a host changes, the hub sends the empty frame `platform_ops_sources` to each person with a platform role.
-    The page reads the list again then.
-    An unchanged result sends no frame, so the page also reads once when the earliest `stale_at` it holds is near.
+    For every result it stores, also one that says the same as before, the hub sends the empty frame `platform_ops_sources` to each person with a platform role; a pass of the job sends one for all its results.
+    The page reads the list again then, so the new `measured_at` and `stale_at` reach it by the event and it never reads by a timer.
+    The only timer of the page turns a result grey at `stale_at` and makes no request.
 
 ## The one minute of the probe
 
@@ -61,7 +63,7 @@ Status: Accepted (2026-12-31), on the owner's order of that day for an operation
   An environment that fails cannot send an event about its own failure.
 - The state of a remote service is therefore a measured quantity like a load, and the job samples it.
 - The fastest remaining way is a shorter period: a result can be as old as one minute and one read.
-- Reports and changes made on the page reach the browser at once, without a period.
+- What the hub stores, from a pass or from a report, reaches the open pages at once by the frame; the browser has no period.
 
 ## Consequences
 

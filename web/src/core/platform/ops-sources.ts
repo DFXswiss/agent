@@ -112,20 +112,8 @@ export function shownResult(item: OpsResult, now: number): { readonly state: Res
   return now < item.staleAt ? { state: item.state, colour: item.colour } : { state: OUTDATED, colour: 'grey' };
 }
 
-/** How long before the end of a result the list is read once more. */
-export const LEAD_MS = 10_000;
-
 /** When the first of `ends` after `now` comes, null without one: the moment a result turns grey. */
 export function nextEnd(ends: readonly number[], now: number): number | null {
   const later = ends.filter((end) => end > now);
   return later.length === 0 ? null : Math.min(...later);
-}
-
-/** When the list is read again without a frame after a read at `readAt`: `LEAD_MS` before the first end that comes, or
- *  at that end where the read was already closer to it. So each end brings at most two reads, and none after it. */
-export function nextRead(ends: readonly number[], readAt: number): number | null {
-  return nextEnd(
-    ends.map((end) => (end - LEAD_MS > readAt ? end - LEAD_MS : end)),
-    readAt,
-  );
 }

@@ -1,14 +1,16 @@
 """U-HUB-opssources (routes, store and job, ADR-4755; 03-api.md section 4.11c): only an operator registers and retires a
 source and only a platform admin reads the list; the token is answered once and only its digest is stored; a report is
-refused alike for a missing, unknown, retired or foreign token; an old or missing result is never green; the pages are
-told only of a change; and no error names a source."""
+refused alike for a missing, unknown, retired or foreign token; an old or missing result is never green, also between
+two passes of the job; the pages are told of every stored result; one source that fails holds up no other; and no error
+names a source."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -18,7 +20,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
-from agent_hub.opssources import jobs, routes, store
+from agent_hub.opssources import jobs, probe, routes, store
 from agent_hub.stream import publish
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -340,7 +342,69 @@ def test_an_old_result_turns_grey_and_never_green(
     assert frames(published) == []
 
 
-def test_the_pages_are_told_of_a_change_only(
+def test_the_list_never_answers_a_result_past_its_end_as_good(watch: Watch) -> None:
+    operator = admin(watch)
+    token = add(operator)["token"]
+    assert send(watch, token, host(watch)).status_code == 200
+    assert send(watch, token, log_access(watch, ok=False)).status_code == 200
+    watch.hub.clock.advance(3 * 60 - 1)
+    assert (items(operator)["host"]["state"], items(operator)["host"]["colour"]) == ("ok", "green")
+    watch.hub.clock.advance(1)  # `stale_at` itself; no pass of the job has run
+    ended = items(operator)["host"]
+    assert (ended["state"], ended["colour"]) == ("outdated", "grey")
+    assert ended["stale_at"] == format_time(watch.now())
+    assert watch.desk.rows("SELECT state, colour FROM hub.ops_report WHERE kind = 'host'") == [("ok", "green")]
+    assert items(operator)["log_access"]["colour"] == "red"  # it counts for 15 minutes
+
+
+def test_a_source_that_fails_holds_up_neither_the_others_nor_the_expiry(
+    watch: Watch,
+    network: Network,
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    operator = admin(watch)
+    sources = []
+    for letter in "abc":
+        sources.append(add(operator, f"hub-env-{letter}"))
+        watch.hub.clock.advance(1)  # the job reads them in the order they were registered
+    unread, unstored, _good = sources
+    for source in sources:
+        assert send(watch, source["token"], host(watch)).status_code == 200
+    watch.hub.clock.advance(3 * 60)
+    published.clear()
+    network(healthy)
+    whole, put = probe.probe, store.put
+
+    async def some(origins: list[str], clock: Any) -> list[list[store.Result] | Exception]:
+        return [RuntimeError(ORIGIN), *(await whole(origins, clock))[1:]]
+
+    def refuse(connection: Any, source: UUID, result: store.Result, now: datetime) -> bool:
+        if str(source) == unstored["id"] and result.kind == "backup":
+            raise ValueError(ORIGIN)
+        return put(connection, source, result, now)
+
+    monkeypatch.setattr(probe, "probe", some)
+    monkeypatch.setattr(store, "put", refuse)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.opssources"):
+        assert job(watch) is True
+    told = [record.getMessage() for record in caplog.records if record.name == "agent_hub.opssources"]
+    assert told == [
+        f"ops.probe source={unread['id']} failed error=RuntimeError",
+        f"ops.probe source={unstored['id']} failed error=ValueError",
+    ]
+    assert ORIGIN not in caplog.text
+    states = {
+        (str(source), kind): state
+        for source, kind, state in watch.desk.rows("SELECT source_id, kind, state FROM hub.ops_report")
+    }
+    assert {states[source["id"], "host"] for source in sources} == {"outdated"}
+    assert [states[source["id"], "hub"] for source in sources] == ["not_reported", "not_reported", "ok"]
+    assert frames(published) == [UUID(operator.id)]
+
+
+def test_the_pages_are_told_of_every_stored_result(
     watch: Watch, network: Network, published: publish.MemoryPublisher
 ) -> None:
     operator, inviter = admin(watch), admin(watch, "inviter")
@@ -348,19 +412,24 @@ def test_the_pages_are_told_of_a_change_only(
     published.clear()
     source = add(operator)
     assert sorted(frames(published)) == readers
-    assert send(watch, source["token"], host(watch, 0.2)).status_code == 200
+    first = host(watch, 0.2)
+    assert send(watch, source["token"], first).status_code == 200
     assert sorted(frames(published)) == readers
     watch.hub.clock.advance(1)
-    assert send(watch, source["token"], host(watch, 0.3)).status_code == 200  # another figure, the same news
-    assert frames(published) == []
-    assert send(watch, source["token"], host(watch, 0.95)).status_code == 200
+    assert send(watch, source["token"], host(watch, 0.2)).status_code == 200  # the same again
     assert sorted(frames(published)) == readers
+    assert send(watch, source["token"], first).json() == {"status": "superseded"}
+    assert frames(published) == []
     network(healthy)
     assert job(watch) is True
     assert sorted(frames(published)) == readers
+    before = items(operator)["hub"]
     watch.hub.clock.advance(60)
-    assert job(watch) is False
-    assert frames(published) == []
+    assert job(watch) is True  # renewed unchanged: its new times reach the pages by the frame, once for the whole pass
+    assert sorted(frames(published)) == readers
+    renewed = items(operator)["hub"]
+    assert (renewed["state"], renewed["changed_at"]) == (before["state"], before["changed_at"])
+    assert renewed["stale_at"] == format_time(watch.now() + timedelta(minutes=3)) != before["stale_at"]
     network(lambda request: httpx.Response(502))
     watch.hub.clock.advance(60)
     assert job(watch) is True
@@ -410,7 +479,12 @@ def test_a_report_and_the_list_run_few_statements(watch: Watch, monkeypatch: pyt
         assert send(watch, token, host(watch)).status_code == 200
     assert operator.browser.get(PATH).status_code == 200
     made = found.snapshot().statements
-    reports = sum(entry.count for entry in made if REPORTS in entry.owner and "hub.ops_" in entry.shape.text)
+    # the token, the row and the readers told
+    reports = sum(
+        entry.count
+        for entry in made
+        if REPORTS in entry.owner and any(table in entry.shape.text for table in ("hub.ops_", "hub.platform_role"))
+    )
     listed = timing.shape_of(store.LISTED).digest  # its shown text ends before its first table
     lists = sum(entry.count for entry in made if PATH in entry.owner and entry.shape.digest == listed)
-    assert (reports, lists) == (2 * len(tokens), 1)  # the token and the row; the list whatever its length
+    assert (reports, lists) == (3 * len(tokens), 1)  # the list whatever its length

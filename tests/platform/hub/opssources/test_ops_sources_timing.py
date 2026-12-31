@@ -35,14 +35,14 @@ def test_the_statements_of_a_pass_over_every_environment_are_measured(
         add(operator, f"hub-env-{number}")
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
-    changed = []
-    # every result changes, none does, and twice more every result changes
+    stored = []
+    # every result changes, each is renewed unchanged, and twice more every result changes
     for answer in (healthy, healthy, lambda request: httpx.Response(502), healthy):
         network(answer)
         with timing.attributed(JOB):
-            changed.append(jobs.run(watch.hub.app.state.hub))
+            stored.append(jobs.run(watch.hub.app.state.hub))
         watch.hub.clock.advance(60)
-    assert changed == [True, False, True, True]
+    assert stored == [True] * 4
     statements = [kept for kept in figures.snapshot().statements if kept.owner.endswith(JOB)]
     assert any("UPDATE hub.ops_report" in kept.shape.text for kept in statements)
     slowest = max(statements, key=lambda kept: kept.largest)

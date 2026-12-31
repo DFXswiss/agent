@@ -1,6 +1,8 @@
 {
   "title": "Operations sources",
   "info": "Every registered hub environment and the live tests, each with its newest results as the hub stored them. The hub reads an environment through its public address once a minute; the machine, the log access and the live tests report to the hub themselves. A result nobody renewed in time turns grey and is out of date.",
+  "manage": "Sources are registered and retired with a command of the agent tool, not on this page.",
+  "guide": "Guide: operations sources",
   "loading": "Loading…",
   "failed": "Sources not loaded: {reason}",
   "empty": "No source is registered yet.",
