@@ -303,7 +303,7 @@ def test_too_many_waiting_rows_hold_up_no_socket_that_wrote_none(
         _send(source, "run.ended", placement, "source", phase=PHASE, reason="source_left", seconds=1, bytes=6)
         assert wait_for(lambda: len(live.service._rows._rows) == 2)
         _send(target, "run.credit", placement, "target", phase=PHASE, n=1)
-        _send(target, "run.data", placement, "target", phase=PHASE, data="YQ==", more=False)
+        _send(target, "run.data", placement, "target", phase=PHASE, data="c2VhbGVk", more=False)
         _settled(live, target, placement)
         _send(source, "run.renew", placement, "target")  # its sender is read no further
         with pytest.raises(TimeoutError):
