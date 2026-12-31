@@ -226,8 +226,11 @@ SETTLE_LISTED = (
     "WITH o AS (SELECT g.id, g.reason AS was, t.re FROM unnest(%(ids)s::text[], %(reasons)s::text[],"
     " %(attempts)s::bigint[], %(ats)s::timestamptz[]) AS t(d, re, at, da)"
     " JOIN hub.gh_delivery_gap g ON g.hook = %(hook)s AND g.delivery_id = t.d"
+    # one probe of the unique index per listed refusal: the limit keeps the planner from reading the table whole
+    " LEFT JOIN LATERAL (SELECT true AS held FROM hub.github_delivery_raw r WHERE r.delivery_id = t.d LIMIT 1) h"
+    " ON true"
     " WHERE g.closed_at IS NULL AND t.at IS DISTINCT FROM g.attempt_id AND t.da >= g.delivered_at"
-    " AND NOT EXISTS (SELECT 1 FROM hub.github_delivery_raw r WHERE r.delivery_id = t.d))"
+    " AND h.held IS NULL)"
     " UPDATE hub.gh_delivery_gap g SET reason = o.re, closed_at = %(now)s, closed_by = 'settled' FROM o"
     " WHERE g.id = o.id AND g.closed_at IS NULL RETURNING o.was"
 )

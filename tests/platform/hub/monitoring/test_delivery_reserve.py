@@ -275,7 +275,11 @@ def test_the_content_is_read_after_the_last_ask_and_stored_through_the_route_s_c
     assert second[6:] == (lost.delivery.body, len(lost.delivery.body), True)
     assert "x-hub-signature-256" in first[5]
     assert "x-hub-signature-256" not in second[5]  # GitHub's answer proved it, no signature
-    assert counts(scene.watch)[("received", "push")] == 2
+    # counted `received` like a posted one, on the day of the read: the waits of the asks passed midnight
+    [[received]] = scene.watch.desk.rows(
+        "SELECT sum(count) FROM hub.github_delivery_count WHERE outcome = 'received' AND reason = 'push'"
+    )
+    assert received == 2
     scene.later(DAY)
     assert len(scene.source.reads) == 1
 

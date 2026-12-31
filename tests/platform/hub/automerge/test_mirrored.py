@@ -434,6 +434,7 @@ def test_a_lost_check_review_or_push_holds_its_repository_and_counts_as_lost_onc
     stored: Desk,
     owner: psycopg.Connection[Any],
     monkeypatch: pytest.MonkeyPatch,
+    *,
     event: str,
     closed_by: str,
     reason: str,
