@@ -62,6 +62,13 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
     // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
     'model_refused',
+    // a step the task waited for ended and the platform could not wake its agent for it (ADR-4685): a person looks at
+    // the task; the next prompt starts the next turn
+    'wake_undelivered',
+    // the platform is waking the agent for the end of a step (ADR-4685): it has not begun its turn yet; it ends by
+    // itself. `wake_unknown`: its computer is away, so whether it works is unknown
+    'wake_pending',
+    'wake_unknown',
     // the two waits below while nothing of the task works beside them (ADR-4783): paused, never "Running"
     'github_wait',
     'model_retry',

@@ -9,7 +9,7 @@ import pytest
 
 from agent_hub import signals
 from agent_hub.attention import jobs, store
-from agent_hub.attention.derive import OWN_WAITS
+from agent_hub.attention.derive import QUIET_WAITS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs import Job
 from agent_hub.orchestration import events
@@ -162,14 +162,14 @@ def test_a_wait_that_ends_by_itself_tells_nobody(situation: Situation) -> None:
         signals.configure()
     assert situation.kind(task) == ("blocked", "model_retry")
     assert seen == []
-    assert [events.kind_of(*wait) for wait in sorted(OWN_WAITS)] == [None, None]
+    assert {events.kind_of(*wait) for wait in QUIET_WAITS} == {None}
 
 
 def test_recheck_finds_a_session_whose_device_went_silent_without_a_word(
     situation: Situation, published: MemoryPublisher
 ) -> None:
     """ADR-4783: a task whose device is silent is not said to work; the record names when the device went silent."""
-    task, session = situation.working()
+    _task, session = situation.working()
     context = situation.hub.app.state.hub
     assert jobs.recheck(context) == 0
     situation.hub.clock.advance(60)

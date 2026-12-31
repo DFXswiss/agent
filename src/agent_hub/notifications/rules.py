@@ -114,8 +114,8 @@ from agent_hub.attention.derive import (
     BLOCKED,
     NEEDS_DECISION,
     OCCASIONS,
-    OWN_WAITS,
     QUESTION_TYPES,
+    QUIET_WAITS,
     WG_WIDE,
 )
 from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
@@ -352,8 +352,8 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
         return []
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
     # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`)
-    # and a wait that ends by itself within minutes notifies nobody of itself (`OWN_WAITS`)
-    waits = {reason for _category, reason in OWN_WAITS}
+    # and a wait that ends by itself within minutes notifies nobody of itself (`QUIET_WAITS`)
+    waits = {reason for _category, reason in QUIET_WAITS}
     passed = {ASSIGNED[1], *waits} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []

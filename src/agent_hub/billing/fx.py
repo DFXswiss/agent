@@ -22,6 +22,7 @@ once when it is booked and never again:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -90,7 +91,25 @@ def rate_for(connection: Connection, at: datetime) -> Rate | None:
 
 def equivalent(connection: Connection, at: datetime, amount_micro_usd: int) -> tuple[Any, ...]:
     """`(fx_n, fx_day, chf_per_usd_e8, amount_micro_chf)` of a booking (all None without any rate)."""
-    rate = rate_for(connection, at)
+    return converted(rate_for(connection, at), amount_micro_usd)
+
+
+RATES = (
+    "SELECT a.at, r.n, r.day, r.chf_per_usd_e8 FROM unnest(%s::timestamptz[]) AS a (at) CROSS JOIN LATERAL"
+    " (SELECT n, day, chf_per_usd_e8 FROM hub.fx_rate WHERE day <= (a.at AT TIME ZONE %s)::date"
+    " ORDER BY day DESC, n DESC LIMIT 1) r"
+)
+
+
+def rates_sent(connection: Connection, times: Sequence[datetime]) -> Callable[[], dict[datetime, Rate]]:
+    """`rate_for` of each of `times` in one read, its answer taken by the returned call, for a statement that goes out
+    in a pipeline; a time before the first rate has none."""
+    asked = connection.execute(RATES, (list(times), ZONE))
+    return lambda: {at: Rate(int(n), day, int(value)) for at, n, day, value in asked.fetchall()}
+
+
+def converted(rate: Rate | None, amount_micro_usd: int) -> tuple[Any, ...]:
+    """`equivalent` with the rate read before."""
     if rate is None:
         return (None, None, None, None)
     return (rate.n, rate.day, rate.chf_per_usd_e8, chf(amount_micro_usd, rate.chf_per_usd_e8))

@@ -50,7 +50,7 @@ every hub process) ends a session that stays longer:
   follows, `agent_runner.prompts.resume`, so an agent that never gets ready is left here): ended the same way, and the
   attempt goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When its turn ended
   to wait for a subagent or an operation at work below it, the attempt takes its last instruction again
-  (`recovery._repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
+  (`recovery.repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
   notice starts a session from the newest checkpoint (`recovery.resume_stalled`) - it never stands `failed` for it,
   except after a credit, budget, model-quota or model-switch pause, whose continuation only the device holds.
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
@@ -118,8 +118,9 @@ every hub process) ends a session that stays longer:
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
   holds until a later frame names it again or a complete heartbeat left it out, because a heartbeat may be split into
-  several frames and break off with its connection: only a later heartbeat over the same connection proves it complete
-  (`agent_hub.stream.presence.WHOLE`). A session no frame names is judged as of the newest complete heartbeat, so its
+  several frames and break off with its connection: only the next one with a load measurement over the same connection
+  proves it complete (`agent_hub.stream.presence.WHOLE`), and one of a device that could not read its sessions never
+  is. A session no frame names is judged as of the newest complete heartbeat, so its
   limits stand still until the next one (`Heard.late`), and what that heartbeat said counts however the device connects
   meanwhile. Without any for `HELD_SECONDS` (`agent_hub.stream.presence.UNSTEADY`) the newest frame counts instead, so
   a device whose connections end too soon hides no lost session for good. One last named over an earlier connection is
@@ -357,8 +358,9 @@ def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timede
 def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) -> datetime:
     """Since when the age of a transitional state counts for the hub's judgment (module docstring): from `worked`, the
     newest operation of a session that works (`worked_since`), and, for a state of `LAGGING` or one such an operation
-    moved, later by `lag`, what the reports of its device run behind (`report_lag`) - the hub judges a state only once
-    it holds the device's reports up to the end of the state's limit. A state that is not transitional keeps
+    moved, later by `lag`, the longer of what the reports of its device run behind (`report_lag`) and of the age of its
+    newest complete heartbeat (`Heard.late`) - the hub judges a state only once it holds the device's reports up to the
+    end of the state's limit. A state that is not transitional keeps
     `since`."""
     if state not in MAX_SECONDS or (state not in LAGGING and worked == since):
         return since
@@ -761,7 +763,7 @@ def _weighed(found: Watched, read: tuple[UUID, str, datetime], judgment: Judged,
     if found.state != STOPPING and (said.named != judgment.named or said.works):
         return None
     # the newest operation as the locked row shows it: one registered since the evidence was read counts too, here
-    # without the delay of the device's reports, which the next pass adds (`judged`)
+    # without the delay of the device's reports or of its complete heartbeats, which the next pass adds (`judged`)
     worked = proved_at(found.state, found.since, found.worked, now)
     return replace(found, since=max(judgment.since, worked), judgment=judgment, began=found.since)
 

@@ -54,7 +54,8 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 - `github_wait` and `model_retry` stand in the category `blocked`, state word `paused`, while nothing of the task works, and in `working`, state word `working`, while something works beside them.
 - So the state word, the overview, the lists, the task state and `hub_next` say the same of them.
-- They stay quiet: no notification, no event of an orchestrator, and a task that has one is not finished (`agent_hub.attention.derive.OWN_WAITS`).
+- They stay quiet: no notification, no event of an orchestrator, and a task that has one is not finished (`agent_hub.attention.derive.QUIET_WAITS`, one set with the wakes of [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)).
+- A task whose agent the hub is waking says `continues`, while the agent's device is silent `unknown`, and `person` once the hub gave up; all three keep the end of the step as their `since`, and `diagnose` names them with their own findings.
 - `since` of a wait that ends by itself is the beginning of its own reason, also after another such wait (`queued` to `starting`, `quota_wait` to `urgency_hold`), and what follows it begins with its end.
   Inside `working` `since` begins again when the next step changes, so work is not counted from before a wait; `seq` stays there.
 - Between two reasons a person has to act on `since` stays, as ADR-076 decided so that the lists keep their order: it says since when the task has needed somebody.
@@ -72,7 +73,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - The card "Agent" shows, for an open task no agent works on, the record's `since` (section 2), since when nothing of the task has run where that is earlier, and what the hub does next, below the state line with the reason.
 - A reason the page has no words for reads "Reason unknown"; the page never shows a code.
 - `task show` and `task wait` name `agent_reason`, `agent_since`, `stands_since`, `wait_until` and `hub_next`; the lists carry them with the record.
-- `diagnose --task` and the window of a task answer from the same `hub_next`; only `works` is `task_running` and healthy.
+- `diagnose --task` and the window of a task answer from the same record; of `hub_next` only `works` is `task_running` and healthy, and an agent the hub is waking keeps its healthy finding `task_waking` of ADR-4685.
 
 ### 5. The count
 

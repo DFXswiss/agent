@@ -356,6 +356,27 @@ def test_a_continuation_that_is_due_holds_the_wait(
     assert "reason" not in waited
 
 
+@pytest.mark.parametrize("reason", ["wake_pending", "wake_unknown"])
+def test_a_task_whose_agent_is_being_woken_has_not_settled(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """KONZEPT E-106: a step of the resting task ended and the hub wakes its agent for it (ADR-4685). A wait is no
+    end: `task wait` goes on, and settles once the platform gave up."""
+    task, _write = working_task(tool, hub, account)
+    hub.tasks[task]["task"] |= {"state": "idle", "state_reason": None}
+    record(hub, task, "blocked", reason)
+    queue(hub, task, [[]] * 8)
+    clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["timed_out"], waited["stop"]) == ("idle", True, None)
+    assert (waited["agent_state"], waited["agent_reason"]) == ("paused", reason)
+    record(hub, task, "blocked", "wake_undelivered")
+    queue(hub, task, [[]] * 8)
+    clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "60")[1]
+    assert (waited["timed_out"], waited["agent_state"]) == (False, "failed")
+
+
 def test_a_working_task_and_a_plain_idle_one_name_no_stop(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

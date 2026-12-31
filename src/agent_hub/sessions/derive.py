@@ -144,6 +144,16 @@ def model_stop_sql(task: str) -> str:
     )
 
 
+def moded_sql(task: str) -> str:
+    """SQL, a boolean: a person put the task whose ID is the SQL expression `task` into the working mode whose own
+    driver wakes its main session. The wakes, bounds and repeated instructions of ADR-4685 leave such a task as it was
+    (one lookup by the primary key of `hub.task_mode`); they need neither the mode nor any setting."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.task_mode moded WHERE moded.task_id = {task} AND moded.mode = 'coordinator'"
+        " AND moded.state = 'on')"
+    )
+
+
 def retry_until_sql(now: str) -> str:
     """SQL, an aggregate over rows of `hub.session`: the earliest continuation of a turn a model error ended that the
     runner scheduled for a live session (`retry_wait_until`, the item `session_wait` with the cause `model_retry`) and

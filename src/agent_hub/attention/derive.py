@@ -54,7 +54,7 @@ that an open question (rule 3a) comes before the record of every other rule but 
    2026-12-21), and the text names the time of the next check; a time that has passed counts as no wait
    (`store.read_inputs_all`: a runner restarted during a wait never reports its end). The category says whether
    something of the task works meanwhile (`Inputs.works`): `working` while a turn or an operation runs beside the wait,
-   else `blocked`, because a wait is never work (KONZEPT E-106, ADR-4783; `OWN_WAITS`);
+   else `blocked`, because a wait is never work (KONZEPT E-106, ADR-4783; `QUIET_WAITS`);
 3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
    rate limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`, FIX-02
    amendment 2026-12-11) → `model_retry` with the earliest such time, its category as in 3c: the session is idle, but
@@ -71,7 +71,15 @@ that an open question (rule 3a) comes before the record of every other rule but 
    (ref: the user it is assigned to); a task whose reason is a stop by the model provider
    (`agent_hub.sessions.derive.MODEL_STOP_REASONS`, ADR-4581: a live session of it ended its last turn because the
    provider refused the request, and rule 3d found no continuation due) → `blocked/model_refused` (ref: the main
-   session); a task with a link in a stored conflict that no session was told of past the
+   session); a task whose main session the hub could not wake for the end of a step it waited for
+   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up and the session began no turn since) →
+   `blocked/wake_undelivered` (ref: the main session); a task whose live main session is being woken for the end of a
+   step (`Inputs.wake_since`, ADR-4685: the hub's attempts still run) → `blocked/wake_pending` (ref: the main session),
+   or `blocked/wake_unknown` while the session's device is offline or retired, since nobody knows then what the session
+   does (KONZEPT E-106: a wait is neither work nor an end, and has its own reason with its cause and its beginning -
+   the `since` of both is the end of the step; both end by themselves, so neither notifies anybody, `QUIET_WAITS`);
+   a task with a link in a stored conflict that no session was told
+   of past the
    bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a link nobody read
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
@@ -99,7 +107,8 @@ task assigned to a person who has not begun), `merge` (its pull requests are fin
 `decision` (another decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked`
 record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
 card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
-low, ADR-1148; `blocked/github_wait` and `blocked/model_retry`, rules 3c and 3d), `pull` (`done/pull_*`: its pull
+low, ADR-1148; `blocked/github_wait` and `blocked/model_retry`, rules 3c and 3d; `blocked/wake_pending` and
+`blocked/wake_unknown`: its agent is being woken for the end of a step, ADR-4685), `pull` (`done/pull_*`: its pull
 request lacks something other than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its
 turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`: nobody started an agent on it) and `working`.
 Each lies in exactly one overview, so the start page, the task overview and the tools count the same tasks.
@@ -194,6 +203,9 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "urgency_hold",
                 "pulls_unfinished",
                 "model_refused",
+                "wake_undelivered",
+                "wake_pending",
+                "wake_unknown",
                 "github_wait",
                 "model_retry",
             ),
@@ -313,6 +325,19 @@ MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
 request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
 platform is due (rule 3d comes first): nothing goes on by itself, so somebody must push it. It comes before the pull
 requests of the task: what they lack waits for the agent that stands still."""
+WAKE_UNDELIVERED: Outcome = (BLOCKED, "wake_undelivered")
+"""Rule 6 (ADR-4685): a step the idle task waited for ended, and the hub could not wake its main session for it within
+its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. The next turn of the session ends
+it."""
+WAKE_PENDING: Outcome = (BLOCKED, "wake_pending")
+"""Rule 6 (ADR-4685, KONZEPT E-106): a step the idle task waited for ended, and the hub is waking its main session for
+it. No agent works yet and the task is not finished: a wait of its own, which ends with the session's next turn or, once
+the attempts are used up, as `WAKE_UNDELIVERED`."""
+WAKE_UNKNOWN: Outcome = (BLOCKED, "wake_unknown")
+"""The same while the device of the main session is offline or retired: whether the agent works is unknown."""
+WAKES = frozenset({WAKE_PENDING, WAKE_UNKNOWN})
+"""The wait for the wake of an agent, which begins with the end of the step the agent is woken for
+(`Inputs.wake_since`)."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -331,9 +356,12 @@ by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21); `working` 
 MODEL_RETRY: Outcome = (BLOCKED, "model_retry")
 """The platform continues by itself at `wait_until` a turn a model error ended (FIX-02 amendment 2026-12-11);
 `working` while something else of the task works."""
-OWN_WAITS = frozenset({GITHUB_WAIT, MODEL_RETRY})
-"""The `blocked` records of a wait that ends by itself within minutes (rules 3c and 3d): nobody is told of one, no
-orchestrator is woken, and the task is not finished (`agent_hub.tasks.completion`)."""
+QUIET_WAITS = WAKES | {GITHUB_WAIT, MODEL_RETRY}
+"""The `blocked` records of a wait that ends by itself within minutes (rules 3c, 3d and the wakes of rule 6): no
+occasion of theirs notifies a person (`agent_hub.attention.store`), wakes an orchestrator
+(`agent_hub.orchestration.events`) or closes the task (`agent_hub.tasks.completion`)."""
+PAUSED_REASONS = (QUOTA_WAIT[1], URGENCY_HOLD[1], *sorted(reason for _category, reason in QUIET_WAITS))
+"""The `blocked` reasons of a task that goes on by itself: the situation and the state word `paused`."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -363,7 +391,7 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
-        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1], URGENCY_HOLD[1], GITHUB_WAIT[1], MODEL_RETRY[1])),
+        SITUATION_PAUSED: (BLOCKED, PAUSED_REASONS),
         SITUATION_PULL: (DONE, PULL_LACKS),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
@@ -407,7 +435,7 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
             {
                 # the session stands still until the platform goes on with it (P1 of 2026-12-22: a task refused with a
                 # `429` must not say `working` while nothing runs)
-                **dict.fromkeys((QUOTA_WAIT[1], URGENCY_HOLD[1], GITHUB_WAIT[1], MODEL_RETRY[1]), "paused"),
+                **dict.fromkeys(PAUSED_REASONS, "paused"),
                 "": "failed",
             }
         ),
@@ -426,8 +454,8 @@ helpers work), `result` (the agent ended its turn), `question` (a person must an
 or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
 something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
 computer or starts), `failed` (stuck), `paused` (it waits for model quota or for GitHub's quota, the platform continues
-a turn a model refusal ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an
-agent on it).
+a turn a model refusal ended at a known time, the urgency rule holds it, or its agent is being woken for the end of a
+step), `closed` and `none` (nobody started an agent on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
@@ -665,6 +693,14 @@ class Inputs:
     pulls_unfinished: bool = False
     """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6)."""
+    wake_undelivered: bool = False
+    """The hub gave up waking the main session for the end of a step, and the session began no turn since (ADR-4685,
+    rule 6)."""
+    wake_since: datetime | None = None
+    """Since when the hub is waking the live main session: the end of the oldest step it has not been told of and began
+    no turn since (ADR-4685, rule 6), None while it is not."""
+    main_device_away: bool = False
+    """The main session's device is offline or retired: what the session does is unknown (KONZEPT E-106)."""
     pull_open: bool = False
     """The task opened a pull request that is neither merged nor closed (`hub_next`); of an idle task not one the hub
     already knows as merged or closed although its link has no outcome yet."""
@@ -675,8 +711,8 @@ class Inputs:
     """An operation of the task is machine work that runs now: a test whose computer runs it, or an operation
     `executing` that waits for nothing itself (`agent_hub.attention.store.WAITING_TYPES`)."""
     silent_since: datetime | None = None
-    """Since when a device is offline or retired on which the task's turn, start, operation, test or own wait depends:
-    nobody knows whether it goes on. None while none is."""
+    """Since when a device is offline or retired on which the task's turn, start, operation, test, wake or own wait
+    depends: nobody knows whether it goes on. None while none is."""
     prompt_waits: bool = False
     """The task rests, its main session is live and holds a prompt that no turn took yet: the hub hands it on."""
     closes: bool = False
@@ -788,8 +824,12 @@ def _quota(inputs: Inputs) -> Attention:
 
 
 def _held_pulls(inputs: Inputs) -> Outcome | None:
-    """Rule 6: what holds the task's pull requests before the merge - an untold conflict, then an escalation of the
-    hub's supervision (ADR-1490)."""
+    """Rule 6: what holds the task before the merge of its pull requests - a wake that did not reach it or is on its way
+    (ADR-4685), an untold conflict, then an escalation of the hub's supervision (ADR-1490)."""
+    if inputs.wake_undelivered:
+        return WAKE_UNDELIVERED
+    if inputs.wake_since is not None and live(inputs.main_state):
+        return WAKE_UNKNOWN if inputs.main_device_away else WAKE_PENDING
     if inputs.conflict_untold:
         return CONFLICT_UNTOLD
     return PULLS_UNFINISHED if inputs.pulls_unfinished else None

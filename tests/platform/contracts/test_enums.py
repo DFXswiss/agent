@@ -262,6 +262,9 @@ DECIDED_AUDIT = (
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
+# ADR-4755: a platform operator registers or ends an operations source
+ADR4755_AUDIT = "ops_source.create ops_source.retire"
+
 ADR544_AUDIT = "terminal.connect terminal.close"
 # ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
 ADR904_S2C_AUDIT = "mailbox.use"
@@ -381,6 +384,8 @@ HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
 """ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
+STEP_WAKE_AUDIT = "session.wake session.wake_undelivered"
+"""ADR-4685 (contracts/changes/STEP-WAKE.md): the hub told a main session the end of a step, or gave that up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
@@ -452,6 +457,7 @@ SPEC_ATTENTION = {
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
         " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
         " github_wait model_retry",  # ADR-4783: while nothing of the task works beside the wait
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
@@ -988,11 +994,13 @@ SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
     " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
     " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
-    " protected_path merge_method approvals named_checks quiet_time executor_unavailable out_of_scope"
-    " constraints_unjudged refused outdated stopped"
+    " protected_path merge_method approvals named_checks quiet_time heavy_rows summary_missing"
+    " ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope constraints_unjudged"
+    " refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the
-order the hub checks them, then the reasons a hand-over to the merge executor fails (WP-29a), then the outcomes."""
+order the hub checks them, then what holds only the Ready of a draft, then the reasons a hand-over to the merge executor
+fails (WP-29a), then the outcomes."""
 
 
 def test_milestone_reasons(contracts: Contracts) -> None:

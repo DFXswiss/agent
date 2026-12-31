@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["source_id", "uuid"],
+    ["kind", "text"],
+    ["state", "text"],
+    ["colour", "text"],
+    ["value", "jsonb"],
+    ["measured_at", "timestamp with time zone"],
+    ["received_at", "timestamp with time zone"],
+    ["stale_at", "timestamp with time zone"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["source_id", "kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "writer": [
+      "replaced, never deleted (E-66, ADR-4755)"
+    ]
+  }
+}

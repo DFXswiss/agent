@@ -932,6 +932,17 @@ RECORDS = {
         " least 15 minutes; a higher urgency lifts the pause at once when the quota reaches its threshold, and urgent"
         " always does (agent-platform task edit --task {task} --urgency urgent)."
     ),
+    ("blocked", "wake_pending"): (
+        "A step the session waited for has ended; the platform is waking the session, which goes on by itself."
+    ),
+    ("blocked", "wake_unknown"): (
+        "A step the session waited for has ended, but the session's device is not reachable: whether the session works"
+        " is unknown. The platform wakes it when the device is back; after an hour without it the task counts as stuck."
+    ),
+    ("blocked", "wake_undelivered"): (
+        "The task is stuck: a step the session waited for has ended, but the platform could not wake the session for it"
+        " and has given up. A prompt continues it."
+    ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
@@ -975,9 +986,8 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
     # a wait is no work, and what nobody knows is said as such (KONZEPT E-106)
     stands = {"continues": "task_continues", "unknown": "task_unknown"}.get(str(hub_next(answer)))
-    if stands is not None and state in ("working", "idle"):
-        return REASONS[stands]
-    return STATES.get(str(state), WORKS)
+    waits = stands is not None and state in ("working", "idle")
+    return REASONS[str(stands)] if waits else STATES.get(str(state), WORKS)
 
 
 def window_log(account: Account, local: Local, task: str, rounds: int | None = None) -> dict[str, Any]:

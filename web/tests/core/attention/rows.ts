@@ -43,6 +43,8 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'blocked/github_wait': served('paused', 'paused', 'no_agent', 'paused'),
   'blocked/model_retry': served('paused', 'paused', 'no_agent', 'paused'),
   'blocked/urgency_hold': served('paused', 'paused', 'no_agent', 'paused', 'urgency'),
+  'blocked/wake_pending': served('paused', 'paused', 'no_agent', 'paused'),
+  'blocked/wake_unknown': served('paused', 'paused', 'no_agent', 'paused'),
   'working/queued': served('starting', 'starting', 'working', 'working'),
   'working/starting': served('starting', 'starting', 'working', 'working'),
   'working/quota_wait': served('paused', 'paused', 'working', 'working'),

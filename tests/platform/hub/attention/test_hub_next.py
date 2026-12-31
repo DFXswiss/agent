@@ -17,7 +17,7 @@ from agent_hub.attention import store
 from agent_hub.attention.derive import (
     CATEGORIES,
     HUB_NEXT,
-    OWN_WAITS,
+    QUIET_WAITS,
     UNNAMED_REASONS,
     Attention,
     Inputs,
@@ -59,6 +59,10 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         (Attention("working", "github_wait", wait_until=AT), "working", {"turn_runs": True}, "works"),
         (Attention("blocked", "quota_wait"), "idle", {}, "continues"),
         (Attention("blocked", "urgency_hold"), "idle", {}, "continues"),
+        # the hub wakes the agent for the end of a step (ADR-4685), knows nothing while its device is away, or gave up
+        (Attention("blocked", "wake_pending"), "idle", {"wake_since": AT, "pull_open": True}, "continues"),
+        (Attention("blocked", "wake_unknown"), "idle", {"wake_since": AT, "silent_since": AT}, "unknown"),
+        (Attention("blocked", "wake_undelivered"), "idle", {"pull_open": True}, "person"),
         # the scheduler takes the task to another device by itself
         (Attention("blocked", "device_failed"), "scheduling", {}, "continues"),
         (Attention("blocked", "device_unreachable"), "scheduling", {}, "continues"),
@@ -114,7 +118,7 @@ def test_a_wait_beside_something_that_works_is_work_and_alone_a_wait(field: str,
             shown["work_state"],
             hub_next(inputs, record),
         ) == expected
-        assert ((record.category, record.reason) in OWN_WAITS) is (expected is waiting)
+        assert ((record.category, record.reason) in QUIET_WAITS) is (expected is waiting)
 
 
 def test_no_record_says_that_it_works_and_that_it_waits() -> None:
@@ -218,6 +222,21 @@ def test_a_wait_begins_with_its_own_reason(before: tuple[str, str, str], after: 
     found = _store(current, after, task_state="starting" if after.reason == "starting" else "idle")
     assert found.since == (AT if begins else STARTED)
     assert (found.stands_since, found.cause_since) == (STARTED, STARTED)
+
+
+def test_a_wake_begins_with_the_end_of_its_step_also_once_the_hub_gave_it_up() -> None:
+    """ADR-4685: both reasons of the wake and the reason after a wake in vain name the end of the step; any other
+    reason after it begins with its own, and another wait beside a wake is not taken for it."""
+    ended = AT - timedelta(minutes=5)
+    rests = replace(STORED, category="done", reason="idle", hub_next="nothing", stands_since=STARTED)
+    pending = _store(rests, Attention("blocked", "wake_pending"), wake_since=ended)
+    assert (pending.since, pending.seq, pending.stands_since) == (ended, rests.seq + 1, STARTED)
+    unknown = _store(pending, Attention("blocked", "wake_unknown"), wake_since=ended, silent_since=AT)
+    assert (unknown.since, unknown.hub_next) == (ended, "unknown")
+    for wait in (pending, unknown):
+        assert _store(wait, Attention("blocked", "wake_undelivered")).since == ended
+        assert _store(wait, Attention("blocked", "conflict_untold")).since == AT
+        assert _store(wait, Attention("blocked", "github_wait", wait_until=AT), wake_since=ended).since == AT
 
 
 def test_a_test_the_hub_cannot_see_is_neither_work_nor_a_standstill() -> None:

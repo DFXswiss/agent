@@ -1185,7 +1185,8 @@ commands and options as `agent-platform <group> --help` lists them):
     or the task's `urgency_hold` naming the session,
     which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
     and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26);
-    else it is `task_running` while the hub's attention record says that an agent works (`hub_next` `works`, or none from an older hub),
+    then the task's attention record decides (ADR-4685): `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, each with the record's `since`, the last two not healthy;
+    else it is `task_running` while that record says that an agent works (`hub_next` `works`, or none from an older hub),
     and otherwise what the hub does next with the task that stands still (ADR-4783), never healthy: `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull`, `task_rests` or `task_unknown`;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
