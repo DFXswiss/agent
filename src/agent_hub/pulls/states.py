@@ -21,7 +21,8 @@ the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pu
   failed for another reason than GitHub's rate limit: the rows are those of the read before. One the App cannot reach
   is named to an admin only (ADR-3765).
 - `unreadable_total`, `unreadable`, `pending_total` and `pending`, on the first page alone: what `open-counts` says of
-  the repositories outside its totals (`agent_hub.pulls.shown.outside`), the names to an admin only.
+  the repositories outside its totals (`agent_hub.pulls.shown.outside`), the names to an admin only. The request reads
+  them as the job `pulls.covered_repos` stored them in its newest pass, and counts and lists no repository for them.
 
 `GET .../pulls/summary` stays the list of the core repositories: its readers take it as that.
 """
@@ -107,11 +108,16 @@ REPOS: LiteralString = (
     " ELSE 'failing' END,"
     " CASE WHEN c.state = 'covered' THEN NULL ELSE c.state END, c.read_at FROM hub.covered_repo c"
     " WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s)"
-    " AND (c.state <> 'covered' OR c.reconciled_at IS NOT NULL) AND " + UNLISTED + " ORDER BY full_name"
+    " AND (c.state <> 'covered' OR c.reconciled_at IS NOT NULL) AND "
+    + UNLISTED
+    + " ORDER BY 2, full_name LIMIT %(limit)s"
 )
-"""The repositories of an organization with whether they are display-only and the state of their read; a covered one
-that lost its App has that as its read error. A listed core repository the hub reads only for the overview
-(`coordinated` false) is one of them, as its rows are in `STATES`."""
+"""The first `REPOS_MAX` repositories of an organization with whether they are display-only and the state of their
+read, the coordinated core repositories first and each kind by name; a covered one that lost its App has that as its
+read error. A listed core repository the hub reads only for the overview (`coordinated` false) is one of them, as its
+rows are in `STATES`."""
+REPOS_MAX = 500
+"""The repositories `repos` names at most: `maxItems` of `repos` in the contract of the route."""
 
 
 def _review(result: str | None, on_head: bool) -> dict[str, Any]:
@@ -147,9 +153,11 @@ def _row(row: Sequence[Any], wgs: frozenset[UUID]) -> dict[str, Any]:
 
 
 def _repos(connection: Connection, org_id: UUID, names: bool) -> list[dict[str, Any]]:
-    """The repositories of the first page; with `names` also those the App cannot reach."""
+    """The repositories of the first page by name, at most `REPOS_MAX` (`REPOS`: beyond that the coordinated core
+    repositories stay and the last covered ones by name are left out); with `names` also those the App cannot reach."""
     states = ["covered", *(["not_installed", "forbidden"] if names else [])]
-    rows = connection.execute(REPOS, {"org": org_id, "held": list(HELD), "states": states}).fetchall()
+    asked = {"org": org_id, "held": list(HELD), "states": states, "limit": REPOS_MAX}
+    rows = connection.execute(REPOS, asked).fetchall()
     return [
         {
             "repo": name,
@@ -158,7 +166,7 @@ def _repos(connection: Connection, org_id: UUID, names: bool) -> list[dict[str, 
             "read_error": error,
             "read_at": overview.time_of(read_at),
         }
-        for name, display_only, reader, error, read_at in rows
+        for name, display_only, reader, error, read_at in sorted(rows, key=lambda row: str(row[0]))
     ]
 
 

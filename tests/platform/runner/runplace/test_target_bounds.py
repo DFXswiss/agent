@@ -96,6 +96,9 @@ class Runs:
                 raise self.refuse
             return SimpleNamespace(id="vm-1", holder=holder)
 
+        async def open_volume(_vm: Any, _task_id: str) -> None:
+            """The task volume opens."""
+
         async def delete(vm: Any, *, reason: str) -> None:
             self.deleted.append(reason)
 
@@ -107,6 +110,7 @@ class Runs:
 
         self.workvms = SimpleNamespace(
             obtain=obtain,
+            open_volume=open_volume,
             delete=delete,
             deps=SimpleNamespace(scratch=scratch),
             run_lifetime=run_lifetime,

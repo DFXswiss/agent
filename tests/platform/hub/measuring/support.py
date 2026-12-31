@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
 from agent_hub.dfx_app import results
+from agent_hub.dfx_app.pending import Pending
+from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import writer
 from agent_hub.pulls import lists
 
@@ -58,8 +60,12 @@ class GitHub:
     own: str | None = None
     text: str = ""
     seen: results.Seen = field(default_factory=lambda: results.Seen(CORE))
+    org: str = ""
+    pending: Pending = field(init=False)
+    """The hub's record of open refreshes: what `keep` took, or that of a test's database."""
 
     def __post_init__(self) -> None:
+        self.pending = lambda _org, _repo, commit, _number: commit == self.own
         self.develop(self.files)
 
     def develop(self, files: Files) -> str:
@@ -68,7 +74,8 @@ class GitHub:
         self.refs["develop"] = self._commit(files, (head,) if head else (), "develop")
         return self.refs["develop"]
 
-    def repository(self, _org: str, name: str) -> writer.Repository:
+    def repository(self, org: str, name: str) -> writer.Repository:
+        self.org = org
         self.seen = results.Seen(CORE)  # each has a client of its own
         return writer.Repository(self, name)
 
@@ -76,8 +83,15 @@ class GitHub:
         """What the hub keeps of a pass, for the tests without its database."""
         self.own, self.text = commit, text
 
-    def kept(self, commit: str, number: int) -> None:
-        self.seen.kept(commit, number)
+    def record(self, commit: str, keep: Callable[[], None]) -> None:
+        assert self.seen.made(commit), commit
+        keep()
+
+    def recover(self, commit: str, number: int) -> None:
+        """As `provider.ScopedClient.recover`, with the record of the test (`pending`)."""
+        if not self.pending(self.org, CORE, commit, number):
+            raise DfxAppError("recovery_refused")
+        self.seen.recovers(commit, number)
 
     def branch(self) -> Commit:
         return self.commits[self.refs[results.BRANCH]]

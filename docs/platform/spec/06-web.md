@@ -405,7 +405,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518)
     - figures of the counted repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
     - below the cards the number of the counted repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure; that number is no link, because the hub has no list of exactly these repositories
-    - below it the sentence on the repositories the hub cannot read or has not read completely yet, with the link to the table that names them (`Unreadable`)
+    - below it the sentence on the repositories the hub cannot read and the one on those it has not read completely yet, each with the link to the table that names them (`Unreadable`)
+    - the link stands only for an admin of the organization, whom the hub names them (`unreadable`, `pending`); the table lists each after the counted ones with its reason: `archived`, `not_installed`, `forbidden`, and for one not read completely yet `not_read_yet`, `read_failing` or `budget_pause`
     - a setting without a repository shows its sentence in place of these figures, with the link to the list of the release pull requests
     - figures of the pull requests linked to tasks of the workgroup (`counts` of `GET /v1/workgroups/{wg}/pr-links?state=open`): open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen; with an unknown state one figure per reason
     - refresh: the figures of the setting's repositories and those of the linked ones are read again by the same means, each one read at a time with at most one follow-up: on every live frame `pulls`, every 20 s while the page is visible, when it becomes visible or its window gets the focus again, and after a reconnect (`useOrgRead`, `linkFigures.ts`)
@@ -4004,6 +4005,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
   One the states do not list in a repository whose newest read failed (the reader `failing`) is `no_row`.
+  A row of such a repository is that of the read before: it carries the reader `failing`, and the row says so in one
+  sentence, as it does for a reader that is `throttled` or `not_configured` (`pulls.reader.failing`).
   The states name a repository the hub cannot read to an admin of the organization alone, so any other member reads
   `not_kept` for its pull requests.
   Rows show open /

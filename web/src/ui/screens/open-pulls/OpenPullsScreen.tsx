@@ -19,7 +19,9 @@
 // The hub counts the repositories of the setting first and in its order, then the core repositories it does not name and
 // every other repository of a GitHub owner with an active webhook into the hub, all alike. One of such an owner that it
 // cannot read, or an archived one, is in no figure: the pages say how many there are (`Unreadable`), and an admin of the
-// organization, whom the hub tells their names, finds each with its reason at the end of the sub-page's table.
+// organization, whom the hub tells their names, finds each with its reason at the end of the sub-page's table. The same
+// holds for one the hub has not read completely yet: its number for everybody, and for an admin its name with the
+// reason (the first read runs, the newest try failed, or the hub waits for GitHub's rate limit) after the others.
 //
 // The organization and the repository are the hub's `owner/name` split at its first slash for display only
 // (`splitRepo`), in the casing the hub answers; the key of a row, its `data-repo` and the search keep the full
@@ -448,31 +450,35 @@ export function Empty() {
 /** How many repositories stand outside every figure because the hub cannot read them or they are archived; nothing
  *  without one. An admin of the organization, whom the hub tells their names, gets the way to the page that lists each
  *  with its reason (`to`); any other member reads the number alone. A second sentence says how many the hub has not read
- *  completely yet. */
+ *  completely yet, with the same way for an admin, whom the hub names these as well. */
 export function Unreadable({ counts, to }: { readonly counts: OpenCounts; readonly to?: string }) {
   const { t, locale } = useI18n();
+  const way = (named: number, testId: string) =>
+    to !== undefined &&
+    named > 0 && (
+      <>
+        {' '}
+        <Link
+          to={to}
+          className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
+          data-testid={testId}
+        >
+          {t('repos.open.unreadable.link')}
+        </Link>
+      </>
+    );
   return (
     <>
       {counts.unreadableTotal > 0 && (
         <p className="text-sm text-yellow-800" data-testid="open-pulls.unreadable" data-total={counts.unreadableTotal}>
           {t('repos.open.unreadable', { count: formatNumber(counts.unreadableTotal, locale) })}
-          {to !== undefined && counts.unreadable.length > 0 && (
-            <>
-              {' '}
-              <Link
-                to={to}
-                className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
-                data-testid="open-pulls.unreadable.link"
-              >
-                {t('repos.open.unreadable.link')}
-              </Link>
-            </>
-          )}
+          {way(counts.unreadable.length, 'open-pulls.unreadable.link')}
         </p>
       )}
       {counts.pendingTotal > 0 && (
         <p className="text-sm text-gray-600" data-testid="open-pulls.pending" data-total={counts.pendingTotal}>
           {t('repos.open.pending', { count: formatNumber(counts.pendingTotal, locale) })}
+          {way(counts.pending.length, 'open-pulls.pending.link')}
         </p>
       )}
     </>
@@ -692,9 +698,11 @@ export function FormerAllOpenPulls() {
   return <Former to={(org) => allReposPath(org)} />;
 }
 
-/** A row of the full table: a repository with its count, or one the hub cannot read with the hub's `reason`. */
+/** A row of the full table: a repository with its count, or one outside the figures with the hub's `reason`: one the
+ *  hub cannot read, or (`pending`) one it has not read completely yet. */
 interface RepoLine extends OpenCount {
   readonly reason: string | null;
+  readonly pending?: boolean;
 }
 
 /** The texts of the reasons the hub gives (`UnreadableRepo`); any other one reads as a failed read. */
@@ -704,10 +712,19 @@ const UNREADABLE_REASONS: Readonly<Record<string, string>> = {
   forbidden: 'repos.read.error.forbidden',
 };
 
-/** The rows of the full table: the counted repositories in the hub's order, then the ones it cannot read. */
+/** The texts of the reasons of a repository the hub has not read completely yet; any other one reads as not read yet. */
+const PENDING_REASONS: Readonly<Record<string, string>> = {
+  not_read_yet: 'repos.open.reason.not_read_yet',
+  read_failing: 'repos.open.reason.read_failing',
+  budget_pause: 'repos.open.reason.budget_pause',
+};
+
+/** The rows of the full table: the counted repositories in the hub's order, then the ones it cannot read, then the
+ *  ones it has not read completely yet. */
 const repoLines = (counts: OpenCounts): RepoLine[] => [
   ...counts.repos.map((item) => ({ ...item, reason: null })),
   ...counts.unreadable.map(({ name, reason }) => ({ repo: name, open: null, reason })),
+  ...counts.pending.map(({ name, reason }) => ({ repo: name, open: null, reason, pending: true })),
 ];
 
 /** One row of the full table: the organization, the repository and its count, as a row of the landing page shows
@@ -735,6 +752,14 @@ function OpenPullLine({ item }: RowProps<RepoLine>) {
         <span className="ml-auto text-right text-sm tabular-nums text-gray-700" data-testid="open-pulls.all.open">
           <span className="sr-only">{t('repos.open.column.open')}: </span>
           <Count open={item.open} />
+        </span>
+      ) : item.pending === true ? (
+        <span
+          className="ml-auto min-w-0 text-right text-sm text-gray-700 [overflow-wrap:anywhere]"
+          data-testid="open-pulls.all.pending"
+          data-reason={item.reason}
+        >
+          {t(PENDING_REASONS[item.reason] ?? 'repos.open.reason.not_read_yet')}
         </span>
       ) : (
         <span

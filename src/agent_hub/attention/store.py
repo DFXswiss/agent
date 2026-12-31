@@ -563,6 +563,9 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
         # continuation ended or the task came back to it after a pause
         seq, since = current.seq + 1, captured if step else read.state_at
+    elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
+        # the same record for another stop: the one that held before ended and an older one still holds
+        seq, since = current.seq, read.state_at
     elif derived.category != current.category:
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:

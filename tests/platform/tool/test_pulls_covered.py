@@ -117,7 +117,8 @@ def test_the_open_pull_requests_without_a_task(tool: Tool, hub: HubFake, account
     device_link(hub, account, task, "Else/Where", 1)
     covered_pull(hub, org, "Else/Where", 1)  # linked, though the hub's row names no task
     covered_pull(hub, org, "Else/Where", 2, mergeable="clean")
-    covered_pull(hub, org, "Else/Where", 3, task={"id": uuid7(), "number": 4})
+    titled = {"id": uuid7(), "number": 4}
+    covered_pull(hub, org, "Else/Where", 3, task=titled)  # a task the hub read from the title, and no link
     covered_pull(hub, org, "Else/Where", 4, task_hidden=True)  # a task the caller may not read is a task
     covered_pull(hub, org, "Else/Where", 5, state="merged")
     core_pull(hub, org, "Octo/Core-1", 6)
@@ -131,9 +132,18 @@ def test_the_open_pull_requests_without_a_task(tool: Tool, hub: HubFake, account
     }
     item = shown[("else/where", 2)]
     assert (item["org_id"], item["status_error"], item["url"]) == (org, None, "https://github.com/else/where/pull/2")
+    # Review of #4518: number 3 was in neither list, since its row names a task and no link names it
+    (unlinked,) = listed["without_link"]
+    assert (unlinked["repo"], unlinked["number"], unlinked["task"]) == ("else/where", 3, titled)
+    assert (unlinked["org_id"], unlinked["url"]) == (org, "https://github.com/else/where/pull/3")
+    assert (unlinked["merge_state"], unlinked["status_error"]) == ("conflict", None)
     assert listed["unread"] == []
     # five open rows in pages of two, each page once
     assert ["after" in query for query in states_paths(hub)] == [False, True, True]
+    # a link takes number 3 out of `without_link`, as one takes number 1 out of `without_task`
+    device_link(hub, account, task, "Else/Where", 3)
+    again = tool.run("pr", "list", "--org", org)[1]
+    assert (again["without_link"], len(again["without_task"]), len(again["links"])) == ([], 2, 2)
     # every link: as well; a list of other links, and one without states: not
     assert len(tool.run("pr", "list", "--org", org, "--all")[1]["without_task"]) == 2
     for option in ("--unknown", "--obligations", "--no-status"):
@@ -219,6 +229,7 @@ def test_a_hub_without_the_route_and_answers_of_another_form(tool: Tool, hub: Hu
     index(hub).older_covered = True
     older = tool.run("pr", "list", "--org", org)[1]
     assert (older["links"][0]["status_error"], older["without_task"], older["unread"]) == ("not_kept", [], [])
+    assert older["without_link"] == []
     assert (older["unreadable_total"], older["pending_total"]) == (None, None)
     index(hub).older_covered = False
     whole = {"pulls": [row], "repos": [], **NOTHING_OUTSIDE, "more": False, "next": None}
@@ -256,7 +267,7 @@ def test_a_covered_repository_is_no_core_one(tool: Tool, hub: HubFake, account: 
     commands: tuple[tuple[str, ...], ...] = (
         ("pr", "fix-conflicts", "Else/Where#5"),
         ("pr", "merge", "Else/Where#5", "--wg", wg),
-        ("pr", "ci-start", "Else/Where#5", "--head", "a" * 40, "--check", "unit"),
+        ("pr", "ci-start", "Else/Where#5", "--head", "a" * 40, "--check", "unit"),  # ADR-4552: at least one name
     )
 
     def answers() -> list[Any]:

@@ -27,8 +27,6 @@ from agent_hub.webhooks.deliveries import repo_of
 LOG = logging.getLogger("agent_hub.pulls")
 CHECKS = frozenset({"check_run", "check_suite", "status"})
 READS = frozenset({"pull_request_review", "pull_request_review_comment"})
-_NO_CHECKS = {"ci": "none", "rollup": None, "mergeable": None, "mergeable_current": False}
-"""What a head has before GitHub was asked for it."""
 _FIELDS = (
     "title",
     "author",
@@ -67,7 +65,7 @@ def _pull_request(connection: Any, repo: store.Repo, payload: Mapping[str, Any],
         return
     values: dict[str, Any] = {name: fields[name] for name in _FIELDS}
     if before is not None and before["head_sha"] != fields["head_sha"]:
-        values |= _NO_CHECKS
+        values |= store.NO_CHECKS
     elif before is not None and before["base"] != fields["base"]:
         values["mergeable_current"] = False
     values["due_at"] = store.soon(before, now)

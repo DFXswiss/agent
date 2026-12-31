@@ -16,10 +16,12 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_doubles.github import webhooks
+from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
 from agent_hub.pulls import review_source, shown
 from agent_hub.pulls import store as core_store
-from agent_hub.pulls.covered import reader, store
+from agent_hub.pulls.covered import delivery, reader, store
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.records import outside
 from tests.platform.fixtures.a38_review_comments import generate as comments
@@ -248,6 +250,216 @@ def test_a_delivery_during_a_read_makes_it_due_again(scene: Scene, monkeypatch: 
     assert scene.due() == 60
 
 
+def delivered(scene: Scene, action: str, *, head: str = REVIEWED, **change: Any) -> None:
+    """GitHub delivers a `pull_request` event of number 11 now, as the double sends it."""
+    github = Repo("Second-Org", "App", 7, 71, "Organization", True, "main", None, 0)
+    github.refs |= {"refs/heads/feat/invented": head, "refs/heads/main": "d" * 40}
+    values: dict[str, Any] = {
+        "number": 11,
+        "id": 1211,
+        "title": scene.github.repos[NAME].pulls[11].title,
+        "body": None,
+        "head": "feat/invented",
+        "base": "main",
+        "draft": False,
+        "state": "open",
+        "user": "dev-one",
+        "created": 1000,
+    }
+    at = int(scene.world.clock().timestamp())
+    payload = webhooks.pull_request(github, Pull(**{**values, **change}), action, at)
+    with scene.world.writer.transaction():
+        delivery.from_delivery(scene.world.writer, "pull_request", payload, scene.world.clock())
+
+
+def during_the_read(scene: Scene, monkeypatch: pytest.MonkeyPatch, arrives: Any, *, gone: bool = False) -> None:
+    """GitHub answers the next full read of number 11 as it was asked, and `arrives` happens before the answer is
+    stored; with `gone` the answer is that GitHub has no such pull request. Every later read is as before."""
+    asks = scene.reader._pull
+
+    async def meanwhile(asked: store.Repo, number: int) -> Any:
+        monkeypatch.setattr(scene.reader, "_pull", asks)
+        answer = await asks(asked, number)
+        arrives()
+        return None if gone else answer
+
+    monkeypatch.setattr(scene.reader, "_pull", meanwhile)
+    store.mark(scene.world.writer, scene.world.repo(NAME), [11], scene.world.clock())
+    scene.run(60)
+
+
+def test_a_read_does_not_reopen_what_a_delivery_closed_meanwhile(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #4518: the answer of a full read was written over whatever the row held. Red before: `open` again."""
+    scene.run()
+    scene.world.clock.advance(60)
+    at = int((scene.world.clock() + timedelta(seconds=60)).timestamp())
+    during_the_read(scene, monkeypatch, lambda: delivered(scene, "closed", state="closed", closed=at))
+    assert scene.world.pull(11, "state, due_at, merge_ready") == ("closed", None, False)
+    assert scene.failure() == ("covered", None, None)
+    # the next reconciliation lists it as GitHub has it by then
+    del scene.github.repos[NAME].pulls[11]
+    scene.run(300)
+    assert scene.world.pull(11, "state") == ("closed",)
+    assert dict(scene.world.countable())[NAME]
+
+
+def test_a_read_does_not_take_back_a_head_a_delivery_brought_meanwhile(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the old head with its checks and reviews, shown as ready, until the next read."""
+    scene.run()
+    scene.world.clock.advance(60)
+    newer = comments.OTHER
+    during_the_read(scene, monkeypatch, lambda: delivered(scene, "synchronize", head=newer))
+    assert scene.world.pull(11, "head_sha, ci, mergeable, mergeable_current, merge_ready") == (
+        *(newer, "none", None),
+        *(False, False),
+    )
+    assert scene.due() == 60  # the read the delivery asked for
+    assert scene.world.pull(11, "asked_at") == (scene.world.clock(),)
+    # GitHub answers the new head
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.head_sha, pull.updated = newer, "2026-11-21T12:30:00Z"
+    scene.run(60)
+    assert scene.asked() == [("pull", "app", 11)]
+    assert scene.world.pull(11, "head_sha, ci, mergeable_current, review1_on_head") == (newer, "success", True, False)
+
+
+def test_a_pull_request_github_no_longer_finds_stays_when_a_delivery_came_meanwhile(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard of the stale write holds for the answer "no such pull request" as well."""
+    scene.run()
+    scene.world.clock.advance(60)
+    during_the_read(scene, monkeypatch, lambda: delivered(scene, "synchronize", head=comments.OTHER), gone=True)
+    assert scene.world.pull(11, "state, head_sha") == ("open", comments.OTHER)
+    assert scene.due() == 60
+    # nothing came during the next read, which GitHub answers the same way: it is closed
+    del scene.github.repos[NAME].pulls[11]
+    scene.run(60)
+    assert scene.world.pull(11, "state, due_at") == ("closed", None)
+
+
+def test_a_reopened_pull_request_whose_read_fails_is_open_again(scene: Scene) -> None:
+    """Review of #4518: the hub held it as closed, GitHub's list named it open, the full read failed, and the stored
+    state stayed. Red before: `closed`, in a repository that counted as read completely."""
+    scene.run()
+    scene.world.clock.advance(60)
+    closed = int(scene.world.clock().timestamp())
+    delivered(scene, "closed", state="closed", closed=closed)
+    assert scene.world.pull(11, "state") == ("closed",)
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.updated = (scene.world.clock() + timedelta(seconds=120)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    broken_reads(scene, 11)
+    scene.run(240)
+    assert scene.asked() == [("reconcile", "app", None)]  # the double keeps no read it answers broken
+    assert scene.world.pull(11, "state, closed_at, mergeable, mergeable_current, merge_ready, ci") == (
+        *("open", None, "clean"),
+        *(False, False, "success"),
+    )
+    assert scene.due() == store.CLAIM_SECONDS
+    assert scene.reader.waiting == {}
+    assert dict(scene.world.countable())[NAME]
+    # GitHub answers it again
+    scene.reader.app = scene.app(scene.github.transport())
+    scene.run(300)
+    assert scene.world.pull(11, "state, mergeable_current, merge_ready") == ("open", True, True)
+
+
+def test_a_list_older_than_the_stored_end_reopens_nothing(scene: Scene) -> None:
+    scene.run()
+    scene.world.clock.advance(300)
+    delivered(scene, "closed", state="closed", closed=int(scene.world.clock().timestamp()))
+    broken_reads(scene, 11)  # GitHub's list still names it open, as it was before the delivery
+    scene.run()
+    assert scene.world.pull(11, "state") == ("closed",)
+
+
+def test_a_reopened_pull_request_with_a_new_head_has_no_check_yet(scene: Scene) -> None:
+    world = scene.world
+    repo = world.repo(NAME)
+    before = {"state": "closed", "head_sha": comments.OTHER, "ci": "success", "mergeable": "clean"}
+    listed = reader.from_list(scene.github.repos[NAME].pulls[11].listed())
+    assert listed is not None
+    stored: dict[str, Any] = {
+        "title": listed.title,
+        "author": listed.author,
+        "draft": False,
+        "labels": [],
+        "base": listed.base,
+        "head": listed.head,
+        "created_at": listed.created_at,
+        "updated_at": listed.updated_at,
+        "merged_at": None,
+        "closed_at": listed.updated_at,
+        "mergeable_current": True,
+        "rollup": "SUCCESS",
+        **before,
+    }
+    with world.writer.transaction():
+        store.put(world.writer, repo, 11, stored, before=None, now=world.clock())
+        assert store.write_unread(world.writer, repo, 11, listed, asked=world.clock(), now=world.clock())
+    assert world.pull(11, "state, head_sha, ci, rollup, mergeable, mergeable_current") == (
+        *("open", REVIEWED, "none"),
+        *(None, None, False),
+    )
+
+
+# --- what waits for a pass
+
+
+def test_a_held_installation_takes_no_place_of_the_new_pull_requests(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4518: the first 30 new pull requests were taken before the budget was asked, so those of a paused
+    installation held every other one. Red before: nothing is read, and `quiet` stays without a count."""
+    scene.github.repos[NAME].pulls |= {12: ready(12), 13: ready(13)}
+    scene.github.repos[QUIET].pulls[21] = ready(21)
+    monkeypatch.setattr(reader, "NEW_MAX", 0)
+    scene.run()  # both lists are answered, and no new pull request is read yet
+    assert [found.numbers for found in scene.reader.waiting.values()] == [{11, 12, 13}, {21}]
+    # the installation of the first one is paused after its list was read
+    monkeypatch.setattr(reader, "NEW_MAX", 2)
+    held = [True]
+    monkeypatch.setattr(reader.Budget, "admits", lambda self, repo, now: not (held[0] and repo == NAME))
+    assert scene.run(5) == 1
+    assert scene.asked() == [("pull", "quiet", 21)]
+    assert dict(scene.world.countable()) == {NAME: False, QUIET: True}
+    assert scene.world.pending() == [(NAME, "budget_pause")]
+    # the pause ends: its own follow, two a pass
+    held[0] = False
+    assert scene.run(5) == 2
+    assert scene.run(5) == 1
+    assert dict(scene.world.countable()) == {NAME: True, QUIET: True}
+
+
+def test_pull_requests_still_to_store_take_the_count_back_and_a_restart_keeps_that(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4518: the count stayed current by the reading before while a later list named pull requests the hub
+    did not hold, and what waited was only in the memory of the process."""
+    scene.run()
+    assert dict(scene.world.countable())[NAME]
+    mark = "SELECT incomplete_since, reconciled_at FROM hub.covered_repo WHERE full_name = %s"
+    whole = scene.world.one(mark, NAME)[1]
+    monkeypatch.setattr(reader, "NEW_MAX", 0)
+    scene.github.repos[NAME].pulls[12] = ready(12)
+    scene.run(300)  # the list names number 12, which no pass reads
+    since = scene.world.clock()
+    assert scene.world.one(mark, NAME) == (since, whole)
+    assert not dict(scene.world.countable())[NAME]
+    scene.run(5)
+    assert scene.world.one(mark, NAME) == (since, whole)  # the time of the first such reconciliation stays
+    # a restart forgets what waits; the row does not, and the repository is still due
+    scene.reader.waiting.clear()
+    assert not dict(scene.world.countable())[NAME]
+    monkeypatch.setattr(reader, "NEW_MAX", 30)
+    scene.run(5)
+    assert scene.asked() == [("reconcile", "app", None), ("pull", "app", 12)]
+    assert scene.world.one(mark, NAME) == (None, scene.world.clock())
+    assert dict(scene.world.countable())[NAME]
+
+
 # --- the lanes
 
 
@@ -289,6 +501,10 @@ def test_the_reader_stops_below_the_floor_beside_the_core_repositories(scene: Sc
     scene.run()
     assert scene.failure() == ("covered", None, None)
     assert scene.world.pending() == []
+    # the list of the first pass is an hour old by now: its pull request is stored, and the count is current only with
+    # the reconciliation that is due
+    assert dict(scene.world.countable()) == {NAME: False, QUIET: True}
+    scene.run(5)
     assert dict(scene.world.countable()) == {NAME: True, QUIET: True}
 
 
