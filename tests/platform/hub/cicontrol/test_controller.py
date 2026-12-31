@@ -3,13 +3,19 @@ the routes as a device calls them; GitHub is a double (`support.GitHub`)."""
 
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import ci_retry
 from agent_hub.cicontrol import jobs, lead, statuses, store
+from agent_hub.ciplace import jobs as rounds
 from agent_hub.ciplace import store as places
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -18,8 +24,11 @@ from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun
+from agent_hub.scheduler import occupancy
+from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.merging.support import HEAD
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -343,6 +352,128 @@ def test_checks_no_device_can_take_hold_the_queue_only_for_a_while(scene: Scene)
     )
     scene.turn()
     assert {order["check"]["name"] for order in scene.orders()} == {"checks", "format"}
+
+
+@contextmanager
+def lock_held(database: HubDatabase, key: int) -> Iterator[None]:
+    """Another transaction holds the advisory lock `key`, and one more stands in its queue all the while."""
+    take = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+
+    def stand_behind() -> None:
+        with psycopg.connect(database.writer_url) as behind:
+            behind.execute(take, (key,))
+
+    queued = threading.Thread(target=stand_behind)
+    with psycopg.connect(database.writer_url) as holder, psycopg.connect(database.writer_url, autocommit=True) as look:
+        holder.execute(take, (key,))
+        queued.start()
+        try:
+            until = time.monotonic() + 30
+            while look.execute(WAITERS, (key,)).fetchone() != (1,):
+                assert time.monotonic() < until
+                time.sleep(0.01)
+            yield
+        finally:
+            holder.rollback()
+            queued.join(30)
+
+
+WAITERS = "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND objid = %s::bigint AND NOT granted"
+FULL = {**ROOM, "memory_free_mib": 1000}
+"""A device whose free RAM holds no check."""
+
+
+def said(scene: Scene, name: str) -> str:
+    """The text of the newest check run of the check, after a pass."""
+    scene.write()
+    found = scene.github.last(f"agent/{name}")
+    assert found is not None
+    assert found[0] == "pending"
+    return found[1]
+
+
+def test_a_check_a_device_has_room_for_is_placed_by_the_next_round_under_load(
+    scene: Scene, migrated_db: HubDatabase
+) -> None:
+    """The writers of the audit chain wait for their lock one behind the other, so a try of it never succeeds: the next
+    round of the job places every check all the same."""
+    scene.review()
+    jobs.plan(scene.context)
+    with lock_held(migrated_db, AUDIT_LOCK):
+        assert rounds.run(scene.context) == 2
+    assert {order["check"]["name"] for order in scene.orders()} == {"checks", "format"}
+
+
+def test_a_check_no_round_judged_never_says_that_there_is_no_room(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rounds, "STEP_RETRY_SECONDS", 0.05)
+    scene.review()
+    jobs.plan(scene.context)
+    since = f"{scene.hub.clock():%H:%M} UTC"
+    scene.hub.clock.advance(61)
+    scene.desk.online(scene.checkpoints.outbox.device, ROOM)
+    assert said(scene, "checks") == f"in the queue, not judged yet; waits since {since}"
+    with lock_held(migrated_db, occupancy.LOCK):
+        assert rounds.run(scene.context) == 0
+    assert said(scene, "checks") == f"not judged yet: other placements of the hub went first; waits since {since}"
+    assert said(scene, "format") == f"behind an earlier check of the queue; waits since {since}"
+    assert rounds.run(scene.context) == 2
+    assert said(scene, "checks") == "queued"
+
+
+def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
+    """Every device of the workgroup is named with its own reason. The reasons are renewed only now and then, since each
+    change is a write to GitHub, and the text names the time they hold for."""
+    first, other = scene.checkpoints.outbox.device.id, scene.desk.scene.other_device.id
+
+    def round_after(seconds: int) -> str:
+        scene.hub.clock.advance(seconds)
+        scene.desk.online(scene.checkpoints.outbox.device, FULL)
+        rounds.run(scene.context)
+        return said(scene, "checks")
+
+    def line(device: str, reason: str) -> str:
+        return f"- {device[:8]}…{device[-4:]}: {reason}"
+
+    scene.desk.execute("UPDATE hub.device SET placement_paused_at = %s WHERE id = %s", scene.hub.clock(), other)
+    scene.review()
+    jobs.plan(scene.context)
+    asked = f"{scene.hub.clock():%H:%M} UTC"
+    text = round_after(61)
+    judged = f"{scene.hub.clock():%H:%M} UTC"
+    head, _, below = text.partition("\n\n")
+    assert head == f"no room for a 1-core CI VM on any of 2 devices at {judged}; waits since {asked}"
+    assert set(below.splitlines()) == {line(first, "not enough free memory"), line(other, "closed for new work")}
+    assert said(scene, "format").startswith("behind an earlier check of the queue")
+    scene.desk.execute("UPDATE hub.device SET placement_paused_at = NULL WHERE id = %s", other)
+    scene.desk.offline(scene.desk.scene.other_device)
+    writes = len(scene.github.sent)
+    assert round_after(60) == text
+    assert len(scene.github.sent) == writes
+    later = round_after(int(places.TOLD_EVERY.total_seconds()))
+    assert line(other, "offline") in later.splitlines()
+    scene.desk.online(scene.checkpoints.outbox.device, ROOM)
+    scene.turn()
+    assert {order["check"]["name"] for order in scene.orders()} == {"checks", "format"}
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement WHERE waits IS NOT NULL") == [(0,)]
+
+
+def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rounds, "STEP_RETRY_SECONDS", 0.05)
+    scene.review()
+    jobs.plan(scene.context)
+    scene.desk.online(scene.checkpoints.outbox.device, FULL)
+    rounds.run(scene.context)
+    scene.hub.clock.advance(61)
+    with lock_held(migrated_db, occupancy.LOCK):
+        rounds.run(scene.context)
+        assert said(scene, "checks").startswith("no room for a 1-core CI VM")
+        scene.hub.clock.advance(int(places.KNOWN_FOR.total_seconds()))
+        rounds.run(scene.context)
+        assert said(scene, "checks").startswith("not judged yet")
 
 
 def test_a_round_never_passes_over_the_first_of_the_newer_checks(scene: Scene) -> None:

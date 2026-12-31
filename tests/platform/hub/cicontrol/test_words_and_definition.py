@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import itertools
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import definition, texts
+from agent_hub.cicontrol import checkruns, definition, texts
+from agent_hub.ciplace import store as places
+from agent_hub.dfx_app import display
 from agent_runner.ci import aggregate, controller
 from agent_runner.ci import definition as runner_definition
 from agent_runner.ci.github import BETWEEN, REPLACED, RUN_TITLES, RUNNING, run_phase
@@ -76,6 +79,39 @@ def test_a_check_another_writer_of_the_hub_reports_makes_the_definition_invalid(
 def test_the_stamp_stands_in_front_and_the_text_keeps_githubs_bound() -> None:
     assert texts.stamped("0123456789ab", "2 of 2 passed") == "[0123456789ab] 2 of 2 passed"
     assert len(texts.stamped("0123456789ab", "x" * 500)) == texts.DESCRIPTION_MAX
+
+
+def test_a_waiting_check_says_no_room_only_after_a_judgement_of_the_devices() -> None:
+    asked = datetime(2026, 12, 31, 11, 59, tzinfo=UTC)
+    judged = {"why": "room", "devices": {"a": "cpu", "b": "disk"}, "since": "2026-12-31T12:03:00+00:00"}
+    said = {
+        None: "in the queue, not judged yet",
+        "queue": "behind an earlier check of the queue",
+        "busy": "not judged yet: other placements of the hub went first",
+    }
+    for why, text in said.items():
+        waits = None if why is None else {"why": why, "since": asked.isoformat()}
+        assert texts.waiting(4, asked, waits) == f"{text}; waits since 11:59 UTC"
+        assert texts.devices(waits) == ""
+    room = "no room for a 4-core CI VM on any of 2 devices at 12:03 UTC; waits since 11:59 UTC"
+    assert texts.waiting(4, asked, judged) == room
+
+
+def test_the_devices_of_a_waiting_check_fit_the_check_run_and_none_is_left_out_silently() -> None:
+    """The list and the description together keep the bound of a check run's text (`display.form_holds`)."""
+    every = {f"01a2{index:04x}-0000-7000-8000-00000000{index:04x}": "organization" for index in range(300)}
+    found = texts.devices({"why": "room", "devices": every}).splitlines()
+    assert found[0] == "- 01a20000…0000: not assigned to this workgroup itself"
+    assert found[-1] == f"- and {300 - len(found) + 1} more"
+    words = checkruns.Words("agent/checks", "pending", "x" * texts.DESCRIPTION_MAX, detail="\n".join(found))
+    assert len(words.summary) <= display.TEXT_MAX
+    few = {"why": "room", "devices": {"01a20903-1862-76b0-a250-af0dd250377a": "cpu"}}
+    assert texts.devices(few) == "- 01a20903…377a: not enough free CPU"
+
+
+def test_every_point_a_device_fails_on_has_its_words() -> None:
+    named = {places.OFFLINE, places.PAUSED, places.ORGANIZATION, places.VERSION, places.CREDIT, places.DECLINED}
+    assert set(texts.POINTS) == named | {places.NO_FEATURE, "size", "cpu", "memory", "disk"}
 
 
 @pytest.mark.parametrize(
