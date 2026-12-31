@@ -139,7 +139,9 @@ describe('the operations sources', () => {
     expect(screen.getByTestId('platform-ops-sources.guide')).toHaveAttribute('href', SOURCES_GUIDE);
     // the link names a section the guide has
     const [path, anchor] = SOURCES_GUIDE.split('/blob/develop/')[1]!.split('#');
-    const headings = readFileSync(join(WEB_DIR, '..', path!), 'utf8').match(/^#+ .*$/gm)!;
+    expect(path).toBe('docs/platform/runbooks/hub-operation.md');
+    const guide = readFileSync(join(WEB_DIR, '..', 'docs/platform/runbooks/hub-operation.md'), 'utf8');
+    const headings = guide.match(/^#+ .*$/gm)!;
     const anchors = headings.map((line) =>
       line
         .replace(/^#+ /, '')

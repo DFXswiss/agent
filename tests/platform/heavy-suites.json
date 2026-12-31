@@ -3045,6 +3045,9 @@
       "web/tests/core/platform/invites.test.ts",
       "web/tests/ui/platform-invites.test.tsx"
     ],
+    "web/src/core/platform/ops-sources.ts": [
+      "web/tests/core/platform/ops-sources.test.ts"
+    ],
     "web/src/core/platform/work-starts.ts": [
       "web/tests/core/platform/work-starts.test.ts"
     ],

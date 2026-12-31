@@ -25,11 +25,15 @@
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
           },
           "origin": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 267
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 267
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "$ref": "../common.json#/$defs/time"
