@@ -1,4 +1,4 @@
-"""U-HUB-coordinator, turns that hang, reviews without a device, refused and finished reviews, and parked jobs (ADR-4700;
+"""U-HUB-coordinator, turns that hang, reviews without a device, refused and finished reviews, parked jobs (ADR-4700;
 `store.hung`, `store.wake`, `machine._review`, `agent_hub.coordinator.given`), against a real PostgreSQL."""
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def _reasons(ops: Ops) -> list[str]:
     return [row[3]["reason"] for row in rows if row[0] == "hub" and "reason" in row[3]]
 
 
-def _operation(ops: Ops, session: str, kind: str, state: str, at: datetime, error: str | None = None) -> None:
+def _operation(ops: Ops, session: str, kind: str, state: str, *, at: datetime, error: str | None = None) -> None:
     """An operation of the session, created and ended at `at`."""
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
@@ -126,7 +126,7 @@ def test_a_turn_with_a_sign_of_work_or_a_reason_to_wait_never_hangs(ops: Ops, si
     elif sign == "waiting subagent":
         _helper(ops, session, now, state="requested")
     elif sign == "ended operation":
-        _operation(ops, session, "github.get_checks", "succeeded", recent)
+        _operation(ops, session, "github.get_checks", "succeeded", at=recent)
     elif sign == "model request":
         ops.desk.execute(
             "INSERT INTO hub.usage_counter (session_id, cost_basis, updated_at) VALUES (%s, 'provider', %s)",
@@ -213,7 +213,7 @@ def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
         job = _order(ops, task)
         assert job.delivered_at is not None
         at = max(at, job.delivered_at) + timedelta(seconds=30)
-        _operation(ops, session, "subagent.request", "denied", at, "limit_exceeded")
+        _operation(ops, session, "subagent.request", "denied", at=at, error="limit_exceeded")
         # the wait grows with each refusal: 15, 30, 60 minutes
         later = at + timedelta(minutes=15 * 2 ** (refusals - 1)) + MINUTE
         _sweep(ops, later)
@@ -239,7 +239,7 @@ def test_a_review_that_gave_its_verdict_is_ended(ops: Ops, case: str) -> None:
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), helper)
     _ended(ops, helper, "working", now)
     if case != "no verdict":
-        _operation(ops, helper, "review.verdict", "succeeded", now + MINUTE)
+        _operation(ops, helper, "review.verdict", "succeeded", at=now + MINUTE)
     if case != "works":
         _ended(ops, helper, "idle", now + 2 * MINUTE)
     if case == "operation":

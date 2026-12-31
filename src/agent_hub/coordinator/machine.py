@@ -396,11 +396,11 @@ NAMED = (
 every decision): `quick_running` - the job `quick_checks` of before ADR-3486 (only in the audit); `work_running` - a
 subagent that writes the head before its first job or, also without `leads`, work on it after a fix job's `FIX_WAIT`
 (`_unpushed`); `fix_running` - a delivered fix or conflict job whose new head has not come; and only for a `hand_back`:
-`other_job` - another pull request of the task has the task's one job (`store._one_job`); `session_asked` - a session has
-the job `ask` (`person_asked` in states and rows of before ADR-4700, which nothing names any more);
-`review_waits_device` - the review subagent waits for a device (`Facts.review_waits`); `person_wait` - a finished head that waits for a person (`Facts.held`); `ready_pending`,
-`merge_pending` - a finished head that is still a draft, or not merged yet; `change_unread` - the reader has not counted
-the head's changed files;
+`other_job` - another pull request of the task has the task's one job (`store._one_job`); `session_asked` - a session
+has the job `ask` (`person_asked` in states and rows of before ADR-4700, which nothing names any more);
+`review_waits_device` - the review subagent waits for a device (`Facts.review_waits`); `person_wait` - a finished head
+that waits for a person (`Facts.held`); `ready_pending`, `merge_pending` - a finished head that is still a draft, or not
+merged yet; `change_unread` - the reader has not counted the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
 read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
 merges (`PERSON_HOLDS`); `earlier_open` - a finished head whose line `Merge order` names an open pull request."""

@@ -455,7 +455,6 @@
     "merge.tree.found.driver_waits_fork_head": "state",
     "merge.tree.found.driver_waits_merge_unknown": "state",
     "merge.tree.found.driver_waits_person_merge": "state",
-    "merge.tree.found.driver_waits_review_waits_device": "state",
     "merge.tree.found.driver_waits_session_asked": "state",
     "merge.tree.found.driver_waits_silent": "state",
     "merge.tree.found.driver_waits_work_running": "state",

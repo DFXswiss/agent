@@ -551,6 +551,14 @@ def _at_rest(newest: Newest) -> Newest:
     return None if newest is None else (newest[0], TURN_ENDED[0], *newest[2:])
 
 
+def _judged_main(connection: Connection, task_id: UUID, now: datetime, *, leads: bool) -> tuple[Newest, bool]:
+    """The task's newest main session as the machine reads it, and whether its turn hangs: while the hub leads
+    (`leads`) such a turn counts as ended (`hung`, `_at_rest`)."""
+    newest = newest_main(connection, task_id)
+    hangs = leads and hung(connection, newest, now)
+    return (_at_rest(newest) if hangs else newest), hangs
+
+
 QUIET = ("idle", "suspended", "stopped", "failed")
 """The states of a subagent session that runs nothing now (`helpers_of`): its turn ended, or the session did."""
 _HELPERS = (
@@ -1278,11 +1286,8 @@ def _facts_of(
     comparing: frozenset[int] = frozenset()
     if records and state == "open" and pull[19] == "ok":  # ADR-2930, every open one
         comparing = review_carry.pending(connection, repo_id, number, head) - reviews.keys()
-    newest = newest_main(connection, task_id)
     # a turn that hangs counts as ended (ADR-4700); a job the machine then orders has `wake` replace its session
-    hangs = leads and hung(connection, newest, now)
-    if hangs:
-        newest = _at_rest(newest)
+    newest, hangs = _judged_main(connection, task_id, now, leads=leads)
     session, device = (None, None) if newest is None else (newest[1], newest[2])
     busy_since, quiet_since = helpers_of(connection, task_id)
     if newest is not None and newest[3] is not None:
@@ -1293,9 +1298,8 @@ def _facts_of(
     # session for (the addendum of 2026-12-21); one the early-stop check may still continue has not ended it yet
     turn_ended = (session in TURN_ENDED and not continuing(connection, newest, switches, now)) or ended
     work, mixed = None, False
-    rested = newest[3] if newest is not None and turn_ended else None
-    if hangs:
-        rested = now  # its newest change is the start of the turn: the job that began it is over now (`State.taken`)
+    # the newest change of a turn that hangs is its start: the job that began it is over now (`State.taken`)
+    rested = now if hangs else newest[3] if newest is not None and turn_ended else None
     if leads:
         working = working_of(connection, task_id, now) if working is None else working
         work = work_on(working, key_of(repo, number), newest)
@@ -1912,7 +1916,7 @@ def wake(
     main = newest_main(connection, task.id)
     if main is not None and main[3] is not None and order.at > in_ms(main[3]):
         wait = machine.start_wait(order)  # ordered after that session ended or came to rest: its end says nothing of it
-    session: UUID | str | None = None
+    session: UUID | None = None
     if main is None or gone(main, now):
         if main is None or main[3] is None or main[3] <= now - wait:
             session = openpulls.start_main(connection, locked, now, online_seconds, effects)
@@ -1921,11 +1925,20 @@ def wake(
         stuck = order.leads and hung(connection, main, now)
         if not stuck:
             order = untaken.able(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
-        session = untaken.replaced(
-            connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects, hung=stuck
+        found = untaken.replaced(
+            connection,
+            locked,
+            main,
+            order,
+            now,
+            bound=bound,
+            online_seconds=online_seconds,
+            effects=effects,
+            hung=stuck,
         )
-        if isinstance(session, str):
-            order, session = replace(order, held=session), None
+        if isinstance(found, str):
+            return replace(state, order=replace(order, held=found))
+        session = found
     if session is None:
         return state if order == state.order else replace(state, order=order)
     return replace(state, order=_started_for(order, session))
@@ -1979,9 +1992,7 @@ def step(
     before = machine.State.of(stored)
     read = facts(connection, task_id, switches, now, cast(UUID, row[2]), leads=(leads := bool(row[7])))
     task = TaskRow(*row[1:7])
-    main = newest_main(connection, task_id)
-    hangs = leads and hung(connection, main, now)  # its turn counts as ended for the hand-backs too
-    main = _at_rest(main) if hangs else main
+    main, hangs = _judged_main(connection, task_id, now, leads=leads)  # a turn that hangs is over for a hand-back too
     stored_keys = set(stored_others)
     before, swapped = _swapped(before, None if read is None else read[0], kept, now)
     # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
@@ -2029,17 +2040,19 @@ def step(
     ]
     ended += held
     _log_silent(task_id, decisions)
-    finished = given.finished(connection, task.id, now) if leads and effects is not None else []
-    decisions = _one_wake(connection, task, decisions, now, wakes)
-    if effects is not None:
-        given.end(connection, task.id, finished, now, effects)
+    decisions = _acted(connection, task, decisions, now, wakes, leads=leads)
     after = decisions[0].after
     rows: list[dict[str, Any]] = []
     told = False
     others_after: dict[str, Any] = {}
     for item in [*decisions, *(found for found in ended if found is not None)]:
-        cause = machine.TURN_HUNG if hangs else SESSION_ENDED
-        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started, cause=cause)
+        more, new = _rows(
+            item.before,
+            item.after,
+            extra=item.extra,
+            started=item.started,
+            cause=machine.TURN_HUNG if hangs else SESSION_ENDED,
+        )
         rows, told = rows + more, told or new
         if item.key is not None:
             unchanged = item.key in stored_others and item.after == item.before
@@ -2254,6 +2267,26 @@ class Decision:
 def _started(before: machine.State, after: machine.State) -> bool:
     """`wake` started a session for the job, not only noted since when the resting one could take it."""
     return before.order is not None and after.order is not None and after.order.woken != before.order.woken
+
+
+def _acted(
+    connection: Connection,
+    task: TaskRow,
+    decisions: list[Decision],
+    now: datetime,
+    wakes: dict[str, Any],
+    *,
+    leads: bool,
+) -> list[Decision]:
+    """What the pass does to the sessions of the task: its one wake (`_one_wake`) and, while the hub leads, the end of
+    the reviews that gave their verdict (`given`). Those are read before the wake, whose start audits its session, so no
+    read of them follows an audit row (ADR-1191 section 3). `wakes` is that of `_one_wake`."""
+    effects = cast(Effects | None, wakes["effects"])
+    finished = given.finished(connection, task.id, now) if leads and effects is not None else []
+    decisions = _one_wake(connection, task, decisions, now, wakes)
+    if effects is not None:
+        given.end(connection, task.id, finished, now, effects)
+    return decisions
 
 
 def _one_wake(

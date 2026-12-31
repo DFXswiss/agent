@@ -8,10 +8,10 @@ ADR-3370 the hub told its device once more and then waited without an end, becau
 
 No session is replaced that
 
-- does something, or has a pending operation of its own, whose end wakes it - for at most `machine.CHECKS_WAIT` after the
-  order (ADR-4700). The work of its subagents does not count: with several pull requests one of them nearly always
-  runs, and the session was never replaced. Those on its device end with it, as with every ended session. A session whose
-  turn hangs (`store.hung`) counts as resting and is replaced at once: it takes no job in place;
+- does something, or has a pending operation of its own, whose end wakes it - for at most `machine.CHECKS_WAIT` after
+  the order (ADR-4700). The work of its subagents does not count: with several pull requests one of them nearly always
+  runs, and the session was never replaced. Those on its device end with it, as with every ended session. A session
+  whose turn hangs (`store.hung`) counts as resting and is replaced at once: it takes no job in place;
 - has been resting for less than the bound, counted from the end of its newest turn (`_RESTED`), so a resume that fails
   again and again does not restart it: a device that is away only briefly keeps its session, and one that is away
   for longer loses it to `agent_hub.failover.sweep` first, where another device can take it;
@@ -168,7 +168,7 @@ def able(
     ends it, and the device's contact goes on being recorded (`_watched`), so a resume of any length alone keeps it. A
     time that does not run yet starts only in rest, and only there it is asked whether the session is due (`_due`).
     `Order.held` names what keeps the job from a session that is due."""
-    session, state, device, _changed = main
+    _session, state, device, _changed = main
     unable = replace(order, able_since=None, able_seen=None, held=None)
     if state == "resuming":
         if order.able_since is None:
@@ -177,7 +177,7 @@ def able(
         due = _due(connection, main, order.at, bound)
         if due is None or now <= due - DELIVERY_BOUND:
             return unable
-    held = _held(connection, task, session, device, order, now, online_seconds)
+    held = _held(connection, task, main, order, now, online_seconds=online_seconds)
     if held is not None:
         return replace(unable, held=held)
     watched = _watched(connection, order, device, now, online_seconds)
@@ -185,17 +185,12 @@ def able(
 
 
 def _held(
-    connection: Connection,
-    task: TaskRow,
-    session: UUID,
-    device: UUID,
-    order: Order,
-    now: datetime,
-    online_seconds: int,
+    connection: Connection, task: TaskRow, main: tuple[Any, ...], order: Order, now: datetime, *, online_seconds: int
 ) -> str | None:
-    """What keeps the job from the session besides its device's connection (one of `machine.TAKE_HOLDS`); None when
-    nothing does. An operation of its own does so for at most `machine.CHECKS_WAIT` after the order: one that never ends
-    holds no pull request without an end."""
+    """What keeps the job from the session `main` besides its device's connection (one of `machine.TAKE_HOLDS`); None
+    when nothing does. An operation of its own does so for at most `machine.CHECKS_WAIT` after the order: one that never
+    ends holds no pull request without an end."""
+    session, _state, device, _changed = main
     if now - (order.offered or order.at) <= machine.CHECKS_WAIT:
         [works] = cast(tuple[bool], connection.execute(_OWN_WORK, (task.id, session)).fetchone())
         if works:

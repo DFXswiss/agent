@@ -487,11 +487,11 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:
-        if order.get("parked") is True and main is not None and main.runs:
-            return Next(WAITING, machine.PARKED, SESSION, main.id, at)
-        if kept.untaken is not None:
-            return Next(WAITING, kept.untaken, HUB, None, at)
-        return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
+        turn = main if order.get("parked") is True and main is not None and main.runs else None
+        reason = kept.untaken if turn is None else machine.PARKED
+        if reason is None:
+            return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
+        return Next(WAITING, reason, HUB if turn is None else SESSION, None if turn is None else turn.id, at)
     if session is None or session.state in ("stopped", "failed") or now - delivered >= DELIVERY_BOUND:
         return None
     if session.began is not None and store.in_ms(session.began) > delivered:  # the kept state has milliseconds
