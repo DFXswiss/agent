@@ -633,9 +633,11 @@ def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_i
         assert ordered(23, head_sha=other)
         found._answer(KEY, answer_of(failed, head_sha=other), "failure")
         assert ordered(23), "nothing is kept of an earlier head"
-        # an unfinished run that ended before GitHub was asked is listed
-        assert ordered(24, None)
         found._answer(KEY, answer_of(failed, run_of(24, "", "success")), "failure")
+        assert not ordered(24), "GitHub lists the run that replaced the awaited one"
+        # an unfinished run that ended before GitHub was asked is listed
+        assert ordered(25, None)
+        found._answer(KEY, answer_of(failed, run_of(25, "", "success")), "failure")
         assert found.answers[KEY].awaited is None
         found._answer(KEY, replace(answer_of(failed), state="closed"), "failure")
         assert found.answers == {}

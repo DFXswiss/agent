@@ -542,8 +542,9 @@ class Reader:
         """The stored pull request as `_differs` judges it: `miscounted` says whether a red CI beside the status of a
         heavy check orders a read. It does for a superseding run (`Stored.superseded_by`) and where no row gives the CI
         (`Stored.miscounted`; two runs GitHub lists may share a row), unless GitHub's last answer gave this CI and
-        listed that run, or every row, as stored. The awaited run orders reads also when its row is gone. For such a
-        run alone at most `TRIES` answers are asked; unlisted rows of a `miscounted` CI have no such limit."""
+        listed that run, or every row, as stored. The awaited run orders reads also when its row is gone, until GitHub
+        lists a higher superseding run. For such a run alone at most `TRIES` answers are asked; unlisted rows of a
+        `miscounted` CI have no such limit."""
         if stored is None or not stored.judged:
             return stored
         last = self._last(key, stored.head_sha)
@@ -552,9 +553,11 @@ class Reader:
         shown = run or (stored.judged if stored.miscounted else run)
         unlisted = [state for state in shown - last.checks if state[0] == "check_run"]
         newest = max(unlisted, key=lambda state: state[1], default=None)
+        news = bool(shown) and not (last.ci == stored.ci and shown <= last.checks)
         if newest and newest != awaited and (awaited is None or newest[1] >= awaited[1]):
             last = self.answers[key] = replace(last, awaited=newest, missed=0)
-        news = bool(shown) and not (last.ci == stored.ci and shown <= last.checks)
+        elif awaited and not news and awaited[1] < (stored.superseded_by or 0):
+            last = self.answers[key] = replace(last, awaited=None)
         tries = last.missed < TRIES
         return replace(stored, miscounted=(last.awaited is not None and tries) or (news and (tries or not run)))
 
