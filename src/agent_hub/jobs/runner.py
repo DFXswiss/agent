@@ -39,7 +39,9 @@ the loops against each other over time as before. Tests that need the first pass
 wrote what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval
 stays as the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may
 have read before the write. A wake also ends the delay before the job's first pass. It is memory only and never waits;
-without a running loop of the job it does nothing.
+without a running loop of the job it does nothing. A job whose wakes can come in a burst names `spacing_seconds`: a woken
+pass then begins no earlier than that after the beginning of the pass before it, and every wake until then is that one
+pass. The first wake after a quiet time still begins its pass at once.
 """
 
 from __future__ import annotations
@@ -92,12 +94,16 @@ class Job:
     at_start: bool = False
     wakeable: bool = False
     """Whether `wake` begins its next pass before its interval ends (module docstring, "Woken by an event")."""
+    spacing_seconds: float = 0.0
+    """The least time between the beginnings of two passes of a wakeable job, so a burst of wakes is one pass."""
 
     def __post_init__(self) -> None:
         if _NAME_RE.fullmatch(self.name) is None:
             raise ValueError("a job name is lower-case dotted words")
         if self.interval_seconds <= 0 or self.initial_delay_seconds < 0:
             raise ValueError(f"job {self.name}: the interval must be positive and the delay not negative")
+        if self.spacing_seconds < 0 or (self.spacing_seconds > 0 and not self.wakeable):
+            raise ValueError(f"job {self.name}: the spacing is not negative and belongs to a wakeable job")
 
 
 _LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
@@ -381,9 +387,10 @@ class JobRunner:
 
     async def _woken_loop(self, job: Job, delay: float) -> None:
         """The loop of a wakeable job, its first pass after `delay` or a wake: a wake before a pass begins is that
-        pass, one during it is the next."""
+        pass, one during it is the next, `spacing_seconds` after the beginning of the pass before at the earliest."""
         woken = asyncio.Event()
-        mine = (asyncio.get_running_loop(), woken)
+        loop = asyncio.get_running_loop()
+        mine = (loop, woken)
         with _LOOPS_LOCK:
             _LOOPS[job.name] = mine
         try:
@@ -391,8 +398,12 @@ class JobRunner:
                 return
             while True:
                 woken.clear()
+                began = loop.time()
                 await self._pass(job, stoppable=True)
                 if await self._wait_or_woken(job.interval_seconds, woken):
+                    return
+                left = began + job.spacing_seconds - loop.time()
+                if left > 0 and await self._wait(left):
                     return
         finally:
             with _LOOPS_LOCK:

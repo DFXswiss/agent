@@ -27,7 +27,8 @@ state. `stale_at` is part of the answer, so a page that stays open turns grey at
 **The event.** `announce` sends the content-free frame `platform_operations` to every person with a live platform role
 when the pass wrote anything: an item appeared, left or changed, or its measurement was renewed, which moves its end. So
 an open page learns of both by the event and never asks at an interval (KONZEPT E-105). A pass sends each person at most
-one frame, whatever it wrote.
+one frame, whatever it wrote; how many passes there are is bounded by the spacing of the jobs
+(`agent_hub.ops.SPACING_SECONDS`), and what only renews a row by `RENEW_SECONDS`.
 """
 
 from __future__ import annotations

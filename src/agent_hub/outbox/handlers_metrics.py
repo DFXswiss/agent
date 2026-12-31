@@ -40,18 +40,24 @@ Its time `ts` moves with every newer sample (the readers judge freshness by it),
 are when the newer sample reports the same requests in the same order and each `since` less than `SINCE_JITTER` from
 the stored one (`steady_entries`): a runner before task 01a2699c derived `since` anew at every sample from two clocks,
 a few milliseconds off each time, and every such sample kept a new version of the whole queue in `hub.row_history`.
+
+When the newest sample of the device itself says for the first time that the device is not reachable, or that it is
+again, the signal `device.reachable` (`REACHABLE`) announces it after the commit (`turned`): the state of the device
+follows from that sample (`agent_hub.platform.fleet_state`), and the operations page shows it at once (ADR-4753).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from psycopg import Cursor
 from psycopg.types.json import Jsonb
 
+from agent_hub import signals
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import DISK_COLUMNS, MEMORY_COLUMNS
@@ -458,6 +464,32 @@ def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims:
     return True
 
 
+REACHABLE = "device.reachable"
+"""The internal signal of a device whose newest sample changed whether it is reachable (module docstring)."""
+NEWEST_DEVICE = (
+    "SELECT ts, reachable FROM hub.metric_sample WHERE entity_kind = 'device' AND entity_id = %s"
+    " ORDER BY ts DESC LIMIT 1"
+)
+"""The newest stored sample of the device: one backward probe of the primary key."""
+
+
+def turned(item: ItemContext, row: tuple[Any, ...] | None) -> bool:
+    """Whether `row`, the item's newest sample of the pushing device (None: it has none), becomes the newest one and
+    changes whether the device is reachable; read before the samples are stored. Without a stored sample the device
+    counted as reachable, as in its state."""
+    if row is None:
+        return False
+    stored = item.connection.execute(NEWEST_DEVICE, (str(item.device),)).fetchone()
+    now = bool(row[5 + COLUMNS.index("reachable")])
+    if stored is None:
+        return not now
+    return bool(row[2] > stored[0]) and now != (stored[1] is not False)
+
+
+def _tell_reachable(device: UUID) -> None:
+    signals.emit(REACHABLE, device_id=device)
+
+
 def handle(item: ItemContext, body: MetricsBody) -> None:
     """Insert the samples."""
     known = owners(item, body)
@@ -485,6 +517,8 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
         key = (row[0], row[1])
         if key not in newest or row[2] > newest[key][2]:
             newest[key] = row
+    if turned(item, newest.get(("device", str(item.device)))):
+        item.after.append(partial(_tell_reachable, item.device))
     kept = [5 + COLUMNS.index(name) for name in ("state", *LATEST_VALUES)]
     # a fresh work VM the item keeps: its claim is the upsert of its newest row (`LATEST`)
     fresh = {entity: known.seen[entity] for kind, entity in newest if kind == "workvm" and entity in known.seen}

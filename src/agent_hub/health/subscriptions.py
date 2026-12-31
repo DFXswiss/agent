@@ -31,12 +31,13 @@ its unchanged rights: every admin of the organization sees there each subscripti
 under the label "Meine Abos", also with the former address `/subscriptions?waiting=1`, to the list of the reader's own
 ones, which links that page for an admin; no new right is added for it.
 
-**When.** The job `health.subscription_state` (`agent_hub.health.jobs`) computes the state every `REFRESH_SECONDS`
-and puts it into `STATES`; the route reads only that and never the database (ADR-1191 section 4). A stored state older
-than `CACHE_SECONDS`, or none, is `503 unavailable` (the code of `GET /v1/health`): the monitor shows "No data",
-never a green it cannot prove. `ok` and `waiting` are both `200`: the answer was computed, the monitor judges it. A
-recovered subscription leaves the count with the next run of the job: the need is cleared by the device's next
-reading, the block by a new login (`store.need_of`), so the state goes back to `ok` by itself.
+**When.** The job `health.subscription_state` (`agent_hub.health.jobs`) computes the state every `REFRESH_SECONDS`, and
+at once when something the count depends on was committed (`agent_hub.health.signals`), and puts it into `STATES`; the
+route reads only that and never the database (ADR-1191 section 4). A stored state older than `CACHE_SECONDS`, or none,
+is `503 unavailable` (the code of `GET /v1/health`): the monitor shows "No data", never a green it cannot prove. `ok`
+and `waiting` are both `200`: the answer was computed, the monitor judges it. A recovered subscription leaves the count
+with the next run of the job: the need is cleared by the device's next reading, the block by a new login
+(`store.need_of`), so the state goes back to `ok` by itself.
 """
 
 from __future__ import annotations
@@ -65,7 +66,9 @@ UNKNOWN = "unknown"
 CACHE_SECONDS = 300
 """A stored state is served for this long after its computation: five runs of the job."""
 REFRESH_SECONDS = 60.0
-"""The job `health.subscription_state` computes the state this often."""
+"""The job `health.subscription_state` computes the state at least this often."""
+JOB = "health.subscription_state"
+"""The wakeable job that computes the state (`agent_hub.health.signals`)."""
 MAX_TOKEN_CHARS = 512
 """A longer bearer token is refused without hashing it."""
 
@@ -166,6 +169,16 @@ class StateStore:
 
     def __init__(self) -> None:
         self._entries: dict[str, SubscriptionState] = {}
+        self._org: str | None = None
+
+    def begin(self, org: str) -> None:
+        """The job counts `org` from now on; called before it reads, so no report after its read is missed."""
+        self._org = org
+
+    def counts(self, owner: UUID) -> bool:
+        """Whether a report about a subscription of `owner` can change the state: the job counts this owner, or has
+        not run yet."""
+        return self._org is None or UUID(self._org) == owner
 
     def put(self, org: str, state: SubscriptionState) -> None:
         self._entries[org] = state

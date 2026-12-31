@@ -1,7 +1,7 @@
 """U-HUB-ops (jobs): the passes that fill the operations page (`agent_hub.ops.jobs`, ADR-4753) and everything that
 wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
-or went or has another capacity, an enrolment, an operator's change, a new state of the backup or of the waiting
-subscriptions, and the end of a stored measurement. That a release closes or opens a device wakes it as well is tested
+or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
+the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement. That a release closes or opens a device wakes it as well is tested
 with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
 
 from __future__ import annotations
@@ -18,14 +18,18 @@ from agent_hub import signals
 from agent_hub.config import LokiLogin
 from agent_hub.health import backup, subscriptions
 from agent_hub.health import jobs as health_jobs
+from agent_hub.health import signals as health_signals
 from agent_hub.health.backup import BackupState
 from agent_hub.health.subscriptions import SubscriptionState, Waiting
 from agent_hub.loki import client
-from agent_hub.ops import COLLECT_JOB, collect, jobs, store
+from agent_hub.models import candidate_rows, pending
+from agent_hub.ops import COLLECT_JOB, SPACING_SECONDS, collect, jobs, store
 from agent_hub.ops import signals as ops_signals
 from agent_hub.ops.store import GREEN, GREY, RED
+from agent_hub.outbox.handlers_metrics import REACHABLE
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.usage.outbox import REPORTED
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.device.support import new_device
 from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
@@ -44,7 +48,7 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
         found.append((name, after))
         return True
 
-    for place in ("device.routes", "health.jobs", "ops.jobs", "ops.signals", "platform.routes"):
+    for place in ("device.routes", "health.jobs", "health.signals", "ops.jobs", "ops.signals", "platform.routes"):
         monkeypatch.setattr(f"agent_hub.{place}.wake", record)
     return found
 
@@ -63,8 +67,11 @@ def test_the_jobs_and_the_subscriber_are_discovered() -> None:
     assert set(found) == {"ops.collect", "ops.log_access"}
     assert (found["ops.collect"].interval_seconds, found["ops.collect"].wakeable) == (15.0, True)
     assert found["ops.log_access"].interval_seconds == 300.0
-    subscribers = {"device.presence": [ops_signals.on_device], "device.capacity": [ops_signals.on_device]}
-    assert dict(discover(SIGNAL_SUBSCRIBERS))["ops"] == subscribers
+    names = ("device.presence", "device.capacity", REACHABLE)
+    assert dict(discover(SIGNAL_SUBSCRIBERS))["ops"] == {name: [ops_signals.on_device] for name in names}
+    # many wakes are few passes, and a change that takes the count and the collection still stays under a second
+    assert found["ops.collect"].spacing_seconds == SPACING_SECONDS
+    assert 2 * SPACING_SECONDS < 1
     # a measurement outlives a late pass of its job, and every regular pass renews it
     assert store.FRESH_SECONDS >= 4 * jobs.COLLECT_SECONDS
     assert store.RENEW_SECONDS < jobs.COLLECT_SECONDS
@@ -166,7 +173,31 @@ def test_a_device_that_came_or_went_or_has_another_capacity_wakes_it(
     signals.configure({name: list(found) for name, found in ops_signals.SUBSCRIBERS.items()})
     signals.emit("device.presence", device_id=UUID(int=1), online=0)
     signals.emit("device.capacity", device_id=UUID(int=1))
-    assert woken == NOW + NOW
+    signals.emit(REACHABLE, device_id=UUID(int=1))
+    assert woken == NOW + NOW + NOW
+
+
+def test_what_the_number_of_waiting_subscriptions_depends_on_wakes_its_count(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    """A report about another owner's subscription counts nothing again once the job has said whose it counts."""
+    monkeypatch.setattr(subscriptions, "STATES", subscriptions.StateStore())
+    signals.configure({name: list(found) for name, found in health_signals.SUBSCRIBERS.items()})
+    counted, other = UUID(int=1), UUID(int=2)
+    count = [(subscriptions.JOB, 0.0)]
+    signals.emit(REPORTED, owner_id=other)
+    assert woken == count  # the job has not run yet
+    subscriptions.STATES.begin(str(counted))
+    cases: list[tuple[str, dict[str, UUID], list[tuple[str, float]]]] = [
+        (REPORTED, {"owner_id": other}, []),
+        (REPORTED, {"owner_id": counted}, count),
+        (candidate_rows.SIGNAL, {"record": other}, count),
+        (pending.SIGNAL, {}, count),
+    ]
+    for name, ids, wakes in cases:
+        woken.clear()
+        assert signals.emit(name, **ids) == 0
+        assert woken == wakes
 
 
 def test_an_enrolment_and_an_operators_change_wake_it(watch: Watch, woken: list[tuple[str, float]]) -> None:

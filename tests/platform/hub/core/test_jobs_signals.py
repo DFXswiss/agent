@@ -52,6 +52,9 @@ def test_job_rules() -> None:
     for name, interval, delay in (("Bad Name", 1, 0), ("ok", 0, 0), ("ok", 1, -1)):
         with pytest.raises(ValueError, match="job"):
             Job(name, interval, lambda _context: None, delay)
+    for spacing, wakeable in ((-0.1, True), (0.1, False)):
+        with pytest.raises(ValueError, match="spacing"):
+            Job("ok", 1, lambda _context: None, wakeable=wakeable, spacing_seconds=spacing)
     job = Job("a.b", 1, lambda _context: None)
     assert check_jobs([job]) == [job]
     with pytest.raises(TypeError, match="Job values"):
@@ -95,6 +98,47 @@ def test_initial_delay_and_stop_before_the_first_run() -> None:
 
     asyncio.run(scenario())
     assert runs == []
+
+
+def test_a_burst_of_wakes_is_one_pass_after_the_spacing() -> None:
+    """`Job.spacing_seconds`: the wakes that follow a pass closely are one pass, that long after its beginning; a wake
+    after a quiet time begins its pass at once, and a stop ends the wait without a pass."""
+    spacing = 0.3
+    begins: list[float] = []
+
+    async def until(count: int) -> None:
+        async with asyncio.timeout(10):
+            while len(begins) < count:
+                await asyncio.sleep(0.005)
+
+    async def scenario() -> float:
+        job = Job(
+            "test.burst",
+            3600,
+            lambda _context: begins.append(time.monotonic()),
+            wakeable=True,
+            spacing_seconds=spacing,
+        )
+        runner = JobRunner([job], None, workers=1, start_offsets=no_offsets)
+        runner.start()
+        await until(1)
+        for _ in range(20):
+            assert job_runner.wake("test.burst")
+        await until(2)
+        await asyncio.sleep(spacing + 0.1)
+        assert len(begins) == 2
+        woken = time.monotonic()
+        job_runner.wake("test.burst")
+        await until(3)
+        job_runner.wake("test.burst")
+        await asyncio.sleep(0.02)
+        await runner.stop()
+        return woken
+
+    woken = asyncio.run(scenario())
+    assert begins[1] - begins[0] >= spacing - 0.05
+    assert begins[2] - woken < spacing
+    assert len(begins) == 3
 
 
 def alive(threads: list[threading.Thread]) -> list[str]:

@@ -2,12 +2,14 @@
 
 - `ops.collect` (every `COLLECT_SECONDS`, and at once when it is woken): collects what the hub knows
   (`agent_hub.ops.collect.items`), stores it in one transaction and tells the platform's people when it wrote anything.
-  A change the hub learns of wakes it after its commit (`agent_hub.jobs.wake`): a device that came or went or reported
-  another capacity (`agent_hub.ops.signals`), an operator's change of a device, an enrolment, a new state of the backup
-  or of the waiting subscriptions, and, from a process of its own, a device a release closes or opens again
-  (`agent_hub.release.rollout`, `agent_hub.stream.bus.wake_job`). So it reaches an open page in under a second (KONZEPT
-  E-105). The interval renews the measurements and samples the data volume, which announces nothing. When a row of any
-  writer expires before the next pass, the pass is due at that moment, so the row turns grey in time.
+  A change the hub learns of wakes it after its commit (`agent_hub.jobs.wake`): a device that came or went, reported
+  another capacity or changed whether it is reachable (`agent_hub.ops.signals`), an operator's change of a device, an
+  enrolment, a new state of the backup or of the waiting subscriptions, and, from a process of its own, a device a
+  release closes or opens again (`agent_hub.release.rollout`, `agent_hub.stream.bus.wake_job`). So it reaches an open
+  page in under a second (KONZEPT E-105). Wakes that follow each other closely are one pass: two passes begin at least
+  `agent_hub.ops.SPACING_SECONDS` apart. The interval renews the measurements and samples the data volume, which
+  announces nothing. When a row of any writer expires before the next pass, the pass is due at that moment, so the row
+  turns grey in time.
 - `ops.log_access` (every `collect.LOG_ACCESS_SECONDS`): asks the log store once whether it answers the hub's login. A
   job of its own, so a slow log store never holds up the collection. The query runs before the transaction. The log
   store cannot announce that it no longer answers, so its state is as old as the last query. The row holds only the
@@ -20,7 +22,7 @@ from typing import Any
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.jobs import Job, wake
-from agent_hub.ops import COLLECT_JOB, collect, store
+from agent_hub.ops import COLLECT_JOB, SPACING_SECONDS, collect, store
 
 COLLECT_SECONDS = 15.0
 EXPIRY_MARGIN_SECONDS = 0.05
@@ -60,6 +62,6 @@ def check_log_access(context: Any) -> str:
 
 
 JOBS = (
-    Job(COLLECT_JOB, COLLECT_SECONDS, collect_items, wakeable=True),
+    Job(COLLECT_JOB, COLLECT_SECONDS, collect_items, wakeable=True, spacing_seconds=SPACING_SECONDS),
     Job(LOG_ACCESS_JOB, collect.LOG_ACCESS_SECONDS, check_log_access),
 )

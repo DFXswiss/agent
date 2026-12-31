@@ -8,10 +8,11 @@
   requests' `asyncio.to_thread` calls also use; the job's loop awaits it, so never more than one. The route answers
   `unknown` once the stored state is older than `backup.CACHE_SECONDS`. Nothing runs while the setting is not set.
   Not `at_start`: a hung mount must never stop the hub from starting.
-- `health.subscription_state` (every `subscriptions.REFRESH_SECONDS`): counts the subscriptions of the organization
-  `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` that wait for their owner (`agent_hub.health.subscriptions`) in one read
-  transaction with the verified platform state, and stores the state in `subscriptions.STATES` for
-  `GET /v1/health/subscriptions`. Nothing runs while the setting is not set, and nothing is stored while the hub holds
+- `health.subscription_state` (every `subscriptions.REFRESH_SECONDS`, and at once when `agent_hub.health.signals` wakes
+  it): counts the subscriptions of the organization `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` that wait for their owner
+  (`agent_hub.health.subscriptions`) in one read transaction with the verified platform state, and stores the state in
+  `subscriptions.STATES` for `GET /v1/health/subscriptions`. A new number wakes the collection of the operations page,
+  so a need that was just stored or cleared reaches an open page in under a second (ADR-4753). Nothing runs while the setting is not set, and nothing is stored while the hub holds
   no such organization (a mistyped ID is `503`, never a green). A failed run stores nothing, so the
   route answers `503 unavailable` once the last state is older than `subscriptions.CACHE_SECONDS`.
 - `health.memory_release` (every `memory.RELEASE_SECONDS`): gives the memory glibc holds free in the arenas of the
@@ -31,7 +32,7 @@ from uuid import UUID
 from agent_hub.features import MULTI_AGENT
 from agent_hub.health import backup, memory, restarts, subscriptions
 from agent_hub.jobs import Job, wake
-from agent_hub.ops import COLLECT_JOB
+from agent_hub.ops import COLLECT_JOB, SPACING_SECONDS
 from agent_hub.orgs.logs import platform_state
 
 
@@ -54,6 +55,7 @@ def refresh_subscription_state(context: Any) -> bool:
     org = context.config.health_subscription_org
     if org is None:
         return False
+    subscriptions.STATES.begin(org)
     with context.pool.connection() as connection, connection.transaction():
         now = context.clock()
         platform = platform_state(connection, context.config.platform_root_key)
@@ -70,7 +72,13 @@ def refresh_subscription_state(context: Any) -> bool:
 
 JOBS = (
     Job("health.backup_state", backup.REFRESH_SECONDS, refresh_backup_state),
-    Job("health.subscription_state", subscriptions.REFRESH_SECONDS, refresh_subscription_state),
+    Job(
+        subscriptions.JOB,
+        subscriptions.REFRESH_SECONDS,
+        refresh_subscription_state,
+        wakeable=True,
+        spacing_seconds=SPACING_SECONDS,
+    ),
     Job("health.memory_release", memory.RELEASE_SECONDS, memory.release_pass),
     Job("health.restarts", restarts.REFRESH_SECONDS, restarts.refresh),
 )

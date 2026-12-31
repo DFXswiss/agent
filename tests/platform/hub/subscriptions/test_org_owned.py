@@ -23,8 +23,10 @@ from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.health import jobs as health_jobs
+from agent_hub.health import signals as health_signals
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import candidate_rows
+from agent_hub.ops import COLLECT_JOB
 from agent_hub.orgs.logs import platform_state
 from agent_hub.requests import purposes
 from agent_hub.requests import store as requests_store
@@ -809,6 +811,33 @@ def _admitted_scene(studio: Studio) -> tuple[Actor, str, str]:
     )
     assert admitted.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["rotation_due"] is True
     return admitted, record_id, without
+
+
+def test_a_reported_need_is_counted_at_once(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stored need of the organization's subscription and its end each wake the job that counts them right after the
+    commit of the report, and the new number wakes the collection of the operations page (ADR-4753, KONZEPT E-105)."""
+    studio = _studio(desk)
+    _admitted, record_id, _without = _admitted_scene(studio)
+    states = health_subscriptions.StateStore()
+    monkeypatch.setattr(health_subscriptions, "STATES", states)
+    woken: list[str] = []
+    monkeypatch.setattr(health_signals, "wake", woken.append)
+    monkeypatch.setattr(health_jobs, "wake", woken.append)
+    config = SimpleNamespace(
+        health_subscription_org=studio.org, platform_root_key=root_public(), features=studio.hub.config.features
+    )
+    context = SimpleNamespace(config=config, pool=studio.hub.pool, clock=studio.hub.clock)
+    assert health_jobs.refresh_subscription_state(context) is True
+    assert states.served(studio.org, studio.hub.clock()).state.status == "ok"
+    waits = {"cause": "token_expired", "blocker": "human_check"}
+    for seq, need, waiting in ((1, waits, 1), (2, None, 0)):
+        woken.clear()
+        _quota(studio, studio.scene.device, record_id, need, seq)
+        assert health_subscriptions.JOB in woken
+        assert COLLECT_JOB not in woken
+        assert health_jobs.refresh_subscription_state(context) is True
+        assert len(states.served(studio.org, studio.hub.clock()).state.waiting) == waiting
+        assert woken[-1] == COLLECT_JOB
 
 
 def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured(desk: Any) -> None:
