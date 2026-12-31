@@ -8,6 +8,7 @@ Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchd
 Amended (2026-12-27, #3392), section 1: the cause of a sign-in the platform could not use holds for both agent programs: `model_access_unavailable`, and `combination_unavailable` with the detail `credential` of a pinned task, when the owner holds a credential that serves the task (`agent_hub.sessions.model_kinds`).
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, addendum below): a start that gets no VM goes on on another device within minutes, and a subagent whose start stalls gets a next attempt.
 Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): a placed test run or work VM asks a device with repeated start failures last and does not leave it out.
+Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (2026-12-31): a resting session with open work below it gets its last instruction again for every cause of section 1, and also when its device failed; a task whose working mode has a driver of its own stays as it was.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
@@ -379,7 +380,7 @@ smallest ID, so mostly on the device it had just failed on.
 - The runner's notice callers (pull request watch, moved target, auto-fix; the keeper until ADR-1316 P9a) resume only a `suspended` session and skip a `resuming` one.
 
 ### Decision
-- When the watchdog ends a main session in `resuming` whose newest turn ended with an `idle` that is no cut while a subagent or an operation below it was at work (`recovery.open_below`), the attempt takes its last instruction again, as for a cut turn, unless a prompt reached the hub after the rest began (`recovery._repeats_open`).
+- When the watchdog ends a main session in `resuming` whose newest turn ended with an `idle` that is no cut while a subagent or an operation below it was at work (`recovery.open_below`), the attempt takes its last instruction again, as for a cut turn, unless a prompt reached the hub after the rest began (`recovery.repeats_open`).
 - Such a session with nothing open only rests, like a session whose agent exited after its turn: the task is `idle`, not `failed` (`recovery.resume_stalled`, `taskstate.RESTING_FAILURES`).
 - A session `suspended` after its turn for a reason other than the idle timer, `device_restart` or `vm_lost` (a credit, budget, model-quota or model-switch pause) does not rest: its device resumes it for a continuation it keeps on the device only, so the task stays `failed`, as ADR-076 says for a session suspended with `credit_exhausted`.
 - The attempt after a resume the watchdog ended avoids that device while another one is eligible, also when the session had worked; it is no start failure and is not counted (`health.STALLED_RESUME`).
@@ -396,7 +397,7 @@ smallest ID, so mostly on the device it had just failed on.
 - The addendum of 2026-12-14 to ADR-076 (#1198) kept such a task `failed` on purpose, because nothing would wake it; the addendum above repeats the instruction only for a resume the watchdog ended.
 
 ### Decision
-- A main session that fails `agent_exited` from `idle`, or from a `suspended` after its turn, while a subagent or an operation below it was at work when its rest began (`recovery.open_below`), is started again like a stalled resume: the attempt takes its last instruction again, once per failure (`recovery._repeats_open`), unless a prompt reached the hub after the rest began, which replaces it.
+- A main session that fails `agent_exited` from `idle`, or from a `suspended` after its turn, while a subagent or an operation below it was at work when its rest began (`recovery.open_below`), is started again like a stalled resume: the attempt takes its last instruction again, once per failure (`recovery.repeats_open`), unless a prompt reached the hub after the rest began, which replaces it.
 - A pause for a credit, budget, model quota or model switch after the turn keeps the task `failed`, as above; without work below it the session only rests, as before.
 
 ### Consequences
@@ -611,10 +612,10 @@ The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that w
 
 ### Decision
 - **`sessions` null in a heartbeat says that the device could not read its sessions** (03-api.md section 6.2, contracts/changes/HEARTBEAT-UNKNOWN.md).
-  An empty list says that it has none.
+  A complete heartbeat whose frames name no session says that it has none; an empty list in one frame of a split heartbeat says nothing by itself.
 - **Such a heartbeat takes no session's word away.**
   It is contact, carries the load measurement and proves the regular heartbeat before it complete, but is never complete itself (`presence.BACK` stays null) and does not count as the newest frame.
-  So after such heartbeats two regular ones that name the sessions are needed again for a proof.
+  So after such heartbeats a proof needs again a regular one whose list is known, also an empty one, and the next regular one with a measurement, whose list may be null.
 - The bound of the fifth addendum stays: once no heartbeat was complete for 60 min, a session no frame named for so long is judged by the hub's own times.
 
 ### Consequences

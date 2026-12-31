@@ -38,8 +38,8 @@
    (`SESSION_ENDED`; closing a task stops its sessions) is released and registered `rejected` with `not_found`, so it
    never runs. A check refused with the GitHub state of the device as it was (a revoked token, `401`, or no usable
    identity) is remembered by the generation of that state (`held_credential` = `credentials.identities.generation`:
-   every cached `github` and identity record with its version, the choices and defaults, KOR-47): the checks are
-   skipped - no request with the refused token - until any of them changed.
+   every cached `github` and identity record with its version, the choices and defaults, KOR-47, and the credential
+   keys that open the records): the checks are skipped - no request with the refused token - until any of them changed.
    **Repository access** (KOR-65, rule E-29): a check that fails with `repo_not_accessible` and a next step
    (`github.reach`: the resolved identity's connection does not see the repository, an organisation restricts OAuth
    Apps or classic tokens, SAML single sign-on) is held the same way with the reason `github_access`; its `waiting`
@@ -180,6 +180,7 @@ from agent_runner.operations import (
     results,
     review_pull,
     rules,
+    rules_release,
 )
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -263,6 +264,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[pull_note.ANSWER] = decision.note  # ADR-2925: the executor returns it, a list with the opened texts
     if decision.ci_start is not None and op.type == ci_rerun.TYPE:
         kept[ci_rerun.ANSWER] = decision.ci_start  # ADR-889: the executor returns it, or fails with its error
+    if decision.rules_release is not None and op.type == rules_release.TYPE:
+        kept[rules_release.ANSWER] = decision.rules_release  # ADR-4767: as the answer of `ci.rerun`
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:

@@ -25,7 +25,9 @@ notices for the sessions it runs, hands each one's text unchanged to its session
   the prompt before - its `delivered` was lost, also by a restart of the daemon - is not handed again and reported
   `delivered` (`delivery.taken`): the jobs of the coordinator exactly as that prompt held them, which the runner keeps
   with the prompt before the guest gets it (`delivery.COVERS_KEPT`), every other kind for the item that names the prompt
-  alone. What that prompt did not hold may have arrived after it, so the hub lists it again.
+  alone. What that prompt did not hold may have arrived after it, so the hub lists it again. A job of the coordinator
+  that another registered prompt holds waits until the guest accepted or refused that prompt, which wakes the fetch at
+  once (`session_state`, `tasks.listen`), or lost it (`delivery.pending`).
 
 Nothing is logged with a text.
 """

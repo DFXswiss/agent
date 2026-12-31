@@ -114,6 +114,7 @@ export const AGENT_STATES = [
   'starting',
   'failed',
   'paused',
+  'unknown',
   'closed',
   'none',
 ] as const;
@@ -129,6 +130,7 @@ export const SINCE_KINDS = [
   'starting',
   'blocked',
   'paused',
+  'unknown',
   'none',
 ] as const;
 export type SinceKind = (typeof SINCE_KINDS)[number];

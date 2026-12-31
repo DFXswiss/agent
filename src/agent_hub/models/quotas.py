@@ -59,7 +59,7 @@ from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
 
 Connection = psycopg.Connection[Any]
 WHOLE = ("five_hour", "seven_day")
-FULL = 100.0
+FULL = limits.FULL
 MODEL_WEEK = "weekly:"
 FABLE = "fable"
 FAMILIES = (FABLE, "opus", "sonnet", "haiku")

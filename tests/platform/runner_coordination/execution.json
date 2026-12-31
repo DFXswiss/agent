@@ -399,6 +399,7 @@
     "agent_runner.github.absent": "execution:support",
     "agent_runner.github.app": "credential",
     "agent_runner.github.archives": "execution:session",
+    "agent_runner.github.branch_home": "execution:session",
     "agent_runner.github.branches": "execution:session",
     "agent_runner.github.client": "execution:support",
     "agent_runner.github.comments": "execution:session",
