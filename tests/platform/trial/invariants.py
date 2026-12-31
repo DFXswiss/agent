@@ -47,7 +47,7 @@ def _carries(repo: Repo, pull: Pull, sha: str) -> bool:
     own, base = repo.commits[ours].files, repo.commits[theirs].files
     for name in {*root, *own, *base, *commit.files}:
         old, mine, other = root.get(name), own.get(name), base.get(name)
-        if mine != old and other != old and mine != other:
+        if mine != old and other not in (old, mine):
             if not name.endswith(TEXTS):
                 return False
         elif commit.files.get(name) != (other if mine == old else mine) and not name.endswith(".csv"):

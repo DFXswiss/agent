@@ -493,11 +493,42 @@ def _outside(crew: Crew, _alone: bool) -> None:
     _when(crew, 12, "outside", publish)
 
 
+def _switch(crew: Crew, off: Task, on_again: bool) -> bool:
+    """A person switches the mode of the task `off` off, and 40 minutes later on again."""
+    if not any(work.open for work in off.works):
+        return False
+    browser, path = crew.process.desk.scene.writer.browser, f"/v1/tasks/{off.id}/modes/coordinator"
+    answer = browser.put(path, json={}) if on_again else browser.delete(path)
+    if answer.status_code != 200:
+        crew.refuse(f"mode {answer.status_code} {answer.text[:120]}")
+        return True
+    off.person_leads = not on_again
+    crew.effects[f"a person switched the mode {'on' if on_again else 'off'}"] += 1
+    for work in off.works:
+        if work.open:
+            crew.note(work, f"a person switched the mode {'on' if on_again else 'off'}")
+    if not on_again:
+        again = crew.driver.clock.elapsed() / MINUTE + 40
+        _when(crew, 40, "person", lambda: crew.driver.clock.elapsed() / MINUTE >= again and _switch(crew, off, True))
+    return True
+
+
+def _instruct(crew: Crew) -> bool:
+    """A person instructs the main session of the first task while it rests."""
+    session = crew.main_of(_task(crew, 0))
+    if session is None or session.state != "idle":
+        return False
+    crew.process.desk.transition(session.id, "working", device=session.device)  # no reason: a person's prompt
+    session.state, session.open = "working", session.open + 1
+    crew.effects["a person instructed a session"] += 1
+    crew.driver.after(20 * MINUTE, "turn", lambda: crew.finished(session))
+    return True
+
+
 def _person(crew: Crew, _alone: bool) -> None:
     """A person acts in the middle: on four pull requests of the last task, on the mode of the task before it and in
     the main session of the first."""
     own, off = _task(crew, -1), _task(crew, -2)
-    scene = crew.process.desk.scene
 
     def on(place: int, effect: str, does: Callable[[Work], str | None]) -> Callable[[], bool]:
         def act() -> bool:
@@ -540,41 +571,13 @@ def _person(crew: Crew, _alone: bool) -> None:
         crew.github.merge(crew.repo, pull, STRANGER)
         return "merged it"
 
-    def switch(on_again: bool) -> bool:
-        if not any(work.open for work in off.works):
-            return False
-        browser, path = scene.writer.browser, f"/v1/tasks/{off.id}/modes/coordinator"
-        answer = browser.put(path, json={}) if on_again else browser.delete(path)
-        if answer.status_code != 200:
-            crew.refuse(f"mode {answer.status_code} {answer.text[:120]}")
-            return True
-        off.person_leads = not on_again
-        crew.effects[f"a person switched the mode {'on' if on_again else 'off'}"] += 1
-        for work in off.works:
-            if work.open:
-                crew.note(work, f"a person switched the mode {'on' if on_again else 'off'}")
-        if not on_again:
-            again = crew.driver.clock.elapsed() / MINUTE + 40
-            _when(crew, 40, "person", lambda: crew.driver.clock.elapsed() / MINUTE >= again and switch(True))
-        return True
-
-    def instruct() -> bool:
-        session = crew.main_of(_task(crew, 0))
-        if session is None or session.state != "idle":
-            return False
-        crew.process.desk.transition(session.id, "working", device=session.device)  # no reason: a person's prompt
-        session.state, session.open = "working", session.open + 1
-        crew.effects["a person instructed a session"] += 1
-        crew.driver.after(20 * MINUTE, "turn", lambda: crew.finished(session))
-        return True
-
     _when(crew, 15, "person", on(0, "a person pushed", push))
     _when(crew, 20, "person", on(2, "a person held a pull request", draft(True)))
     _when(crew, 100, "person", on(2, "a person made it Ready again", draft(False)))
     _when(crew, 25, "person", on(1, "a person closed a pull request", close))
     _when(crew, 30, "person", on(3, "a person merged a pull request", merge))
-    _when(crew, 35, "person", lambda: switch(False))
-    _when(crew, 40, "person", instruct)
+    _when(crew, 35, "person", lambda: _switch(crew, off, False))
+    _when(crew, 40, "person", lambda: _instruct(crew))
 
 
 @dataclass(frozen=True)
