@@ -696,10 +696,16 @@ class TimedExecutor(ThreadPoolExecutor):
                 self.report_queued -= report
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
-        """Shut every lane down."""
-        self._report.shutdown(wait=wait, cancel_futures=cancel_futures)
-        self._device.shutdown(wait=wait, cancel_futures=cancel_futures)
-        super().shutdown(wait=wait, cancel_futures=cancel_futures)
+        """Shut every lane down: each is told first - it takes no new work, and with `cancel_futures` what waits on it
+        is cancelled at once -, and only then are their threads awaited. Told one after the other, a lane whose work
+        takes long kept the next ones open and running what waited there until its own threads had ended."""
+        self._report.shutdown(wait=False, cancel_futures=cancel_futures)
+        self._device.shutdown(wait=False, cancel_futures=cancel_futures)
+        super().shutdown(wait=False, cancel_futures=cancel_futures)
+        if wait:
+            self._report.shutdown(wait=True)
+            self._device.shutdown(wait=True)
+            super().shutdown(wait=True)
 
 
 def default_workers() -> int:

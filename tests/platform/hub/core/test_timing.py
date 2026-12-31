@@ -837,6 +837,45 @@ def test_a_push_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) 
     assert (executor.queued, executor.report_queued) == (0, 0)
 
 
+def test_a_shutdown_tells_every_lane_before_it_waits_for_one(figures: timing.Timings) -> None:
+    """A shutdown that cancels what waits reaches every lane at once: while a push still holds the report lane, the
+    device work that waits is cancelled already and never runs once its lane's thread is free."""
+    executor = timing.TimedExecutor(1)
+    pushing, polling = threading.Event(), threading.Event()
+    ran: list[bool] = []
+    token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/outbox"))
+    try:
+        push = executor.submit(pushing.wait, 10)
+    finally:
+        timing.CURRENT.reset(token)
+    token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/work-start"))
+    try:
+        poll = executor.submit(polling.wait, 10)
+        behind = executor.submit(ran.append, True)
+    finally:
+        timing.CURRENT.reset(token)
+    deadline = time.monotonic() + 5
+    while (executor.report_busy, executor.device_busy) != (1, 1) and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert (executor.report_busy, executor.device_busy, executor.device_queued) == (1, 1, 1)
+    ending = threading.Thread(target=executor.shutdown, kwargs={"wait": True, "cancel_futures": True})
+    ending.start()
+    try:
+        deadline = time.monotonic() + 5
+        while not behind.cancelled() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        cancelled_while_the_push_held = behind.cancelled() and not push.done()
+        polling.set()  # the device thread is free now: nothing that waited there may run
+        assert poll.result(5) is True
+    finally:
+        polling.set()
+        pushing.set()
+        ending.join(10)
+    assert cancelled_while_the_push_held
+    assert not ending.is_alive()
+    assert (ran, executor.queued, executor.device_queued, executor.busy) == ([], 0, 0, 0)
+
+
 def test_device_work_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) -> None:
     executor = timing.TimedExecutor(1, device_workers=1)
     release = threading.Event()
