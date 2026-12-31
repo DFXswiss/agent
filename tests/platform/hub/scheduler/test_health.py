@@ -507,6 +507,13 @@ def unanswered(
     )
 
 
+def started_now(desk: Desk) -> tuple[str, str]:
+    """A new task and its main session on a device: `unanswered` moves the clock, so both devices report first."""
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+    return desk.started()
+
+
 def test_a_placed_vm_that_started_and_never_answered_counts_for_its_target(two: Desk, tmp_path: Path) -> None:
     """The outage of 2026-12-31: the hub placed the VM of a start on another device, it started there, its first call
     got no answer, and the source gave it up inside a request that failed `workvm_unavailable`. The request alone
@@ -521,7 +528,7 @@ def test_a_placed_vm_that_started_and_never_answered_counts_for_its_target(two: 
     assert counts(two) == {target: 1}
     unanswered(two, task, session, target, kind="test.run")  # the same session asks again: once
     assert counts(two) == {target: 1}
-    task2, session2 = two.started()
+    task2, session2 = started_now(two)
     unanswered(two, task2, session2, target, kind="test.run")
     assert counts(two) == {target: 2}
     with two.hub.pool.connection() as connection:
@@ -539,7 +546,7 @@ def test_three_sessions_without_an_answer_take_the_target_out_of_the_placement(t
     `failing` in the device lists' figure."""
     device = two.scene.other_device.id
     for _ in range(health.FAILING_THRESHOLD):
-        task, session = two.started()
+        task, session = started_now(two)
         unanswered(two, task, session, device)
     assert health.state_json(counts(two)[device])["failing"] is True
 
