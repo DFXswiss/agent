@@ -293,15 +293,15 @@ def _waits_for(row: Any, order: Order | None) -> str | None:
     """What a child between two turns waits for (`turn_refused`): `row` its refused turn (error, failure, next try),
     `order` its order when that names no access; None when an older hub names no beginning of a wait without a refused
     turn."""
-    refused_at = None if row is None else row[1].timestamp()
-    began = refused_at if order is None or order.since is None else order.since
+    refused = None if row is None else time_text(row[1].timestamp())
+    began = refused if order is None or order.since is None else time_text(order.since)
     if row is not None and row[0] == LOGIN:
-        return CAUSE_LOGIN.format(code=row[0], since=time_text(refused_at))
+        return CAUSE_LOGIN.format(code=row[0], since=refused)
     if order is not None and began is not None and order.missing:
-        return CAUSE_MISSING.format(code=order.reason, since=time_text(began))
+        return CAUSE_MISSING.format(code=order.reason, since=began)
     if row is not None:
-        return CAUSE_REFUSED.format(code=row[0], since=time_text(refused_at), due=time_text(row[2].timestamp()))
-    return None if order is None or began is None else CAUSE_USED_UP.format(code=order.reason, since=time_text(began))
+        return CAUSE_REFUSED.format(code=row[0], since=refused, due=time_text(row[2].timestamp()))
+    return None if order is None or began is None else CAUSE_USED_UP.format(code=order.reason, since=began)
 
 
 async def rests_elsewhere(

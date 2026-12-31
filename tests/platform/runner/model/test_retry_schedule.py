@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_runner.model import fallback, limits, policy, retry
+from agent_runner.sessions.records import time_text
 
 from ..sessions.kit import session_id
 from .fallback_kit import T0, FKit, listed, on_entry
@@ -380,7 +381,8 @@ def test_the_sessions_whose_wait_ended_together_share_one_answer(store_dsn: str,
             assert found.guest.texts() == [fallback.AVAILABLE] * texts
             if texts == 1:  # the hub hears until when the other one is held
                 ends = (await waits(found))[-1][1]
-                assert ends is not None and shown(T0 + 3660) <= ends <= shown(T0 + 3720)
+                assert ends is not None
+                assert time_text(T0 + 3660) <= ends <= time_text(T0 + 3720)
 
     with_kit(store_dsn, tmp_path, body)
 

@@ -104,9 +104,7 @@ def test_the_hub_continues_a_refused_session_once(situation: Situation, publishe
     assert due - stopped == refusals.wait(UUID(session), stopped, model_wake.RUNNER_FIRST)
     # the task shows that it goes on by itself, and until when
     assert situation.kind(task) == ("blocked", "model_retry")
-    assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
-        (due,)
-    ]
+    assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [(due,)]
     assert _run(situation) == {}  # decided once, also after a restart of the hub
     assert _notices(situation) == []
     _until(situation, due)

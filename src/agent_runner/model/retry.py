@@ -279,10 +279,11 @@ def _login(env: Any, session_id: str, failed_at: datetime) -> datetime | None:
     wait = known.get(session_id)
     if wait is None or wait.refused.paused_at != failed_at:
         wait = known[session_id] = _LoginWait(revocation.Refusal(env.clock(), None, LOGIN_REFUSED, failed_at))
-    if wait.renewed_at is None and env.context is not None:
-        if revocation.renewed(env.context, session_id, wait.refused, _stamp(env, session_id)):
-            wait.renewed_at = datetime.fromtimestamp(env.wall(), UTC)
-            _line(env, f"retry_login_renewed session_id={session_id}")
+    if wait.renewed_at is not None or env.context is None:
+        return wait.renewed_at
+    if revocation.renewed(env.context, session_id, wait.refused, _stamp(env, session_id)):
+        wait.renewed_at = datetime.fromtimestamp(env.wall(), UTC)
+        _line(env, f"retry_login_renewed session_id={session_id}")
     return wait.renewed_at
 
 

@@ -86,6 +86,26 @@ def prompts(found: SKit) -> list[str]:
     return [prompt_id for _sid, prompt_id, _text, _line in guest(found).registered()]
 
 
+async def refused_twice(scene: Scene, child: str, order: list[Any]) -> str:
+    """The turn of `child` refused by a rate limit, its first try (the answer) by a revoked login; the order waits."""
+    found = scene.found
+    await scene.refused(child, "rate_limit")
+    first_try = retry.prompt_id(child, await failed_at(found, child))
+    scene.now += 10
+    await scene.pass_()
+    assert prompts(found) == [first_try]
+    await found.state(child, "prompt_accepted", prompt_id=first_try)
+    scene.now += 60
+    await scene.refused(child, "authentication_failed")
+    # the hub knows that the login needs a person: its order waits, and the try waits with it
+    order[0] = replace(PLATFORM, seq=2, kind=None, until=scene.now + HOUR)
+    await scene.pass_()
+    assert await scene.due(child) == pytest.approx(scene.now + HOUR)
+    await settle_turn(found)
+    assert (controls(found), (await found.stored(child)).state) == ([], "idle")  # its unit is young
+    return first_try
+
+
 @pytest.mark.parametrize("restarted", [False, True])
 def test_a_child_refused_twice_outlives_its_unit_and_takes_its_queued_instruction_once(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, restarted: bool
@@ -105,21 +125,7 @@ def test_a_child_refused_twice_outlives_its_unit_and_takes_its_queued_instructio
         queued = await instructed(found, parent, child, delivered=False)
         handing = None if restarted else asyncio.ensure_future(found.ops.pipeline.process(queued))
 
-        await scene.refused(child, "rate_limit")
-        first_try = retry.prompt_id(child, await failed_at(found, child))
-        scene.now += 10
-        await scene.pass_()
-        assert prompts(found) == [first_try]
-        await found.state(child, "prompt_accepted", prompt_id=first_try)
-        scene.now += 60
-        await scene.refused(child, "authentication_failed")
-        # the hub knows that the login needs a person: its order waits, and the try waits with it
-        order[0] = replace(PLATFORM, seq=2, kind=None, until=scene.now + HOUR)
-        await scene.pass_()
-        assert await scene.due(child) == pytest.approx(scene.now + HOUR)
-        await settle_turn(found)
-        assert (controls(found), (await found.stored(child)).state) == ([], "idle")  # its unit is young
-
+        first_try = await refused_twice(scene, child, order)
         await scene.created(child, 7 * HOUR)
         await found.tick()
         assert (controls(found), (await found.stored(child)).state) == ([(child, "suspend")], "suspended")
