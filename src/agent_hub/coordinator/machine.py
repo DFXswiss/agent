@@ -1685,7 +1685,9 @@ _REBUILT_OF_HEAD = (
     "conflict_given",
     "queued_since",
     "heavy_rested",
+    "base_since",
     "base_used",
+    "base_names",
     "arrived",
 )
 """What `rebuilt` takes over for the head the unreadable state names."""
@@ -1697,7 +1699,8 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
     review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
-    fact tells. Without facts it is the start."""
+    fact tells. A head that waited for its red base is in `checks` again where its light checks are awaited, so that
+    wait goes on over stale facts too (`_base_until`). Without facts it is the start."""
     if facts is None:
         return State()
     same = value.get("head") == facts.head
@@ -1725,8 +1728,11 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     )
     first = _carried(facts, state, 1)
     # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
-    second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
-    return replace(state, step=REVIEW_2 if second else REVIEW_1)
+    if first is None or first.result != NO_DEFECT:
+        return replace(state, step=REVIEW_1)
+    if not _light_open(facts, state, {1: first, 2: None}):
+        return replace(state, step=REVIEW_2)
+    return replace(state, step=REVIEW_1 if state.base_since is None else CHECKS)
 
 
 def runs_of(value: object) -> Runs:

@@ -866,7 +866,8 @@ This amends the addendum "The hub leads every pull request": what it says for th
   Such a state does not recover by itself, so it stays as it is stored only for 15 minutes after its first failure (`failing.UNREAD_WAIT`), in which a repaired hub finds it whole.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
-  What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, its closing step, its age in the queue for the heavy runs and the time it waited for a red base.
+  What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, its closing step, its age in the queue for the heavy runs and its wait for a red base.
+  Both go on through the same pass: the queue reads that age for the place it gives (`store.Decision.start`), and the wait keeps its start, the time used before and the red checks of the base it knew.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request.
   Known limit: a session may get a job to fix the head or its conflict a second time.

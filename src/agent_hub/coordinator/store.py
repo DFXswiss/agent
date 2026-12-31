@@ -2812,8 +2812,10 @@ def _one_job(
 
 def _in_turn(decisions: list[Decision], now: datetime, *, taken: bool) -> list[Decision]:
     """The decisions with one job for the rows of the heavy runs at a time (`heavyqueue.turns`, with `taken`); one that
-    waits for its turn holds no job, so stale facts hide none of it."""
-    states = heavyqueue.turns([(item.before, item.after, item.distance) for item in decisions], now, taken=taken)
+    waits for its turn holds no job, so stale facts hide none of it. A given up state keeps its age in the queue
+    (`Decision.start`)."""
+    entries = [(item.start or item.before, item.after, item.distance) for item in decisions]
+    states = heavyqueue.turns(entries, now, taken=taken)
     return [
         item if state is item.after else replace(item, after=state, hidden=item.hidden and state.waiting)
         for item, state in zip(decisions, states, strict=True)
@@ -2837,8 +2839,9 @@ class Decision:
     that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`),
     whether stale facts hide its job from the device (`machine.hidden`), how far it is from its merge
     (`machine.distance`), whether its kept state could not be read and is given up (`machine.rebuilt`): its state
-    before is then the empty one, and the new one is always written; and what a closing record of its head without a
-    job names (`machine.closed_carried`)."""
+    before is then the empty one, `start` the one it was decided from, whose age the queue of the heavy runs reads
+    (`_in_turn`), and the new one is always written; and what a closing record of its head without a job names
+    (`machine.closed_carried`)."""
 
     key: str | None
     extra: dict[str, int]
@@ -2849,6 +2852,7 @@ class Decision:
     hidden: bool = False
     distance: int = 0
     anew: bool = False
+    start: machine.State | None = None
     carried: tuple[str | None, str | None] | None = None
 
 
@@ -2870,7 +2874,8 @@ def _decision(
     closed = start.closed_head and start.head == after.head
     carried = None if closed else machine.closed_carried(found, after)
     hidden, distance = machine.hidden(found, after), machine.distance(found, after)
-    return Decision(key, extra, before, after, hidden=hidden, distance=distance, anew=anew, carried=carried)
+    decided = Decision(key, extra, before, after, hidden=hidden, distance=distance, anew=anew, carried=carried)
+    return replace(decided, start=start) if anew else decided
 
 
 def _started(before: machine.State, after: machine.State) -> bool:
