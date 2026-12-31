@@ -78,7 +78,7 @@ OPEN_PULL: LiteralString = "p.state = 'open' AND NOT p.draft"
 
 def holds(now: LiteralString) -> LiteralString:
     """Whether the row `t` of the pull request `p` holds the place of its base at the time `now` (module docstring,
-    "Place"): also not once `CONFIRM_SECONDS` passed without a new head."""
+    "Place"): also not once `CONFIRM_SECONDS` passed without a new head, or its request ended (`_end`)."""
     return (
         "t.state = 'sent' AND t.held_until > " + now + " AND " + OPEN_PULL + " AND p.base = t.base"
         " AND CASE WHEN p.head_sha = t.head_sha THEN t.taken_at > " + now + " - interval '10 minutes'"
@@ -137,6 +137,11 @@ _INSERT = (
 )
 """Order the call: a new row, or the one whose call provably never left the hub."""
 _SETTLED = "UPDATE hub.base_take SET state = %s, reason = %s WHERE id = %s AND state = 'sent'"
+_FREED = (
+    "UPDATE hub.base_take SET held_until = %s WHERE pull_id = %s AND state = 'sent' AND held_until > %s"
+    " AND taken_at < %s"
+)
+"""Give the place of a pull request free (`_end`)."""
 _ENDED = (
     "UPDATE hub.merge_request SET state = 'refused', reason = %s, blockers = ARRAY[%s::text], waits_for = NULL,"
     " updated_at = %s, ended_at = %s WHERE id = %s AND state = 'queued' AND waits_for = %s AND attempts = 0"
@@ -243,6 +248,13 @@ def _before(connection: Connection, row: tuple[Any, ...], pull: UUID, own: froze
     return None
 
 
+def _end(connection: Connection, pull: UUID, reason: str, now: datetime) -> Found:
+    """The request ends with `reason` (`ENDS`): the hub does nothing more for the head, so its place is free at once and
+    the guard of open pull requests may tell a session (`leads`)."""
+    connection.execute(_FREED, (now, pull, now, now))
+    return Found(reason)
+
+
 def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found | None:
     """What holds the claimed request back before its merge write (module docstring), None when the merge follows. An
     ordered base merge is written here, in the caller's transaction (`_order`)."""
@@ -263,14 +275,14 @@ def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found 
         return Found(policy.FACTS_PENDING)
     count = _own(connection, pull, state)
     if count and not state.verified:
-        return Found(UNVERIFIED)
+        return _end(connection, pull, UNVERIFIED, now)
     before = _before(connection, row, pull, state.paths, now)
     if before is not None:
         return Found(PLACE, waits_for=before)
     if not state.common:
         return None
     if fork or SENDER[0] is None:
-        return Found(UNWRITABLE)
+        return _end(connection, pull, UNWRITABLE, now)
     return _order(connection, row, state, now, pull=pull, repo_id=repo_id, count=count)
 
 
@@ -291,10 +303,10 @@ def _order(
     if same is not None and same[3] == "sent":
         return Found(UNCONFIRMED, waits_for=same[0])
     if same is not None and same[3] == "refused":
-        return Found(str(same[4]))
+        return _end(connection, pull, str(same[4]), now)
     before = max([count, *(int(each[2]) for each in takes if each[3] != "unsent")])
     if before >= ROUNDS:
-        return Found(ROUNDS_DONE)
+        return _end(connection, pull, ROUNDS_DONE, now)
     if _busy(connection, repo_id, int(row[4]), pull, head):
         return Found(BUSY)
     made = int(same[2]) if same is not None else before + 1

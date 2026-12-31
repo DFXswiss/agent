@@ -3,6 +3,8 @@
 Status: Proposed (2026-12-17); amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) §3 (step `conflict`) and §5 (job `conflict`).
 Amended on 2026-12-21 by the owner's extension of D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) to the process writes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the hub also writes the review comments, the label `ci` and the closing comment, and Ready with #1939.
 `merge_base` and the resolution of a conflict stay with the session, because they write code: the statements below about the base merge hold as they are.
+Amended on 2026-12-31 (#4680): a base merge without a conflict writes no code of its own, and for a finished pull request the hub makes it with GitHub's `update-branch` ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
+That holds in every working mode and needs neither this mode nor its switch; the resolution of a conflict and every base merge before a pull request is finished stay with the session.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no

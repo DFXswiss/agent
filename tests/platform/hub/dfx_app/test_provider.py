@@ -788,6 +788,28 @@ def test_the_coordinator_writes_its_own_status_and_the_approval_role_its_check(
     ]
 
 
+def test_the_base_merge_of_a_pull_request_is_all_its_operation_sends(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("coordinator").client("pull.base", "DFXswiss/agent", tenant=TENANT)
+    path = "/repos/DFXswiss/agent/pulls/7/update-branch"
+    client.request("PUT", path, json={"expected_head_sha": HEAD})
+    assert [(call.method, call.path, call.body) for call in github.requests()] == [
+        ("PUT", path, {"expected_head_sha": HEAD})
+    ]
+    for body in (None, {}, {"expected_head_sha": "abc"}, {"expected_head_sha": 7}, {"expected_head_sha": HEAD, "x": 1}):
+        with pytest.raises(DfxAppError, match="body_refused"):
+            client.request("PUT", path, json=body)
+    for method, other in (
+        ("PUT", "pulls/7/merge"),
+        ("POST", "merges"),
+        ("PATCH", "git/refs/heads/develop"),
+        ("PUT", "contents/README.md"),
+        ("POST", "pulls/7/update-branch"),
+    ):
+        with pytest.raises(DfxAppError, match="path_refused"):
+            client.request(method, f"/repos/DFXswiss/agent/{other}", json={"expected_head_sha": HEAD})
+    assert len(github.requests()) == 1
+
+
 DISPLAYED = {
     "name": "test",
     "status": "in_progress",

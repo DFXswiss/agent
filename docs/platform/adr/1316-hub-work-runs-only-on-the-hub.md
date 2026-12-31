@@ -240,6 +240,8 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
 - **D-4 The branch keeper's commits.**
   Decided: the hub only detects and instructs; the session makes every commit itself with its own operations.
   The branch keeper writes no commit.
+  Amended on 2026-12-31 (#4680): one commit on a task's branch is the hub's own, GitHub's merge of the base into a finished pull request that is only behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
+  The hub names only the pull request and its head; it writes no content and resolves no conflict, and it waits while a session writes the branch.
 - **D-5 The moved-target check.**
   It reads the text of a session's turn end, which the hub must not read.
   Decided: the guest applies a rule the hub sends for the text check (ADR-820 D-820-5).

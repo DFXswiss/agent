@@ -26,7 +26,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.merging.policy import REVIEW_PENDING
-from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.merging.requests import BASE_ENDS, BASE_WAITS, REASON_TEXTS
 from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
@@ -409,6 +409,21 @@ def test_a_release_that_waits_for_its_facts_shows_the_wait_and_another_request_l
     assert found[-1]["found"] == {"code": "attempt_waits", "values": {"reason": "facts_pending"}}
     other = path_of(answer(source(attempt=replace(waits, origin="auto_merge"))), "last_attempt")
     assert other[-1]["state"] == tree.MET
+
+
+@pytest.mark.parametrize("reason", sorted(BASE_WAITS | BASE_ENDS))
+def test_what_the_base_holds_back_shows_its_one_reason(reason: str) -> None:
+    """ADR-1660 section 4, "The base is taken in": a wait runs, an end is open, each with its reason at the entry."""
+    waits = reason in BASE_WAITS
+    attempt = tree.Attempt(HEAD, "auto_merge", "queued" if waits else "refused", reason, NOW)
+    found = answer(source(attempt=attempt))
+    assert_shape(found)
+    entry = path_of(found, tree.PLACES[reason])[-1]
+    code = "attempt_waits" if waits else "attempt_failed"
+    assert (entry["state"], entry["found"]) == (
+        tree.RUNNING if waits else tree.OPEN,
+        {"code": code, "values": {"reason": reason}},
+    )
 
 
 @pytest.mark.parametrize("code", constraints.REASONS)

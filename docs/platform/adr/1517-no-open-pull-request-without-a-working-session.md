@@ -9,6 +9,7 @@ Amended by the ADR-1882 amendment of 2026-12-23: a head whose Review 2 names the
 Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a task of the pull request cannot start the preferred model at all, and a Review 2 due for such a pull request names the base's `review2_model` (`openpulls.store._unstartable`).
 Amended on 2026-12-27 (section 8): who a pull request waits for stands only in the hub, never as a label or a text on GitHub, and no session records a wait.
 Amended on 2026-12-28 (section 9): a head with a refused row of the test runs is told at once, with the rows and their reasons.
+Amended on 2026-12-31 (section 10): a pull request the hub takes the base into is left alone meanwhile.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -148,6 +149,14 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - Each notice names at most ten refused rows with their reasons and the number of the rest, as the kept facts of exactly this head have them when it is handed, and how to repair them.
 - An entry the hub could not read yet is not told: the hub reads it again.
 - The notice keeps the kind `pull`, so no runner version is raised for it.
+
+### 10. Amendment of 2026-12-31: a pull request the hub takes the base into
+
+- The hub takes the base into a finished pull request that is only behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in"); no session has anything to do for it.
+- So the guard orders nothing while the base merge holds its place, or while the pull request's merge request waits with `base_taking`, `base_place`, `base_session` or `base_unread` (`merging.basetake.leads`, rule 6 of `agent_hub.openpulls.store`).
+- It orders as before once the hub does nothing more by itself: with `base_unconfirmed`, after a request that ended for the base, and after the 30 minutes of the place.
+- A refused row of the test runs (section 9) is told all the same, since no base merge repairs it.
+- The rule is asked last, only where an order would follow, so it costs no statement for the pull requests the guard leaves alone anyway.
 
 ## Consequences
 

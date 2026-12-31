@@ -306,7 +306,9 @@ type and code; parameters and results stay sealed.
 ## Alternatives considered
 - `PUT /pulls/{n}/update-branch` / `POST /merges`: GitHub merges itself, but only without conflicts – no markers for
   the AI, and a merge commit made by GitHub without the platform's checks.
-  Rejected.
+  Rejected for a conflict, which stays with the session.
+  Amended on 2026-12-31 (#4680): for a finished pull request that is only behind, without a conflict, the hub calls `update-branch` itself.
+  The light checks of the new head run before it is merged, so the merge commit does pass the platform's checks ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
 - Rebase onto the base with a forced update: forbidden by A2.
 - A plaintext pull-request table: violates the zero-knowledge hub (ADR-003).
   Changed by rule E-83 (2026-12-14) for the core repositories: the hub keeps such a table for them ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
