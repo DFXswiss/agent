@@ -117,6 +117,8 @@
   "size.value": "{cpus} vCPU · {memory} memory · {disk} disk",
   "vms": "VMs of this device",
   "vms.search": "Search VMs",
+  "vms.sort.kind": "By kind",
+  "vms.sort.memory": "Most memory in use first",
   "vms.group": "Group",
   "vm.kind.agent": "Agent VM",
   "vm.kind.pool": "Reserve VM",

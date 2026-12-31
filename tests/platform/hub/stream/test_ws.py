@@ -247,16 +247,17 @@ def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) 
     assert client.hint() == HELLO
 
     def named() -> Any:
+        """The state of each session; the entries beside them (`presence.FRAME`, `BACK`, `UNSTEADY`) are bare times."""
         with hub.pool.connection() as connection:
             row = connection.execute(
                 "SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (key.principal.principal_id,)
             ).fetchone()
-        return row and row[0]
+        return {name: value[0] for name, value in row[0].items() if isinstance(value, list)} if row else None
 
     client.heartbeat(sessions=[{"session_id": session, "state": "working"}])
-    assert wait_for(lambda: {key: value[0] for key, value in (named() or {}).items()} == {session: "working"})
+    assert wait_for(lambda: named() == {session: "working"})
     client.heartbeat(sessions=[{"session_id": session, "state": "idle"}])
-    assert wait_for(lambda: {key: value[0] for key, value in named().items()} == {session: "idle"})
+    assert wait_for(lambda: named() == {session: "idle"})
 
 
 def test_hint_overflow_leaves_one_reconcile(hub: HubHarness, live: LiveHub) -> None:

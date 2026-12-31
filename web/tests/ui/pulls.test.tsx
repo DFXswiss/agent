@@ -2607,6 +2607,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // without a stored total of the hub there is no number, and never that of the rows it holds
     expect(screen.queryByTestId('task.pulls.page.total')).toBeNull();
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
+    // the hub's one order: the page orders nothing itself
+    expect(screen.queryByTestId('task.pulls.page.sort')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
     await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
