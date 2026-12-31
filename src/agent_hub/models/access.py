@@ -205,8 +205,8 @@ access refused its model) and `runner_refused` (the runner of its device refused
 `limits.rate_limited`; P1 of 2026-12-22: a deferral keeps every session on a crowded subscription and the answers
 of the others end every streak, so the refused session's continuation ran into the same refusal until a person wrote -
 it now takes the next candidate, or waits until the mark ends, staggered by `spread`; since 2026-12-31 it is
-decided right after the push of the `429` by its row in `hub.access_pending`, and a short refusal moves it to
-no paid access, `Step.brief`). The runner's refusal also bars the owner's own record (`own_step`) and DFX access
+decided right after the push of the `429` by its row in `hub.access_pending`).
+The runner's refusal also bars the owner's own record (`own_step`) and DFX access
 (`platform_step`) on that device while it holds; a refusal because the device's catalog does not serve the session's
 model bars it for that session alone (`limits.refuses`, `limits.MODEL_NOT_SERVED`). A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
@@ -483,9 +483,6 @@ class Step:
     """The selection figure behind `rank` (`product`, in percent, unrounded; `own_step`)."""
     placements: int = 0
     """The other sessions `rank` counts (`Reader._weighed`)."""
-    brief: bool = False
-    """A `used_up` subscription of the organization that only refused this session a moment ago (`RATE_LIMITED`) and
-    serves it again within `limits.DEFER`: the session waits for it and does not go on to paid access (`walk`)."""
 
 
 @dataclass
@@ -548,7 +545,7 @@ def walk(
     free subscriptions, no paid access. `ended(step)`: an access whose record no step here reads bars the step in the
     same way (`Reader.ended`); asked only for a step no own access bars already."""
     out = Outcome()
-    own = pool_used_up = refused = brief = False
+    own = pool_used_up = refused = False
     for step in plan(preference, family):
         if logs and not combinations.logs_permitted(family_of(step, family), KIND_OF[step]):
             # marked only for a step that would serve the session: one no access serves gets no access, never "used up"
@@ -585,11 +582,9 @@ def walk(
                 out.offers.append(step)
             continue
         else:
-            found = look(step)
-            used_up = _take(out, step, found)
+            used_up = _take(out, step, look(step))
             pool_used_up = pool_used_up or (step == OPERATOR and used_up)
-            brief = found.brief  # a short refusal of this session moves nobody to paid access (ADR-818, 2026-12-31)
-        if brief or out.found is not None:
+        if out.found is not None:
             break
     return out
 
@@ -1467,9 +1462,7 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     # the known release names the access; another one used up for a time nobody knows is tried again before it
     unknown = any(item.reason == USED_UP and item.until is None for item in found)
     again = recheck(scope.now, limits.PROBE, scope.waiting) if unknown else None
-    # crowded for this session for minutes, not used up: no reason to pay for another access (`Step.brief`)
-    brief = first.reason == RATE_LIMITED and until <= scope.now + limits.DEFER
-    return Step(USED_UP, first.source, first.key, until, again=again, brief=brief), found
+    return Step(USED_UP, first.source, first.key, until, again=again), found
 
 
 # --- what the hub knows of a session ---

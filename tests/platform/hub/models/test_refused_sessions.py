@@ -341,12 +341,12 @@ def test_only_a_settled_reading_without_a_full_window_ends_the_wait(
     assert _on(keys, session) == [second]
 
 
-# --- no paid access because of a short limit ---
+# --- no paid access because of a refusal ---
 
 
-def test_a_short_429_moves_no_session_to_paid_access(keys: Keys) -> None:
-    """With no other subscription a session refused for a short time waits for that time; only a used-up subscription is
-    a reason for DFX access, as before."""
+def test_a_refused_session_without_another_subscription_waits_and_never_pays(keys: Keys) -> None:
+    """With no other subscription a refused session waits for its own one until the provider's time, also when that is
+    used up: its first order bound it to the provider family (ADR-818 section 11), so free DFX access never takes it."""
     keys.bill.platform(keys.device)
     _settings(keys, "auto")
     only = _further(keys, keys.bill.scene.writer.id, 20)
@@ -359,4 +359,8 @@ def test_a_short_429_moves_no_session_to_paid_access(keys: Keys) -> None:
     assert current[4]["until"] == format_time(until + access.offset(session))
     assert _on(keys, stayer) == [only]
     assert _observe(keys, stayer, "429", retry_after=HOURS) == ("ok", None)
-    assert [_current(keys, found)[1] for found in (session, stayer)] == ["platform", "platform"]
+    release = _now(keys) + timedelta(seconds=HOURS)
+    for found in (session, stayer):
+        current = _current(keys, found)
+        assert current[1:4] == ("subscription", SHARED, only)
+        assert current[4]["until"] == format_time(release + access.offset(found))

@@ -521,7 +521,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   **The refused session.**
   Whatever its `429` means for everybody, the subscription is none for that session until the time the provider named, at least 60 s and at most 8 days, or for 300 s without one (`limits.rate_limited`).
   The hub decides again for it right after the push, through its row in `hub.access_pending`, also after a short `429`.
-  A short refusal of its own moves no session to paid access: with no other free subscription it waits (`Step.brief`).
+  With no other free subscription it waits for this one: its first order bound it to the provider family (section 11), so a refusal never moves it to paid access.
   **An ambiguous long wait.**
   A long wait within the grace of a session that moved, or of a session that acted elsewhere within 600 s, marks nothing by itself, so one session cannot take many subscriptions away.
   A long wait of a session of another task on the same subscription within 600 s confirms it, and it holds for everybody (`limits.CONFIRMS`).
