@@ -9,23 +9,27 @@ first switches the mode on for the tasks whose open pull requests nobody leads i
 them (`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same pass decides them; each decision
 reads that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
 
-A task whose pull request changed does not wait for the next pass: right after the hub built the facts of the change and
-decided on them, `step_pull` takes the same step for the tasks of exactly that pull request (ADR-3487).
+A task whose pull request changed, or whose session ended its turn, does not wait for the next pass: the job
+`coordinator.step` is woken by the event (`noted`) and takes the same step for the noted tasks, each once per pass,
+whatever number of its pull requests changed (`step_noted`, ADR-3487). A task it decided less than `REST_S` ago, or
+whose row another transaction holds, stays noted for the pass right after that. Both jobs record how long their passes
+take (`passes`).
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+import time
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.jobs import Job
+from agent_hub.jobs import Job, wake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, nextstore, store, writes
+from . import enrol, nextstore, noted, passes, store, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -34,26 +38,54 @@ _after: list[UUID] = [store.FIRST]
 """The last task of the pass before: the next pass goes on after it (`store.candidates`), so with more than
 `SWEEP_LIMIT` tasks every task is decided in turn. A position of this process only, never a fact: a new process starts
 at the first task."""
-_TASKS_OF = (
-    "SELECT DISTINCT tm.task_id FROM hub.core_pull p"
+REST_S = 0.6
+"""How long a task `coordinator.step` decided waits for its next decision there: the facts of its pull requests are
+built one after another after a push to the base, and each would decide all of them again. With `noted.SETTLE_S` it
+stays below one second, so no event waits longer for its step."""
+HELD_S = 0.2
+"""When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
+and the notes of a pass that could not read its tasks; each further failed read in a row doubles that wait, at most to
+`SWEEP_INTERVAL_SECONDS`."""
+_unread = [0]
+"""How many passes of `coordinator.step` in a row could not read their tasks; only its one running pass uses it."""
+_stepped: dict[UUID, float] = {}
+"""When `coordinator.step` decided a task within the last `REST_S`; only its one running pass uses it."""
+_waiting: dict[UUID, float] = {}
+"""The noted tasks the pass left, by when they are due; only the job's one running pass uses it."""
+_monotonic = time.monotonic
+"""The clock of `REST_S` and of the time of a pass (a test replaces it)."""
+_NOTED_TASKS = (
+    "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id"
+    " WHERE tm.mode = %(mode)s AND tm.state = 'on' AND t.state <> 'closed' AND tm.task_id IN ("
+    "SELECT unnest(%(tasks)s::uuid[]) UNION SELECT ct.task_id"
+    " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) AS n(repo, number)"
+    " JOIN hub.core_pull p ON p.repo_id = n.repo AND p.number = n.number AND p.state = 'open'"
     " JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id AND ct.number = p.number"
-    " JOIN hub.task_mode tm ON tm.task_id = ct.task_id JOIN hub.task t ON t.id = tm.task_id"
-    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.state = 'open'"
-    " AND (ct.role = 'created' OR ct.source = 'title') AND tm.mode = %(mode)s AND tm.state = 'on'"
-    " AND t.state <> 'closed' AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id"
-    " AND i.number = p.number AND i.head_sha = p.head_sha AND i.kind = 'ready' AND i.mode = 'hub'"
-    " AND i.recorded_at > %(ready_since)s) ORDER BY tm.task_id"
+    " WHERE ct.role = 'created' OR ct.source = 'title') ORDER BY tm.task_id"
 )
-"""The tasks in the mode that drive the open pull request; none right after the hub recorded its own Ready of the head,
-which the coordinator would order from the session a second time: the pass decides them once it is written or failed."""
+"""Of the noted tasks and those that drive a noted open pull request the ones in the mode, each once."""
+_FREE = "SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = %s FOR UPDATE SKIP LOCKED"
+"""The mode's row of the task for the transaction; none while another one holds it."""
 
 
-def _step(context: Any, task_id: UUID, now: datetime) -> bool:
-    """One task's step in a transaction of its own (module docstring); whether a device was told of a new job. A
-    failure is logged with the task's ID and never stops the others' decisions."""
+class _Held(Exception):
+    """Another transaction holds the mode's row of the task."""
+
+
+def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_event: bool = False) -> bool:
+    """One task's step in a transaction of its own (module docstring), at the time it begins; whether a device was told
+    of a new job. A failure is logged with the `job` and the task's ID and never stops the others' decisions. A step
+    `by_event` leaves the pull requests alone whose Ready the hub just recorded (`store.readied`), and raises
+    `_Held` while another transaction holds the task."""
     effects = Effects()  # the hints of a session the wake started (`store.wake`), sent after the commit
     try:
+        now = context.clock()
         with transaction(context.pool) as connection:
+            left: frozenset[str] = frozenset()
+            if by_event:
+                if connection.execute(_FREE, (task_id, store.MODE)).fetchone() is None:
+                    raise _Held
+                left = store.readied(connection, task_id, now - timedelta(seconds=SWEEP_INTERVAL_SECONDS))
             stepped = store.step(
                 connection,
                 task_id,
@@ -61,9 +93,13 @@ def _step(context: Any, task_id: UUID, now: datetime) -> bool:
                 context.config.features,
                 online_seconds=context.config.device_online_seconds,
                 effects=effects,
+                left_alone=left,
+                counted=counted,
             )
+    except _Held:
+        raise
     except Exception:
-        LOG.exception("coordinator.sweep task=%s failed", task_id)
+        LOG.exception("%s task=%s failed", job, task_id)
         return False
     told = stepped is not None and stepped.device is not None
     if stepped is not None and stepped.device is not None:
@@ -74,30 +110,66 @@ def _step(context: Any, task_id: UUID, now: datetime) -> bool:
 
 def sweep(context: Any) -> int:
     """One pass (module docstring); the number of devices told of a new job."""
-    now = context.clock()
+    began = _monotonic()
     enrol.enrol(context)
     with transaction(context.pool) as connection:
         tasks = store.candidates(connection, SWEEP_LIMIT, _after[0])
     _after[0] = tasks[-1] if tasks else store.FIRST
-    return sum(_step(context, task_id, now) for task_id in tasks)
+    counted = store.Count()
+    told = sum(_step(context, passes.SWEEP, task_id, counted) for task_id in tasks)
+    passes.PASSES.ended(passes.SWEEP, _monotonic() - began, tasks=len(tasks), pulls=counted.pulls)
+    return told
 
 
-def step_pull(context: Any, pull: tuple[UUID, int]) -> int:
-    """The step of the tasks that drive the open pull request `pull` (repository, number), right after a build of its
-    facts (`agent_hub.automerge.hubfacts`); the number of devices told of a new job. It never raises: a failure is
-    logged, the builds go on and the next pass decides the task."""
-    now = context.clock()
-    ready_since = now - timedelta(seconds=SWEEP_INTERVAL_SECONDS)
-    of = {"repo": pull[0], "number": pull[1], "mode": store.MODE, "ready_since": ready_since}
+def step_noted(context: Any) -> int:
+    """One pass of `coordinator.step` (module docstring); the number of devices told of a new job. It never raises: a
+    task whose step fails is logged and left to the next sweep, and when the tasks cannot be read every note is put back
+    and the job woken again (`HELD_S`)."""
+    began = _monotonic()
+    pulls, tasks = noted.NOTED.take()
+    tasks |= _waiting.keys()
+    _waiting.clear()
+    if not pulls and not tasks:
+        return 0
+    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= began]:
+        del _stepped[task_id]
+    keys = sorted(pulls)
+    named: dict[str, Any] = {"mode": store.MODE, "tasks": sorted(tasks)}
+    named |= {"repos": [repo for repo, _ in keys], "numbers": [number for _, number in keys]}
     try:
         with transaction(context.pool) as connection:
-            tasks = [row[0] for row in connection.execute(_TASKS_OF, of).fetchall()]
+            found = [row[0] for row in connection.execute(_NOTED_TASKS, named).fetchall()]
     except Exception:
-        LOG.exception("coordinator.step_pull pull=%s#%d failed", *pull)
+        LOG.exception("%s reading the tasks failed", noted.JOB)
+        noted.NOTED.back(pulls, tasks)
+        # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
+        wake(noted.JOB, after=min(HELD_S * 2 ** min(_unread[0], 16), SWEEP_INTERVAL_SECONDS))
+        _unread[0] += 1
         return 0
-    return sum(_step(context, task_id, now) for task_id in tasks)
+    _unread[0] = 0
+    told = 0
+    counted = store.Count()
+    due = [task_id for task_id in found if task_id not in _stepped]
+    _waiting.update({task_id: _stepped[task_id] + REST_S for task_id in found if task_id in _stepped})
+    for task_id in due:
+        try:
+            told += _step(context, noted.JOB, task_id, counted, by_event=True)
+        except _Held:
+            _waiting[task_id] = _monotonic() + HELD_S
+        else:
+            _stepped[task_id] = _monotonic()
+    if _waiting:
+        wake(noted.JOB, after=max(0.0, min(_waiting.values()) - _monotonic()))
+    passes.PASSES.ended(noted.JOB, _monotonic() - began, tasks=len(due), pulls=counted.pulls)
+    return told
 
 
-JOBS = (Job("coordinator.sweep", SWEEP_INTERVAL_SECONDS, sweep), nextstore.JOB, *writes.JOBS)
-"""The decisions of the machine, the next step of every open pull request (`nextstore`), and the hub's own GitHub writes
-of the mode (`writes`, owner decision of 2026-12-21); the hub discovers jobs only here."""
+JOBS = (
+    Job(passes.SWEEP, SWEEP_INTERVAL_SECONDS, sweep),
+    Job(noted.JOB, SWEEP_INTERVAL_SECONDS, step_noted, wakeable=True),
+    nextstore.JOB,
+    *writes.JOBS,
+)
+"""The decisions of the machine, all of them and those an event noted, the next step of every open pull request
+(`nextstore`), and the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21); the hub discovers
+jobs only here."""

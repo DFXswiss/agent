@@ -486,7 +486,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   points:number@sprints spent_seconds:number@worklogs
   model_id:word status_id:uuid@workflows resolution_id:uuid@workflows status_at:time@workflows handling:code
   model_by_role:flag issue_type:code@issuetypes type_id:uuid@issuetypes parent_id:uuid@issuetypes
-  color:code@issuetypes rank:code count_xid:number open_todos:number opener_id:uuid
+  color:code@issuetypes rank:code count_xid:number open_todos:number opener_id:uuid agent_program:code
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time
@@ -722,7 +722,7 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
   refused:codes
-core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time
+core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
@@ -735,12 +735,14 @@ covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number titl
   closed_at:time mergeable:code mergeable_current:flag ci:code rollup:code comments:number review1_result:code
   review1_head_sha:code review1_on_head:flag review2_result:code review2_head_sha:code review2_on_head:flag
   merge_ready:flag release:flag responsible_task:uuid changed_at:time read_at:time asked_at:time due_at:time
+  platform:flag
 covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
   rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
   created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time
+  only_created:flag
 core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:number private:flag default_branch:clear
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number
