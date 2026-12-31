@@ -645,7 +645,7 @@ class Reader:
                 now=now,
             )
             for branch in page.branches:
-                changed = store.write_branch(connection, repo, branch, now) or changed
+                changed = store.write_branch(connection, repo, branch, now, written=context.clock()) or changed
             files = lists.specs(repo.full_name, repo.branches)
             unnamed = _production(files).keys() - page.production.keys()  # GitHub failed on their values of production
             objects = {

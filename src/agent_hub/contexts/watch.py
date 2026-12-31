@@ -443,10 +443,14 @@ outcome comparison of ADR-1316 P8 (`agent_hub.tasks.hub_outcomes`), so it covers
 reader's state for, with no second copy of the conditions."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
-    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark"
+    " coalesce((SELECT b.head_sha FROM hub.core_branch b WHERE b.repo_id = cp.repo_id AND b.name = cp.base"
+    " AND b.unlisted_at IS NULL), cp.mergeable_base_sha), cp.mergeable_current, cp.updated_at, w.text_mark"
 )
 """The columns of `_PULL_STATE` an assignment item's `pull` is made of (`_pull_state`), in this order: the reader's row
-and the mark of the last judgement of the title and text (`text_mark`)."""
+and the mark of the last judgement of the title and text (`text_mark`). The base tip is the head the hub keeps of the
+listed base branch (one probe of the unique key of `hub.core_branch`): the base GitHub records with its answer
+(`mergeable_base_sha`) does not follow the branch, so a conflict told for it would hide the next one of the same head.
+It stands in only for a base the hub lists no branch of (ADR-3826, #4601)."""
 END_COLUMNS = "cp.merged_at, cp.closed_at, GREATEST(cp.read_at, cr.reconciled_at)"
 """The three columns the assignment reads after `PULL_COLUMNS` only while the switch `rounds_from_hub` or
 `pr_outcomes_book` is on (`_ASSIGNED_ENDS`, ADR-2032): GitHub's time of a merge and of a close, and how current the

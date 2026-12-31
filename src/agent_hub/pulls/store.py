@@ -12,7 +12,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
-- `write_branch`: a listed branch's head, CI and checks.
+- `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
+  pull requests into it old where the platform runs the light checks of the repository (`BASE_READ`).
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
   the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison, and whether
   a run of its review columns rests on the source the switch `records_decide` does not count (`Stored.stale_source`,
@@ -252,10 +253,38 @@ def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
     return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name))
 
 
-def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
+BASE_UNKNOWN = (
+    "UPDATE hub.core_pull SET mergeable_current = false"
+    " WHERE (repo_id, number) IN (SELECT repo_id, number FROM hub.core_pull WHERE repo_id = %(repo)s"
+    " AND base = %(base)s AND state = 'open' ORDER BY number FOR UPDATE)"
+)
+"""The merge state of every open pull request into a base whose head a read found elsewhere is not current: GitHub
+computed it for the head before (`write_branch`), as the hand-off of a push says. The rows are found by the partial
+index `core_pull_open_counts` (the repository's open pull requests) and written by the unique key, locked in the order
+of their numbers after the row of the branch, as that hand-off locks them. The reconciliation that wrote the branch
+reads each of them again (`agent_hub.pulls.reader._differs`), which computes the derived columns."""
+BASE_READ = (
+    "UPDATE hub.core_pull SET changed_at = GREATEST(%(now)s, changed_at, read_at) + interval '1 microsecond'"
+    " WHERE repo_id = %(repo)s AND base = %(base)s AND state = 'open'"
+)
+"""Move `changed_at` of the rows `BASE_UNKNOWN` wrote and locked, beyond the row's newest time as
+`agent_hub.pulls.handoff.OUTDATED` does for a delivery (the same index). A statement of its own: the trigger of the
+table keeps an own `changed_at` only where no other column of the row moves."""
+
+
+def write_branch(
+    connection: Any, repo: Repo, branch: Branch, now: datetime, *, written: datetime | None = None
+) -> bool:
     """A listed branch's head and CI with its checks; True when its head, CI or a check changed. A branch GitHub
     does not have keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
-    GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction."""
+    GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction.
+
+    A head other than the stored one says that the branch moved without a delivery that moved it here (lost, late or
+    out of order, `agent_hub.pulls.handoff._push`). What the hub keeps of the open pull requests into it was computed
+    for the head before: their merge state is not current any more (`BASE_UNKNOWN`), and their kept facts, which where
+    the platform runs the light checks judged the aggregate under the definition at that head, decide nothing and are
+    built again (`BASE_READ`, ADR-3826, #4601). `written` is the hub's time after GitHub answered (default `now`, the
+    time before the read): facts of a build begun until then may have read the older tip."""
     if branch.head_sha is None:
         return False
     before = connection.execute(
@@ -268,6 +297,10 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
         " WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
+    if before is not None and before[0] != branch.head_sha:
+        moved = {"now": written or now, "repo": repo.id, "base": branch.name}
+        connection.execute(BASE_UNKNOWN, moved)
+        connection.execute(BASE_READ, moved)
     checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
 

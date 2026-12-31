@@ -99,14 +99,16 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`_newest_own`); and that list only where its newest status of the context is the one the head's combined status,
   or the mirror in its place, shows (`_agrees`). Where they disagree nothing counts better than the worst of them and
   the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
-  is built again at the waits of `told.AGAIN_S`.
+  is built again at the waits of `told.AGAIN_S`. A definition GitHub does not find at the tip counts as none only once
+  it said so twice, `DEFINITION_SETTLES_S` apart (`AppRead._defines`, #4601).
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
   notice or the aggregate reads it at GitHub whatever the deliveries prove (`_last_read`), compares GitHub's figures of
   the files as well, and raises `Moved` where the base branch, whose tip it reads again, moved to a commit whose
-  definition differs (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy
-  `develop` starves none.
+  definition differs (`_tip_judged`); a base that moved with the same definition keeps the build, so a busy
+  `develop` starves none. The facts keep the tip read last (`BASE_TIP`), and the merge executor writes no merge while
+  the hub knows another head of a listed base (`at_tip`, #4601).
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
@@ -550,6 +552,15 @@ a failing value nobody can change (`checks` `failure`, no merge method), so they
 more until an event or the ordinary rebuild, so a lasting cause makes no loop of builds."""
 
 
+UNPROVEN = "definition_unproven"
+"""The failure of a read of the definition of the checks at a commit GitHub answered `404` for once, too early to be
+taken for a missing file (`AppRead._defines`)."""
+DEFINITION_SETTLES_S = 30
+"""How long a first `404` of the definition at a commit is no missing file yet (`AppRead._defines`). GitHub's lag after
+a push is a matter of seconds, and the last wait of `told.AGAIN_S` ends after it, so the build that asks again comes by
+itself, without an event."""
+
+
 def _fault(word: str) -> None:
     """Note the fault `word` for the build in this context (`FAULTS`); outside one nothing is noted."""
     faults = FAULTS.get()
@@ -750,11 +761,14 @@ class AppRead:
         kept in `SETTLED`. At a commit's SHA it stays missing for good, kept only once GitHub gave that commit after
         the `404`, so no failure of the access is taken for a missing file. At a branch the listing of its directory
         says whether it is still missing (`_missing`), a conditional request that is free while the directory stays the
-        same; a listing that names it, or may be cut, asks for the file as before."""
+        same; a listing that names it, or may be cut, asks for the file as before. The definition of the checks at a SHA
+        (`gate.PATH`) is missing only once GitHub said so twice (`_defines`)."""
         cache, match, ref = self.settled_cache, _CONTENTS_RE.fullmatch(path), dict(query).get("ref")
         if cache is None or match is None or ref is None or len(query) != 1:
             return await ask()
         key, fixed = (f"missing:{path}", query), _SHA_IN.fullmatch(ref) is not None
+        if fixed and match.group(2) == gate.PATH:
+            return await self._defines(key, f"{match.group(1)}/commits/{ref}", ask)
         with _SETTLED_LOCK:
             known = key in cache
             cache.move_to_end(key)
@@ -771,6 +785,44 @@ class AppRead:
             with _SETTLED_LOCK:
                 cache.keep(key, (self.clock().isoformat(), None, ""), 1, SETTLED_MAX, SETTLED_MAX_BYTES)
             raise
+
+    async def _defines(self, key: tuple[str, Any], commit: str, ask: Callable[[], Any]) -> Any:
+        """`ask`'s answer of the definition of the checks at a commit's SHA (`_file`, #4601). It is read at the tip of
+        the base right after a push (`_tip`), when a part of GitHub may still answer `404` for a file that is there. As
+        a missing file that answer would hold every head of the base as judged under another definition, or let one
+        judged under no definition at all pass, until the tip moves. So a first `404` proves nothing: it is `UNPROVEN`,
+        kept with its time once GitHub gave the commit, and answered without a request for `DEFINITION_SETTLES_S`;
+        then GitHub is asked once more, and a second `404` is final as for any other file. The build meanwhile holds
+        the head as unread and is built again soon (`UNREAD`). A repository that really has no definition so costs two
+        requests of the file and one of the commit for each tip, never one for each build."""
+        cache = cast(KeptAnswers, self.settled_cache)
+        with _SETTLED_LOCK:
+            kept = cache.get(key)
+            cache.move_to_end(key)
+        if kept is not None:
+            if kept[1] is None:  # said twice
+                self.settled += 1
+                raise GitHubAppError("not_found", 404)
+            if self.clock() < datetime.fromisoformat(kept[1]) + timedelta(seconds=DEFINITION_SETTLES_S):
+                self.settled += 1
+                raise GitHubAppError(UNPROVEN, 404)
+        try:
+            answer = await ask()
+        except GitHubAppError as error:
+            if error.code != "not_found":
+                raise
+            if kept is None and not await self._commit(commit):
+                raise GitHubAppError(UNPROVEN, 404) from None
+            now = self.clock().isoformat()
+            with _SETTLED_LOCK:
+                since = now if kept is None else None
+                cache.keep(key, (now, since, ""), 1, SETTLED_MAX, SETTLED_MAX_BYTES)
+            if kept is None:
+                raise GitHubAppError(UNPROVEN, 404) from None
+            raise
+        with _SETTLED_LOCK:
+            cache.drop(key)  # GitHub gives the file now
+        return answer
 
     async def _missing(self, path: str, ref: str) -> bool:
         """Whether the listing of its directory at the branch says that `path` does not exist (`_file`). What the answer
@@ -1650,7 +1702,9 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
     the tip of the base branch (`_tip`), None where `sha` is no SHA or the file does not read.
     Read at that SHA, never by the base's name: an answer about a branch's files is shared by the builds of a pass for
     up to `MEMO_S`, so after a push to the base a build could judge the previous definition (finding 2 of Review 2 of
-    #3884). A file at a SHA never changes, so the read is kept in `SETTLED` and costs one request per base SHA."""
+    #3884). A file at a SHA never changes, so the read is kept in `SETTLED` and costs one request per base SHA. A file
+    GitHub does not find there counts as none only once it said so twice (`AppRead._defines`); before, it does not
+    read."""
     if not isinstance(sha, str) or _SHA_IN.fullmatch(sha) is None:
         return None
     try:
@@ -2260,6 +2314,24 @@ repository that owes the mark (`evidence_owed`), as the build of a hub before th
 notice. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 
 
+BASE_TIP = "base_tip"
+"""The kept fact of the tip of the base branch at which a build judged the aggregate of the light checks the platform
+runs (`_tip_judged`, #4601), None where the definition did not read; no other repository has it. The hub's merge
+executor writes no merge on facts of another tip than the one the hub knows (`at_tip`). No part of the facts key or a
+decision (`UNKEYED`, `facts_of`)."""
+
+
+def at_tip(facts: Mapping[str, Any], repo: str, tip: str | None) -> bool:
+    """Whether the kept `facts` of a pull request of `repo` judged the aggregate of its light checks at `tip`, the head
+    of its base the hub keeps (`hub.core_branch.head_sha`). A push whose delivery was lost or is late moves that head
+    by the reader's next read (`agent_hub.pulls.store.write_branch`), and a merge of the hub itself moves the branch
+    before either says so: whichever of the facts and the kept head is newer, they differ until both know the same
+    commit. True where nothing is to compare: a repository whose light checks the platform does not run, and a base the
+    hub keeps no head of (it is not listed), whose facts only a delivered push, a merge of the hub and their age
+    (`MAX_AGE_S`) end."""
+    return tip is None or not platform_light.platform_runs(repo) or facts.get(BASE_TIP) == tip
+
+
 def evidence_owed(repo: str | None, facts: Mapping[str, Any] | None = None) -> bool:
     """Whether the kept `facts` of a pull request of `repo` (its full name, None where the caller does not name it) must
     carry the current `EVIDENCE_CHECK` to be fresh: every build of a repository whose light checks the platform runs
@@ -2429,7 +2501,9 @@ async def _last_read(read: Any, path: str, *, whole: bool) -> dict[str, Any]:
     return _obj(await (fresh(path, whole=True) if whole else fresh(path)))
 
 
-async def _definition_moved(read: Any, repo: str, base_ref: str, tip: str | None, definition: str | None) -> bool:
+async def _tip_judged(
+    read: Any, repo: str, base_ref: str, tip: str | None, definition: str | None
+) -> tuple[bool, str | None]:
     """Whether the base branch of a build that judged the aggregate under `definition`, its digest at `tip`, moved
     during the build to a commit whose definition differs (finding 2 of Review 2 of #3884). The tip is read again
     (`_tip`), since GitHub's `base.sha` of the pull request does not follow the branch (#4579). A base that moved with
@@ -2439,11 +2513,12 @@ async def _definition_moved(read: Any, repo: str, base_ref: str, tip: str | None
     costs one read of the definition at each new tip (kept in `SETTLED`) and rejects a build only when its definition
     changed: then the controller ends the head's checks (`new_definition`) and the next build reads the new one. A tip
     or a definition that does not read now proves nothing and rejects it as well. A definition that did not read at
-    first held the head already and is not compared."""
+    first held the head already and is not compared. With it the tip the judgement holds at, which the facts keep
+    (`BASE_TIP`): the one read last, None where the definition did not read."""
     if definition is None:
-        return False
+        return False, None
     now = await _tip(read, repo, base_ref)
-    return now != tip and await _definition(read, repo, now) != definition
+    return now != tip and await _definition(read, repo, now) != definition, now
 
 
 NOTICED_FILE = ("filename", "previous_filename", "status")
@@ -2674,11 +2749,12 @@ async def build(
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
     await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing))
-    # only named for a fallback, `finding_classes` or `records_decide`, so a guard of another form (a test's) is asked
-    # as before
-    guarded = await rules["guard"].guarded(
-        read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
-    )
+    # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
+    # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)
+    named: dict[str, Any] = _named(fell_back=fell_back, classes=classes, records=review_columns.records())
+    if tip is not None:
+        named["rules_at"] = tip
+    guarded = await rules["guard"].guarded(read, repo, number, pull, head, **named)
     facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
     facts.update(await _approvals(read, repo, number, head, apps=_apps(facts)))
     # ADR-1821 section 7: whether only the missing review holds a release
@@ -2706,32 +2782,35 @@ async def build(
         }
     )
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
-    await _still(
+    judged_at = await _still(
         read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, tip=tip, definition=definition,
         files=judged_files,
     )  # fmt: skip
+    if platform_light.platform_runs(repo):
+        facts[BASE_TIP] = judged_at
     return Built(head.lower(), base_ref, facts, checked)
 
 
 async def _still(
     read: Any, repo: str, number: int, pull: Mapping[str, Any], *, head: str, base_ref: str,
     noticing: Collection[str], tip: str | None, definition: str | None, files: list[dict[str, Any]] | None = None,
-) -> None:  # fmt: skip
+) -> str | None:  # fmt: skip
     """The last read of a build (module docstring, "The last read"): `Moved` where it shows another head, text, base or
     number of changed files than the build began with (`_moved`), and for a build that judged the notice (`noticing`)
     or the aggregate (`light.platform_runs`) also other figures of the files (`_judged_moved`) or a base whose
-    definition changed (`_definition_moved`); such a build reads it at GitHub whatever the deliveries prove
+    definition changed (`_tip_judged`); such a build reads it at GitHub whatever the deliveries prove
     (`_last_read`). A build whose base the notice's rule selects is also moved where its base moved to a merge base
-    with other files than it judged (`_files_moved`)."""
+    with other files than it judged (`_files_moved`). The answer is the tip of the base the aggregate was judged at
+    (`BASE_TIP`), None where the build judged none."""
     platform = platform_light.platform_runs(repo)
     judged = platform or bool(noticing)
     again = await _last_read(read, f"/repos/{repo}/pulls/{number}", whole=judged)
     if _moved(pull, again, head=head, base_ref=base_ref) or (judged and _judged_moved(pull, again)):
         raise Moved
-    if platform and await _definition_moved(read, repo, base_ref, tip, definition):
+    moved, judged_at = await _tip_judged(read, repo, base_ref, tip, definition) if platform else (False, None)
+    if moved or (base_ref in noticing and await _files_moved(read, repo, files, pull, again)):
         raise Moved
-    if base_ref in noticing and await _files_moved(read, repo, files, pull, again):
-        raise Moved
+    return judged_at
 
 
 # ---------------------------------------------------------------------------------------------- kept and due
@@ -2744,10 +2823,10 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, mergerules.NOTICE_OWED)
+UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, BASE_TIP, mergerules.NOTICE_OWED)
 """The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), the versions
-of the text check and of the judged evidence say nothing of the pull request, and whether the repository owes the mark
-is the rule's, added as it reads (`mergerules.NOTICE_OWED`)."""
+of the text check and of the judged evidence and the tip of the base say nothing of the pull request, and whether the
+repository owes the mark is the rule's, added as it reads (`mergerules.NOTICE_OWED`)."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
