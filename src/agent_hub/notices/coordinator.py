@@ -8,11 +8,12 @@
   whose turn has not begun yet (`_begins`) is told as one in a turn to go on with it (`texts.MID_TURN`).
   All jobs of one session are one prompt (`texts.prompt`): `covers` names them, `id` is the oldest, and `prompt_id` is
   derived from it and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over to the same session
-  is the same prompt and the guest takes it once. The device reports a prompt the session took before for its `id`
-  alone, so a job that came later is listed again. What does not fit one prompt (`texts.TEXT_MAX`) is a further one. No
-  job is listed while the early-stop check may still continue the session (ADR-1417 addendum "An early stop no job
-  continues"): the device takes a job before a continuation, and a hand-back, an urgent job or one ordered before the
-  person's instruction does not wait for the end of the turn. A job for the rows of the heavy runs is listed only while
+  is the same prompt and the guest takes it once. The device reports a prompt the session took before for
+  exactly the jobs it held (`agent_runner.notices.delivery.taken`), so a job that came later is listed again. What
+  does not fit one prompt (`texts.TEXT_MAX`) is a further one. No job is listed while the early-stop check may still
+  continue the session (ADR-1417 addendum "An early stop no job continues"): the device takes a job before a
+  continuation, and a hand-back, an urgent job or one ordered before the person's instruction does not wait for the end
+  of the turn. A job for the rows of the heavy runs is listed only while
   the kept facts of its head still say that the head waits for these rows alone (`store.rows_waited`, ADR-3478): a light
   check may have started again or gone red since the pass that ordered it, and the next pass withdraws it then.
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);

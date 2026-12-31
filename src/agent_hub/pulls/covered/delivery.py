@@ -8,7 +8,9 @@ all of it:
   check, no merge state and no review yet. One the hub does not hold is added as well, also an ended one: its first
   full read may be on its way with an older answer, which then finds the row and its `generation` and writes nothing
   (`store.write_read`). Every such write gives the row a new `generation`, the next turn of the area (`store.turn`),
-  so a read and a list of GitHub can tell whether a delivery wrote the row since they were asked for.
+  so a read and a list of GitHub can tell whether a delivery wrote the row since they were asked for. One the hub does
+  not hold is never added in a repository of which the hub keeps only what the platform created
+  (`agent_hub.pulls.covered.created`).
 - a review, a review comment, a comment of a pull request, a check or a status: only the mark for the next read.
 - a push needs none: a new head comes with its own `pull_request` delivery, and the reconciliation compares the merge
   states after the base moved.
@@ -68,6 +70,8 @@ def _pull_request(connection: Any, repo: store.Repo, payload: Mapping[str, Any],
         store.mark(connection, repo, [number], now)
         return
     before = store.found(connection, repo, number)
+    if before is None and repo.only_created:
+        return
     if before is not None and before["updated_at"] > fields["updated_at"]:
         return
     values: dict[str, Any] = {name: fields[name] for name in _FIELDS}

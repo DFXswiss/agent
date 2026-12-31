@@ -29,6 +29,26 @@ describe('loadUnassigned', () => {
     ]);
   });
 
+  it('names the order with every page, and reads the list of an older hub without one', async () => {
+    const view = { sort: 'oldest', text: '', filters: {} } as const;
+    const t = hub(page);
+    expect(await loadUnassigned(t.context, ORG, null, 100, view)).toMatchObject({ viewed: true, total: 137 });
+    expect(await loadUnassigned(t.context, ORG, 'c1', 100, view)).toMatchObject({ viewed: true });
+    expect(t.request.mock.calls.map(([, target]) => target)).toEqual([
+      '/v1/monitoring/overview?org=org-1&part=unassigned&sort=oldest&limit=100',
+      '/v1/monitoring/overview?org=org-1&part=unassigned&sort=oldest&before=c1&limit=100',
+    ]);
+    const old = hub(page);
+    old.request.mockImplementation(async (_method, target) => {
+      if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return page;
+    });
+    expect(await loadUnassigned(old.context, ORG, null, 100, view)).toMatchObject({ viewed: false, total: 137 });
+    expect(await loadUnassigned(old.context, ORG, 'c1', 100, view)).toMatchObject({ viewed: false });
+    // refused once, asked plainly from then on
+    expect(old.request.mock.calls.map(([, target]) => target.includes('sort='))).toEqual([true, false, false]);
+  });
+
   it('keeps the sessions of a VM and the work VMs of a session with their entry', async () => {
     const inside = { ...LOOSE, session_id: 'inside', vm_id: VM };
     const workvm = (id: string, session: string) => ({

@@ -54,9 +54,13 @@ class Repo:
     state: str = "covered"
     interval_seconds: int = 1800
     due_at: datetime | None = None
+    only_created: bool = False
+    """No webhook covers it: only the pull requests the platform created are kept (`created`, ADR-4675)."""
 
 
-_REPO: LiteralString = "c.id, c.org_id, c.full_name, c.default_branch, c.state, c.interval_seconds, c.due_at"
+_REPO: LiteralString = (
+    "c.id, c.org_id, c.full_name, c.default_branch, c.state, c.interval_seconds, c.due_at, c.only_created"
+)
 READ_STATES: LiteralString = "c.state IN ('covered', 'forbidden')"
 """The states the reader reads: a refused repository is asked again, so a lifted refusal shows."""
 READABLE: LiteralString = (
@@ -666,7 +670,7 @@ RECORDED: LiteralString = (
 """The pull requests whose head got a review record since GitHub was last asked: the next read takes it over."""
 PAGES: LiteralString = (
     "SELECT p.id FROM hub.covered_repo c JOIN hub.covered_pull p ON p.repo_id = c.id AND p.state = 'open'"
-    " WHERE c.org_id = %s AND c.state = 'covered' ORDER BY p.id"
+    " WHERE c.org_id = %s AND (c.state = 'covered' OR (p.platform AND c.state <> 'retired')) ORDER BY p.id"
 )
 
 
