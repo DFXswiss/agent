@@ -573,14 +573,14 @@
 
 ### CR-35  Whether this device meters VM runtime
 - where: `src/agent_runner/billing/meter.py` `metering` (204), `tick` (210), `run` (235)
-- names: `agent_runner.billing.meter:metering`, `agent_runner.billing.meter:tick`, `agent_runner.billing.meter:run`, `agent_runner.billing.meter:TICK_S`
+- names: `agent_runner.billing.meter:metering`, `agent_runner.billing.meter:tick`, `agent_runner.billing.meter:run`, `agent_runner.billing.meter:TICK_S`, `agent_runner.billing.meter:ITEM_S`
 - kind: schedule, local-state
-- decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s; when not metering it forgets where it stood.
+- decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s, and reports what continues unchanged in items of 120 s; when not metering it forgets where it stood.
 - inputs: the device kind, the hub's `billing` section.
 - hub knows today: the inputs (it sends them) and the outcome (runtime items).
 - two devices differ: little; the rule is driven by the hub's state.
 - verdict: stays
-- why: only the device can measure its own VMs; the on/off comes from the hub, and the 5 s tick is a measuring interval, not a policy.
+- why: only the device can measure its own VMs; the on/off comes from the hub, and the 5 s tick is a measuring interval and the 120 s of an item a reporting interval, not a policy.
 - adr538: none
 - risk: low
 

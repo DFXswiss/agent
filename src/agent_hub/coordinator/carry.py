@@ -68,6 +68,7 @@ from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.automerge.rules.review import models_named
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE
 from agent_hub.modes import store as modes
@@ -78,6 +79,7 @@ from agent_hub.pulls.unchanged import unchanged
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import machine, store
+from .failing import readable
 from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry, State
 
 Connection = psycopg.Connection[Any]
@@ -262,7 +264,9 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
     rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
     for row in rows:
         task_id, state, repo, repo_id, number, head, base, author, org_id = row
-        judged = State.of(state)
+        judged = readable(state)
+        if judged is None:
+            continue  # the coordinator's own pass counts and shows it (`failing`); the other tasks go on
         own = {int(run[0]) for run in connection.execute(OWN[False], (repo_id, number, head)).fetchall()}
         found_runs = candidates(connection, repo_id, number, head, author)
         runs = tuple(
@@ -462,6 +466,14 @@ def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozense
     `others` (module docstring, "Counted")."""
     rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
     return frozenset(run for (carry,) in rows for run in _runs(carry))
+
+
+def carried_at(connection: Connection, repo_id: UUID, number: int) -> tuple[tuple[int, datetime], ...]:
+    """`carried_runs` with the time of each judgement (`agent_hub.coordinator.figures`: only one until the merge
+    counts)."""
+    rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
+    kept = [found for (carry,) in rows for found in carry or () if _runs([found])]
+    return tuple((int(found["run"]), parse_time(found["at"])) for found in kept)
 
 
 def _runs(carry: Any) -> list[int]:

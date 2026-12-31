@@ -505,8 +505,9 @@ function CreateButton({ org }: { readonly org: string }) {
 
 export default function HeaderWork({ org }: { readonly org: string }) {
   return (
-    // from `lg` the search is 256 px wide and gives up width down to 160 px where the bar needs it for the control of the
-    // open page (ADR-4707); everything else here has a fixed width, so the box never gets narrower than its controls
+    // from `lg` the search is 256 px wide and gives up width down to 160 px where the bar needs it for the control of
+    // the open page (ADR-4707); everything else here has a fixed width, so the box never gets narrower than its
+    // controls
     <div className="flex min-w-min items-center gap-2 max-lg:shrink-0" data-testid="work.header">
       <div className="max-sm:hidden lg:grid lg:grid-cols-[minmax(10rem,16rem)]">
         <SearchBox org={org} />

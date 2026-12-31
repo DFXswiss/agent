@@ -1,0 +1,690 @@
+"""The profiles of a trial: how many tasks and pull requests, what their reviews find, and what goes wrong meanwhile.
+
+Each disturbance is also a profile of its own (`PROFILES`), `fast` the first one to look at after a change of the
+coordinator and `all` every one together. The times are virtual minutes after the start (`WINDOWS`). Each disturbance
+names the effects it must have had (`Disturbance.effects`): a trial in which one of them never happened fails, since it
+proved nothing about it. It also names the refusals and logged errors it brings with it; every other one fails.
+
+The gaps of `docs/platform/coordinator-investigation.md` a disturbance reaches: G1 (`light_start_fails`,
+`runner_failure`), G2 (`merge_fails`), G3 (`github_down_long`), G4 (`hanging_turn`), G5 (`twelve_rounds`), G17
+(`red_base`), G18 (`migrations`), G19 (`mutual_order`); the load of G9 and the many tasks of G10 are the trial itself.
+Not reached (`NOT_REACHED`, named in every result): G6, G7 for a whole workgroup, G8, G13, G14, G15, G20, G22, G25, G26
+and G28.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+
+import httpx
+
+from tests.platform.trial.actors import Crew, Explained, Plan, Session, Task, Work, body_of
+from tests.platform.trial.driver import IN_PASS
+from tests.platform.trial.github import DEFAULT, OUTSIDE, Repo, Run, Write
+
+MINUTE = 60.0
+MOVES_EVERY = 7 * MINUTE
+"""How often the base moves by a merge of somebody else in the profile `moving_base`."""
+RESTART_EVERY = 5 * MINUTE
+DIES_AFTER_WRITE = 4
+"""The hub ends after every so manieth write GitHub took and before the hub learns of it."""
+HANGS = 180 * MINUTE
+STRANGER = "dev-two"
+"""The person who acts on GitHub beside the sessions."""
+NO_ORDER = "- Merge order: none - it can merge at any time"
+WINDOWS: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {
+    "github_down": ((20, 25), (22, 27)),
+    "github_down_long": ((25, 145), (65, 185)),
+    "primary_limit": ((20, 45), (30, 55)),
+    "secondary_limit": ((15, 19), (15, 19)),
+    "secondary_limit again": ((35, 39), (58, 62)),
+    "red_base": ((15, 75), (30, 90)),
+    "lost_device": ((20, 50), (40, 70)),
+}
+"""From and until which minute each of these lasts: alone, early enough for a small trial, and beside all others, where
+no two of GitHub's troubles may hide each other."""
+AFTERWARDS = 15.0
+"""The minutes after a trouble of GitHub in which its errors may still come."""
+OF_GITHUB = r"^agent_hub\.(pulls|prflow|merging|automerge|dfx_app|cistart|github)|\blate\b|head_not_seen"
+"""The errors and refusals a trouble of GitHub explains: of what reads, writes and merges there, a late start, and a
+head the hub could not read yet."""
+NOT_REACHED = (
+    "G6: an error in one pull request that stops the others of its task",
+    "G7: switching the hub's lead off for a whole workgroup",
+    "G8: an open pull request of a closed task",
+    "G13: the rest of a person's instruction after a job",
+    "G14: a restart of the runner",
+    "G15: heavy runs and their rows",
+    "G20: a review that waits for a device",
+    "G22: a refused start of a review for want of a device",
+    "G25: the head of a fork",
+    "G26: a change of the responsible task",
+    "G28: a delivery of a webhook that always fails",
+)
+
+
+def _task(crew: Crew, place: int) -> Task:
+    """The task at `place` of all, counted around, so that a small trial has every disturbance as well."""
+    tasks = list(crew.tasks.values())
+    return tasks[place % len(tasks)]
+
+
+def _when(crew: Crew, first: float, label: str, act: Callable[[], bool]) -> None:
+    """Try `act` every minute from the minute `first` on until it says that it did it."""
+
+    def attempt() -> None:
+        if not act():
+            crew.driver.after(MINUTE, label, attempt)
+
+    crew.driver.after(first * MINUTE, label, attempt)
+
+
+def _window(name: str, alone: bool) -> tuple[float, float]:
+    return WINDOWS[name][0 if alone else 1]
+
+
+def _within(crew: Crew, window: tuple[float, float]) -> bool:
+    return window[0] * MINUTE <= crew.driver.clock.elapsed() < window[1] * MINUTE
+
+
+def _explain(crew: Crew, name: str, window: tuple[float, float]) -> None:
+    first, last = window
+    crew.explained.append(Explained(name, OF_GITHUB, first * MINUTE, (last + AFTERWARDS) * MINUTE))
+
+
+# --- sessions and devices ---
+
+
+def _crash(crew: Crew, _alone: bool) -> None:
+    """The main session of the first task ends without a word: once after a job was delivered to it and before it acted
+    on it, and once more while it rests beside open pull requests."""
+    task = _task(crew, 0)
+    done = {"delivered": False}
+    taken = crew.act
+
+    def act(session, work, order):  # type: ignore[no-untyped-def]
+        if session.task == task.id and not done["delivered"]:
+            done["delivered"] = True
+            crew.crash(task, "after a delivery")
+        taken(session, work, order)
+
+    def rests() -> bool:
+        session = crew.main_of(task)
+        if session is None or session.state == "working" or not any(work.open for work in task.works):
+            return False
+        crew.crash(task, "at rest")
+        return True
+
+    crew.act = act  # type: ignore[method-assign]
+    _when(crew, 25, "crash", rests)
+
+
+def _crash_before(crew: Crew, _alone: bool) -> None:
+    """The main session of the second task ends when its device has asked for a job and has not reported it yet."""
+    task = _task(crew, 1)
+    done = {"crashed": False}
+    taken = crew.take
+
+    def take(device, notice):  # type: ignore[no-untyped-def]
+        if notice["session_id"] == task.main and not done["crashed"]:
+            done["crashed"] = True
+            crew.crash(task, "before the report of a delivery")
+            return
+        taken(device, notice)
+
+    crew.take = take  # type: ignore[method-assign]
+
+
+def _hanging_turn(crew: Crew, _alone: bool) -> None:
+    """A turn of the main session of the third task never ends once it got a job; three hours later the session is
+    ended from outside."""
+    task = _task(crew, 2)
+    done = {"hung": False}
+    taken = crew.act
+
+    def act(session, work, order):  # type: ignore[no-untyped-def]
+        if session.task == task.id and not done["hung"]:
+            done["hung"] = True
+            crew.hang(session)
+            crew.driver.after(HANGS, "hang", lambda: ended(session))
+        taken(session, work, order)
+
+    def ended(session: Session) -> None:
+        if crew.main_of(task) is session:
+            crew.crash(task, "after it hung")
+
+    crew.act = act  # type: ignore[method-assign]
+
+
+def _suspended(crew: Crew, _alone: bool) -> None:
+    """Every main session that rests is suspended a few minutes later, as a device frees its memory."""
+
+    def suspend() -> None:
+        for task in crew.tasks.values():
+            session = crew.main_of(task)
+            if session is not None and session.state == "idle" and session.device.id not in crew.lost:
+                crew.process.desk.transition(session.id, "suspended", device=session.device)
+                session.state = "suspended"
+
+    crew.driver.every(5 * MINUTE, "suspend", suspend, 5 * MINUTE)
+
+
+def _lost_device(crew: Crew, alone: bool) -> None:
+    """The first device loses its connection for half an hour."""
+    device = crew.devices[0]
+    first, last = _window("lost_device", alone)
+
+    def lose() -> None:
+        crew.lost.add(device.id)
+        crew.process.desk.offline(device)
+        mains = [(crew.main_of(task), task) for task in crew.tasks.values()]
+        crew.effects["a device with open pull requests was away"] += sum(
+            session is not None and session.device.id == device.id and any(work.open for work in task.works)
+            for session, task in mains
+        )
+
+    crew.driver.after(first * MINUTE, "device", lose)
+    crew.driver.after(last * MINUTE, "device", lambda: crew.lost.discard(device.id))
+
+
+# --- the hub ---
+
+
+def _restarts(crew: Crew, _alone: bool) -> None:
+    """The hub ends and starts again every few minutes, wherever its work stands."""
+
+    def restart() -> None:
+        crew.effects["the hub restarted beside open pull requests"] += any(work.open for work in crew.planned)
+        crew.process.restart()
+
+    crew.driver.every(RESTART_EVERY, "restart", restart, RESTART_EVERY)
+
+
+def _dies_after_write(crew: Crew, _alone: bool) -> None:
+    """The hub ends right after GitHub took a write of it, before it learns or stores that."""
+    seen = {"writes": 0}
+
+    def written(write: Write) -> None:
+        seen["writes"] += write.effect
+        if write.effect and seen["writes"] % DIES_AFTER_WRITE == 0:
+            crew.effects["the hub died after a write"] += IN_PASS.get()
+            crew.driver.die()
+
+    crew.github.after_write = written
+
+
+# --- GitHub ---
+
+
+def _fault(crew: Crew, effect: str, answer: Callable[[httpx.Request], httpx.Response | None]) -> None:
+    """Answer requests with `answer` before the state sees them, after the faults that are there already; each answer
+    is the `effect`."""
+    before = crew.github.fault
+
+    def fault(request: httpx.Request) -> httpx.Response | None:
+        found = None if before is None else before(request)
+        if found is None:
+            found = answer(request)
+            crew.effects[effect] += found is not None
+        return found
+
+    crew.github.fault = fault
+
+
+def _expired_tokens(crew: Crew, _alone: bool) -> None:
+    """Every installation token is refused from time to time before the end its answer named, also inside a pass."""
+    asked = {"count": 0}
+
+    def expire(_request: httpx.Request) -> None:
+        asked["count"] += 1
+        if asked["count"] % 700 == 0:  # in the middle of whatever step asks then
+            crew.github.expire_tokens()
+
+    _fault(crew, "a token expired inside a step", expire)
+    crew.driver.every(11 * MINUTE, "tokens", crew.github.expire_tokens, 11 * MINUTE)
+
+
+def _down(name: str, effect: str) -> Callable[[Crew, bool], None]:
+    def begin(crew: Crew, alone: bool) -> None:
+        window = _window(name, alone)
+
+        def answer(_request: httpx.Request) -> httpx.Response | None:
+            return httpx.Response(503, json={"message": "Unavailable"}) if _within(crew, window) else None
+
+        _fault(crew, effect, answer)
+        _explain(crew, name, window)
+
+    return begin
+
+
+def _primary_limit(crew: Crew, alone: bool) -> None:
+    """The hourly budget of the App is used up for 25 minutes."""
+    window = _window("primary_limit", alone)
+
+    def answer(request: httpx.Request) -> httpx.Response | None:
+        if not _within(crew, window) or request.url.path.startswith("/app"):
+            return None
+        end = int(crew.driver.clock.epoch() - crew.driver.clock.elapsed() + window[1] * MINUTE)
+        limit = {
+            "x-ratelimit-limit": "15000",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-used": "15000",
+            "x-ratelimit-reset": str(end),
+            "x-ratelimit-resource": "graphql" if request.url.path == "/graphql" else "core",
+        }
+        text = {"message": "API rate limit exceeded for installation."}
+        return httpx.Response(403, json=text, headers=limit)
+
+    _fault(crew, "a request over the hourly budget", answer)
+    _explain(crew, "primary_limit", window)
+
+
+def _secondary_limit(crew: Crew, alone: bool) -> None:
+    """GitHub asks for a pause of a minute, for four minutes, twice."""
+    for name, effect in (
+        ("secondary_limit", "a request during the first pause GitHub asked for"),
+        ("secondary_limit again", "a request during the second pause GitHub asked for"),
+    ):
+        window = _window(name, alone)
+        _fault(crew, effect, _paused(crew, window))
+        _explain(crew, name, window)
+
+
+def _paused(crew: Crew, window: tuple[float, float]) -> Callable[[httpx.Request], httpx.Response | None]:
+    def answer(request: httpx.Request) -> httpx.Response | None:
+        if not _within(crew, window) or request.url.path.startswith("/app"):
+            return None
+        text = {"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}
+        return httpx.Response(403, json=text, headers={"retry-after": "60", "x-ratelimit-remaining": "9000"})
+
+    return answer
+
+
+def _light_start_fails(crew: Crew, _alone: bool) -> None:
+    """Every third start of a light workflow is answered with an error, and no run begins."""
+    asked = {"count": 0}
+
+    def answer(request: httpx.Request) -> httpx.Response | None:
+        if not request.url.path.endswith("/dispatches"):
+            return None
+        asked["count"] += 1
+        return httpx.Response(502, json={"message": "Bad Gateway"}) if asked["count"] % 3 == 1 else None
+
+    _fault(crew, "a start of the light checks failed", answer)
+
+
+def _merge_fails(crew: Crew, _alone: bool) -> None:
+    """The merge calls of every second pull request fail for five minutes from the first one on."""
+    began: dict[str, float] = {}
+
+    def answer(request: httpx.Request) -> httpx.Response | None:
+        path = request.url.path
+        if request.method != "PUT" or not path.endswith("/merge") or int(path.split("/")[-2]) % 2 == 0:
+            return None
+        now = crew.driver.clock.elapsed()
+        failing = now < began.setdefault(path, now) + 5 * MINUTE
+        return httpx.Response(502, json={"message": "Bad Gateway"}) if failing else None
+
+    _fault(crew, "a merge call failed", answer)
+
+
+def _webhooks(crew: Crew, _alone: bool) -> None:
+    """Of ten deliveries one is lost, two come 5 to 20 minutes late and two come twice."""
+    usual = crew.deliveries
+
+    def deliveries(number: int) -> list[float]:
+        found = usual(number)
+        lot = crew.draw(f"lot/{number}", (0, 10))
+        if lot < 1:
+            crew.effects["a webhook was lost"] += 1
+            return []
+        if lot < 3:
+            crew.effects["a webhook came late"] += 1
+            return [crew.draw(f"late/{number}", (5 * MINUTE, 20 * MINUTE))]
+        if lot < 5:
+            crew.effects["a webhook came twice"] += 1
+            return [*found, found[0] + 1]
+        return found
+
+    crew.deliveries = deliveries
+
+
+# --- the base and the checks ---
+
+
+def _moving_base(crew: Crew, _alone: bool) -> None:
+    """Somebody else's change reaches the base every few minutes, in a file of its own."""
+    moved = {"count": 0}
+
+    def move() -> None:
+        moved["count"] += 1
+        name = f"src/other/change_{moved['count']}.py"
+        with crew.github.lock:
+            crew.repo.push(DEFAULT, {name: f"CHANGE = {moved['count']}\n"}, "Change another file.", STRANGER)
+            crew.github.pushed(crew.repo, DEFAULT)
+        crew.effects["the base moved beside open pull requests"] += any(work.open for work in crew.planned)
+
+    crew.driver.every(MOVES_EVERY, "base", move, MOVES_EVERY)
+
+
+def _ends(crew: Crew, effect: str, conclusion: Callable[[Repo, Run], str | None]) -> None:
+    """`conclusion` decides how a run ends, where it says None what decided before; each such end is the `effect`."""
+    before = crew.checks_end
+
+    def ends(repo: Repo, run: Run) -> str:
+        found = conclusion(repo, run)
+        crew.effects[effect] += found is not None
+        return found or before(repo, run)
+
+    crew.checks_end = ends
+
+
+def _red_base(crew: Crew, alone: bool) -> None:
+    """The base is broken for an hour: its own run and the tests of every pull request fail, until somebody repairs
+    the base."""
+    window = _window("red_base", alone)
+
+    def conclusion(_repo: Repo, run: Run) -> str | None:
+        failing = run.file == "platform-pr-check.yml" and run.branch != DEFAULT and _within(crew, window)
+        return "failure" if failing else None
+
+    def own(_repo: Repo, run: Run) -> str | None:
+        failing = run.file == "platform-pr-check.yml" and run.branch == DEFAULT and _within(crew, window)
+        return "failure" if failing else None
+
+    def push(text: str) -> None:
+        with crew.github.lock:
+            crew.repo.push(DEFAULT, {"src/other/base.py": text}, "Change the base.", STRANGER)
+            crew.github.pushed(crew.repo, DEFAULT)
+        crew.github.start_run(crew.repo, "platform-pr-check.yml", DEFAULT, "push")
+
+    _ends(crew, "a run of a pull request failed for the red base", conclusion)
+    _ends(crew, "the run of the base failed", own)
+    crew.driver.after(window[0] * MINUTE, "base", lambda: push("BROKEN = 1\n"))
+    crew.driver.after(window[1] * MINUTE, "base", lambda: push("BROKEN = 0\n"))
+
+
+def _runner_failure(crew: Crew, _alone: bool) -> None:
+    """The first attempt of every third run ends because its runner was lost; the next attempt is green."""
+    seen: dict[int, int] = {}
+
+    def conclusion(_repo: Repo, run: Run) -> str | None:
+        place = seen.setdefault(run.id, len(seen))
+        return "cancelled" if place % 3 == 0 and run.attempt == 1 else None
+
+    _ends(crew, "a run lost its runner", conclusion)
+
+
+# --- pull requests ---
+
+
+def _findings(place: int, plan: Plan) -> Plan:
+    """Every second pull request gets findings in one to three rounds of Review 1, every fifth one in Review 2."""
+    rounds = dict(plan.rounds)
+    if place % 2:
+        rounds[1] = 1 + place // 2 % 3
+    if place % 5 == 4:
+        rounds[2] = 1
+    return replace(plan, rounds=rounds)
+
+
+def _twelve_rounds(place: int, plan: Plan) -> Plan:
+    """The first pull request gets findings twelve times."""
+    return replace(plan, rounds={**plan.rounds, 1: 12}) if place == 0 else plan
+
+
+def _conflicts(place: int, plan: Plan) -> Plan:
+    """Two of five pull requests change one file, so the later of them conflicts once the earlier is merged."""
+    return replace(plan, shared=place % 5 < 2)
+
+
+def _migrations(place: int, plan: Plan) -> Plan:
+    """Two of ten pull requests add a migration of the same ID, so the later one must rename it."""
+    return replace(plan, migration=place % 10 in (1, 2))
+
+
+def _mutual_order(crew: Crew, _alone: bool) -> None:
+    """Two pull requests of the first task name each other in their merge order; two hours after the start a person
+    takes the order out of one of them. Both must have waited until then."""
+
+    def works() -> list[Work]:
+        return _task(crew, 0).works[:2]
+
+    def name() -> bool:
+        found = works()
+        if len(found) < 2 or not all(work.open for work in found):
+            return False
+        for work, other in (found, found[::-1]):
+            text = body_of(work.name).replace(NO_ORDER, f"- Merge order: after #{other.number}")
+            crew.github.edit(crew.repo, crew.repo.pulls[work.number], text)
+            crew.note(work, f"names #{other.number} as the earlier one")
+        crew.driver.after(max(0.0, 120 * MINUTE - crew.driver.clock.elapsed()), "order", free)
+        return True
+
+    def free() -> None:
+        found = works()
+        crew.effects["two pull requests waited for each other"] += all(work.open for work in found)
+        if found[0].open:
+            crew.github.edit(crew.repo, crew.repo.pulls[found[0].number], body_of(found[0].name))
+            crew.note(found[0], "a person took the merge order out")
+
+    _when(crew, 8, "order", name)
+
+
+def _outside(crew: Crew, _alone: bool) -> None:
+    """The first task also opens a pull request in a repository that is no core repository; the hub must leave it to
+    the session and must not mix it with the pull request of the same number (`Crew.mixed`)."""
+
+    def publish() -> bool:
+        session = crew.main_of(_task(crew, 0))
+        repo = crew.github.repos[OUTSIDE.lower()]
+        if session is None or not crew.repo.pulls:
+            return False
+        repo.branches["outside"] = repo.branches[DEFAULT]
+        repo.push("outside", {"src/outside.py": "OUTSIDE = 1\n"}, "Change outside.", crew.author)
+        title = f"{session.task[:8]} - Invented change outside"
+        pull = crew.github.open_pull(repo, "outside", title, body_of("outside"), crew.author)
+        crew.created(session, OUTSIDE, pull.number)
+        same = pull.number in crew.repo.pulls
+        crew.effects["a pull request outside has the number of one inside"] += same
+        return True
+
+    _when(crew, 12, "outside", publish)
+
+
+def _switch(crew: Crew, off: Task, on_again: bool) -> bool:
+    """A person switches the mode of the task `off` off, and 40 minutes later on again."""
+    if not any(work.open for work in off.works):
+        return False
+    browser, path = crew.process.desk.scene.writer.browser, f"/v1/tasks/{off.id}/modes/coordinator"
+    answer = browser.put(path, json={}) if on_again else browser.delete(path)
+    if answer.status_code != 200:
+        crew.refuse(f"mode {answer.status_code} {answer.text[:120]}")
+        return True
+    off.person_leads = not on_again
+    crew.effects[f"a person switched the mode {'on' if on_again else 'off'}"] += 1
+    for work in off.works:
+        if work.open:
+            crew.note(work, f"a person switched the mode {'on' if on_again else 'off'}")
+    if not on_again:
+        again = crew.driver.clock.elapsed() / MINUTE + 40
+        _when(crew, 40, "person", lambda: crew.driver.clock.elapsed() / MINUTE >= again and _switch(crew, off, True))
+    return True
+
+
+def _instruct(crew: Crew) -> bool:
+    """A person instructs the main session of the first task while it rests."""
+    session = crew.main_of(_task(crew, 0))
+    if session is None or session.state != "idle":
+        return False
+    crew.process.desk.transition(session.id, "working", device=session.device)  # no reason: a person's prompt
+    session.state, session.open = "working", session.open + 1
+    crew.effects["a person instructed a session"] += 1
+    crew.driver.after(20 * MINUTE, "turn", lambda: crew.finished(session))
+    return True
+
+
+def _person(crew: Crew, _alone: bool) -> None:
+    """A person acts in the middle: on four pull requests of the last task, on the mode of the task before it and in
+    the main session of the first."""
+    own, off = _task(crew, -1), _task(crew, -2)
+
+    def on(place: int, effect: str, does: Callable[[Work], str | None]) -> Callable[[], bool]:
+        def act() -> bool:
+            work = own.works[place] if place < len(own.works) else None
+            said = does(work) if work is not None and work.open else None
+            if work is None or said is None:
+                return False
+            crew.note(work, f"a person {said}")
+            crew.effects[effect] += 1
+            return True
+
+        return act
+
+    def push(work: Work) -> str:
+        with crew.github.lock:
+            branch = f"trial/{work.name}"
+            sha = crew.repo.push(branch, {f"src/trial/{work.name}_two.py": "TWO = 2\n"}, "Add a file.", STRANGER)
+            crew.github.pushed(crew.repo, branch)
+        work.pushed.append((crew.driver.clock.elapsed(), "a person", sha))
+        return f"pushed {sha[:8]}"
+
+    def close(work: Work) -> str:
+        crew.github.close(crew.repo, crew.repo.pulls[work.number])
+        return "closed it"
+
+    def draft(value: bool) -> Callable[[Work], str]:
+        def does(work: Work) -> str:
+            pull = crew.repo.pulls[work.number]
+            if value:  # GitHub knows a person's hold by the change to a draft
+                crew.github.set_draft(crew.repo, pull, False, STRANGER)
+            crew.github.set_draft(crew.repo, pull, value, STRANGER)
+            return "holds it as a draft" if value else "made it Ready"
+
+        return does
+
+    def merge(work: Work) -> str | None:
+        pull = crew.repo.pulls[work.number]
+        if crew.repo.conflicts(pull):
+            return None
+        crew.github.merge(crew.repo, pull, STRANGER)
+        return "merged it"
+
+    _when(crew, 15, "person", on(0, "a person pushed", push))
+    _when(crew, 20, "person", on(2, "a person held a pull request", draft(True)))
+    _when(crew, 100, "person", on(2, "a person made it Ready again", draft(False)))
+    _when(crew, 25, "person", on(1, "a person closed a pull request", close))
+    _when(crew, 30, "person", on(3, "a person merged a pull request", merge))
+    _when(crew, 35, "person", lambda: _switch(crew, off, False))
+    _when(crew, 40, "person", lambda: _instruct(crew))
+
+
+@dataclass(frozen=True)
+class Disturbance:
+    """One kind of trouble: what it plans for the pull request at a place of all, what it starts, what must have
+    happened by the end of a trial with it, and which refusals and errors it explains the whole time."""
+
+    effects: tuple[str, ...]
+    plan: Callable[[int, Plan], Plan] = lambda _place, plan: plan
+    begin: Callable[[Crew, bool], None] = lambda _crew, _alone: None
+    explains: str | None = None
+
+
+DISTURBANCES: dict[str, Disturbance] = {
+    "findings": Disturbance(("findings recorded",), plan=_findings),
+    "twelve_rounds": Disturbance(("twelve rounds of findings",), plan=_twelve_rounds),
+    "conflicts": Disturbance(("a conflict resolved",), plan=_conflicts),
+    "migrations": Disturbance(("a migration renamed",), plan=_migrations),
+    "moving_base": Disturbance(("the base moved beside open pull requests",), begin=_moving_base),
+    "red_base": Disturbance(
+        ("a run of a pull request failed for the red base", "the run of the base failed"), begin=_red_base
+    ),
+    "runner_failure": Disturbance(("a run lost its runner",), begin=_runner_failure),
+    "mutual_order": Disturbance(("two pull requests waited for each other",), begin=_mutual_order),
+    "outside": Disturbance(("a pull request outside has the number of one inside",), begin=_outside),
+    "person": Disturbance(
+        (
+            "a person pushed",
+            "a person held a pull request",
+            "a person made it Ready again",
+            "a person closed a pull request",
+            "a person merged a pull request",
+            "a person switched the mode off",
+            "a person switched the mode on",
+            "a person instructed a session",
+        ),
+        begin=_person,
+        explains=r"^record .*(stale_head|not_open)",  # the head a review read is gone once a person pushed or closed
+    ),
+    "crash": Disturbance(("a session crashed after a delivery", "a session crashed at rest"), begin=_crash),
+    "crash_before": Disturbance(("a session crashed before the report of a delivery",), begin=_crash_before),
+    "hanging_turn": Disturbance(("a turn hung",), begin=_hanging_turn),
+    "suspended": Disturbance(("a suspended session resumed",), begin=_suspended),
+    "lost_device": Disturbance(("a device with open pull requests was away",), begin=_lost_device),
+    "restarts": Disturbance(("the hub restarted beside open pull requests",), begin=_restarts),
+    "dies_after_write": Disturbance(("the hub died after a write",), begin=_dies_after_write),
+    "expired_tokens": Disturbance(("an expired token was refused",), begin=_expired_tokens, explains=r"401|token"),
+    "github_down": Disturbance(
+        ("a request while GitHub was down for minutes",),
+        begin=_down("github_down", "a request while GitHub was down for minutes"),
+    ),
+    "github_down_long": Disturbance(
+        ("a request while GitHub was down for hours",),
+        begin=_down("github_down_long", "a request while GitHub was down for hours"),
+    ),
+    "primary_limit": Disturbance(("a request over the hourly budget",), begin=_primary_limit),
+    "secondary_limit": Disturbance(
+        (
+            "a request during the first pause GitHub asked for",
+            "a request during the second pause GitHub asked for",
+        ),
+        begin=_secondary_limit,
+    ),
+    "light_start_fails": Disturbance(
+        ("a start of the light checks failed",), begin=_light_start_fails, explains=r"dispatch|light_late|502"
+    ),
+    "merge_fails": Disturbance(("a merge call failed",), begin=_merge_fails, explains=r"merging|502"),
+    "webhooks": Disturbance(
+        ("a webhook was lost", "a webhook came late", "a webhook came twice"),
+        begin=_webhooks,
+        explains=r"head_not_seen|\blate\b",
+    ),
+}
+PROFILES: dict[str, tuple[str, ...]] = {
+    "undisturbed": (),
+    "fast": ("findings", "moving_base", "crash"),
+    **{name: (name,) for name in DISTURBANCES},
+    "all": tuple(DISTURBANCES),
+}
+"""The disturbances of each profile (module docstring)."""
+
+
+def plans(profile: str, tasks: int, pulls: int) -> list[list[Plan]]:
+    """The plan of every pull request of every task."""
+    found = []
+    for task in range(tasks):
+        own = []
+        for place in range(pulls):
+            plan = Plan()
+            for name in PROFILES[profile]:
+                plan = DISTURBANCES[name].plan(task * pulls + place, plan)
+            own.append(plan)
+        found.append(own)
+    return found
+
+
+def begin(profile: str, crew: Crew) -> None:
+    """Start the disturbances of the profile and note what each must bring about."""
+    names = PROFILES[profile]
+    for name in names:
+        found = DISTURBANCES[name]
+        crew.expected |= dict.fromkeys(found.effects, name)
+        if found.explains is not None:
+            crew.explained.append(Explained(name, found.explains))
+        found.begin(crew, len(names) == 1)
+
+
+def end(crew: Crew) -> None:
+    """The effects only the stand-in of GitHub counted."""
+    crew.effects["an expired token was refused"] = crew.github.unauthorized

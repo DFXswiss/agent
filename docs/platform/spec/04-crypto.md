@@ -2497,6 +2497,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge,
   the author's account number, the role of the person's account, the allowed merge methods and those a rule excludes, and when it was asked and read; never a title, a text or a file name
   - Purpose: judging that person's act there; shown to that person alone
+- Data: A question for the figures of the pull request process (`hub.coordinator_figures`): who asked when, the tasks and the period, and the answer - numbers, durations, repositories with numbers of pull requests, commit IDs and codes of what the hub already keeps; never a title or a text
+  - Purpose: showing how the working mode `coordinator` does; shown to who may read the workgroup
 - Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
   - Purpose: the person confirms exactly this act; the envelope is never answered
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
@@ -2526,7 +2528,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: placing the check on a device with room, the device's desired state, the occupancy of the devices, the
     acceptance figure of ML-20
 - Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`): the controller's device, the workgroup, the cores and the time of the last such answer
-  - Purpose: no measuring VM takes the room such a check waits for
+  - Purpose: no measuring VM beyond the guaranteed share takes the room such a check waits for
 - Data: The CI checks of the hub's own queue (ADR-1316 P11; `hub.ci_controller`, `hub.ci_head`, `hub.ci_check`, `hub.ci_report`, and the rows of `hub.ci_placement` with `check_id`): the head of the pull request, who bears it, the checks with their commands as `.agent/ci.json` of the base branch names them,
   their states, times, counts and exit codes, the texts of the check runs and commit statuses with GitHub's IDs of the check runs, and GitHub's short-lived download link of the head until a device claimed the check.
   The code of the head and the output of a check never reach the hub

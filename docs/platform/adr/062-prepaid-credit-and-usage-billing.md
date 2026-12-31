@@ -87,6 +87,20 @@ device can therefore neither cause nor avoid a charge.
   Item and meter row are written in one transaction, so a crash
   never measures an interval twice and never loses one; a gap after a daemon restart is charged only while the VM
   still runs (otherwise the end is unknown and the gap is free) and is sent in pieces of at most one hour.
+  **Combined items (2026-12-31):** the meter still measures every 5 s, but no longer sends an item per holder and tick, because every other report of the device waited behind them in the outbox.
+  What a tick measured is kept in `runner.billing_item` and joins the item before it when only the interval differs: the same VM, bearer, person, capacity, class, booking and number of sessions that share the VM (`billing_item.sharers`), without a gap.
+  The shares of each tick are added up.
+  As the number of sharers is the same all along, the runtime of an item is spread evenly over its interval, and the hub may split it in proportion to time: at the end of a Mac's minimum period and where a price begins.
+  An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
+  The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
+  The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.
+  For a Mac metered before the update it is the first interval measured after it.
+  One tick writes at most 10 items, the oldest first; the others keep growing or wait.
+  The first intervals of Macs count among the 10 but never wait.
+  The kept items, the written ones and the meter rows are one transaction.
+  The order of the outbox is unchanged: an item takes its number when it is written, and no numbered item is combined, moved or passed, since the hub may already hold it and refuses another body under its number (`origin_seq_conflict`).
+  A backlog queued before the update therefore drains as it is.
+  The hub learns of runtime up to about two minutes later than before, longer only while more than 10 items per tick are due; the stop of an organization without credit follows that much later.
   Measuring
   starts when the runner first sees billing active for the org (never earlier), so a release does not charge the past.
   Org devices send no `runtime` items and the hub
@@ -101,10 +115,11 @@ device can therefore neither cause nor avoid a charge.
   origin_seq)` as a unique key as a second line of defence.
   A `runtime` item is accepted for a session of an org the
   device serves (also after the session moved to another device), so late items of a moved session are not lost.
-- **Version**: an item is priced by the version in force at its measurement time (`at`, or `to` of a runtime interval;
-  clamped to the receive time).
-  An interval that spans a `valid_from` is priced by the version at its end (intervals
-  are at most 5 s apart).
+- **Version**: a `usage` item is priced by the version in force at its measurement time (`at`, clamped to the receive
+  time), a runtime interval by the version in force while it ran.
+  An interval that spans a `valid_from` is split there in proportion to time, and each part is a charge of its own (`hub.charge.part` 0, 2, 4 and so on; the odd parts are the minimum charge of a Mac).
+  What ran before the first version is free.
+  Until 2026-12-31 the version at the end of the interval priced all of it, which was at most 5 s too much; an item covers about 120 s since then.
   Items of an older runner carry no time: their backlog is priced at the receive time.
   A
   reported time is never earlier than the session's creation (a backdated time cannot pick an older or no version).
@@ -191,7 +206,7 @@ device can therefore neither cause nor avoid a charge.
   Continue the interrupted work." (no user text; recorded in the runner table `runner.credit_pause`, delivered
   once with a stable prompt ID; the chat shows the session's `resuming` transition and the answer).
   Sessions that were idle stay suspended until the next prompt, as after an idle suspension.
-- **Overdraft**: between the crossing of 0 and the stop lie one settle (≤ 5 s), the hint and the interrupt; the
+- **Overdraft**: between the crossing of 0 and the stop lie one settle (≤ 5 s), the hint and the interrupt, and the runtime the runner has measured and not sent yet (up to about two minutes since 2026-12-31, section 3); the
   overdraft is bounded by that time.
   A runner of an older release does not stop sessions: runners are updated before
   the first price list is added (runbook).

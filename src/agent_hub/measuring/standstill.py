@@ -129,8 +129,9 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
     found = load.candidates(connection, owner["wg_id"], now, online, reserved_now=False)
     if not place.serving(connection, found, (place.FEATURE,)):
         return NO_DEVICE
-    # placed or claimed, and the device has no VM; else a device gave one back. Waiting checks are never the reason:
-    # they hold back only VMs beyond the guaranteed share, and in a standstill only VMs that are not there fill it
+    # placed or claimed, and the device has no VM; else a device gave one back. Waiting checks alone are never the
+    # reason: a device without a measuring VM takes one of the guaranteed share all the same (`measuring.place`), and in
+    # a standstill only VMs that are not there fill that share
     not_started = (
         there is not None
         or connection.execute(
