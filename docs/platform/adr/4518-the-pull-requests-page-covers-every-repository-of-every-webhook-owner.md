@@ -172,17 +172,26 @@ The reads of GitHub and the upkeep of the rows run in jobs, so no request waits 
 Every statement reads by a key or by an index of the open rows, in batches of at most 500 rows.
 `tests/platform/hub/pulls/covered/test_covered_volume.py` runs each of them at 150 repositories, 1,000 open and 30,000 ended pull requests and 20,000 deliveries.
 
-The slowest single runs on a test VM, over three measurements:
+It also reads the largest batch of stored bodies one statement takes: 8 deliveries of 256 KiB each.
 
-| Statement | Slowest run |
-| --- | --- |
-| store the set of repositories | 16.6 ms |
-| store the responsible tasks of a batch | 14.3 ms |
-| read the facts of 1,000 pull requests | 8.8 ms |
-| every other one | 2.5 ms |
+The slowest single run of each statement on a test VM with two cores, in the run `tr-b021b0fa04fa` of 2026-12-31, each statement run up to three times:
 
-This measurement is older than the statements for the pending repositories, the budget pause and the bodies of stored deliveries.
-One statement reads at most 8 bodies of at most 256 KiB each.
+| Statement | Path | Slowest run |
+| --- | --- | --- |
+| store the responsible tasks of a batch | job | 15.5 ms |
+| store the set of repositories | job | 15.0 ms |
+| read the facts of 1,000 pull requests | job | 8.4 ms |
+| read 8 stored bodies of 256 KiB each | job | 3.8 ms |
+| store a pull request of a delivery | delivery | 2.8 ms |
+| the covered repositories that count, with their freshness | request | 1.5 ms |
+| store what the job worked out of the repositories outside the figures | job | 1.4 ms |
+| the first 500 repositories of the states | request | 0.8 ms |
+| count the repositories outside the figures | job | 0.7 ms |
+| the stored row of the repositories outside the figures | request | 0.5 ms |
+| every other one | job, delivery, request | at most 3.0 ms |
+
+A request counts and names no repository outside the figures any more: it reads the one row the job stored.
+The statements that name repositories carry a limit of 500 or 1,000 rows, as the contracts bound their lists, and the totals come from the stored row.
 
 ## Consequences
 

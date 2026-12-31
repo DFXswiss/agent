@@ -350,7 +350,7 @@ def test_a_reopened_pull_request_whose_read_fails_is_open_again(scene: Scene) ->
     pull.updated = (scene.world.clock() + timedelta(seconds=120)).strftime("%Y-%m-%dT%H:%M:%SZ")
     broken_reads(scene, 11)
     scene.run(240)
-    assert scene.asked() == [("reconcile", "app", None), ("pull", "app", 11)]
+    assert scene.asked() == [("reconcile", "app", None)]  # the double keeps no read it answers broken
     assert scene.world.pull(11, "state, closed_at, mergeable, mergeable_current, merge_ready, ci") == (
         *("open", None, "clean"),
         *(False, False, "success"),
@@ -499,6 +499,10 @@ def test_the_reader_stops_below_the_floor_beside_the_core_repositories(scene: Sc
     scene.run()
     assert scene.failure() == ("covered", None, None)
     assert scene.world.pending() == []
+    # the list of the first pass is an hour old by now: its pull request is stored, and the count is current only with
+    # the reconciliation that is due
+    assert dict(scene.world.countable()) == {NAME: False, QUIET: True}
+    scene.run(5)
     assert dict(scene.world.countable()) == {NAME: True, QUIET: True}
 
 

@@ -2854,7 +2854,9 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `covered_cursor` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Columns: `org_id` PK, `seq` bigint (>= 0); writer grants SELECT, INSERT, UPDATE
   - Notes: up to which `github_delivery_raw.seq` the job `pulls.covered_repos` took over the names of repositories (§2.10, class `cursor`); in no export, so a restored hub begins at its first delivery.
-    Since migration `20261231013000_covered_follow_up` the row also holds what that job worked out of the repositories outside the figures of the page: `unreadable_total` and `pending_total` (integer, >= 0, default 0), the numbers of all of them, and `unreadable` and `pending` (jsonb arrays of `{name, reason}`, default empty), the first ones by name, at most as many as the contracts of `open-counts` and `states` allow.
+    Since migration `20261231013000_covered_follow_up` the row also holds what that job worked out of the repositories outside the figures of the page.
+    `unreadable_total` and `pending_total` (integer, >= 0, default 0) are the numbers of all of them.
+    `unreadable` and `pending` (jsonb arrays of `{name, reason}`, default empty) are the first ones by name, at most as many as the contracts of `open-counts` and `states` allow.
     A request only reads these four values (ADR-1191); a restored hub works them out again with the job's next pass.
 - Table: `core_pull_overview` **(new, ADR-1516)**
   - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
