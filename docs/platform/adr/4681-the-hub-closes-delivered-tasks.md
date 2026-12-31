@@ -55,9 +55,13 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 6. Every pull request it opened ended and owes nothing, and none its own work is in is open.
 7. No to-do of it is open.
 8. The early-stop check has no case for that turn end, or found it legitimate, and the guest proved that it checked that end (section 7).
-9. That turn left no operation and no subagent at work (`agent_hub.sessions.recovery.open_below`).
-   Otherwise its agent has not read the result, also when it is there by now: the record is `blocked/result_unread`, and the next turn ends it.
-   The rule of the ended pull requests asks the same (`agent_hub.tasks.pending.unread_sql`), since the wake for that result may arrive after the merge.
+9. No wake for what that turn left at work may still come (`agent_hub.tasks.pending.unread_sql`).
+   An operation or a subagent that ended after the turn wakes the agent, which has not read the result before: the record is `blocked/result_unread`, and the next turn ends it.
+   The rule of the ended pull requests asks the same, since that wake may arrive after the merge.
+   - Only what wakes the session counts, by the rules of the device (`agent_runner.pings.wake`): its own operations and its direct subagents, but no operation of the class `ask`.
+     While a person has the task in the mode `coordinator`, what that mode leaves quiet does not count either: `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` and a subagent the session stopped itself.
+   - The device tries for one hour. 75 minutes after the operation or the subagent ended, its wake is lost, and this point holds the task no more: it closes when the other points hold, and otherwise its record names the next reason.
+     The agent of such a task never read that result; a prompt opens the task again.
 10. The close loses nothing (section 8).
 11. No working mode, orchestrator, process analysis or urgency hold leads it.
    The mode `auto_merge` leads no task: it only decides about pull requests.

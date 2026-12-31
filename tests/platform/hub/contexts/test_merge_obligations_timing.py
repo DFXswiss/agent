@@ -42,6 +42,7 @@ from __future__ import annotations
 import functools
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -639,12 +640,8 @@ def reads_only_candidates(owner: psycopg.Connection[Any]) -> None:
     """Both statements of the job `contexts.pulls_done` - `completion._ENDED_TODOS`, which `pulls_ended` runs while an
     open to-do keeps a task open, and `completion._ENDED` - read the transitions of their candidates alone, each by its
     task, at the volume of `VOLUME`: never those of every task the hub ever had (ADR-1191)."""
-    parameters = {
-        "final": list(completion.FINAL_OUTCOMES),
-        "running": list(completion.RUNNING),
-        "calm": list(completion.NO_AGENT),
-        "limit": completion.RECONCILE_MAX,
-    }
+    parameters = completion.ended_params(datetime.now(UTC))
+
     for statement in (completion._ENDED_TODOS, completion._ENDED):
         row = owner.execute("EXPLAIN (FORMAT JSON) " + statement, parameters).fetchone()
         assert row is not None

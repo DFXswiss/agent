@@ -588,38 +588,39 @@ agent worked or before it starts again, and no result answers that prompt."""
 EARLY = "early_stop"
 """The word for a task whose last turn stopped early (`agent_hub.tasks.pending.ended_early_sql`)."""
 UNREAD = RESULT_UNREAD[1]
-"""The word for a task whose agent has not read what its last turn left at work (`agent_hub.tasks.pending.unread_sql`),
-the reason of its attention record as well."""
+"""The word for a task whose agent has not read what its last turn left at work while the wake for it may still come
+(`agent_hub.tasks.pending.unread_sql`), the reason of its attention record as well."""
 _WAITS = (
-    f"SELECT k.id, {waits_sql('k.id')}, {ended_early_sql('k.id')}, {unread_sql('k.id')}, {unsaved_sql('k.id')}"
-    " FROM unnest(%b::uuid[]) AS k(id)"
+    f"SELECT k.id, {waits_sql('k.id')}, {ended_early_sql('k.id')}, {unread_sql('k.id', 'n.at')},"
+    f" {unsaved_sql('k.id')} FROM unnest(%b::uuid[]) AS k(id) CROSS JOIN (SELECT %s::timestamptz AS at) n"
 )
 """What each task waits for (`agent_hub.tasks.pending`), NULL for nothing, whether its last turn stopped early, whether
-it left a result nobody read, and what a close of it may lose, NULL for nothing."""
+a wake for what it left may still come at the time given (false without one), and what a close of it may lose, NULL for
+nothing."""
 
 
 def waits_sent(
-    connection: Connection, task_ids: Sequence[UUID], *, early: bool = False, saved: bool = False
+    connection: Connection, task_ids: Sequence[UUID], *, early: datetime | None = None, saved: bool = False
 ) -> Callable[[], dict[UUID, str]]:
     """What keeps each of the tasks from being closed although it is stored at rest: an undelivered prompt (`PROMPT`,
     `prompts.undelivered_sent`), else a wait or a silent device (`agent_hub.tasks.pending`, ADR-4681 section 6); a task
     nothing waits for is left out. The one check of every rule that closes a task from the hub's own facts - the rule
     of the ended pull requests (`complete_all`), the agent's own report (`agent_done`) and the delivered result
-    (`agent_hub.tasks.delivered`). With `early` a last turn that is no end keeps the task as well: one that stopped
-    early (`EARLY`) or left an operation or a subagent at work whose result its agent has not read (`UNREAD`); the
-    agent's own report needs neither, since it names the end. With `saved` a task whose close may lose files or the
-    text of an open terminal is kept as well, by the word of `pending.unsaved_sql`: every close the hub makes later
-    than the turn's own end asks for it (ADR-4681 section 8). Four statements for one task and for many, sent now and
-    read by the returned function (ADR-1191)."""
+    (`agent_hub.tasks.delivered`). With `early`, the time now, a last turn that is no end keeps the task as well: one
+    that stopped early (`EARLY`) or left an operation or a subagent at work whose result its agent has not read while
+    the wake for it may still come (`UNREAD`); the agent's own report needs neither, since it names the end. With
+    `saved` a task whose close may lose files or the text of an open terminal is kept as well, by the word of
+    `pending.unsaved_sql`: every close the hub makes later than the turn's own end asks for it (ADR-4681 section 8).
+    Four statements for one task and for many, sent now and read by the returned function (ADR-1191)."""
     ids = list(task_ids)
-    sent = connection.execute(_WAITS, (ids,))
+    sent = connection.execute(_WAITS, (ids, early))
     undelivered = prompts.undelivered_sent(connection, ids)
 
     def read() -> dict[UUID, str]:
         found: dict[UUID, str] = {}
         for task_id, wait, stopped_early, unread, unsaved in sent.fetchall():
             no_end = EARLY if stopped_early else UNREAD if unread else None
-            word = wait or (no_end if early else None) or (unsaved if saved else None)
+            word = wait or (no_end if early is not None else None) or (unsaved if saved else None)
             if word is not None:
                 found[task_id] = word
         return found | dict.fromkeys(undelivered(), PROMPT)
@@ -633,7 +634,7 @@ def waits(connection: Connection, task_id: UUID, *, saved: bool = False) -> str 
 
 
 def _before_close(
-    connection: Connection, task_ids: Sequence[UUID]
+    connection: Connection, task_ids: Sequence[UUID], now: datetime
 ) -> tuple[dict[UUID, list[tuple[Any, ...]]], set[UUID], set[UUID], dict[UUID, datetime], set[UUID]]:
     """What `complete_all` reads of its open tasks after their attention records are refreshed: their pull requests
     (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`) or of
@@ -645,7 +646,7 @@ def _before_close(
     ids = list(task_ids)
     if not ids:
         return {}, set(), set(), {}, set()
-    waiting = waits_sent(connection, ids, early=True, saved=True)
+    waiting = waits_sent(connection, ids, early=now, saved=True)
     sent = (
         connection.execute(_PULLS, (ids,)),
         connection.execute(_CALM, (ids, list(NO_AGENT))),
@@ -728,7 +729,7 @@ def complete_all(
     attention_store.refresh_all(connection, unclosed, now, effects)
     # the reads before the close go out together, after the refresh (`_CALM` reads the refreshed records)
     # `running` also names the tasks of which something waits or whose last turn is no end (E-106, `waits_sent`)
-    pulls, calm, running, reopened, todos = _before_close(connection, unclosed)
+    pulls, calm, running, reopened, todos = _before_close(connection, unclosed, now)
     verdicts = {task_id: Verdict(ALREADY_CLOSED) for task_id in ids if task_id not in pulls}
     candidates: list[UUID] = []
     for task_id in unclosed:
@@ -1230,16 +1231,16 @@ _ENDED = (
     " AND p.seq = r.seq - 1 WHERE r.task_id = c.id AND p.state = 'closed' AND r.state <> 'closed'"
     " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = c.id"
     " AND m.session_id IS NOT NULL) LIMIT 1) IS NULL"
-    f" AND {waits_sql('c.id')} IS NULL AND NOT {ended_early_sql('c.id')} AND NOT {unread_sql('c.id')}"
-    f" AND {unsaved_sql('c.id')} IS NULL"
+    f" AND {waits_sql('c.id')} IS NULL AND NOT {ended_early_sql('c.id')}"
+    f" AND NOT {unread_sql('c.id', '%(now)s::timestamptz')} AND {unsaved_sql('c.id')} IS NULL"
     " ORDER BY c.id LIMIT %(limit)s"
 )
 """The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
 session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
 outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
-brings them applies the rule itself), nothing of them waits, their last turn did not stop early and left no result
-unread, and a close loses nothing (`agent_hub.tasks.pending`) - the steps `complete_all` decides again under the task's
-lock. So a task the rule cannot book now is no candidate, and no such task holds a place of the pass; only an
+brings them applies the rule itself), nothing of them waits, their last turn did not stop early, no wake for a result it
+left may still come, and a close loses nothing (`agent_hub.tasks.pending`) - the steps `complete_all` decides again
+under the task's lock. So a task the rule cannot book now is no candidate, and no such task holds a place of the pass; only an
 undelivered prompt, which its delivery soon ends, is read by `complete_all` alone.
 
 Whether somebody reopened a task, whether something of it waits and whether its last turn stopped early is asked last,
@@ -1251,14 +1252,17 @@ _ENDED_TODOS = _ENDED.replace(" ORDER BY t.id", " AND t.open_todos = 0 ORDER BY 
 """`_ENDED` while an open to-do keeps a task open (`bind`): a task with one is no candidate either."""
 
 
-def pulls_ended(connection: Connection, limit: int = RECONCILE_MAX) -> list[UUID]:
+def pulls_ended(connection: Connection, now: datetime, limit: int = RECONCILE_MAX) -> list[UUID]:
     """The tasks the job `contexts.pulls_done` applies the rule to, each in its own transaction (`complete_if_done`;
     `_ENDED`), by task ID."""
-    found = connection.execute(
-        _ENDED_TODOS if todos_held() else _ENDED,
-        {"final": list(FINAL_OUTCOMES), "running": list(RUNNING), "calm": list(NO_AGENT), "limit": limit},
-    ).fetchall()
+    found = connection.execute(_ENDED_TODOS if todos_held() else _ENDED, ended_params(now, limit)).fetchall()
     return [cast(UUID, row[0]) for row in found]
+
+
+def ended_params(now: datetime, limit: int = RECONCILE_MAX) -> dict[str, Any]:
+    """The parameters of `_ENDED` and `_ENDED_TODOS` for a pass at `now`."""
+    states = {"final": list(FINAL_OUTCOMES), "running": list(RUNNING), "calm": list(NO_AGENT)}
+    return {**states, "now": now, "limit": limit}
 
 
 def pending_reports(connection: Connection) -> list[UUID]:

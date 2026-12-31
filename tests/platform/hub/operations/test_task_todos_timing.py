@@ -376,7 +376,7 @@ def _ended_passes(ops: Ops, clock: Clock, task: str) -> None:
     assert completion.todos_held()
     for _ in range(RUNS):
         with ops.hub.pool.connection() as connection:
-            ended_tasks = clock.time(ENDED, partial(completion.pulls_ended, connection))
+            ended_tasks = clock.time(ENDED, partial(completion.pulls_ended, connection, ops.hub.clock()))
         assert UUID(task) not in ended_tasks
 
 

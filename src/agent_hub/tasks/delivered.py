@@ -26,8 +26,9 @@ The rule (`held`, None when it holds) reads the hub's own rows only. The task is
    decided `legitimate`; an undecided or continued case and every other decision keep the task open, and so does a
    turn whose end nobody checked (`agent_hub.tasks.pending.end_unchecked_sql`), since no case proves nothing then.
    The attention record names the reason (section 7 of the decision);
-9. that turn left no operation and no subagent at work (`agent_hub.sessions.recovery.open_below`): the agent has not
-   read what came of it, also when it has ended since;
+9. no wake for what that turn left at work may still come (`agent_hub.tasks.pending.unread_sql`): the agent has not
+   read the result of an operation or a subagent that ended since. Once the wake is lost (`pending.WAKE_BOUND`) this
+   point holds the task no more;
 10. the close loses nothing (`agent_hub.tasks.pending.unsaved_sql`, section 8): no change of a repository waits for a
    pull request, the device reported for this rest that git holds every file and that no terminal is attached, and no
    subagent with files of its own is left. The attention record names what is missing;
@@ -44,7 +45,8 @@ second hub process and a restart close a task once, and a prompt that came in be
 here and no event, so the job is what closes the task, up to a minute after the quiet time.
 
 A pass costs one statement and nothing for a task that did not change (`candidates`): it looks at a task only during
-`RECENT` after its quiet time passed or after its attention record or one of its to-dos changed (`CHANGED`), at once
+`RECENT` after its quiet time passed or after its attention record or one of its to-dos changed (`CHANGED`), once the
+bound of a lost wake passed (`LAPSED`), at once
 when an event elsewhere names it (`agent_hub.tasks.looks`: a decision of the early-stop check, the end of a pull request
 it took part in, the return of its device, the report of its rest, the end of a working mode), and otherwise once an
 hour, in the minute its ID names (`SLOT`). That hourly look is the safety net: what it alone finds is an event the hub
@@ -99,11 +101,18 @@ CHANGED = (
 `RECENT` (`updated_at`: the `since` of a record that names an earlier turn end lies before its change); both read by
 the task (`task_attention_pkey`, `task_todo_item_position`). A subquery that answers one value is run per task: an
 `EXISTS` the planner may answer from one scan of the whole table, closed tasks included."""
+LAPSED = (
+    f"(SELECT CASE WHEN u.reason = '{completion.UNREAD}' THEN NOT"
+    f" {pending.unread_sql('t.id', '%(now)s::timestamptz')} ELSE false END"
+    " FROM hub.task_attention u WHERE u.task_id = t.id)"
+)
+"""The record of the task `t` still says that a wake may come, and its bound passed (`pending.WAKE_BOUND`): only time
+ends that wait, so no event names the task. True until the pass wrote what holds then."""
 _CANDIDATES = (
-    f"SELECT f.id, f.moved FROM (SELECT t.id, COALESCE(t.state_at > %(since)s OR {CHANGED}, false) AS moved"
-    " FROM hub.task t WHERE t.state <> 'closed' AND t.state = 'idle' AND t.open_todos = 0"
+    f"SELECT f.id, f.moved FROM (SELECT t.id, COALESCE(t.state_at > %(since)s OR {CHANGED} OR {LAPSED}, false)"
+    " AS moved FROM hub.task t WHERE t.state <> 'closed' AND t.state = 'idle' AND t.open_todos = 0"
     " AND t.analysis IS NULL AND t.state_at <= %(quiet)s"
-    f" AND (t.state_at > %(since)s OR {SLOT} OR {CHANGED})"
+    f" AND (t.state_at > %(since)s OR {SLOT} OR {CHANGED} OR {LAPSED})"
     f" AND (SELECT a.reason IN ({', '.join(repr(reason) for reason in RESTS)}) FROM hub.task_attention a"
     " WHERE a.task_id = t.id)"
     # an ended one too: a task whose close may lose its files names that reason (`_show`)
@@ -166,7 +175,8 @@ class Held:
 def candidates(connection: Connection, now: datetime, after: UUID = FIRST, limit: int = LIMIT) -> dict[UUID, bool]:
     """The tasks one pass looks at, by task ID from the one after `after` on (`_CANDIDATES`), each with whether a time
     or a row of it changed: False for one only the hourly look names (`SLOT`)."""
-    params = {"after": after, "quiet": now - QUIET, "since": now - QUIET - RECENT, "limit": limit, **due(now)}
+    times = {"now": now, "quiet": now - QUIET, "since": now - QUIET - RECENT, **due(now)}
+    params = {"after": after, "limit": limit, **times}
     return {cast(UUID, row[0]): bool(row[1]) for row in connection.execute(_CANDIDATES, params).fetchall()}
 
 

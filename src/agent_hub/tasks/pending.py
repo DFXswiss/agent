@@ -29,9 +29,18 @@ record and the rules that close a task:
   rule without a finding (`hub.session.checked_turn_seq`), so the absence of a case says nothing. The version of the
   device's runner proves no single turn: the rule may be off, or the session or its guest's process began without it.
 
-`unread_sql` says that the last turn of the newest main session left an operation or a subagent at work (section 2,
-`agent_hub.sessions.derive.open_below_sql`) and that session is live: its agent has not read what came of it, also when
-it has ended since, and the wake may still be on its way. False for a session that never worked and for one that ended.
+`unread_sql` says that the last turn of the newest main session left an operation or a subagent at work (section 2), so
+its agent has not read what came of it, and that the wake for it may still come. It follows the rules by which a device
+wakes a session (`agent_runner.pings.wake`):
+
+- only the session's own operations and its direct children wake it. What a subagent of it ordered or started wakes
+  nobody there, and neither does an operation of the class `ask`;
+- while a person has the task in the mode of `agent_hub.coordinator.turns`, an operation that mode names quiet and a
+  child the session stopped itself wake nobody either;
+- the device tries for an hour (`WAKE_WINDOW`). `WAKE_BOUND` after the end the wake is lost, and nothing would ever end
+  the wait: the answer is false then, and the other conditions of a close decide.
+
+False for a session that never worked and for one that ended.
 
 `unsaved_sql` answers what a close of the task may lose (ADR-4681 section 8): a close stops the sessions, and the device
 then removes their files. It answers the first of these words that holds, NULL when nothing is lost and for a task whose
@@ -56,7 +65,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from agent_hub.sessions.derive import FINAL, RUNNING_OPERATIONS, model_stop_sql, open_below_sql
+from agent_hub.coordinator.turns import MODE as TURNS_MODE
+from agent_hub.coordinator.turns import TURNS
+from agent_hub.profiles.model import ASK, CLASSES
+from agent_hub.sessions.derive import CUT_REASONS, FINAL, OPEN_OPERATIONS, RUNNING_OPERATIONS, model_stop_sql
 
 OPERATION, MODEL_PROVIDER, QUOTA, SILENT = "operation", "model_provider", "quota", "device_silent"
 PULL_MISSING, TERMINAL_OPEN, FILES_UNSAVED, FILES_UNKNOWN = (
@@ -82,6 +94,23 @@ BROKEN_OFF = ("limit", "no_progress", "no_person")
 """The `final` reasons with which the hub gives the work up: no continuation comes, so nobody waits for `REST` to see
 it (`broken_off_sql`)."""
 _BROKEN_OFF = ", ".join(f"'{reason}'" for reason in BROKEN_OFF)
+WAKE_WINDOW = timedelta(hours=1)
+"""How long a device tries to wake a session for the end of an operation or a subagent (a copy of `WINDOW_S` of
+`agent_runner.pings.wake`; a test holds both equal)."""
+WAKE_BOUND = WAKE_WINDOW + REST
+"""How long after that end the hub still expects the wake (`unread_sql`): the device's window, and the time a wake may
+take to reach the session."""
+STOP = "subagent.stop"
+STOP_SPAN = timedelta(minutes=5)
+"""How long after its operation ended a child the session stopped may take to stop (`_late_child_sql`)."""
+_NO_WAKE = ", ".join(f"'{name}'" for name in sorted(CLASSES) if CLASSES[name] == ASK)
+"""The operations whose end wakes nobody (`agent_runner.pings.note.ASK`): the answer comes as a prompt, or there is
+none."""
+_QUIET = ", ".join(f"'{name}'" for name in TURNS["quiet_operations"])
+_REFUSED = ", ".join(f"'{state}'" for state in ("rejected", "denied", "duplicate", "failed", "expired"))
+"""The states of an operation that did nothing (`agent_runner.pings.wake.REFUSED`)."""
+_OPEN = ", ".join(f"'{state}'" for state in OPEN_OPERATIONS)
+_CUT = ", ".join(f"'{reason}'" for reason in sorted(CUT_REASONS))
 
 
 def pending_sql(task: str) -> str:
@@ -155,14 +184,63 @@ def end_unchecked_sql(task: str) -> str:
     )
 
 
-def unread_sql(task: str) -> str:
-    """SQL, a boolean: the agent of the task has not read what its last turn left at work (module docstring). The newest
-    main session is looked up first, and the work below it only for a live one that had a turn."""
+def unread_sql(task: str, now: str) -> str:
+    """SQL, a boolean: a wake of the task's agent for what its last turn left at work may still come at the SQL
+    expression `now` (module docstring). The newest main session is looked up first, and its operations and children
+    only for a live one whose turn ended."""
     return (
-        f"COALESCE((SELECT CASE WHEN pr.state NOT IN ({_ENDED}) AND (SELECT true FROM hub.session_transition pw"
-        " WHERE pw.session_id = pr.id AND pw.state = 'working' ORDER BY pw.seq DESC LIMIT 1) IS NOT NULL"
-        f" THEN {open_below_sql('pr.id')} ELSE false END FROM (SELECT ps.id, ps.state FROM hub.session ps"
-        f" WHERE ps.task_id = {task} AND ps.depth = 0 ORDER BY ps.created_at DESC, ps.id DESC LIMIT 1) pr), false)"
+        f"COALESCE((SELECT CASE WHEN pr.state NOT IN ({_ENDED}) AND pr.rest IS NOT NULL"
+        f" THEN ({_late_operation_sql(now)}) IS NOT NULL OR ({_late_child_sql(now)}) IS NOT NULL ELSE false END"
+        " FROM (SELECT ps.id, ps.state,"
+        # the end of its newest turn
+        " (SELECT pn.received_at FROM hub.session_transition pw JOIN hub.session_transition pn"
+        " ON pn.session_id = pw.session_id AND pn.seq = pw.seq + 1 WHERE pw.session_id = ps.id"
+        " AND pw.state = 'working' ORDER BY pw.seq DESC LIMIT 1) AS rest,"
+        f" (SELECT true FROM hub.task_mode pm WHERE pm.task_id = {task} AND pm.mode = '{TURNS_MODE}'"
+        " AND pm.state = 'on' LIMIT 1) IS NOT NULL AS quiet"
+        f" FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0"
+        " ORDER BY ps.created_at DESC, ps.id DESC LIMIT 1) pr), false)"
+    )
+
+
+def _wakes_sql(at: str, now: str) -> str:
+    """SQL, a boolean: the wake for what ended at `at` may still come (`WAKE_BOUND`)."""
+    return f"{at} > {now} - make_interval(secs => {int(WAKE_BOUND.total_seconds())})"
+
+
+def _late_operation_sql(now: str) -> str:
+    """SQL, a row or none: an operation the session `pr` requested ended after its turn, or not yet, and wakes it."""
+    return (
+        f"SELECT true FROM hub.operation po WHERE po.session_id = pr.id AND po.type NOT IN ({_NO_WAKE})"
+        f" AND NOT (pr.quiet AND po.type IN ({_QUIET})) AND (po.state IN ({_OPEN}) OR po.finished_at > pr.rest)"
+        f" AND {_wakes_sql('COALESCE(po.finished_at, po.created_at)', now)}"
+        " ORDER BY po.created_at DESC, po.id DESC LIMIT 1"
+    )
+
+
+def _late_child_sql(now: str) -> str:
+    """SQL, a row or none: a child of the session `pr` whose newest turn ended after that of `pr`, or did not end, and
+    wakes it. A turn ends with the `idle` after the child's newest `working` or, without one, with the child itself;
+    an `idle` the platform cut is no end of a turn. The hub does not know which child a `subagent.stop` named (its
+    parameters are sealed): in the mode of `TURNS` a child that stopped while one of the session ran, or `STOP_SPAN`
+    after it, counts as stopped by the session."""
+    return (
+        "SELECT true FROM hub.session pc LEFT JOIN LATERAL (SELECT pn.received_at AS at,"
+        f" COALESCE(pn.reason, '') IN ({_CUT}) AS cut FROM hub.session_transition pn WHERE pn.session_id = pc.id"
+        " AND pn.state = 'idle' AND pn.seq = 1 + (SELECT pw.seq FROM hub.session_transition pw"
+        " WHERE pw.session_id = pc.id AND pw.state = 'working' ORDER BY pw.seq DESC LIMIT 1)) pi ON TRUE"
+        " WHERE pc.parent_session_id = pr.id AND CASE"
+        f" WHEN pi.at IS NULL THEN pc.ended_at IS NULL OR (pc.ended_at > pr.rest AND {_wakes_sql('pc.ended_at', now)})"
+        " WHEN pi.cut THEN (pc.ended_at IS NULL OR pc.ended_at > pr.rest)"
+        f" AND {_wakes_sql('COALESCE(pc.ended_at, pi.at)', now)}"
+        f" ELSE pi.at > pr.rest AND {_wakes_sql('pi.at', now)} END"
+        " AND NOT (pr.quiet AND pc.state = 'stopped' AND (SELECT true FROM hub.operation px"
+        f" WHERE px.session_id = pr.id AND px.type = '{STOP}' AND px.state NOT IN ({_REFUSED})"
+        " AND px.created_at <= pc.ended_at AND pc.ended_at <= COALESCE(px.finished_at, pc.ended_at)"
+        f" + make_interval(secs => {int(STOP_SPAN.total_seconds())})"
+        " ORDER BY px.created_at DESC, px.id DESC LIMIT 1) IS NOT NULL)"
+        # ordered, so the plan reads the children by their parent and never the whole table for the first match
+        " ORDER BY pc.created_at DESC LIMIT 1"
     )
 
 

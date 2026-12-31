@@ -223,7 +223,7 @@ def test_the_judgement_of_rested_tasks_stays_within_the_bound(
 
     with situation.hub.pool.connection() as connection:
         inputs = timed("inputs_50_ms", lambda: store.read_inputs_all(connection, many, now))
-        kept = timed("waits_50_ms", lambda: completion.waits_sent(connection, many, early=True, saved=True)())
+        kept = timed("waits_50_ms", lambda: completion.waits_sent(connection, many, early=now, saved=True)())
         found = timed("candidates_ms", lambda: delivered.candidates(connection, now))
     assert sum(entry.inputs.end_unchecked for entry in inputs.values()) > 0
     words = {task: RESTED[rested[str(task)]][1] for task in many}

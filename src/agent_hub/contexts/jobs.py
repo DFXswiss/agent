@@ -151,7 +151,7 @@ def pulls_done(context: Any) -> int:
     now = context.clock()
     completion.bind(context.config.features)  # the switch `task_todos` of this process
     with transaction(context.pool) as connection:
-        tasks = completion.pulls_ended(connection)
+        tasks = completion.pulls_ended(connection, now)
     completed = 0
     with _ENDED.round() as pass_:
         for task_id in pass_.turns(tasks):

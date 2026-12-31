@@ -30,6 +30,7 @@ from agent_hub.notifications import signals as worker
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, looks, pending
+from agent_runner.pings import note, wake
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
@@ -852,20 +853,153 @@ def test_a_task_stays_open_until_its_agent_read_what_its_turn_waited_for(
         _merged(ops, task, session)
         assert _pass(ops) == 0  # that rule waits for no quiet time
         with ops.hub.pool.connection() as connection, connection.transaction():
-            assert completion.pulls_ended(connection) == []
+            assert completion.pulls_ended(connection, ops.hub.clock()) == []
             verdict = completion.complete_if_done(connection, UUID(task), ops.hub.clock(), Effects())
         assert verdict == completion.Verdict(completion.OPEN, completion.AGENT)  # as a device's report is answered
     _wait(ops)
     assert _pass(ops) == 0
     assert _why(ops, task) == "result_unread"
     assert _record(ops, task)[:2] == ("blocked", "result_unread")
-    _wait(ops, 86400)
-    assert _why(ops, task) == "result_unread"  # time alone never makes it read
+    _wait(ops, pending.WAKE_WINDOW.total_seconds() - QUIET)
+    assert _pass(ops) == 0
+    assert _why(ops, task) == "result_unread"  # the device tries for an hour
     _prompt(ops, task)
     _turn(ops, session)
     _wait(ops)
     assert _pass(ops) == 1
     assert _closed(ops, task)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize("leave", [_late_operation, _late_subagent])
+def test_a_lost_wake_ends_its_wait_and_the_task_closes(
+    ops: Ops, caplog: pytest.LogCaptureFixture, leave: Callable[[Ops, str, str], None], merged: bool
+) -> None:
+    """Red before: a wake its device could not hand over within its hour never came, and the finished task stayed
+    `blocked/result_unread` for ever, one of merged pull requests as well."""
+    task, session = _asked(ops)
+    leave(ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "result_unread")
+    jobs._HOURLY.began = ops.hub.clock() - looks.MAKE_UP - timedelta(minutes=1)
+    # both ended at most a minute after the turn: the bound counts from there
+    _wait(ops, pending.WAKE_BOUND.total_seconds() - QUIET - 60)
+    assert (_pass(ops), _why(ops, task)) == (0, "result_unread")
+    _wait(ops, 121)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert not [line for line in caplog.messages if "its event was lost" in line]  # time ended it, no event
+
+
+def test_a_lost_wake_leaves_the_next_reason_to_be_shown(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """What a close may lose still holds the task: the record names it once the wake is lost, in the next pass."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _late_operation(ops, task, session)
+    assert reported(ops, session, "git_unsaved") == "ok"
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "result_unread")
+    _wait(ops, pending.WAKE_BOUND.total_seconds())
+    assert _pass(ops) == 0
+    assert _record(ops, task)[:2] == ("blocked", "files_unsaved")
+
+
+def _late(op_type: str, by: Callable[[Ops, str, str], str] | None = None) -> Callable[[Ops, str, str], None]:
+    """An operation of the type ends a minute after the turn; `by` names the session that requested it."""
+
+    def leave(ops: Ops, task: str, session: str) -> None:
+        ops.desk.transition(session, "working")
+        _says(ops, session)
+        operation, _answer = ops.decide(session, "github.get_checks")
+        ends(ops, session)
+        ops.hub.clock.advance(60)
+        ops.finish(operation)
+        ops.desk.execute("UPDATE hub.operation SET type = %s WHERE id = %s", op_type, operation)
+        if by is not None:
+            child = by(ops, task, session)
+            ops.desk.execute("UPDATE hub.operation SET session_id = %s WHERE id = %s", child, operation)
+
+    return leave
+
+
+def _ended_child(ops: Ops, task: str, session: str) -> str:
+    """A subagent that ended before the main session's turn."""
+    _child(ops, task, session, "stopped")
+    [(child,)] = ops.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 1", task)
+    ended = ops.hub.clock() - timedelta(minutes=10)
+    ops.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", ended, child)
+    return str(child)
+
+
+def _grandchild(ops: Ops, task: str, session: str) -> None:
+    """A subagent of a subagent ended after the main session's turn; only its own parent is woken for it."""
+    _turn(ops, session)
+    child = _ended_child(ops, task, session)
+    _child(ops, task, child, "stopped")
+    later = ops.hub.clock() + timedelta(seconds=60)
+    ops.desk.execute("UPDATE hub.session SET depth = 2, ended_at = %s WHERE parent_session_id = %s", later, child)
+
+
+def _stopped_child(ops: Ops, task: str, session: str) -> None:
+    """The session stopped its subagent, which ended a minute after the turn."""
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    operation, _answer = ops.decide(session, "github.get_checks")
+    ops.finish(operation)
+    ops.desk.execute("UPDATE hub.operation SET type = 'subagent.stop' WHERE id = %s", operation)
+    ends(ops, session)
+    _child(ops, task, session, "stopped")
+    later = ops.hub.clock() + timedelta(seconds=60)
+    ops.desk.execute("UPDATE hub.session SET ended_at = %s WHERE task_id = %s AND depth = 1", later, task)
+
+
+NOBODY_WOKEN: dict[str, Callable[[Ops, str, str], None]] = {
+    "note": _late("pull.note"),
+    "own_report": _late(pending.REPORT),
+    "operation_of_a_subagent": _late("test.run", _ended_child),
+    "subagent_of_a_subagent": _grandchild,
+}
+
+
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize("case", sorted(NOBODY_WOKEN))
+def test_what_wakes_nobody_holds_no_task(ops: Ops, case: str, merged: bool) -> None:
+    """Red before: each of these counted as a result its agent had not read, and no wake ever ended that."""
+    task, session = _asked(ops)
+    NOBODY_WOKEN[case](ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+IN_THE_MODE = {
+    **{name: _late(name) for name in ("browser.close", "mac.release", "subagent.stop", "workvm.release")},
+    "stopped_child": _stopped_child,
+}
+
+
+@pytest.mark.parametrize("case", sorted(IN_THE_MODE))
+def test_what_the_coordinator_mode_leaves_quiet_holds_no_task_of_ended_pull_requests(ops: Ops, case: str) -> None:
+    """In that mode these wake nobody (`agent_hub.coordinator.turns`); without it each of them wakes the session."""
+    for led in (False, True):
+        task, session = _asked(ops)
+        if led:
+            _mode(ops, task, "coordinator")
+        IN_THE_MODE[case](ops, task, session)
+        _merged(ops, task, session, TAG if led else OTHER)
+        _wait(ops)
+        assert _pass(ops) == int(led)
+        assert _closed(ops, task) is led
+
+
+def test_the_hub_and_the_device_agree_on_what_wakes_a_session() -> None:
+    assert pending.WAKE_WINDOW.total_seconds() == wake.WINDOW_S
+    assert pending._NO_WAKE == ", ".join(f"'{name}'" for name in sorted(note.ASK))
+    assert pending._REFUSED == ", ".join(f"'{state}'" for state in wake.REFUSED)
 
 
 # ------------------------------------------------------------------------------------------ an event acts at once
@@ -1188,7 +1322,7 @@ def test_the_rule_reads_the_events_and_links_of_its_task_alone(
         "running": list(completion.RUNNING),
     }
     if statement == "_WAITS":
-        text, parameters = completion._WAITS, ([UUID(uuid7())],)
+        text, parameters = completion._WAITS, ([UUID(uuid7())], ops.hub.clock())
     else:
         text = getattr(delivered, statement)
     with owner.transaction():

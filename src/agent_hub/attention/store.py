@@ -237,8 +237,8 @@ _INPUTS = (
     f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} WHEN t.state = 'idle' THEN {broken_off_sql('t.id')}"
     " ELSE false END,"
     f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END,"
-    # rule 6 (ADR-4681 sections 2 and 8): that turn left work whose result nobody read, or a close may lose something
-    f" CASE WHEN {_RESTED} THEN {unread_sql('t.id')} ELSE false END,"
+    # rule 6 (ADR-4681 sections 2 and 8): a wake for what that turn left may still come, or a close may lose something
+    f" CASE WHEN {_RESTED} THEN {unread_sql('t.id', '%(now)s::timestamptz')} ELSE false END,"
     f" CASE WHEN {_RESTED} THEN {unsaved_sql('t.id')} END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"

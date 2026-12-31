@@ -156,7 +156,7 @@ def test_an_old_question_does_not_keep_a_merged_task_open(ops: Ops) -> None:
     assert _attention(ops, task)[:2] == ("needs_decision", "question")
     ops.desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
     with ops.hub.pool.connection() as connection:
-        assert completion.pulls_ended(connection) == [UUID(task)]
+        assert completion.pulls_ended(connection, ops.hub.clock()) == [UUID(task)]
     ops.desk.execute("UPDATE hub.pr_link SET outcome = NULL, outcome_at = NULL, outcome_seen_at = NULL")
     assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
     assert _task(ops, task) == ("closed", "completed", "system")

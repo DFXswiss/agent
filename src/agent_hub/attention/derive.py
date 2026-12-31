@@ -332,7 +332,7 @@ END_UNCHECKED: Outcome = (BLOCKED, "end_unchecked")
 the end of that turn, so whether the work is finished is unknown, and the hub does not call its result delivered."""
 RESULT_UNREAD: Outcome = (BLOCKED, "result_unread")
 """Rule 6 (ADR-4681 section 2): an operation or a subagent of the task was still at work when its last turn ended, and
-no turn followed: the agent has not read that result."""
+no turn followed: the agent has not read that result, and the wake for it may still come."""
 UNSAVED: tuple[str, ...] = ("pull_missing", "terminal_open", "files_unsaved", "files_unknown")
 """Rule 6 (ADR-4681 section 8): what a close of the task may lose, in the words of
 `agent_hub.tasks.pending.unsaved_sql`."""
@@ -689,7 +689,8 @@ class Inputs:
     end_unchecked: bool = False
     """The idle task rested as long since a turn whose end nobody checked (rule 6, ADR-4681)."""
     result_unread: bool = False
-    """The idle task rested as long since a turn that left an operation or a subagent at work (rule 6, ADR-4681)."""
+    """The idle task rested as long since a turn that left an operation or a subagent at work, whose wake may still come
+    (rule 6, ADR-4681)."""
     unsaved: str | None = None
     """What a close of the idle task that rested as long may lose, one of `UNSAVED` (rule 6, ADR-4681 section 8)."""
 
