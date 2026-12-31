@@ -50,6 +50,7 @@ from tests.platform.hub.tasks.support import audit_rows
 AGAIN = store.REPEAT_AFTER + LATER
 """The time from one wake to the next: the hour of "Again" and the rest after the turn the wake started."""
 UNFINISHED = ("blocked", "pulls_unfinished")
+OWN, APP, OTHER = "TaprootFreakAI", "dfx-agent[bot]", "dev-one"
 
 
 @pytest.fixture(autouse=True)
@@ -68,11 +69,16 @@ class Scene:
     ended: datetime
 
 
-def _idle(ops: Ops) -> Scene:
+def _opened_by(ops: Ops, repo: str, author: str) -> str:
+    ops.desk.execute("UPDATE hub.core_pull SET author = %s WHERE repo_id = %s", author, repo)
+    return repo
+
+
+def _idle(ops: Ops, author: str = OWN) -> Scene:
     ended = _now(ops)
     task, session = ops.session()
     ops.desk.transition(session, "idle")
-    scene = Scene(task, session, _pull(ops, task, role=None), ended)
+    scene = Scene(task, session, _opened_by(ops, _pull(ops, task, role=None), author), ended)
     _head(ops, scene, "created", ended - timedelta(hours=1))
     return scene
 
@@ -193,6 +199,65 @@ def test_a_notice_names_each_next_step(word: str) -> None:
     assert f"Its next step: {pull.NEXT[word]}.\n" in named
     assert "Its next step" not in pull.text("notice", REPO, NUMBER, HEAD)
     assert "Its next step" not in pull.text("notice", REPO, NUMBER, HEAD, next_step="a_later_word")
+
+
+@pytest.mark.parametrize(
+    ("author", "own"),
+    [(OWN, True), (OWN.lower(), True), (APP, True), ("dfx-agent", False), (OTHER, False), (None, False)],
+)
+def test_whose_pull_requests_the_rules_hold_for(author: str | None, *, own: bool) -> None:
+    assert wakes.own(author) is own
+
+
+def test_a_pull_request_of_another_author_keeps_the_hourly_notice(ops: Ops) -> None:
+    """No next step, no rest for a person's step and no limit: the notices follow as before section 10."""
+    scene = _idle(ops, OTHER)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    at = scene.ended + LATER
+    for _ in range(wakes.MAX_WAKES + 2):
+        at, text = _woken(ops, scene, at)
+        assert text == pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
+    assert _kinds(ops, scene) == [("notice", None)] * (wakes.MAX_WAKES + 2)
+    assert _record(ops, scene) != UNFINISHED
+
+
+def test_a_pull_request_the_app_opened_has_the_limit(ops: Ops) -> None:
+    scene = _idle(ops, APP)
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, _used_up(ops, scene)) == {"limit": 1}
+
+
+@pytest.mark.parametrize("column", ["wait_until", "github_wait_until", "retry_wait_until"])
+def test_a_session_that_goes_on_by_itself_is_not_woken_before(ops: Ops, column: str) -> None:
+    """KONZEPT E-106: a wait alone never starts work. The session continues at a time the hub knows."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    until = scene.ended + timedelta(hours=3)
+    ops.desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", until, scene.session)
+    for at in (scene.ended + LATER, until - timedelta(minutes=1)):
+        assert _sweep(ops, at) == {"left": 1}
+    assert _kinds(ops, scene) == []
+    assert _sweep(ops, until + timedelta(minutes=1)) == {"notice": 1}
+
+
+def test_a_notice_no_device_takes_is_shown_to_a_person(ops: Ops) -> None:
+    """Red before: a notice to a silent device stood undelivered for good, and nobody saw it. Handed later, the wakes go
+    on."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    assert _sweep(ops, ordered + store.REPEAT_AFTER - timedelta(minutes=1)) == {"told": 1}
+    assert _record(ops, scene) != UNFINISHED
+    at = ordered + store.REPEAT_AFTER
+    assert _sweep(ops, at) == {"limit": 1}
+    assert _record(ops, scene) == UNFINISHED
+    assert _sweep(ops, at + AGAIN) == {"left": 1}
+    _delivered(ops, scene.session, at + AGAIN)
+    assert _sweep(ops, at + AGAIN + LATER) == {"notice": 1}
+    _recheck(ops)
+    assert _record(ops, scene) != UNFINISHED
+    assert _kinds(ops, scene) == [("notice", "draft"), ("limit", "draft"), ("notice", "draft")]
 
 
 def test_a_wake_names_the_open_step_and_its_audit_row_too(ops: Ops) -> None:
@@ -366,7 +431,7 @@ def test_a_person_who_stopped_the_task_is_not_overruled(ops: Ops, action: str, s
     this kind: its open pull request is still taken over."""
     ended = _now(ops)
     task, session = ops.session()
-    repo = _pull(ops, task)
+    repo = _opened_by(ops, _pull(ops, task), OWN)
     answer = ops.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": action})
     assert answer.status_code == 200, answer.text
     _session(ops, session, state, ended)

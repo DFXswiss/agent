@@ -14,6 +14,9 @@ not disturbed for the second; the guard counts a run that has not ended for `sto
 **Its name** (`step`): one word of `STEPS`, the first open fact in the order the work has. The order keeps it
 (`hub.core_pull_order.next_step`), the notice says it in words (`agent_hub.notices.pull.NEXT`).
 
+**Whose** (`own`). All of this holds only for pull requests the platform's own logins opened (`OWN_AUTHORS`). One of any
+other author keeps the rules it had: a notice or start every `store.REPEAT_AFTER`, with the general text and no limit.
+
 **How often** (`given`). A state is the open step of a pull request since the task last did something about it: since
 the newest input of a person to the task, or since the task last moved the head, whichever is later. A head somebody
 else moved starts no new state while the same step is open. The guard gives `MAX_WAKES` wakes per state and then records
@@ -37,6 +40,8 @@ from agent_hub.pulls.unchanged import unchanged
 Connection = psycopg.Connection[Any]
 MAX_WAKES = 2
 """The wakes of one state (module docstring), as many as the supervision's (`agent_hub.supervision.rules.MAX_WAKES`)."""
+OWN_AUTHORS = frozenset({"taprootfreakai", "dfx-agent[bot]"})
+"""The logins, in lower case, under which the platform's sessions and its app open pull requests (`own`)."""
 LIMIT = "limit"
 """The kind of the order that records that the wakes of a state are used up."""
 MOVES = ("created", "pushed", "resolved_conflicts", "rebased")
@@ -88,6 +93,11 @@ def known(connection: Connection, pull_id: UUID) -> Known | None:
     """The stored next step of the pull request, None without one of its present state (by two primary keys)."""
     row = connection.execute(_KNOWN, (pull_id,)).fetchone()
     return None if row is None else Known(str(row[0]), str(row[1]), tuple(row[2]), bool(row[3]))
+
+
+def own(author: str | None) -> bool:
+    """Whether the rules of this module hold for a pull request of `author` (`hub.core_pull.author`)."""
+    return author is not None and author.lower() in OWN_AUTHORS
 
 
 def holder(found: Known | None) -> str | None:

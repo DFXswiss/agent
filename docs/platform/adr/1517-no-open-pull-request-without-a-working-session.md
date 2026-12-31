@@ -156,19 +156,26 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 Observed on 2026-12-30 and 2026-12-31 in the audit rows `pr.unattended`: a finished release was told five times although only a person may merge it, an unchanged head was told again after each answer, and a head other people moved was told once per head.
 Nobody saw that these wakes changed nothing.
 
+- **Whose**: this section holds only for pull requests the platform's own logins opened, `TaprootFreakAI` and `dfx-agent[bot]` (`wakes.OWN_AUTHORS`).
+  One of any other author keeps sections 1 to 9 as they were: the hourly notice with its general text, without a limit.
 - **The next step**: the guard reads who acts next from the row the hub keeps of every open pull request (`hub.core_pull_shown`, `agent_hub.openpulls.wakes`), only while that row describes the pull request as it is now.
   The order keeps the first open step (`hub.core_pull_order.next_step`), its audit row names it, and the notice says it in words.
   Without such a row the notice keeps its general text.
 - **Only a person can take it**: the guard orders nothing; the task already shows the person's merge.
 - **It runs**: while a check, a review, an operation or the hub's own merge runs, the guard orders nothing for at most an hour after the task's last turn; what runs longer counts as lost.
+- **It waits**: while the main session goes on by itself at a known time (model quota, GitHub's quota, the repetition after a model error), the guard orders nothing until then.
 - **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.
   A closed task is still taken over (section 2).
 - **The limit**: a state is the open step of a pull request since the newest input of a person to the task or since the task last moved the head, whichever is later.
   A head somebody else moved starts no new state while the same step is open.
   One state gets two wakes (`wakes.MAX_WAKES`), the number of ADR-1490; the third time the guard records the order `limit` once, audited `pr.unattended` with the open step.
+  A notice the device of the session did not take within an hour records the `limit` as well, so a silent device never hides an open pull request.
 - **Shown**: while `limit` is the newest order of an open pull request of the idle task, its attention record is `blocked/pulls_unfinished` ([ADR-076](076-situation-view-and-attention-categories.md) rule 6).
   It ends with a person's input, a head the task moved, another wake, the end of the pull request, or once no agent has the next step.
 - A refused row the session was not told of (section 9) and the first order of section 7 are given beyond the limit, each once.
+- **No wait as work** ([E-106](../KONZEPT.md#e-106)): the section adds no state of a task or a session.
+  The `limit` is a wait for a person with its cause (`next_step`) and its beginning (`ordered_at`), and page, CLI and API read it from the one stored attention record.
+  The guard asks for the open pull request and for what runs, never for the task state `idle`, so it still fires once a waiting task has a state of its own.
 - The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
 - No job is added: the pass of every minute stays, with one indexed read more for a task that may be woken and two more when a wake is due.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
