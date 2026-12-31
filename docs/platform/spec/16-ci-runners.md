@@ -2741,6 +2741,9 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
   keeps at most one open pull request per head and base (`422` "A pull request already exists"), so a restart (the
   controller reads GitHub's open pull requests first), a list read just before another controller opened it, or a
   second controller opens no second one; that refusal is counted and logged like every failed call.
+  **Registered at the hub** ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): the controller hands what it opened to the runner with its head (op `release` of the CI area), so the hub keeps its state as that of every other pull request the platform created.
+  Until the hub has it (`ci.release_registered number=<n>`), a poll asks again after 5 seconds, doubled with each failure up to an hour (`ci.release_unregistered number=<n> error=<code>`); the ledger keeps it under `opened`.
+  One a person opened is not registered.
   Failures are
   `agent_ci_github_errors_total{call="release_compare"|"release_open"}` with the log line `ci.github_failed
   call=<call> error=<kind>` (`forbidden` while the app holds Pull requests: read only); an opened pull request is
