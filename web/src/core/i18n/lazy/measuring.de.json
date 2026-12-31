@@ -63,6 +63,7 @@
   "reason.not_measured": "Das Repository ist nicht mehr für Messläufe eingetragen.",
   "reason.lists_not_read": "Der Hub konnte die Listen des Repositorys nicht lesen.",
   "reason.lists_moved": "Die Listen auf develop haben sich beim Start geändert. Bitte nochmals starten.",
+  "reason.lists_refused": "Der Hub hat eine Liste des Repositorys abgelehnt: Er kennt ihre Form nicht, oder sie ist zu lang.",
   "reason.nothing_changed": "Auf develop stand schon für jede Zeile ein neuerer Wert.",
   "reason.other": "Der Lauf endete aus einem Grund, für den diese Seite keinen Satz hat.",
   "nights": "Nächte ohne Lauf",
