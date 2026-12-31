@@ -19,7 +19,7 @@ they left over (`agent_hub.jobs.turns`, ADR-4716 section 7).
 continued by the hub, and the devices are told of the continuations that are due
 (`agent_hub.sessions.model_wake.run`, ADR-4686). `models.refused_logins` runs every 300 s: the safety net of the event
 that continues the sessions a refused login stopped, and the notice to the person who can renew it
-(`agent_hub.sessions.model_wake.logins`).
+(`agent_hub.sessions.model_wake.logins`). Both wait for a lock only for a moment, as the two jobs above.
 
 `access.candidate_rows` runs at start, before the hub serves its first request (`at_start`), and every minute (ADR-1963
 section 2): the prepared candidate lists of the access decision whose rows do not hold any more - versions moved, a log
@@ -89,6 +89,12 @@ JOBS = (
     Job("models.dfx_keys", INTERVAL_SECONDS, keys_pass, initial_delay_seconds=5.0),
     Job("models.access_review", occasions.REVIEW_SECONDS, occasions.review, initial_delay_seconds=20.0, wakeable=True),
     Job("models.access_pending", pending.JOB_SECONDS, pending.left_over, initial_delay_seconds=15.0, wakeable=True),
-    Job("models.refusal_wake", model_wake.JOB_SECONDS, model_wake.run, initial_delay_seconds=15.0),
-    Job("models.refused_logins", model_wake.LOGIN_JOB_SECONDS, model_wake.logins, initial_delay_seconds=30.0),
+    Job(model_wake.JOB, model_wake.JOB_SECONDS, model_wake.run, initial_delay_seconds=15.0, wakeable=True),
+    Job(
+        model_wake.LOGIN_JOB,
+        model_wake.LOGIN_JOB_SECONDS,
+        model_wake.logins,
+        initial_delay_seconds=30.0,
+        wakeable=True,
+    ),
 )

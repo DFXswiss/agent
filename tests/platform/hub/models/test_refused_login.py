@@ -21,6 +21,7 @@ from agent_hub.sessions import model_wake
 from agent_hub.subscriptions import need
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.pending_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
@@ -38,6 +39,8 @@ def bound(keys: Keys) -> Iterator[None]:
     model_wake._Cursor.last = model_wake._FIRST
     yield
     settings.unbind()
+    model_wake.LOGINS.clear()
+    model_wake.CHILDREN.clear()
 
 
 def _run(keys: Keys) -> dict[str, int]:
@@ -311,6 +314,58 @@ def test_the_refused_login_of_a_subagent_alone_is_told_once(keys: Keys, subscrip
         worker.wait()
     assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
     model_wake.tell_child(context, UUID(int=1))  # a session that is gone
+
+
+def test_a_held_notice_lock_neither_holds_the_worker_nor_loses_the_notice(keys: Keys) -> None:
+    """ADR-4716 section 7: the notices of a subagent and of a standing task are left over within a moment, on the event
+    path and in the job, and the next pass of the job writes the one notice."""
+    writer = keys.bill.scene.writer.id
+    main, child = _on_own(keys, keys.kind)
+    context = keys.hub.app.state.hub
+    assert _observe(keys, child, "401") == ("ok", None)
+    drained(keys)
+    keys.execute("UPDATE hub.session SET depth = 1, parent_id = %s WHERE id = %s", main, child)
+    _stopped(keys, main)
+    ref = f"manual:{_record_id(keys, writer)}:provider_refused"
+    with transaction(keys.hub.pool) as connection:
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (refused_login.NOTICE_LOCK, ref))
+        brief(lambda: model_wake.tell_child(context, UUID(child)))
+        assert [stop.session for stop in model_wake.CHILDREN.left()] == [UUID(child)]
+        assert brief(lambda: _run(keys)) == {}
+    assert _told(keys) == []
+    assert (len(model_wake.LOGINS.left()), list(model_wake.CHILDREN.left().values())) == (1, [2])
+    assert _run(keys) == {}
+    assert _told(keys) == [(writer, ref)]
+    assert (model_wake.LOGINS.left(), model_wake.CHILDREN.left()) == ({}, {})
+
+
+def test_a_held_audit_lock_leaves_the_renewed_task_to_the_next_pass(keys: Keys) -> None:
+    [session] = _on_own(keys, keys.kind, 1)
+    _stopped(keys, session)
+    keys.hub.clock.advance(5)
+    _new_version(keys, keys.bill.scene.writer.id)
+    keys.hub.clock.advance(400)
+    with held(keys.hub.pool):
+        brief(lambda: model_wake.after_access(keys.hub.app.state.hub))
+    assert _steps(keys) == []
+    assert len(model_wake.LOGINS.left()) == 1
+    assert _run(keys) == {"planned": 1}
+    assert _steps(keys) == [(session, "planned")]
+
+
+def test_a_failing_notice_of_a_subagent_is_logged(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    main, child = _on_own(keys, keys.kind)
+    keys.execute("UPDATE hub.session SET depth = 1, parent_id = %s WHERE id = %s", main, child)
+
+    def failing(*_args: Any, **_options: Any) -> None:
+        raise RuntimeError("planned to fail")
+
+    monkeypatch.setattr(refused_login, "tell", failing)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.sessions.model_wake"):
+        model_wake.tell_child(keys.hub.app.state.hub, UUID(child))
+    assert f"model_wake tell session_id={child} failed" in caplog.text
 
 
 def test_a_failing_notice_is_logged(

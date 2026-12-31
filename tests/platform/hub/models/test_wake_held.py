@@ -22,6 +22,7 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions import failover, model_wake
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_refused_login import LIMITED, _listed, _on_own
 
@@ -35,6 +36,7 @@ def bound(keys: Keys) -> Iterator[None]:
     model_wake._Cursor.last = model_wake._FIRST
     yield
     settings.unbind()
+    model_wake.KEPT.clear()
 
 
 def _look(keys: Keys) -> dict[str, int]:
@@ -125,6 +127,18 @@ def test_a_failing_hold_stops_no_other(
     with caplog.at_level(logging.ERROR, logger="agent_hub.sessions.model_wake"):
         assert model_wake.run(keys.hub.app.state.hub) == {}
     assert "model_wake hold task_id=" in caplog.text
+
+
+def test_a_held_audit_lock_leaves_the_named_time_for_the_next_pass(keys: Keys) -> None:
+    """ADR-4716 section 7: the pass ends within a moment and the next one names the time."""
+    [_first, (later, due)] = _planned(keys, 2)
+    with held(keys.hub.pool):
+        assert brief(lambda: model_wake.run(keys.hub.app.state.hub)) == {}
+    assert keys.rows("SELECT retry_wait_until FROM hub.session WHERE id = %s", later) == [(due,)]
+    assert list(model_wake.KEPT.left().values()) == [1]
+    assert _look(keys) == {}
+    assert _record(keys, later) == (WAITS, due + timedelta(seconds=60))
+    assert model_wake.KEPT.left() == {}
 
 
 def test_the_time_a_held_continuation_names() -> None:

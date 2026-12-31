@@ -114,6 +114,8 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 ## Bounds
 
 - The job reads at most 100 tasks per pass from the partial index `task_model_stopped`, and decides each stop in a transaction of its own.
+- No step of the two jobs and of their event paths waits long for a lock (`agent_hub.jobs.turns`, [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
+  A step that finds a lock held longer is rolled back, the pass ends after three of them, and the job runs again after 1 to 8 seconds with that step first.
 - The listing of the device's notices reads its live sessions by lookups per session.
 - A runner before ADR-4581 reports no reason for the stop, so the hub cannot recognise it and shows a plain `idle`.
 - A subagent is continued by its runner alone; when the runner gives up, its turn ends and its parent is told.

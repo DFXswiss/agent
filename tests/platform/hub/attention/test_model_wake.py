@@ -15,7 +15,7 @@ import psycopg
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import BRIEF_WAIT, AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.models import jobs, refusals, refused_login
 from agent_hub.notices import model_wake as notices
@@ -26,6 +26,7 @@ from agent_hub.sessions import model_wake, prompts
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -38,6 +39,7 @@ def _first_page() -> Iterator[None]:
     model_wake._Cursor.last = model_wake._FIRST
     yield
     model_wake._Cursor.last = model_wake._FIRST
+    model_wake.WOKEN.clear()
 
 
 def _run(situation: Situation) -> dict[str, int]:
@@ -146,7 +148,7 @@ def test_two_passes_at_once_plan_one_continuation(situation: Situation) -> None:
     with transaction(context.pool) as connection:
         [stop] = model_wake.stops(connection, [UUID(_task)], [RATE], now)
     with ThreadPoolExecutor(2) as workers:
-        steps = list(workers.map(lambda _n: model_wake._decide(context, stop, now), range(2)))
+        steps = list(workers.map(lambda _n: model_wake._decide(context, stop, now, 5000), range(2)))
     assert sorted(step or "" for step in steps) == ["", "planned"]
     assert len(_wakes(situation, session)) == 1
     with transaction(context.pool) as connection:
@@ -155,7 +157,7 @@ def test_two_passes_at_once_plan_one_continuation(situation: Situation) -> None:
         again = model_wake.Wake(stop, "planned", attempt=1, first_at=stop.at, due_at=now)
         assert model_wake.write(connection, task, again, now) is False
     situation.step(session, "working", "platform_prompt")
-    assert model_wake._decide(context, stop, now) is None  # the task works again
+    assert model_wake._decide(context, stop, now, 5000) is None  # the task works again
 
 
 @pytest.mark.parametrize("reason", sorted(set(model_wake.REASONS) - {LOGIN}))
@@ -333,7 +335,7 @@ def test_a_task_a_person_put_into_the_coordinator_mode_is_left_to_it(situation: 
 
 
 def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Also with a working session, and the look at the logins and their notices is two."""
+    """Also with a working session; the look at the logins and their notices is two and the bound of its lock waits."""
     situation.working()
     sent: list[Any] = []
     execute = psycopg.Connection.execute
@@ -347,7 +349,26 @@ def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatc
     assert sent == [model_wake.STOPPED_SQL, model_wake._DUE]
     sent.clear()
     assert model_wake.logins(situation.hub.app.state.hub) == {}
-    assert sent == [refused_login.OPEN_SQL, model_wake.STOPPED_SQL]
+    assert sent == [model_wake.STOPPED_SQL, BRIEF_WAIT, refused_login.OPEN_SQL]
+
+
+def test_a_held_audit_lock_neither_holds_the_job_nor_loses_a_stop(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: the pass ends within a moment, stays at its page and decides the stop with the next one."""
+    task, session = _refused(situation)
+    situation.hub.clock.advance(30)
+    monkeypatch.setattr(model_wake, "PAGE_LIMIT", 1)
+    for refusals_before in range(2):
+        with held(situation.hub.pool):
+            assert brief(lambda: _run(situation)) == {}
+        assert model_wake.WOKEN.left() == {UUID(task): refusals_before + 1}
+        assert model_wake._Cursor.last == model_wake._FIRST
+    assert _wakes(situation, session) == []
+    assert _run(situation) == {"planned": 1}
+    assert model_wake.WOKEN.left() == {}
+    assert model_wake._Cursor.last == UUID(task)
+    assert len(_wakes(situation, session)) == 1
 
 
 def test_the_want_of_credit_waits_for_a_person(situation: Situation) -> None:
@@ -409,9 +430,9 @@ def test_the_job_goes_on_after_a_full_page(situation: Situation, monkeypatch: py
     assert [_run(situation), _run(situation), _run(situation)] == [{"planned": 1}, {"planned": 1}, {}]
     assert [len(_wakes(situation, session)) for session in sessions] == [1, 1]
     [job] = [found for found in jobs.JOBS if found.name == "models.refusal_wake"]
-    assert (job.run, job.interval_seconds) == (model_wake.run, model_wake.JOB_SECONDS)
+    assert (job.run, job.interval_seconds, job.wakeable) == (model_wake.run, model_wake.JOB_SECONDS, True)
     [job] = [found for found in jobs.JOBS if found.name == "models.refused_logins"]
-    assert (job.run, job.interval_seconds) == (model_wake.logins, model_wake.LOGIN_JOB_SECONDS)
+    assert (job.run, job.interval_seconds, job.wakeable) == (model_wake.logins, model_wake.LOGIN_JOB_SECONDS, True)
 
 
 def test_a_delivery_that_meets_another_writer(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
