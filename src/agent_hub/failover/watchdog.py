@@ -121,11 +121,12 @@ every hub process) ends a session that stays longer:
   frames; while the device is silent, its last frame is its word up to `HELD_SECONDS`. While a connected device sends no
   frame for `agent_hub.stream.presence.SILENT_SECONDS`, nothing is judged, and a session no frame names is not judged
   within `HEARD_SECONDS` after the first frame that follows such a silence; both end once the device's contact was
-  unsteady for `HELD_SECONDS` without a break (`agent_hub.stream.presence.UNSTEADY`), so a device that connects again and
-  again hides no lost session for good. One last named over an earlier connection is not judged until the present one
-  names it or that word is too old; otherwise the rules above alone count (`Heard.works`).
-  What the heartbeat says is read again with the locked row (`Watched.heard`), and a session of which it says something else by then is left to the next pass. A prompt
-  that came to a session at its terminal gets the later limit from its own arrival (`Judged.delivering`).
+  unsteady for `HELD_SECONDS` without a break (`agent_hub.stream.presence.UNSTEADY`), so a device that connects again
+  and again hides no lost session for good. One last named over an earlier connection is not judged until the present
+  one names it or that word is too old; otherwise the rules above alone count (`Heard.works`).
+  What the heartbeat says is read again with the locked row (`Watched.heard`), and a session of which it says something
+  else by then is left to the next pass. A prompt that came to a session at its terminal gets the later limit from its
+  own arrival (`Judged.delivering`).
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
