@@ -410,8 +410,9 @@ def push_of_develop(before: str, after: str) -> dict[str, Any]:
 def test_a_base_that_moved_without_a_delivery_outdates_its_pull_requests(scene: Scene) -> None:
     """#4601: the delivery of a push was lost. The reconciliation finds the new head of the base: what the hub keeps of
     the open pull requests into it was computed for the head before, so `changed_at` moves beyond the time of every
-    fact built until then and each is read again. Before, only the head of the branch moved, and facts judged under the
-    old definition of the checks stayed usable. A base that stands still moves nothing."""
+    fact built until then, and each is read again in the same pass, not only by the next reconciliation. Before, only
+    the head of the branch moved, and facts judged under the old definition of the checks stayed usable. A base that
+    stands still moves nothing."""
     scene.run()
     scene.run(30)
     before = {number: scene.pull(number, "changed_at")[0] for number in (11, 12, 13)}
@@ -430,6 +431,9 @@ def test_a_base_that_moved_without_a_delivery_outdates_its_pull_requests(scene: 
     asked = [variables["number"] for operation, variables in scene.github.queries[count:] if operation == "pull"]
     assert asked == [11, 12]
     assert scene.pull(11, "mergeable, mergeable_current, merge_ready") == ("clean", True, True)  # as just read
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]  # read once for the move, not in every reconciliation
 
 
 def test_a_delivery_that_comes_after_the_reconciliation_outdates_once_more(scene: Scene) -> None:

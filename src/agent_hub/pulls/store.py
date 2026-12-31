@@ -257,12 +257,14 @@ BASE_UNKNOWN = (
     "UPDATE hub.core_pull SET mergeable_current = false"
     " WHERE (repo_id, number) IN (SELECT repo_id, number FROM hub.core_pull WHERE repo_id = %(repo)s"
     " AND base = %(base)s AND state = 'open' ORDER BY number FOR UPDATE)"
+    " RETURNING number"
 )
 """The merge state of every open pull request into a base whose head a read found elsewhere is not current: GitHub
 computed it for the head before (`write_branch`), as the hand-off of a push says. The rows are found by the partial
 index `core_pull_open_counts` (the repository's open pull requests) and written by the unique key, locked in the order
 of their numbers after the row of the branch, as that hand-off locks them. The reconciliation that wrote the branch
-reads each of them again (`agent_hub.pulls.reader._differs`), which computes the derived columns."""
+reads each of the numbers returned again (`agent_hub.pulls.reader.Reader.reconcile`), which computes the derived
+columns."""
 BASE_READ = (
     "UPDATE hub.core_pull SET changed_at = GREATEST(%(now)s, changed_at, read_at) + interval '1 microsecond'"
     " WHERE repo_id = %(repo)s AND base = %(base)s AND state = 'open'"
@@ -274,9 +276,10 @@ table keeps an own `changed_at` only where no other column of the row moves."""
 
 def write_branch(
     connection: Any, repo: Repo, branch: Branch, now: datetime, *, written: datetime | None = None
-) -> bool:
-    """A listed branch's head and CI with its checks; True when its head, CI or a check changed. A branch GitHub
-    does not have keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
+) -> tuple[bool, frozenset[int]]:
+    """A listed branch's head and CI with its checks; whether its head, CI or a check changed, and the open pull
+    requests into it to read again, those a head other than the stored one outdated. A branch GitHub does not have
+    keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
     GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction.
 
     A head other than the stored one says that the branch moved without a delivery that moved it here (lost, late or
@@ -285,8 +288,9 @@ def write_branch(
     the platform runs the light checks judged the aggregate under the definition at that head, decide nothing and are
     built again (`BASE_READ`, ADR-3826, #4601). `written` is the hub's time after GitHub answered (default `now`, the
     time before the read): facts of a build begun until then may have read the older tip."""
+    outdated: frozenset[int] = frozenset()
     if branch.head_sha is None:
-        return False
+        return False, outdated
     before = connection.execute(
         "SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
@@ -299,10 +303,10 @@ def write_branch(
     )
     if before is not None and before[0] != branch.head_sha:
         moved = {"now": written or now, "repo": repo.id, "base": branch.name}
-        connection.execute(BASE_UNKNOWN, moved)
+        outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
         connection.execute(BASE_READ, moved)
     checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
-    return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
+    return tuple(before or ()) != (branch.head_sha, ci, counts) or checks, outdated
 
 
 @dataclass(frozen=True)
