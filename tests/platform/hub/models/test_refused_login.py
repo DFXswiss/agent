@@ -1,0 +1,194 @@
+"""U-HUB-models (ADR-4686): a login the model provider refused gives one notification to the person who can renew it,
+however many tasks wait for it, and those tasks go on by themselves once it is renewed - for every kind of subscription
+alike. The case of task 01a2c87d (a revoked login of 2026-12-31) is the first test. Against a real PostgreSQL."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.db.pool import transaction
+from agent_hub.models import refused_login
+from agent_hub.models.access import SHARED, Order
+from agent_hub.notifications import signals as worker
+from agent_hub.scheduler import settings
+from agent_hub.sessions import model_wake
+from agent_hub.subscriptions import need
+from tests.platform.hub.conftest import real_decisions
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.models.pending_support import drained
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _further
+from tests.platform.hub.models.test_limits import _observe, _placed
+from tests.platform.hub.models.test_own_new_login import _new_version, _stored
+from tests.platform.kind_cases import each_kind
+
+LOGIN = refused_login.REASON
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The configuration of the decisions bound, and the job at its first page."""
+    settings.bind(keys.hub.config)
+    model_wake._Cursor.last = model_wake._FIRST
+    yield
+    settings.unbind()
+
+
+def _run(keys: Keys) -> dict[str, int]:
+    return model_wake.run(keys.hub.app.state.hub)
+
+
+def _stopped(keys: Keys, session: str) -> None:
+    keys.bill.meter.desk.transition(session, "idle", LOGIN)
+
+
+def _told(keys: Keys) -> list[tuple[Any, ...]]:
+    return keys.rows(
+        "SELECT recipient_id::text, ref FROM hub.notification WHERE kind = %s ORDER BY created_at, id", need.KIND
+    )
+
+
+def _record_id(keys: Keys, owner: str) -> str:
+    return str(keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", owner)[0][0])
+
+
+def _steps(keys: Keys) -> list[tuple[Any, ...]]:
+    return keys.rows("SELECT session_id::text, event FROM hub.model_wake ORDER BY session_id::text, at, id")
+
+
+def _on_own(keys: Keys, kind: str, count: int = 2) -> list[str]:
+    """`count` sessions of the writer that work on the writer's own subscription of `kind`."""
+    keys.kind = kind
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    found = []
+    for _n in range(count):
+        session, order = _placed(keys)
+        assert order == Order("subscription", "own")
+        found.append(session)
+    keys.hub.clock.advance(120)
+    return found
+
+
+@each_kind()
+def test_a_revoked_login_is_one_notice_and_its_tasks_go_on_once_it_is_renewed(
+    keys: Keys, fleet: Fleet, subscription_kind: str
+) -> None:
+    writer = keys.bill.scene.writer.id
+    sessions = _on_own(keys, subscription_kind)
+    assert _observe(keys, sessions[0], "401") == ("ok", None)
+    drained(keys)
+    for session in sessions:
+        _stopped(keys, session)
+    expected = [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
+    assert _run(keys) == {}
+    assert _told(keys) == expected  # one, not one per task
+    keys.hub.clock.advance(400)
+    assert _run(keys) == {}  # no wait helps a refused login: nothing is continued on it
+    keys.execute("UPDATE hub.notification SET read_at = %s", keys.hub.clock())
+    assert _run(keys) == {}
+    assert _told(keys) == expected  # read, and the login is still the refused one: not told again
+    _new_version(keys, writer, subscription_kind)
+    _stored(keys, writer, subscription_kind)
+    settings.bind(keys.hub.config)
+    assert model_wake.after_access(keys.hub.app.state.hub) == 2
+    assert model_wake.after_access(keys.hub.app.state.hub) == 0  # a second event of the same renewal
+    assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
+    keys.hub.clock.advance(61)
+    answer = fleet.client(keys.device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    listed = [item for item in answer.json()["notices"] if item["kind"] == "supervision"]
+    assert sorted(item["session_id"] for item in listed) == sorted(sessions)
+    assert all("a refused login" in item["text"] for item in listed)
+    assert _told(keys) == expected
+
+
+@each_kind()
+def test_a_login_the_hub_does_not_count_as_blocked_is_told_after_the_runners_own_time(
+    keys: Keys, subscription_kind: str
+) -> None:
+    writer = keys.bill.scene.writer.id
+    [session] = _on_own(keys, subscription_kind, 1)
+    _stopped(keys, session)
+    keys.hub.clock.advance(300)
+    assert _run(keys) == {}
+    assert _told(keys) == []
+    keys.hub.clock.advance(31)
+    assert _run(keys) == {}
+    assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
+
+
+@each_kind()
+def test_a_login_renewed_right_after_the_refusal_tells_nobody(keys: Keys, subscription_kind: str) -> None:
+    [session] = _on_own(keys, subscription_kind, 1)
+    _stopped(keys, session)
+    keys.hub.clock.advance(5)
+    _new_version(keys, keys.bill.scene.writer.id, subscription_kind)
+    keys.hub.clock.advance(400)
+    assert _run(keys) == {"planned": 1}
+    assert _told(keys) == []
+
+
+@each_kind()
+def test_the_owner_of_a_shared_subscription_is_the_one_who_is_told(keys: Keys, subscription_kind: str) -> None:
+    keys.kind = subscription_kind
+    owner = keys.bill.scene.reader.id
+    record = _further(keys, owner, 20)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    _stopped(keys, session)
+    keys.hub.clock.advance(331)
+    assert _run(keys) == {}
+    assert _told(keys) == [(owner, f"manual:{record}:provider_refused")]
+
+
+def test_a_renewal_wakes_through_the_notification_worker(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The event path: `access.pending` queues the look behind the decisions of the worker, page by page."""
+    sessions = _on_own(keys, keys.kind)
+    for session in sessions:
+        _stopped(keys, session)
+    keys.hub.clock.advance(30)
+    _new_version(keys, keys.bill.scene.writer.id)
+    monkeypatch.setattr(model_wake, "PAGE_LIMIT", 1)
+    with real_decisions(keys.hub.app.state.hub):
+        model_wake.on_access("access.pending", {})
+        worker.wait()
+    assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
+
+
+def test_a_failing_notice_is_logged(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    [session] = _on_own(keys, keys.kind, 1)
+    _stopped(keys, session)
+
+    def failing(*_args: Any) -> None:
+        raise RuntimeError("planned to fail")
+
+    monkeypatch.setattr(refused_login, "stop_of", failing)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.sessions.model_wake"):
+        assert _run(keys) == {}
+    assert "model_wake tell task_id=" in caplog.text
+
+
+def test_what_is_no_renewed_login(keys: Keys) -> None:
+    """A session without an order, a task that stands still for nothing, and an access no record serves."""
+    [session] = _on_own(keys, keys.kind, 1)
+    now = keys.hub.clock()
+    stop = refused_login.Stop(UUID(session), now)
+    with transaction(keys.hub.pool) as connection:
+        assert not refused_login.renewed(connection, UUID(int=1), now, now)
+        assert refused_login.stop_of(connection, UUID(int=1)) is None
+        assert refused_login.tell(connection, refused_login.Stop(UUID(int=1), now), now, waited=True) is None
+        # another access ordered after the stop may work, whatever became of the former login
+        assert refused_login.renewed(connection, UUID(session), now - timedelta(hours=1), now)
+        platform = refused_login.Order("platform", "platform", False, now, None, None, UUID(int=1))
+        assert refused_login.record_of(connection, platform) is None
+        assert refused_login._blocked(connection, platform, now) is False
+        keys.execute("DELETE FROM hub.credential WHERE owner_id = %s", keys.bill.scene.writer.id)
+        assert refused_login.tell(connection, stop, now, waited=True) is None

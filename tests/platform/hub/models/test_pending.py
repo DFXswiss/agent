@@ -23,6 +23,7 @@ from agent_hub.models import access, jobs, occasions, pending
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED
 from agent_hub.notifications import signals as worker
+from agent_hub.sessions import model_wake
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import real_decisions
@@ -92,7 +93,7 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
     assert _me(keys) == ME_NONE
     assert _current(keys, session)[1:5] == ("subscription", SHARED, pooled, None)
     assert _log(keys, session)[-1][1] == access.SETTING
-    assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
+    assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending, model_wake.on_access]
 
 
 def _elsewhere(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, dict[str, Any]]:
