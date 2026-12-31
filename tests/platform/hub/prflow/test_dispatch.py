@@ -234,7 +234,7 @@ def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
         (_write(org=None), Provider(), "not_found"),
         (_write(), None, "not_configured"),
         (_write(), Provider(refuse=DfxAppError("cross_tenant")), "cross_tenant"),
-        (_write("ci_recover", repo=AGENT), Provider(), "manual_retry"),  # its retries are a person's
+        (_write("ci_recover", repo=AGENT), Provider(), "manual_retry"),  # not marked as of a head without a run
         (_write(repo="invented-org/no-light"), Provider(), "no_light_workflows"),
         (_write(repo=BACKEND), Provider(), "platform_ci"),  # the platform runs its light checks: no workflow
         (_write("ci_recover", repo=BACKEND.upper()), Provider(), "platform_ci"),

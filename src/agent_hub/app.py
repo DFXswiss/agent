@@ -14,7 +14,8 @@ The lifespan opens the writer pool (unless one is given), verifies the stored pl
 (`agent_hub.orgs.logs.warm_platform_state`) and the membership logs (`warm_org_logs`), does ahead what the first
 requests of a process would do (`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
-runner - with the jobs one build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
+runner - with the jobs the lanes of the jobs a mirror process takes over (`agent_hub.mirror.standin`, ADR-4716) and one
+build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
 shutdown closes the live channels, stops the jobs, writes the remaining read-log rows, stops the bus and closes the
 pool it opened. A hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
 merge executor's assessor (`agent_hub.mergepolicy.engine.install`, ADR-1688) and restores the fail-closed one at stop.
@@ -56,11 +57,12 @@ from agent_hub.http.limits import RateLimiter
 from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, install_routes, route_spec, served_routes
-from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.jobs import Job, check_jobs
 from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
+from agent_hub.mirror.standin import HubJobs
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.notifications import signals as notification_signals
@@ -124,7 +126,7 @@ def collect_routes(routers: Iterable[tuple[str, Any]]) -> list[BaseRoute]:
     return routes
 
 
-def _configure_registries(config: HubConfig) -> None:
+def configure_registries(config: HubConfig) -> None:
     """The registries the routes read on first use, discovered at the build of the app (`create_app`), so that no
     request imports their modules on the event loop (a broken registration stops the start instead of failing a
     request), and the parts of them that follow the hub's feature switches."""
@@ -293,9 +295,10 @@ async def _logs_verified(pool: Pool, config: HubConfig) -> None:
         org_logs.LATER.begin(pool, config.platform_root_key)
 
 
-async def _start_failed(own_pool: HubPool | None) -> None:
+async def _start_failed(own_pool: HubPool | None, runner: HubJobs) -> None:
     """A start that failed or was cancelled leaves no log to verify and no open pool."""
     org_logs.LATER.stop()
+    await runner.discard()
     if own_pool is not None:
         await asyncio.to_thread(own_pool.close)
 
@@ -331,7 +334,7 @@ def create_app(
     # every router is checked (declaration, duplicates); the routes of a feature that is off here are then left out
     routes = served_routes(collect_routes(discovered_routers() if routers is None else routers), config.features)
     signals.configure()
-    _configure_registries(config)
+    configure_registries(config)
     signer = config.signer()
 
     @asynccontextmanager
@@ -350,13 +353,14 @@ def create_app(
             github_tokens=dfx_tokens.install(config, active),
         )
         _context_started(app, context)
-        runner = JobRunner(job_list, context)
+        # the jobs a build of merge facts depends on have threads and connections of their own there (ADR-4716)
+        runner = HubJobs(job_list, context, lanes=run_jobs)
         try:
             await _logs_verified(active, config)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool
-            await _start_failed(own_pool)
+            await _start_failed(own_pool, runner)
             raise
         stream = StreamService(context)
         app.state.stream = stream

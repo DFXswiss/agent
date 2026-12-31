@@ -15,7 +15,8 @@ numbered `0001`... or carry an ID (ADR-504,
 `agent_hub.db.migration_files`); the applied versions are a set, and `hub.schema_version.version` is widened to
 `bigint` by the run itself. `agent-hub migrate --plan` (`run_plan`) only reads: the applied and the pending
 migrations, late ones marked (ADR-504 section 9). A migration of `RECORDED_ONLY` is stored as applied without running
-its text while the migration that undoes it is loaded too (ADR-111 addendum 2026-12-14).
+its text while the migration that undoes it is loaded too (ADR-111 addendum 2026-12-14). The row of a migration of
+`RENUMBERED` gets the ID its file has today.
 
 A migration whose header holds the line `-- transaction: none` (`outside_transaction`) cannot run in a transaction
 block, for example `CREATE INDEX CONCURRENTLY`, which builds an index of a large table without blocking its writers.
@@ -59,6 +60,7 @@ from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load
 __all__ = [
     "RECORDED_ONLY",
     "REFUSED",
+    "RENUMBERED",
     "Migration",
     "MigrationChecksumMismatch",
     "MigrationFileError",
@@ -84,6 +86,20 @@ never runs the full drop). So when both files are loaded and the drop is pending
 version, name and checksum like any applied migration and runs nothing of it; the restore then changes nothing where
 the archives exist. DEV and STG ran the drop before this rule. A file of the drop with other bytes is not matched and
 runs."""
+
+RENUMBERED: tuple[tuple[str, str, str], ...] = (
+    (
+        "20261229023000_auto_merge_no_change_yet",
+        "661993faf5b4ae6eec690b836ca5936c143ce9636dede434afd244fda852bbb3",
+        "20261229034628_auto_merge_no_change_yet",
+    ),
+)
+"""Migrations that got another ID after a database had applied them: (the stem and the checksum it was applied with, the
+stem of the file today). Two pull requests had brought one ID; the file that got a new one (#4239) differs from the
+applied one only in the ID its first line names. A run gives the row of `hub.schema_version` the version and the
+checksum of today's file (`renumbered`), so the text never runs a second time and the ID is free for the other
+migration. DEV applied this one between the two merges; STG and production never did, and a row with other bytes is not
+matched."""
 
 OWNER_VARIABLE = "AGENT_HUB_OWNER_DATABASE"
 WRITER_VARIABLE = "AGENT_HUB_DATABASE"
@@ -228,6 +244,29 @@ def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]
     return todo
 
 
+def renumbered(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]) -> dict[int, Migration]:
+    """The applied versions of `RENUMBERED`, each with the file of today; none whose file is not loaded or whose new
+    version is applied as well."""
+    rows = list(applied)
+    versions = {version for version, _name, _checksum in rows}
+    by_stem = {migration.stem: migration for migration in migrations}
+    found: dict[int, Migration] = {}
+    for stem, checksum, today in RENUMBERED:
+        version, name = int(stem.split("_", 1)[0]), stem.split("_", 1)[1]
+        migration = by_stem.get(today)
+        if migration is not None and (version, name, checksum) in rows and migration.version not in versions:
+            found[version] = migration
+    return found
+
+
+def _with_ids_of_today(
+    applied: list[tuple[int, str, str]], moved: Mapping[int, Migration]
+) -> list[tuple[int, str, str]]:
+    return [
+        row if (today := moved.get(row[0])) is None else (today.version, today.name, today.checksum) for row in applied
+    ]
+
+
 def recorded_only(migrations: list[Migration]) -> frozenset[int]:
     """The versions of `RECORDED_ONLY` that a run with these files records without running: the file has the stem and
     checksum named there, and the migration that undoes it is loaded as well."""
@@ -316,6 +355,7 @@ def run_plan(
             with connection.transaction():
                 connection.execute("SET TRANSACTION READ ONLY")
                 applied = _applied(connection)
+                applied = _with_ids_of_today(applied, renumbered(migrations, applied))
                 todo = pending(migrations, applied)
     except Exception:
         # Never the exception itself: a database message can carry a value.
@@ -347,11 +387,14 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
                 connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{lock_timeout_ms}ms",))
                 connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (MIGRATE_LOCK,))
                 step = STEP_CHECKSUM
-                todo = pending(migrations, _applied(connection))
+                applied = _applied(connection)
+                moved = renumbered(migrations, applied)
+                todo = pending(migrations, _with_ids_of_today(applied, moved))
                 step = STEP_MIGRATE
                 # ADR-504 section 3: `version` holds IDs of 14 digits. An existing table is widened first, also when
                 # nothing is pending; a fresh one (created by `0001_hub`) before the first ID migration or at the end.
                 widen_version_column(connection)
+                _renumber(connection, moved)
                 if not todo:
                     return f"unchanged {len(migrations)}", 0
                 _check_writer_exists(connection, writer)
@@ -410,6 +453,15 @@ def _record(connection: psycopg.Connection[Any], migration: Migration) -> None:
         "INSERT INTO hub.schema_version (version, name, checksum, applied_at) VALUES (%s, %s, %s, pg_catalog.now())",
         (migration.version, migration.name, migration.checksum),
     )
+
+
+def _renumber(connection: psycopg.Connection[Any], moved: Mapping[int, Migration]) -> None:
+    """Give the rows of `renumbered` the version and the checksum of the files of today."""
+    for version, migration in moved.items():
+        connection.execute(
+            "UPDATE hub.schema_version SET version = %s, checksum = %s WHERE version = %s",
+            (migration.version, migration.checksum, version),
+        )
 
 
 def _applied(connection: psycopg.Connection[Any]) -> list[tuple[int, str, str]]:

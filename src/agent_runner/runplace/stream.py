@@ -35,8 +35,10 @@ still sends on it breaks at once and never follows the `run.open` of the next en
 `run.relay {url, ticket}`: the end opens its own connection to the relay process of the hub
 (`agent_runner.runplace.relay`), and its pairing, fragments and credit pass there, under the same rules. The device
 socket carries nothing of it but the renewal: each end asks with `run.renew` for a fresh ticket every `RENEW_SECONDS`,
-and the source tells the hub how the stream ended (`run.ended`; once the device socket is back, when it is away). So
-such a stream goes on while the device socket is away for less than its ticket lasts. A relay that cannot be reached
+and the source tells the hub that the relay paired the stream (`run.began`) and how it ended (`run.ended`), each once
+the device socket is back when it is away. So such a stream goes on while the device socket is away for less than its
+ticket lasts. A refusal of the hub (`run.closed`) ends it at once: the connection is closed and no record that waited is
+handed out any more, whatever the caller does meanwhile. A relay that cannot be reached
 breaks the end like any other failure, and the caller begins again; there is no silent second way.
 """
 
@@ -50,6 +52,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from typing import Any, Protocol
+from weakref import WeakValueDictionary
 
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_runner.runplace import relay, seal
@@ -76,7 +79,7 @@ RENEW_SECONDS = 60.0
 RENEW_AGAIN_SECONDS = 10.0
 """How long after an ask that brought no ticket (the device socket was away) it asks again."""
 UNSENT = 64
-"""The most reports of ended streams that wait for the device socket; beyond, the oldest is dropped."""
+"""The most reports of relayed streams that wait for the device socket; beyond, the oldest is dropped."""
 END_REASONS = frozenset({"source_left", "target_left", "expired", "flow"})
 """How the relay or the other end may have ended a stream for its source. The source reports its own leaving as
 `source_left` and every other break of its end as `broken` (the hub's `agent_hub.relay.paths.END_REASONS`)."""
@@ -144,10 +147,12 @@ class End:
         elif kind == "run.closed":
             self.hub_closed = self.relaying is None
             self.fail(str(frame.get("reason") or "closed"))
+            if self.relaying is not None:  # the hub takes the permission back: nothing more passes this end
+                self.relaying.cancel()
+                self.records.clear()
+                self.partial.clear()
         elif kind == "run.credit":
-            amount = frame.get("n")
-            if isinstance(amount, int) and not isinstance(amount, bool):
-                self._credited(amount)
+            self._credited(frame.get("n"))
         elif kind == "run.data":
             self._fragment(frame)
         self.changed.set()
@@ -160,9 +165,12 @@ class End:
             return
         self._piece(piece, more=frame.get("more") is True)
 
-    def _credited(self, amount: int) -> None:
-        if 0 < amount <= WINDOW:
-            self.credit = min(self.credit + amount, WINDOW)
+    def _credited(self, amount: Any) -> None:
+        """The other end grants again only what it took, so a grant beyond the window ends the stream, as at the hub."""
+        if type(amount) is not int or amount < 1 or self.credit + amount > WINDOW:
+            self.fail("flow")
+            return
+        self.credit += amount
 
     def _piece(self, piece: bytes, *, more: bool) -> None:
         if len(piece) > FRAGMENT_BYTES or len(self.partial) + len(piece) > RECORD_MAX:
@@ -206,7 +214,7 @@ class End:
                 self.wire = wire
                 renewing = asyncio.ensure_future(self._renew(wire))
                 try:
-                    while True:
+                    while self.broken is None:
                         self._message(await wire.recv())
                 finally:
                     renewing.cancel()
@@ -217,8 +225,10 @@ class End:
 
     def _message(self, message: bytes | str) -> None:
         if isinstance(message, str):
-            if message == relay.PAIRED:
+            if message == relay.PAIRED and not self.paired.is_set():
                 self.began = time.monotonic()
+                if self.role == "source":
+                    self.channel.post_report(self, self._frame("run.began"))
                 self.paired.set()
         elif message[:1] == relay.CREDIT and len(message) == 2:
             self._credited(message[1])
@@ -264,7 +274,7 @@ class End:
             return
         reason = "source_left" if self.broken == LEFT else self.broken if self.broken in END_REASONS else "broken"
         seconds = int(time.monotonic() - self.began)
-        await self.channel.report(self._frame("run.ended", reason=reason, seconds=seconds, bytes=self.bytes))
+        await self.channel.report(self, self._frame("run.ended", reason=reason, seconds=seconds, bytes=self.bytes))
 
     def fail(self, reason: str) -> None:
         if self.broken is None:
@@ -321,13 +331,19 @@ class Channel:
         """The hub itself is reached without TLS, so its relay may be as well (`agent_runner.runplace.relay.usable`)."""
         self._send: Callable[[str], Awaitable[None]] | None = None
         self.ends: dict[tuple[str, str, str], End] = {}
+        self._last: WeakValueDictionary[tuple[str, str, str], End] = WeakValueDictionary()
+        """The end whose `run.open` went out last, also after it left: only its reports still mean the phase's stream
+        at the hub. An entry goes with its end, which a waiting report holds."""
         self._posted: set[asyncio.Task[None]] = set()
-        self._unsent: deque[dict[str, Any]] = deque(maxlen=UNSENT)
-        """The reports of ended streams the hub has not got yet."""
+        self._unsent: deque[tuple[End, dict[str, Any]]] = deque(maxlen=UNSENT)
+        """The reports of relayed streams the hub has not got yet, each with its end."""
         self._told: float | None = None
-        """When a `run.renew` or `run.ended` went out that nothing has answered since."""
+        """When a `run.renew`, `run.began` or `run.ended` went out that nothing has answered since."""
+        self._refused = False
+        """The hub closed the last device socket right after such a frame (`detach`)."""
         self._older_hub = False
-        """The hub refused such a frame (`detach`): it gets no further one before it sends `run.relay` again."""
+        """The hub refused such a frame on two sockets in a row (`detach`): it gets no further one before it sends
+        `run.relay` again."""
 
     def attach(self, send: Callable[[str], Awaitable[None]]) -> None:
         """A device socket is open: frames go out on it, first the reports that waited for it."""
@@ -337,18 +353,21 @@ class Channel:
     def _report_waiting(self) -> None:
         waiting = list(self._unsent)
         self._unsent.clear()
-        for frame in waiting:
-            self._post(self.report(frame))
+        for end, frame in waiting:
+            self.post_report(end, frame)
 
     def detach(self, *, refused: bool = False) -> None:
         """The device socket ended: every end on it breaks (the caller begins its phase again); one that is paired over
         the relay goes on. `refused`: the hub closed it as it does for a frame it does not know. Right after a frame
-        about a relayed stream that means a hub from before the relay (a rollback): a further one would close the next
-        socket as well, so the open streams end with their tickets."""
+        about a relayed stream that may mean a hub from before the relay (a rollback). The hub closes a socket in the
+        same way for other causes, such as a missed heartbeat, so only a second time on the next socket counts: a
+        further frame would close every socket, so the open streams then end with their tickets."""
         self._send = None
-        if refused and self._told is not None and time.monotonic() - self._told < RENEW_AGAIN_SECONDS:
+        told, self._told = self._told, None
+        again = self._refused
+        self._refused = refused and told is not None and time.monotonic() - told < RENEW_AGAIN_SECONDS
+        if again and self._refused:
             self._older_hub = True
-        self._told = None
         for end in list(self.ends.values()):
             if end.wire is None or not end.paired.is_set():
                 end.fail("socket_closed")
@@ -358,9 +377,12 @@ class Channel:
         if frame.get("type") == "run.relay" and self._older_hub:
             self._older_hub = False
             self._report_waiting()
-        if frame.get("type") in ("run.relay", "run.closed"):
-            self._told = None
         end = self.ends.get((str(frame.get("placement")), str(frame.get("phase")), str(frame.get("role"))))
+        # a hub from before the relay closes streams on the device sockets too: only a word about a relayed one counts
+        relayed = end is not None and end.relaying is not None
+        if frame.get("type") == "run.relay" or (frame.get("type") == "run.closed" and relayed):
+            self._told = None
+            self._refused = False
         if end is not None:
             end.take(frame)
 
@@ -377,15 +399,29 @@ class Channel:
         """Send a frame about a relayed stream, unless the hub does not know the relay any more (`detach`)."""
         if self._older_hub:
             raise StreamBroken("relay_unknown")
-        self._told = time.monotonic()  # before the frame: the hub may refuse it before the sending returns
-        await self.emit(frame)
+        before, now = self._told, time.monotonic()
+        self._told = now  # the hub may refuse it before the sending returns
+        try:
+            await self.emit(frame)
+        except StreamBroken:
+            if self._told == now:  # not sent, so nothing can answer or refuse it; `detach` already forgot both
+                self._told = before
+            raise
 
-    async def report(self, frame: dict[str, Any]) -> None:
-        """Tell the hub how a relayed stream ended; what cannot be sent now waits for the next device socket."""
+    async def report(self, end: End, frame: dict[str, Any]) -> None:
+        """Tell the hub that a relayed stream began or how it ended; what cannot be sent now waits
+        for the next device socket. Once the source opened the phase again, a report of its earlier `end` is dropped,
+        also when the new end left already: behind the new `run.open` the hub would take it for the new stream."""
+        if self._last.get((end.placement, end.phase, end.role)) is not end:
+            return
         try:
             await self.tell(frame)
         except StreamBroken:
-            self._unsent.append(frame)
+            self._unsent.append((end, frame))
+
+    def post_report(self, end: End, frame: dict[str, Any]) -> None:
+        """`report` without waiting for it."""
+        self._post(self.report(end, frame))
 
     def post(self, end: End, frame: Mapping[str, Any]) -> None:
         """Send a small frame of `end` (a credit) without waiting for it; a failure breaks nothing here (the socket's
@@ -423,6 +459,8 @@ class Channel:
         if key in self.ends:
             raise StreamBroken("busy")
         end = self.ends[key] = End(self, placement, phase, role)
+        if self._send is not None:  # else the hub gets no `run.open`, and the reports of the end before still hold
+            self._last[key] = end
         try:
             await self.emit(end._frame("run.open"))
             try:

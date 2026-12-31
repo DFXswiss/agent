@@ -433,12 +433,20 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `state` (`none`, `requested`, `clearing`, `replaying`)
   - Reading during a rebuild: the position goes back to 0 when the clearing ends, so `agent_hub_github_mirror_behind` jumps to every stored delivery and falls again as the replay walks; the comparison pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
     `agent_hub_github_mirror_lag_seconds` (and the route's `lag_seconds`) jumps at the same moment to the age of the oldest stored delivery and falls as the replay walks, back to the age of the newest delivery not projected yet - 0 without one - when the replay ended.
-    No alert rule reads the mirror's gauges (amended on 2026-12-23, #2110); a rule on its lag or its `behind` that comes later is held while `agent_hub_github_mirror_rebuild` names a state other than `none`, with its promtool case.
+    The alert rule `agent-hub-mirror-projector-late` reads the lag (ADR-4716); it is held while `agent_hub_github_mirror_rebuild` names a state other than `none`, as every rule on these gauges is, with its promtool case.
   - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
     An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
     `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
     Since ADR-2032 S4 the ties also name S4's three tables and the open reasons its three kinds (`check_run`, `status`, `workflow_run`).
     Since the reviews of ADR-2032 S3b (#2258) the ties also name `gh_review` and the open reasons the kinds `pull_review` and `review_thread`.
+- Metric: `agent_hub_github_reconciled_age_seconds` (seconds since the newest complete reconciliation of a coordinated repository began, for each one the pull reader reads now) /
+  `agent_hub_github_budget_report_age_seconds` (the age of the oldest executor report no fold took, 0 without one) /
+  `agent_hub_mirror_duty` (1 for the process that runs the jobs of the webhook mirror, 0 for the other)
+  - Source: the database, so the figures stand whichever process runs the jobs and also while none does; hub textfile, `agent_hub.mirror.figures`, [ADR-4716](../adr/4716-the-mirror-runs-in-a-process-of-its-own.md) section 6
+  - Not counted: a repository whose reader is not `ok` or whose reading GitHub refuses has no series; its failure is alarmed by `agent-hub-pulls-read-failing`
+  - Type: gauge
+  - Labels: `repository` / – / `holder` (`hub`, `mirror`)
+- File `agent_hub_mirror.prom`: the mirror process writes the counters its own jobs keep in memory (the requests to GitHub, the reads of the pull reader and the ledger's counters) beside `agent_hub.prom`, each series with the label `process="mirror"`, so a sum over the server counts both processes
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -458,6 +466,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
+- Metric: `agent_hub_coordinator_pass_seconds` (time of a pass of `coordinator.sweep` or `coordinator.step`) / `agent_hub_coordinator_pass_tasks_total` (tasks these passes decided) / `agent_hub_coordinator_pass_pulls_total` (pull requests whose facts they read);
+  kept in the hub process since its start, no statement; hub textfile, `agent_hub.coordinator.passes`; every bucket and counter is written from 0 on
+  - Not counted: a pass without a task
+  - Reading: the passes longer than a minute are `agent_hub_coordinator_pass_seconds_count - agent_hub_coordinator_pass_seconds_bucket{le="60.0"}` of the same job
+  - Type: histogram / counter / counter
+  - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
 - Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that stored the most parts one push may run, `agent_hub.outbox.process.PARTS`, and still had items left, which the runner sends with its next push);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.outbox.parts`; every bucket and the counter are written from 0 on
   - Counted: every push that stored an item, once, after its last commit, with the parts that stored one; a push of nothing but resends is one part
@@ -967,6 +981,18 @@ The rules:
     Facts nothing changed since count from an age of 780 s on, so the rule fires as well when those of an open pull request are older than 900 s (`hubfacts.BOUND_S`, ADR-2939).
     Those of one that became due with older facts count from then on, and those of every one from a start of the hub on
   - For: 0m
+- Rule: `agent-hub-mirror-projector-late` (warning, ADR-4716)
+  - Expression (sketch): `max by (server) (agent_hub_github_mirror_lag_seconds) > 30`, only while `agent_hub_github_mirror_rebuild{state="none"}` is 1 - the projector runs every second, so it stands still; builds of merge facts ask GitHub meanwhile
+  - For: 2m
+- Rule: `agent-hub-mirror-reconciliation-late` (warning, ADR-4716)
+  - Expression (sketch): `max by (server, repository) (agent_hub_github_reconciled_age_seconds) > 120` - the bound up to which the mirror proves a build of the repository
+  - For: 2m
+- Rule: `agent-hub-github-reports-unfolded` (warning, ADR-4716)
+  - Expression (sketch): `max by (server) (agent_hub_github_budget_report_age_seconds) > 60` - the views of the GitHub capacity miss what the devices used since then
+  - For: 2m
+- Rule: `agent-hub-mirror-process-gone` (warning, ADR-4716)
+  - Expression (sketch): `max by (server) (max_over_time(agent_hub_mirror_duty{holder="mirror"}[1d])) - max by (server) (agent_hub_mirror_duty{holder="mirror"}) > 0` - a mirror process ran within the last day and none runs now; the hub runs its jobs itself meanwhile (runbook `hub-operation.md`)
+  - For: 10m
 - Rule: `agent-hub-database-growth` (warning, task 01a2699c)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
   - For: 60m

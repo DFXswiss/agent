@@ -47,7 +47,8 @@ pass at a time. A pass:
    changes first, `hubfacts.CONCURRENT` at once; the ones a merge waits for are built by the job `pulls.ready` beside
    the pass, at once by their event, `agent_hub.pulls.ready`), then the carry-over
    of reviews of the tasks in the working mode `coordinator` (`agent_hub.coordinator.carry.judge_due`, ADR-1468) and
-   the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476);
+   the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476), both only while the review
+   comments decide;
 5. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
    changed.
 
@@ -68,6 +69,13 @@ read GitHub refused or that did not reach it - `rate_limited` too, never the gua
 the repository with GitHub's code, status and message and the guard's budget (`store.set_read_failure`, ADR-1316 P5),
 until a reconciliation of the repository succeeds; auto-merge names it as the reason it has no facts
 (`agent_hub.automerge.reads`).
+
+**The reconciliation in a job of its own** (ADR-4716): the running hub leaves step 2 to the job `pulls.reconcile`
+(`agent_hub.pulls.reconciler`), which runs it in the mirror process or in a lane of the hub, so no build and no queued
+read of this pass delays it (`set_apart`, `Reader.reconciles` false). The two readers then share the database and the
+rate budget and nothing else, and no read of one is repeated by the other (`Reader.beside`, `Reader._answered`): a
+queued pull request the other one read after the reason arose is done, and only the one that read it last asks again
+for a merge state GitHub still computes. A page a repository's own event asked for (reason `issues`, `push`) stays here.
 """
 
 from __future__ import annotations
@@ -207,6 +215,15 @@ class Reader:
     compare_rest: bool = False
     """Whether GitHub showed that it does not take a commit as `headRef` of `Ref.compare` (`_ancestry`): from then on,
     for the life of the process, the first page asks no comparison and the REST compare answers them alone."""
+    reconciles: bool = True
+    """Whether the pass reconciles the due repositories; false while the job `pulls.reconcile` does (`set_apart`)."""
+    beside: bool = False
+    """Whether another reader reads beside this one, whose reads count for both (`_answered`, module docstring)."""
+    found_wait: float = 0.0
+    """The seconds a pull request the reconciliation found waits before it is read: beside another reader the event of
+    the same change is read there meanwhile, which answers this one (`_answered`)."""
+    asked: dict[Key, datetime] = field(default_factory=dict)
+    """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -243,7 +260,8 @@ class Reader:
             # the facts of a pull request that may be finished first, before the reconciliation and the queued reads,
             # which take most of a pass while the pull requests change (incident of 2026-12-22, `hubfacts._RANK`)
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable}, urgent=True)
-            await self._reconcile_due(context, readable, now.timestamp(), changed)
+            if self.reconciles:
+                await self._reconcile_due(context, readable, now.timestamp(), changed)
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
             with transaction(context.pool) as connection:
@@ -487,14 +505,14 @@ class Reader:
                     stored.get(listed.number), listed, counting_base, models, records=records
                 ):
                     queued.add(Key.pull(repo.id, listed.number))
-                    self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
+                    self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile", delay=self.found_wait)
             if page.cursor is None:
                 break
             cursor = page.cursor
         for number, row in stored.items():
             if row.state == "open" and number not in seen:
                 queued.add(Key.pull(repo.id, number))
-                self.queue.enqueue(Key.pull(repo.id, number), "reconcile")
+                self.queue.enqueue(Key.pull(repo.id, number), "reconcile", delay=self.found_wait)
         # every page is answered: complete now, or once every pull request queued here is written (`_written`)
         if queued:
             self.reconciling[repo.id] = Reconciling(now, queued)
@@ -705,6 +723,8 @@ class Reader:
                 continue
             with transaction(context.pool) as connection:
                 if not lists.reserve(connection, repo, context.clock(), timedelta(seconds=LISTS_SECONDS)):
+                    if not self.reconciles:  # the next reconciliation names them again, there
+                        del self.wanted_lists[repo.id]
                     continue
             del self.wanted_lists[repo.id]
             try:
@@ -759,7 +779,9 @@ class Reader:
                 item = pending[0]
                 repo = repos.get(item.key.repo_id)
                 if repo is not None:
-                    read = await self._guarded(context, self._read(context, repo, item), repo, changed)
+                    read = self._answered(context, item)
+                    if not read:
+                        read = await self._guarded(context, self._read(context, repo, item), repo, changed)
                     if read and item.key.kind == "pull":
                         self._written(context, repo, item.key)
                 self.queue.done(pending.pop(0).key)
@@ -768,6 +790,24 @@ class Reader:
                 self.queue.done(item.key)
                 for reason in sorted(item.reasons):
                     self.queue.enqueue(item.key, reason)
+
+    def _answered(self, context: Any, item: Item) -> bool:
+        """Whether the reader beside this one (`beside`) already read the queued pull request for every reason of
+        `item`: its read began after the newest of them arose (`DirtyQueue.age`), or, for the merge state alone, after
+        this reader's own last read, so of two readers that found GitHub still computing only the later one asks
+        again. The other one then holds its next try, so this one's ends."""
+        if not self.beside or item.key.kind != "pull":
+            return False
+        with transaction(context.pool) as connection:
+            read_at = store.read_at(connection, item.key.repo_id, item.key.number)
+        if read_at is None:
+            return False
+        own = self.asked.get(item.key) if item.reasons == {"mergeable"} else None
+        since = own if own is not None else context.clock() - timedelta(seconds=self.queue.age(item))
+        if read_at <= since:
+            return False
+        self._retry_mergeable(item.key, False)
+        return True
 
     async def _read(self, context: Any, repo: store.Repo, item: Item) -> bool:
         if item.key.kind != "pull":
@@ -828,6 +868,8 @@ class Reader:
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        if self.beside and written.pending:
+            self.asked[Key.pull(repo.id, number)] = now
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
         return written.changed
@@ -835,6 +877,7 @@ class Reader:
     def _retry_mergeable(self, key: Key, pending: bool) -> None:
         if not pending:
             self.retries.pop(key, None)
+            self.asked.pop(key, None)
             return
         tries = self.retries.get(key, 0)
         self.retries[key] = tries + 1
@@ -911,6 +954,18 @@ def _differs(
 
 
 _state: dict[str, Reader | None] = {"reader": None}
+_APART = [False]
+"""Whether the job `pulls.reconcile` runs beside the job `pulls.read` of this process, here or in the mirror process."""
+
+
+def set_apart(apart: bool) -> None:
+    """The hub's jobs start with `pulls.reconcile` among them (module docstring, "The reconciliation in a job of its
+    own"), or stop: from the next pass on the reader reconciles no repository because its time has come. A process
+    without that job (a test's, an operator's command) keeps the whole pass."""
+    _APART[0] = apart
+    found = _state["reader"]
+    if found is not None:
+        found.reconciles, found.beside = not apart, apart
 
 
 def app_of(config: Any) -> GitHubApp | None:
@@ -936,7 +991,12 @@ def reader_of(context: Any) -> Reader:
     nothing."""
     found = _state["reader"]
     if found is None:
-        found = Reader(named(app_of(context.config), etag_figures.READER), github_access.scope_of(context))
+        found = Reader(
+            named(app_of(context.config), etag_figures.READER),
+            github_access.scope_of(context),
+            reconciles=not _APART[0],
+            beside=_APART[0],
+        )
         _state["reader"] = found
     elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
         found.app = named(app_of(context.config), etag_figures.READER)
