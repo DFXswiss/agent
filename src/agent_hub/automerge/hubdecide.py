@@ -1112,13 +1112,13 @@ def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) 
 _UNNAMED: dict[Pull, int] = {}
 """The pull requests of which a link is still to be named, the oldest first, each with its failed tries (`NAME_TRIES`):
 another transaction held a lock, or the links read at once did not reach it (`_name_links`), or an error ended its name
-after a build or in a sweep (`_named`). The next sweep names them (`_name_left`). Memory only, under `_WAITING_LOCK`, at
-most `WAITING_MAX`; one forgotten there, after its tries or by a restart is named by its next changed build or a
-device's report."""
+after a build or in a sweep (`_name_pulls`). The next sweep names them (`_name_left`). Memory only, under
+`_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there, after its tries or by a restart is named by its next
+changed build or a device's report."""
 NAME_TRIES = 12
-"""How often an error may end the name of a pull request's link before the sweeps leave it (`_named`), about a minute of
-sweeps: a failure that passes is repaired, a lasting one is not tried and logged for ever. A held lock, a pool without a
-free connection and links that could not be read are no try of the link."""
+"""How often an error may end the name of a pull request's link before the sweeps leave it (`_name_pulls`), about a
+minute of sweeps: a failure that passes is repaired, a lasting one is not tried and logged for ever. A held lock, a
+pool without a free connection and links that could not be read are no try of the link."""
 
 
 def _name_one(connection: Connection, key: Key, now: datetime) -> Told | None:
@@ -1138,13 +1138,13 @@ def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool 
     without a device's report (`store.name_wait`: it decides, orders and tells nothing). `passed`: a pass just read
     them (`decide_finished` with `pulls`), so those in the waiting list are named or due already. The links that
     changed; the first error of a link is raised once every other link had its turn, and the sweeps try its pull request
-    again (`_named`)."""
+    again (`_name_pulls`)."""
     with _WAITING_LOCK:
         wanted = {pull: 0 for pull in pulls if not (passed and pull in WAITING)}
-    return _named(pool, clock, wanted, patient=patient)
+    return _name_pulls(pool, clock, wanted, patient=patient)
 
 
-def _named(pool: Any, clock: Any, pulls: Mapping[Pull, int], *, patient: bool = False) -> int:
+def _name_pulls(pool: Any, clock: Any, pulls: Mapping[Pull, int], *, patient: bool = False) -> int:
     """Name the links of `pulls`, each with its failed tries so far (`_name_links`): the number of those that changed.
     One with a link whose name failed waits for the next sweep, behind the others, up to `NAME_TRIES`, and the first
     error is raised; all of them wait when the links could not be read."""
@@ -1224,7 +1224,7 @@ def _name_left(pool: Any, clock: Any) -> int:
         left = dict(itertools.islice(_UNNAMED.items(), SCAN_LIMIT))
         for pull in left:
             del _UNNAMED[pull]
-    return _named(pool, clock, left)
+    return _name_pulls(pool, clock, left)
 
 
 def wake_writers(events: Collection[str]) -> None:
