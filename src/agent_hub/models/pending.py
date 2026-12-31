@@ -401,6 +401,48 @@ def _stored_before(
         _find(context, connection, Pending(*stored), now, verified, seen=seen, wait_ms=wait_ms)
 
 
+def _decide_session(
+    context: Any,
+    connection: Connection,
+    row: Pending,
+    session: UUID,
+    *,
+    now: datetime,
+    verified: access.Pass,
+    wait_ms: int | None,
+) -> tuple[Effects, list[Notification]]:
+    """Decide one session of `row` when its order would change; what goes out after the commit, nothing for a session
+    whose order stays."""
+    effects, notices = Effects(), list[Notification]()
+    if row.trigger == access.CHILD:
+        from agent_hub.sessions import child_retry  # noqa: PLC0415 - the sessions area imports the models
+
+        with _transaction(connection, wait_ms):
+            child_retry.begin(connection, session, now, effects)
+            # closed with the decision, before its hint `session.start` goes out: the state of the child's device
+            # leaves the child out while the row is open (`agent_hub.device.state.LIVE_SQL`)
+            connection.execute(_DECIDED, (context.clock(), row.pos))
+        return effects, notices
+    if row.occasion != ACCESS:  # the sessions of a reading were looked at when they were found
+        with _transaction(connection, wait_ms):
+            changes = access.changes(connection, session, now, verified)
+        if not changes:
+            return effects, notices
+    with _transaction(connection, wait_ms):
+        access.decide_again(
+            connection,
+            [session],
+            now,
+            trigger=row.trigger,
+            effects=effects,
+            notices=notices,
+            verified=verified,
+            # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
+            after_answer=True,
+        )
+    return effects, notices
+
+
 def decide(
     context: Any,
     connection: Connection,
@@ -427,41 +469,12 @@ def decide(
         seen.looked.clear()  # the row itself may have ended blocks: what was seen before it no longer holds
     verified.holds.expect(found)
     for session in found:
-        if session in part:
+        if session in part or (row.trigger != access.CHILD and seen.covers(session, row.requested_at)):
             continue
-        effects, notices = Effects(), list[Notification]()
         try:
-            if row.trigger != access.CHILD:
-                if seen.covers(session, row.requested_at):
-                    continue
-                if row.occasion != ACCESS:  # the sessions of a reading were looked at when they were found
-                    with _transaction(connection, wait_ms):
-                        changes = access.changes(connection, session, now, verified)
-                    if not changes:
-                        seen.looked[session] = now
-                        done.append(session)
-                        part.add(session)
-                        continue
-            with _transaction(connection, wait_ms):
-                if row.trigger == access.CHILD:
-                    from agent_hub.sessions import child_retry  # noqa: PLC0415 - the sessions area imports the models
-
-                    child_retry.begin(connection, session, now, effects)
-                    # closed with the decision, before its hint `session.start` goes out: the state of the child's
-                    # device leaves the child out while the row is open (`agent_hub.device.state.LIVE_SQL`)
-                    connection.execute(_DECIDED, (context.clock(), row.pos))
-                else:
-                    access.decide_again(
-                        connection,
-                        [session],
-                        now,
-                        trigger=row.trigger,
-                        effects=effects,
-                        notices=notices,
-                        verified=verified,
-                        # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
-                        after_answer=True,
-                    )
+            effects, notices = _decide_session(
+                context, connection, row, session, now=now, verified=verified, wait_ms=wait_ms
+            )
         except _refused(wait_ms):
             raise
         except Exception as error:
