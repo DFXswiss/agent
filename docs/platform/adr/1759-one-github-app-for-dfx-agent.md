@@ -189,6 +189,7 @@ The App stays the organization's, and the provider goes on serving one organizat
     Amended on 2026-12-31 (#4680): `pull.base` (coordinator), metadata at read, contents, pull requests and workflows at write, merges the base into the head of a finished pull request ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
     It needs `workflows` because a base merge brings the workflow files the base changed; its token is never kept, as that of `merge.workflows`.
     The client sends `PUT pulls/{n}/update-branch` with exactly `expected_head_sha` and nothing else (`agent_hub.dfx_app.base_take`), so it merges no pull request and moves no base.
+    It refuses the call without a check of its caller (`authorization_missing`), and runs that check once the token is there, right before the send (`provider.CHECKED`).
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
 - No operation asks for an organization permission, administration, members, secrets, variables, environments or hooks.

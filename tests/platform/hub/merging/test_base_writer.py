@@ -3,6 +3,8 @@ provider, what each answer of GitHub says, and which failures provably wrote not
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -12,11 +14,12 @@ import pytest
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.merging import base_writer
 from agent_hub.merging.basetake import REFUSED, UNSENT, UNWRITABLE, Call
+from agent_hub.merging.policy import ProofLost
 
 REPO = "invented-org/invented-core"
 ORG = "0197a2ce-0000-7000-8000-000000000001"
 HEAD, TIP = "a" * 40, "b" * 40
-CALL = Call(UUID(ORG), ORG, REPO, 41, HEAD, TIP, 1)
+CALL = Call(UUID(ORG), ORG, REPO, 41, HEAD, TIP, 1, datetime(2026, 12, 31, tzinfo=UTC))
 
 
 class Provider:
@@ -35,17 +38,35 @@ class Provider:
 
         return SimpleNamespace(client=client)
 
-    def request(self, method: str, path: str, *, json: Any) -> Any:
+    def request(self, method: str, path: str, *, json: Any, check: Callable[[], None]) -> Any:
+        check()
         self.sent.append((method, path, json))
         if isinstance(self.answer, DfxAppError):
             raise self.answer
         return SimpleNamespace(status=self.answer)
 
 
-def _send(provider: Provider | None, *, decides: bool = True, reaches: bool = True) -> str | None:
+def _holds() -> None:
+    """The check of an order that still holds."""
+
+
+def _send(
+    provider: Provider | None, *, decides: bool = True, reaches: bool = True, check: Callable[[], None] = _holds
+) -> str | None:
     seen = SimpleNamespace(decides=lambda _repo: decides, reaches=lambda _repo: reaches)
     scope: Any = SimpleNamespace(seen=lambda: seen)
-    return base_writer.sender(lambda: provider, scope)(CALL)
+    return base_writer.sender(lambda: provider, scope)(CALL, check)
+
+
+def test_an_order_that_holds_no_more_is_not_sent_and_the_caller_learns_why() -> None:
+    provider = Provider()
+
+    def lost() -> None:
+        raise ProofLost("base_mismatch")
+
+    with pytest.raises(ProofLost, match="base_mismatch"):
+        _send(provider, check=lost)
+    assert provider.sent == [("coordinator", "pull.base", REPO, ORG)]  # the client alone, no request
 
 
 def test_the_one_call_pins_the_judged_head() -> None:

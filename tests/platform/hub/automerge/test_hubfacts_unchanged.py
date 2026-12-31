@@ -440,6 +440,12 @@ def covered(stored: Desk, monkeypatch: pytest.MonkeyPatch, **signed: Any) -> Lan
     author = {**AUTHOR, "login": "dfx-agent[bot]"}
     state = State(pull={"user": author}, comments=list(STATES["reviewed"].comments))
     lane = Lane(Scene(stored, monkeypatch, state), monkeypatch)
+    lane.scene.execute("UPDATE hub.core_pull SET author = %s WHERE number = %s", author["login"], NUMBER)
+    lane.scene.execute(
+        "INSERT INTO hub.org_release_branches (org_id, set_at) SELECT org_id, now() FROM hub.core_repo WHERE id = %s"
+        " ON CONFLICT DO NOTHING",
+        str(stored.repo),
+    )
     compared(lane.github.world, BASE)
     lane.github.world.answers |= {
         f"/repos/{REPO}/git/ref/heads/develop": {"object": {"sha": BASE}},

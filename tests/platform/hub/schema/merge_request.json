@@ -67,7 +67,7 @@
       "the requests that wait for the hub's facts after a refusal that may hide a merge (migration 20261230013000_merge_request_waiting)",
       "the queued requests an earlier write of which may have merged, in the order of the executor's window (migration 20261230093000_merge_request_tried)",
       "the records of a merge of a pull request at a head, not unique: older rows may hold two (migration 20261230121000_merge_request_merged_head, ADR-1660 note 15)",
-      "the hub's newest merge into a base (migration 20261231040500_base_take)"
+      "the hub's newest merge into a base (migration 20261231141500_merge_request_merged_base)"
     ],
     "triggers": [
       "a rollout writes no second record of a merge, also when the previous hub code writes it (follow-up of #4464,",

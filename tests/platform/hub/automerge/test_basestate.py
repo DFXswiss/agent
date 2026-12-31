@@ -4,12 +4,14 @@ hub's pull reader keeps of the base a finished head contains, read with the App 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_hub.automerge import basestate, hubfacts
+from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app import identity
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -53,12 +55,15 @@ class Read:
 
 class Trees:
     """The GraphQL answers of `basestate._changed`: per commit the entries of its directories, None for a commit GitHub
-    does not know."""
+    does not know; without the field `missing`, and with the errors `issues` GitHub reported beside its data."""
 
-    def __init__(self, commits: dict[str, dict[str, Any] | None]) -> None:
-        self.commits, self.asked = commits, 0
+    def __init__(
+        self, commits: dict[str, dict[str, Any] | None], *, missing: str = "", issues: tuple[Any, ...] = ()
+    ) -> None:
+        self.commits, self.asked, self.missing, self.issues = commits, 0, missing, issues
 
-    async def graphql(self, _query: str, variables: dict[str, str]) -> Any:
+    async def graphql(self, query: str, variables: dict[str, str]) -> Any:
+        assert "rateLimit { remaining resetAt }" in query  # `GitHubApp.graphql` sends no query without it
         self.asked += 1
         found: dict[str, Any] = {
             side: None if self.commits[variables[side]] is None else {"oid": variables[side]} for side in ("old", "new")
@@ -67,7 +72,8 @@ class Trees:
             if ":" in expression:
                 commit, _, directory = expression.partition(":")
                 found[key] = (self.commits[commit] or {}).get(directory)
-        return SimpleNamespace(data={"repository": found})
+        found.pop(self.missing, None)
+        return SimpleNamespace(data={"repository": found}, issues=self.issues)
 
 
 def _tree(**names: str) -> dict[str, Any]:
@@ -82,8 +88,8 @@ CUT = {"files": _files(*map(str, range(300)))}
 """A list of files as long as GitHub gives at most: it may be cut."""
 
 
-def _state(read: Read, base: str = "develop") -> dict[str, Any] | None:
-    return asyncio.run(basestate.state(read, REPO, 7, HEAD, base))
+def _state(read: Read) -> dict[str, Any]:
+    return asyncio.run(basestate.state(read, REPO, 7, HEAD, "develop"))
 
 
 def test_the_files_both_sides_changed_with_old_paths_and_removed_files() -> None:
@@ -121,7 +127,6 @@ OF_APP = f"4242+{identity.load().slug}[bot]@users.noreply.github.com"
 def test_whether_the_platform_s_app_made_the_commit(author: Any, by_app: bool) -> None:
     commit = {"sha": HEAD, "parents": [{"sha": OLD}], "verification": {"verified": True}, "author": author}
     found = _state(Read(_files("a.py"), {"files": []}, **{COMMIT: commit}))
-    assert found is not None
     assert (found["by_app"], found["verified"]) == (by_app, True)
 
 
@@ -150,7 +155,6 @@ def test_what_a_build_keeps_of_a_commit_says_the_same_state() -> None:
     }
     whole, kept = (_state(Read(_files("a.py"), {"files": []}, **{COMMIT: each})) for each in (commit, bare))
     assert whole == kept
-    assert whole is not None
     assert (whole["parents"], whole["by_app"]) == ([OLD, TIP], True)
     assert basestate.bare_commit({"sha": HEAD})["parents"] is None
 
@@ -158,7 +162,6 @@ def test_what_a_build_keeps_of_a_commit_says_the_same_state() -> None:
 def test_a_head_that_contains_the_tip_asks_for_no_files_of_the_base() -> None:
     read = Read(_files("a.py"), None, **{OURS: {"merge_base_commit": {"sha": TIP}}})
     found = _state(read)
-    assert found is not None
     assert (found["merge_base"], found["common"], found["total"]) == (TIP, [], 0)
     assert THEIRS not in read.paths
 
@@ -169,7 +172,6 @@ def test_at_most_the_kept_paths_and_the_count_of_all() -> None:
     read = Read(_files(*names), {"files": _files(*names)})
     read.app = trees
     found = _state(read)
-    assert found is not None
     assert (len(found["common"]), found["total"], found["paths"]) == (basestate.KEPT, len(names), None)
 
 
@@ -183,7 +185,6 @@ def test_a_list_github_may_have_cut_is_replaced_by_the_directories() -> None:
     new = {**same, "a": _tree(changed="2", added="1", same="1"), "fresh": _tree(x="1")}
     read.app = Trees({OLD: old, TIP: new})
     found = _state(read)
-    assert found is not None
     assert found["common"] == ["a/added", "a/changed", "a/gone", "fresh/x"]
     assert read.app.asked == 2
 
@@ -207,14 +208,51 @@ def test_what_does_not_read_is_unread_and_never_guessed(theirs: Any, answers: di
     assert _state(Read(_files("a.py"), theirs, **answers)) == {"unread": True}
 
 
+NO_ENTRIES: tuple[Any, ...] = ([], {}, {"entries": None}, {"entries": "none"})
+
+
 @pytest.mark.parametrize(
     "commits",
-    [{OLD: None, TIP: {}}, {OLD: {"": []}, TIP: {}}, {OLD: {"": {"entries": "none"}}, TIP: {}}],
-    ids=["unknown commit", "no tree", "no list"],
+    [
+        {OLD: None, TIP: {}},
+        *({OLD: {"": tree}, TIP: {"": tree}} for tree in NO_ENTRIES),
+        *(
+            {OLD: {"": {"entries": [entry]}}, TIP: {"": {"entries": [entry]}}}
+            for entry in (
+                "a.py",
+                {"mode": 33188, "oid": "1"},
+                {"name": "a.py", "oid": "1"},
+                {"name": "a.py", "mode": "33188", "oid": "1"},
+                {"name": "a.py", "mode": 33188},
+                {"name": "a.py", "mode": 33188, "oid": None},
+            )
+        ),
+    ],
+    ids=[
+        *("unknown commit", "no tree", "a file now", "null entries", "no list"),
+        *("no entry", "no name", "no mode", "a mode in text", "no object", "null object"),
+    ],
 )
 def test_directories_out_of_form_are_unread(commits: dict[str, Any]) -> None:
+    """The same defect on both sides is no equal directory: it says nothing."""
     read = Read(_files("a.py"), CUT)
     read.app = Trees(commits)
+    assert _state(read) == {"unread": True}
+
+
+@pytest.mark.parametrize("missing", ["a0", "b0", "old", "new"])
+def test_a_field_github_left_out_is_unread(missing: str) -> None:
+    read = Read(_files("a.py"), CUT)
+    read.app = Trees({OLD: {}, TIP: {}}, missing=missing)
+    assert _state(read) == {"unread": True}
+
+
+def test_a_directory_no_side_has_is_an_answer_and_one_github_failed_at_is_none() -> None:
+    """GitHub says null for both; only its errors beside the data tell them apart."""
+    read = Read(_files("gone/a.py"), CUT)
+    read.app = Trees({OLD: {}, TIP: {}})
+    assert _state(read)["common"] == []
+    read.app = Trees({OLD: {}, TIP: {}}, issues=("a field timed out",))
     assert _state(read) == {"unread": True}
 
 
@@ -223,34 +261,27 @@ def test_the_rate_limit_is_raised() -> None:
         _state(Read(_files("a.py"), GitHubAppError("rate_limited", 403)))
 
 
-def test_only_the_named_authors_and_no_release_base() -> None:
-    read = Read(_files("a.py"), {"files": []}, **{PULL: {"user": {"login": "dev-one"}, "changed_files": 1}})
-    assert _state(read) is None
-    assert read.paths == [PULL]
-    assert _state(Read(_files("a.py"), {"files": []}), "main") is None
-    assert basestate.covers("DFX-agent[bot]", "develop")
-    assert not basestate.covers("dfx-agent", "staging")
-
-
-def test_an_account_is_named_by_its_digest_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert not basestate.covers("Synthetic-Account", "develop")
-    [account] = [each for each in basestate.AUTHORS if "agent" not in each]
-    assert not basestate.covers(account, "main")
-    monkeypatch.setattr(basestate, "AUTHORS", {"50a5ee17cb005388e7f31e1ed28043dda745bb3d2b65d8042afaead6fd4af575"})
-    assert basestate.covers("Synthetic-Account", "develop")
-    assert not basestate.covers("Synthetic-Account", "staging")
-
-
-def test_the_build_keeps_the_state_beside_auto_merge_s_facts() -> None:
+def test_the_build_keeps_the_state_beside_auto_merge_s_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whom the rule reaches is a read of the hub's own rows (`COVERED`, `merging/test_basetake.py`); for every other
+    pull request GitHub is not asked."""
+    reached = [True]
+    monkeypatch.setattr(basestate, "covered", lambda _connection, _repo, number: number == 7 and reached[0])
+    context: Any = SimpleNamespace(pool=SimpleNamespace(connection=contextlib.nullcontext))
+    pull = SimpleNamespace(repo_id=uuid7(), full_name=REPO, number=7)
     built = hubfacts.Built(HEAD, "develop", {"checks": "success"}, hubfacts.Checked(True))
-    kept = asyncio.run(basestate.with_state(Read(_files("a.py"), {"files": _files("a.py")}), REPO, 7, built))
+
+    def with_state(read: Read) -> hubfacts.Built:
+        return asyncio.run(basestate.with_state(context, read, pull, built))
+
+    kept = with_state(Read(_files("a.py"), {"files": _files("a.py")}))
     assert kept.facts["checks"] == "success"
     assert kept.facts[basestate.KEY]["common"] == ["a.py"]
     assert not basestate.unread(kept.facts)
-    unread = asyncio.run(basestate.with_state(Read(_files("a.py"), CUT), REPO, 7, built))
-    assert basestate.unread(unread.facts)
-    other = Read(_files("a.py"), None, **{PULL: {"user": None}})
-    assert asyncio.run(basestate.with_state(other, REPO, 7, built)) is built
+    assert basestate.unread(with_state(Read(_files("a.py"), CUT)).facts)
+    reached[0] = False
+    other = Read(_files("a.py"), None)
+    assert with_state(other) is built
+    assert other.paths == []
     assert basestate.KEY in hubfacts.UNKEYED  # a base that moves orders nothing again by itself
 
 

@@ -620,7 +620,7 @@ automation_run: automations | id:uuid rule_id:uuid rule_version:number org_id:uu
   seq:number event_key:clear chain_id:uuid depth:number outcome:code acted_as:uuid at:time
 base_take: corepulls | id:uuid org_id:uuid pull_id:uuid request_id:uuid repo:code number:number base:clear
   head_sha:code base_tip:code merge_base:code common:clear own:clear round:number state:code reason:code taken_at:time
-  held_until:time
+  held_until:time sent_at:time
 board: workflows | id:uuid org_id:uuid topic_id:uuid mode:code swimlane:code position:number version:number
   created_by:uuid created_at:time updated_by:uuid updated_at:time archived_at:time estimate_unit:code
 board_column: workflows | id:uuid board_id:uuid org_id:uuid position:number wip_max:number archived_at:time

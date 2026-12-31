@@ -87,7 +87,7 @@ _TASK: LiteralString = (
     " WHERE tk.id = by.task_id" + _COUNTS + ")"
 )
 """The task of the row `by` belongs to such a person: the task, the setting and the membership by their keys."""
-_ACCOUNT: LiteralString = (
+ACCOUNT: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.core_repo rr JOIN hub.gh_pull g ON g.repository_id = rr.github_id"
     " AND g.number = p.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
     " JOIN hub.github_account a ON a.account_id = g.author_id AND a.confirmed_at IS NOT NULL"
@@ -154,7 +154,7 @@ CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
     + ") ELSE "
-    + _ACCOUNT
+    + ACCOUNT
     + " AND "
     + _WROTE
     + " END FROM "
@@ -171,7 +171,7 @@ ADMIN_OR_OWNER: LiteralString = (
     "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + admins.TASK
     + ") FILTER (WHERE by.created) ELSE "
-    + _ACCOUNT
+    + ACCOUNT
     + " AND "
     + _WROTE
     + " AND "

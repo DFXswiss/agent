@@ -1236,12 +1236,12 @@ class Estate:
                 # a merge of the base into that pull request GitHub refused, every column filled (ADR-1660 section 4,
                 # migration 20261231040500_base_take)
                 "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
-                " merge_base, common, own, round, state, reason, taken_at, held_until) VALUES (%s, %s, %s, %s,"
+                " merge_base, common, own, round, state, reason, taken_at, held_until, sent_at) VALUES (%s, %s, %s, %s,"
                 " 'dfxswiss/agent', 7, 'develop', %s, %s, %s, '{README.md}', '{README.md}', 1, 'refused',"
-                " 'base_refused', %s, %s)",
+                " 'base_refused', %s, %s, %s)",
                 (
                     *(new_id(), org, core_pull, new_id(), "b" * 40, "c" * 40, "d" * 40),
-                    *(now, now + timedelta(minutes=30)),
+                    *(now, now + timedelta(minutes=30), now),
                 ),
             ),
             (

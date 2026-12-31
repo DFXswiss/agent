@@ -4506,6 +4506,17 @@ def _noting(job: _Job) -> Iterator[tuple[dict[Ask, None], list[str], Used]]:
         ASKS.reset(noted)
 
 
+def _wake_merges(*, waited: bool) -> None:
+    """Begin the merge executor's next pass for facts just kept: a live merge request waited for them (`waited`), or one
+    waits for the place they may have freed (`merging.basetake.holds`)."""
+    from agent_hub.merging import basewait  # noqa: PLC0415 - the merging area imports auto-merge
+
+    if waited:
+        wake(basewait.EXECUTE_JOB)
+    else:
+        basewait.moved()
+
+
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
     """Build, keep and count the facts of one taken pull request (`build_due`). Facts during whose build a delivery said
@@ -4544,7 +4555,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             if merge_inputs.enabled(switches):
                 built = await merge_inputs.with_inputs(read, pull.full_name, built, gated=job.gated)
                 # what the base changed since the head last contained it (ADR-1660 section 4)
-                built = await basestate.with_state(read, pull.full_name, pull.number, built)
+                built = await basestate.with_state(context, read, pull, built)
             # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
             built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)
         except GitHubAppError as error:
@@ -4572,8 +4583,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     if built is None or _unread(built) or not PASSING.isdisjoint(faults):
         state.missing.append((pull.repo_id, pull.number))
         _note_uncomputed(state, (pull.repo_id, pull.number), built)
-    if waited:
-        wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
+    _wake_merges(waited=waited)
     state.kept += 1
     if finished:
         state.finished.append((pull.repo_id, pull.number))

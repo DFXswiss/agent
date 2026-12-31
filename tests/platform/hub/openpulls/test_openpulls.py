@@ -259,6 +259,7 @@ def test_a_pull_request_the_hub_takes_the_base_into_starts_no_session(
     [
         *(("base_unconfirmed", "queued"), ("base_rounds", "refused"), ("base_refused", "refused")),
         *(("base_unknown", "refused"), ("base_occupied", "refused"), ("base_unsent", "refused")),
+        ("base_lost", "refused"),
     ],
 )
 def test_a_pull_request_the_hub_does_nothing_more_for_is_told_as_before(ops: Ops, reason: str, state: str) -> None:

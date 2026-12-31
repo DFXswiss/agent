@@ -68,7 +68,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, pages, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, basewait, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.personacts.outcomes import WROTE_NOTHING
 from agent_hub.release import text as release_text
@@ -161,8 +161,8 @@ REASON_TEXTS: dict[str, str] = {
         " run again before the merge."
     ),
     "base_place": (
-        "The hub merges the base into another pull request that changes one of the same files; this one follows, after"
-        " 30 minutes at the latest."
+        "The hub merges the base into another pull request that changes one of the same files; this one follows. Each"
+        " such place is held for 30 minutes at most."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
@@ -170,8 +170,8 @@ REASON_TEXTS: dict[str, str] = {
     ),
     "base_unread": "The hub could not read whether the base changed the same files; it reads again every minute.",
     "base_unconfirmed": (
-        "The hub merged the base into this pull request, but no new head came within 10 minutes; the hub goes on once"
-        " the pull request or its base moves."
+        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes; the hub"
+        " goes on once the pull request or its base moves, for 30 minutes from the order at most."
     ),
     "base_rounds": (
         "The base changed the same files again after the hub merged it into this pull request three times; the merge"
@@ -192,8 +192,12 @@ REASON_TEXTS: dict[str, str] = {
         " the merge waits for a new push."
     ),
     "base_unsent": (
-        "GitHub did not take the hub's merge of the base within 30 minutes and changed nothing; merge the base into the"
-        " pull request."
+        "The hub's merge of the base did not reach GitHub within 30 minutes and changed nothing; merge the base into"
+        " the pull request."
+    ),
+    "base_lost": (
+        "The hub ordered the merge of the base into this pull request, but no new head came within 30 minutes; merge"
+        " the base into the pull request."
     ),
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",
@@ -585,7 +589,7 @@ BASE_WAITS = frozenset({"base_taking", "base_place", "base_session", "base_unrea
 BASE_ENDS = frozenset(
     {
         *("base_rounds", "base_unwritable", "base_unverified", "base_refused"),
-        *("base_unknown", "base_occupied", "base_unsent"),
+        *("base_unknown", "base_occupied", "base_unsent", "base_lost"),
     }
 )
 """The reasons a request of the hub ends `refused` with because of its base (`merging.basetake`): each refuses exactly
@@ -1282,8 +1286,7 @@ def enqueue_automatic(
     return view(row)
 
 
-EXECUTE_JOB = "merging.execute"
-"""The job of the merge executor (`merging.jobs`), woken by whoever gave it something to do (`agent_hub.jobs.wake`)."""
+EXECUTE_JOB = basewait.EXECUTE_JOB
 _FACTS_KEPT = (
     "UPDATE hub.merge_request SET looked_at = NULL WHERE id IN (SELECT m.id FROM hub.merge_request m"
     " WHERE m.org_id = %s AND m.repo = %s AND m.number = %s AND m.state = 'queued' AND m.enqueued_at IS NULL"

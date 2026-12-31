@@ -8,7 +8,10 @@ What the answer says (`Sender`): `202` or `200` is taken. GitHub refuses `422` f
 is sent again (`UNSENT`): it never left the hub (`DfxAppError.unsent`), or GitHub turned it away before it looked at it
 - a rate limit, a refused token (`TURNED_AWAY`) or any other `4xx`. A failure before the call that does not pass by
 itself - a missing permission, a repository out of reach - is `UNWRITABLE`. A timeout, a lost connection, an unreadable
-answer and a `5xx` say nothing: GitHub may have made the merge."""
+answer and a `5xx` say nothing: GitHub may have made the merge.
+
+The caller's `check` runs once the token is there, right before the send, as `Pinned.check` does for the merge write
+(`github_writer`): `ProofLost` leaves the call unsent and reaches the caller."""
 
 from __future__ import annotations
 
@@ -30,7 +33,7 @@ def sender(source: Callable[[], Any], scope: github_access.Scope) -> Sender:
     (`dfx_app.shared.current`), `scope` is that of its installation (ADR-1778)."""
     from agent_hub.prflow.ready_writer import TRANSIENT  # noqa: PLC0415 - the orchestration imports the merging area
 
-    def send(call: Call) -> str | None:
+    def send(call: Call, check: Callable[[], None]) -> str | None:
         provider, seen = source(), scope.seen()
         if provider is None or not seen.decides(call.repo):
             return UNSENT
@@ -45,6 +48,7 @@ def sender(source: Callable[[], Any], scope: github_access.Scope) -> Sender:
                 "PUT",
                 f"/repos/{call.repo}/pulls/{call.number}/update-branch",
                 json={"expected_head_sha": call.head_sha},
+                check=check,
             )
         except DfxAppError as error:
             if not error.unsent and error.code not in TURNED_AWAY:

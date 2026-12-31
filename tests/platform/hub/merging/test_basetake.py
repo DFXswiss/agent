@@ -21,7 +21,7 @@ import pytest
 from agent_hub.automerge import basestate
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging import basetake, executor, policy, requests
+from agent_hub.merging import basetake, basewait, executor, policy, requests, signals
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import (
     Engine,
@@ -73,6 +73,8 @@ class World:
         self.pulls: dict[int, Pull] = {}
         self.calls: list[tuple[int, str, str, int]] = []
         self.answer: Callable[[], str | None] = lambda: None
+        self.minting: Callable[[], object] = lambda: None
+        """What happens while the provider mints the token of a base merge."""
         self.reader_sees = True
         self.engine, self.writer = Engine(), Writer(during=self._merged)
         policy.configure(assessor=self.engine)
@@ -122,15 +124,18 @@ class World:
         """GitHub merges the head the writer sent: the pull request is closed and the base moves by its files."""
         head = self.writer.calls[-1][1]
         [found] = [each for each in self.pulls.values() if each.head == head]
-        if basestate.covers(found.author, "develop") and not found.many:
+        if found.author == AUTHOR and not found.many:
             assert self.common(found) == [], f"#{found.number} merged with files its checks never saw"
         found.open = False
         self.hub.clock.advance(1)
         self.push(*found.files, seen=self.reader_sees)
         set_pull(self.checkpoints, found.number, state="merged")
 
-    def send(self, call: basetake.Call) -> str | None:
-        """The sender: `answer` first (a refusal, or an exception for a lost call), then GitHub's base merge."""
+    def send(self, call: basetake.Call, check: Callable[[], None]) -> str | None:
+        """The sender: the token (`minting`) and the check right before the send, then `answer` (a refusal, or an
+        exception for a lost call), then GitHub's base merge."""
+        self.minting()
+        check()
         self.calls.append((call.number, call.head_sha, call.base_tip, call.round))
         refused = self.answer()
         if refused is None:
@@ -398,8 +403,8 @@ def test_a_lost_answer_is_never_followed_by_a_second_call(world_: World) -> None
     world_.step(basetake.CONFIRM_SECONDS)
     assert _ended(world_, ident) == ("queued", basetake.UNCONFIRMED)
     assert not world_.leads(1)  # the hub does nothing more by itself: a session may be told
-    for _ in range(3):
-        world_.step(basetake.CONFIRM_SECONDS)
+    world_.step(basetake.CONFIRM_SECONDS)
+    assert _ended(world_, ident) == ("queued", basetake.UNCONFIRMED)
     assert len(world_.calls) == 1
     # the base moves: another pair of head and tip, the next of the bounded rounds
     world_.answer = lambda: None
@@ -408,6 +413,252 @@ def test_a_lost_answer_is_never_followed_by_a_second_call(world_: World) -> None
     assert [call[3] for call in world_.calls] == [1, 2]
     world_.finish()
     assert len(world_.calls) == 2
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["the branch is listed", "no listed branch"])
+def test_a_lost_answer_ends_with_its_reason_and_holds_nobody(world_: World, *, listed: bool) -> None:
+    """The wait is bounded from the order, whether the hub keeps a row of the base or only the facts of the head say
+    where it is, and an unrelated request merges meanwhile. The pair is never asked for a second time."""
+    ident = _behind(world_, "a.py")
+    if not listed:
+        world_.desk.execute("UPDATE hub.core_branch SET unlisted_at = %s", world_.hub.clock())
+    world_.answer = _lost
+    world_.step()
+    world_.step(basetake.CONFIRM_SECONDS)
+    assert _ended(world_, ident) == ("queued", basetake.UNCONFIRMED)
+    world_.open(2, "elsewhere.py")
+    other = world_.request(2)
+    world_.step(executor.RECHECK_SECONDS + 1)
+    assert _ended(world_, other) == ("merged", None)
+    assert _ended(world_, ident) == ("queued", basetake.UNCONFIRMED)
+    world_.step(executor.RECHECK_SECONDS + 1)  # that merge moved the base: another pair, the second round
+    assert [call[3] for call in world_.calls] == [1, 2]
+    world_.step(basetake.CONFIRM_SECONDS)
+    assert _ended(world_, ident) == ("queued", basetake.UNCONFIRMED)
+    world_.step(basetake.HELD_SECONDS - basetake.CONFIRM_SECONDS)
+    assert _ended(world_, ident) == ("refused", basetake.LOST)
+    assert not world_.leads(1)
+    again = world_.request(1, "-again")
+    world_.step()
+    assert _ended(world_, again) == ("refused", basetake.LOST)
+    assert len(world_.calls) == 2
+    assert [call[1] for call in world_.writer.calls] == [world_.pulls[2].head]  # never merged on the old result
+
+
+def test_a_request_that_waits_takes_no_pass_from_the_others(world_: World) -> None:
+    """The oldest one waits for a session, and the unrelated one of the same base merges in the same pass."""
+    held = _behind(world_, "a.py")
+    _working(world_, _task(world_))
+    world_.open(2, "elsewhere.py")
+    other = world_.request(2)
+    world_.step()
+    assert _ended(world_, held) == ("queued", basetake.BUSY)
+    assert _ended(world_, other) == ("merged", None)
+
+
+def _retargeted(world: World) -> None:
+    set_pull(world.checkpoints, 1, base="staging")
+
+
+def _drafted(world: World) -> None:
+    set_pull(world.checkpoints, 1, draft=True)
+
+
+def _held(world: World) -> None:
+    world.engine.refuse = ("waits_for",)
+
+
+def _pushed(world: World) -> None:
+    world.new_head(1, sha("somebody pushed"), [sha("somebody's commit")])
+
+
+def _works(world: World) -> None:
+    _working(world, _task(world))
+
+
+@pytest.mark.parametrize(
+    ("change", "reason", "end"),
+    [
+        (_retargeted, "base_mismatch", ("refused", "base_mismatch")),
+        (_drafted, policy.FACTS_PENDING, ("queued", policy.FACTS_PENDING)),
+        (_held, "assessment_failed", ("refused", "assessment_failed")),
+        (_pushed, "stale_head", ("refused", "stale_head")),
+        (_works, basetake.BUSY, ("queued", basetake.BUSY)),
+    ],
+    ids=["retargeted to staging", "a draft", "a hold", "a push", "a session"],
+)
+def test_what_changes_while_the_token_is_minted_is_never_sent(
+    world_: World, change: Callable[[World], None], reason: str, end: tuple[str, str]
+) -> None:
+    """The window between the order and the send: the row is committed, the token is on its way."""
+    ident = _behind(world_, "a.py")
+    world_.minting = lambda: change(world_)
+    world_.step()
+    assert world_.calls == []
+    assert world_.takes() == [(1, 1, "unsent", reason)]
+    assert world_.desk.rows("SELECT sent_at FROM hub.base_take") == [(None,)]
+    assert _ended(world_, ident) == ("queued", reason)
+    world_.minting = lambda: None
+    world_.step(build=False)
+    assert _ended(world_, ident) == end
+    assert (world_.calls, world_.writer.calls) == ([], [])
+
+
+def test_a_request_cancelled_while_the_token_is_minted_is_never_sent(world_: World) -> None:
+    ident = _behind(world_, "a.py")
+    world_.minting = lambda: world_.desk.execute(
+        "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', waits_for = NULL, ended_at = %s"
+        " WHERE id = %s",
+        world_.hub.clock(),
+        ident,
+    )
+    world_.step()
+    assert world_.calls == []
+    assert world_.takes() == [(1, 1, "unsent", basetake.SUPERSEDED)]
+    assert _ended(world_, ident) == ("cancelled", "cancelled")
+
+
+def test_a_request_a_person_replaced_while_the_token_is_minted_is_never_sent(world_: World) -> None:
+    ident = _behind(world_, "a.py", many=True)
+    writer = world_.checkpoints.scene.writer
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    asked: list[tuple[int, Any]] = []
+    head = world_.pulls[1].head
+    world_.minting = lambda: asked.append(ask(world_.checkpoints, writer, 1, head_sha=head))
+    world_.step()
+    [(status, body)] = asked
+    assert status == 200, body
+    assert world_.calls == []
+    assert world_.takes() == [(1, 1, "unsent", basetake.SUPERSEDED)]
+    assert _ended(world_, ident) == ("cancelled", "superseded")
+    world_.step()
+    assert _ended(world_, str(body["id"])) == ("merged", None)
+
+
+def test_a_committed_order_allows_one_send(world_: World) -> None:
+    ident = _behind(world_, "a.py")
+    seen: list[Any] = []
+
+    def twice(_call: basetake.Call, check: Callable[[], None]) -> str | None:
+        check()
+        seen.append(world_.desk.rows("SELECT sent_at FROM hub.base_take")[0][0])
+        check()
+        raise AssertionError("sent twice")
+
+    basetake.SENDER[0] = twice
+    world_.step()
+    assert seen == [world_.hub.clock()]
+    assert world_.takes() == [(1, 1, "unsent", basetake.SUPERSEDED)]
+    assert _ended(world_, ident) == ("queued", basetake.SUPERSEDED)
+    basetake.SENDER[0] = world_.send  # judged from the start, the row ordered anew
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)
+    assert len(world_.calls) == 1
+
+
+def test_an_order_whose_check_fails_is_not_sent(world_: World) -> None:
+    ident = _behind(world_, "a.py")
+
+    def broken() -> None:
+        raise RuntimeError("the assessment failed")
+
+    world_.minting = lambda: setattr(world_.engine, "during", broken)
+    world_.step()
+    assert world_.calls == []
+    assert world_.takes() == [(1, 1, "unsent", basetake.UNSENT)]
+    assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+
+
+def test_a_push_onto_the_ordered_head_frees_the_place(world_: World) -> None:
+    """The call was lost and somebody pushed one commit onto the head it named: that is no merge of the base."""
+    world_.open(1, "a.py")
+    world_.open(2, "a.py")
+    world_.push("a.py")
+    world_.request(1)
+    second = world_.request(2)
+    world_.answer = _lost
+    world_.step()
+    assert _ended(world_, second) == ("queued", basetake.PLACE)
+    world_.answer = lambda: None
+    world_.new_head(1, sha("a session pushed"), [world_.pulls[1].head])
+    world_.step(build=False)
+    assert _ended(world_, second) == ("queued", basetake.PLACE)  # until the facts of the new head are there
+    world_.step()
+    assert _ended(world_, second) == ("queued", basetake.TAKING)
+    assert [call[0] for call in world_.calls] == [1, 2]
+
+
+def test_facts_that_move_after_the_wait_for_the_base_are_waited_for(world_: World) -> None:
+    """`_facts_gone` counts from the end of that wait too, not from the creation of the request."""
+    ident = _behind(world_, "a.py")
+    world_.hub.clock.advance(2 * executor.FACTS_WAIT_SECONDS)
+    for since, end in ((world_.hub.clock(), ("queued", policy.FACTS_PENDING)), (None, ("refused", executor.FAILED))):
+        running(world_.checkpoints, ident, timedelta(minutes=2))
+        world_.desk.execute("UPDATE hub.merge_request SET facts_since = %s WHERE id = %s", since, ident)
+        with world_.hub.pool.connection() as connection, connection.transaction():
+            executor._facts_gone(connection, row_of(world_.checkpoints, ident), world_.hub.clock())
+        assert _ended(world_, ident) == end
+
+
+@pytest.fixture
+def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The passes begun for a request that waits (`basewait.moved`)."""
+    begun: list[str] = []
+
+    def wake(job: str) -> bool:
+        begun.append(job)
+        return True
+
+    monkeypatch.setattr(basewait, "wake", wake)
+    return begun
+
+
+@pytest.mark.parametrize("name", sorted(signals.SUBSCRIBERS))
+def test_the_end_of_the_work_on_a_branch_begins_a_pass_at_once(world_: World, woken: list[str], name: str) -> None:
+    [ended] = signals.SUBSCRIBERS[name]
+    ident = _behind(world_, "a.py")
+    ended(name, {})
+    assert woken == []  # nothing waits: no pass
+    operation = _working(world_, _task(world_))
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.BUSY)
+    world_.step(2)
+    assert row_of(world_.checkpoints, ident)[15] == basetake.BUSY  # the work goes on: not even claimed
+    world_.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s", operation)
+    ended(name, {})
+    assert woken == [basewait.EXECUTE_JOB]
+    world_.step(2)
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)  # that pass finds it, not one after a minute
+
+
+def test_a_place_that_becomes_free_begins_a_pass_at_once(world_: World, woken: list[str]) -> None:
+    world_.open(1, "a.py")
+    world_.open(2, "a.py")
+    world_.push("a.py")
+    world_.request(1)
+    second = world_.request(2)
+    world_.step()
+    assert _ended(world_, second) == ("queued", basetake.PLACE)
+    world_.pulls[1].verified = False
+    world_.step()
+    ended = world_.request(1)
+    woken.clear()
+    world_.step()
+    assert _ended(world_, ended) == ("refused", basetake.UNVERIFIED)
+    assert basewait.EXECUTE_JOB in woken
+
+
+def test_a_wait_is_remembered_for_as_long_as_it_lasts(monkeypatch: pytest.MonkeyPatch, woken: list[str]) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(basewait, "_monotonic", lambda: now[0])
+    assert not basewait.moved()
+    basewait.waits()
+    now[0] += basewait.KEPT_SECONDS - 1
+    assert basewait.moved()
+    now[0] += 1
+    assert not basewait.moved()
+    assert len(woken) == 1
+    assert basewait.KEPT_SECONDS == basetake.HELD_SECONDS
 
 
 def test_a_base_merge_whose_answer_was_lost_is_seen_by_its_new_head(world_: World) -> None:
@@ -570,7 +821,7 @@ def test_a_merge_proven_while_the_base_is_judged_ends_merged(world_: World, monk
 def test_a_claim_taken_over_judges_nothing(world_: World) -> None:
     ident = _behind(world_, "a.py")
     row = row_of(world_.checkpoints, ident)  # not running under a claim of this worker
-    assert executor._based(world_.hub.pool, world_.hub.clock, row) == "lost"
+    assert executor._based(world_.hub.pool, world_.hub.clock, row, world_.engine) == "lost"
     assert world_.calls == []
 
 
@@ -937,9 +1188,64 @@ def test_which_requests_the_rule_reaches(world_: World) -> None:
     assert basetake.applies(tuple(row))
     for index, value in ((8, uuid7()), (9, requests.OUTSIDE), (9, "api"), (5, "staging"), (5, "main")):
         assert not basetake.applies((*row[:index], value, *row[index + 1 :])), value
-    assert basestate.covers(AUTHOR, "develop")
-    assert not basestate.covers(AUTHOR, "main")
-    assert not basestate.covers(None, "develop")
+
+
+def _covered(world: World) -> bool:
+    with world.hub.pool.connection() as connection:
+        return basestate.covered(connection, UUID(repo_id(world.checkpoints)), 1)
+
+
+def test_whose_pull_requests_the_rule_reaches_is_what_the_hub_keeps(world_: World) -> None:
+    """The App's own; a task's, whatever account its session acted with; nobody else's."""
+    world_.open(1, "a.py")
+    assert _covered(world_)
+    set_pull(world_.checkpoints, 1, author="DFX-Agent[bot]")
+    assert _covered(world_)
+    set_pull(world_.checkpoints, 1, author="dev-one")
+    assert not _covered(world_)  # its task is linked by the title alone
+    task, _session = world_.checkpoints.outbox.session()
+    involve(world_.checkpoints, 1, task, "A" * 43, "pushed")
+    assert not _covered(world_)
+    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    assert _covered(world_)
+    set_pull(world_.checkpoints, 1, author="another-account")  # the sessions act with another account from now on
+    assert _covered(world_)
+
+
+def test_the_pull_request_of_a_merge_owner_s_own_account_is_reached(world_: World) -> None:
+    world_.open(1, "a.py", author="dev-one")
+    desk, person = world_.desk, world_.checkpoints.scene.admin.id
+    merged_in_facts(world_.checkpoints, 1)  # the mirror's row names the author's account, 1
+    desk.execute(
+        "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at) VALUES (%s, %s, %s, now())"
+        " ON CONFLICT DO NOTHING",
+        *(desk.org, person, person),
+    )
+    assert not _covered(world_)
+    desk.execute(
+        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%s, 1, now(), now())",
+        person,
+    )
+    assert _covered(world_)
+
+
+def test_a_task_s_pull_request_of_any_account_gets_its_base_merge(world_: World) -> None:
+    ident = _behind(world_, "a.py", author="another-account")
+    task, _session = world_.checkpoints.outbox.session()
+    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)
+
+
+def test_no_release_branch_of_the_organization_is_reached(world_: World) -> None:
+    world_.open(1, "a.py")
+    for base in ("staging", "main", "Main"):
+        set_pull(world_.checkpoints, 1, base=base)
+        assert not _covered(world_), base
+    set_pull(world_.checkpoints, 1, base="develop")
+    assert _covered(world_)
+    world_.desk.execute("UPDATE hub.org_release_branches SET branches = ARRAY['develop']")
+    assert not _covered(world_)
 
 
 def test_the_times_in_the_statements_are_the_constants() -> None:
@@ -947,5 +1253,6 @@ def test_the_times_in_the_statements_are_the_constants() -> None:
     assert basetake.CONFIRM_SECONDS == executor.CONFIRM_SECONDS == 600
     assert basetake.holds("now()").count("interval '10 minutes'") == 1
     assert basetake.left_out("now()").count("interval '10 minutes'") == 2
+    assert basetake.left_out("now()").count(f"interval '{basetake.HELD_SECONDS // 60} minutes'") == 1
     assert f"interval '{executor.RECHECK_SECONDS} seconds'" in executor._PASS
     assert basetake.HELD_SECONDS == executor.FACTS_WAIT_SECONDS

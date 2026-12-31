@@ -93,6 +93,8 @@
   request of the hub's own paths. Where the base changed a file since the head last contained it that the pull request
   changes too, the hub merges the base into the head instead of the head into the base, once per head and base tip, and
   the request waits `queued` without an attempt until its head moves. Others that share a file wait for that place.
+  Right before that send everything is checked again, as before a merge write (`_take_lost`). A request that waits here
+  takes no pass from the others of its base (`_goes_on`).
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
   enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
   attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
@@ -135,7 +137,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.automerge import owners, release_hold
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging import basetake, freeze, grants, policy, requests
+from agent_hub.merging import basetake, basewait, freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, ProofLost, Writer, Written
 from agent_hub.orgs import rights
@@ -278,7 +280,9 @@ _PASS: LiteralString = "(%(recheck)s::timestamptz + interval '60 seconds')"
 """The time of the pass, from the parameter `_DUE` has anyway (`RECHECK_SECONDS`; a test keeps them equal)."""
 _DUE = (
     "q.state = 'queued' AND q.person_act IS NULL AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
-    f" OR (q.cancel_requested AND q.looked_at < q.updated_at AND coalesce(q.reason, '') NOT IN ({_WAITING_REASONS})))"
+    f" OR (q.cancel_requested AND q.looked_at < q.updated_at AND coalesce(q.reason, '') NOT IN ({_WAITING_REASONS}))"
+    # a second at least: a request a pass just put back is never taken again by the same pass
+    f" OR (q.looked_at < {_PASS} - interval '1 second' AND {basetake.session_over()}))"
     " AND (q.enqueued_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f"
     " WHERE f.org_id = q.org_id AND f.frozen))"
     # `%(recheck)s` is `RECHECK_SECONDS` before the pass
@@ -287,8 +291,9 @@ _DUE = (
 """A queued request a pass may take: not one looked at within `RECHECK_SECONDS` - one waiting in the merge queue, or
 one whose writer could not begin (`UNWRITTEN`) - unless a cancel came after that look (not one waiting for the hub's
 facts, which a cancel does not settle: its look would find it due again at once and hold its base's other requests
-back, `_claim`), and none of a frozen organization but those in the merge queue, which the pass takes out of it
-(module docstring, "In the merge queue"); those that wait for the hub's facts (`WAITING`), which no write reaches,
+back, `_claim`) or the work on its branch it waited for ended (`basetake.session_over`), and none of a
+frozen organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge
+queue"); those that wait for the hub's facts (`WAITING`), which no write reaches,
 `_settle_waiting` takes in every pass. Not one that waits for a merge of the base into a head, its own or another one's
 (`basetake.left_out`), so however many wait, none costs a statement of its own. Never a merge the person's own account
 writes (`person_act`, ADR-3726), which `agent_hub.personacts.settle` ends."""
@@ -1076,9 +1081,9 @@ def _wait_queued(connection: Connection, row: tuple[Any, ...], now: datetime, re
 
 def _facts_gone(connection: Connection, row: tuple[Any, ...], now: datetime) -> str:
     """Settle a request whose assessed facts moved before its write (`_facts_moved`): it waits for the next build of
-    them without an attempt, and beyond its limit (`_facts_limit`) it ends as one whose facts never came does
+    them without an attempt, and beyond its limit (`_within`) it ends as one whose facts never came does
     (`_facts_pending`, `_release_held`), so facts that keep moving hold no request for ever."""
-    if cast(datetime, row[CREATED]) > now - timedelta(seconds=_facts_limit(connection, row)):
+    if _within(connection, row, now):
         _wait_queued(connection, row, now, policy.FACTS_PENDING)
         return policy.FACTS_PENDING
     if row[ORIGIN] == release_text.ORIGIN:
@@ -1394,11 +1399,11 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, assessment, assessed=assessed)
     if stopped is not None:
         return _proven(pool, clock, row, stopped)
-    stopped = _based(pool, clock, row)
+    stopped = _based(pool, clock, row, assessor)
     return _write(pool, clock, row, assessment, writer) if stopped is None else stopped
 
 
-def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str | None:
+def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor) -> str | None:
     """What the base holds back (`basetake.judge`), the last check before the write: None when the merge follows, else
     the reason the request ends or waits with. An ordered merge of the base into the head is committed with the request
     already back in the queue, and only then sent (`_take_base`)."""
@@ -1417,14 +1422,29 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> s
             _wait_based(connection, fresh, now, found)
         else:
             ended = _conclude(connection, fresh, "refused", ended, now)
+    if found.reason in (basetake.BUSY, basetake.PLACE):
+        basewait.waits()
     if found.call is not None:
-        return _take_base(pool, clock, row, found.call)
+        return _take_base(pool, clock, row, assessor, found.call)
+    if found.reason in basetake.ENDS:
+        basewait.moved()  # it gave its place free (`basetake._end`)
     return _proven(pool, clock, row, ended)
 
 
-SOON = frozenset({policy.FACTS_PENDING, basetake.PLACE, basetake.TAKING, basetake.UNCONFIRMED})
+SOON = frozenset({policy.FACTS_PENDING, basetake.PLACE, basetake.TAKING})
 """The waits of the base that are due as soon as what they wait for is there; the others are looked at again after
-`RECHECK_SECONDS`."""
+`RECHECK_SECONDS`, `basetake.BUSY` also once the work ended (`_DUE`)."""
+
+
+def _looked(reason: str, now: datetime) -> datetime:
+    """The `looked_at` of a request that goes back to wait for the base with `reason` (`SOON`)."""
+    return now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS) if reason in SOON else now
+
+
+def _goes_on(row: tuple[Any, ...], ended: str) -> bool:
+    """Whether the pass takes the next request of the base after this one: it only waits for the base or for the facts
+    that say what the base changed, so it holds nobody back (`run_pass`)."""
+    return ended in basetake.WAITS or (ended == policy.FACTS_PENDING and basetake.applies(row))
 
 
 def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, found: basetake.Found) -> None:
@@ -1432,7 +1452,7 @@ def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, fou
     minutes for the hub's facts of the head begin anew, since these said nothing against it. `base_since` keeps the
     begin of a wait that is bounded (`basetake.HELD_SECONDS`). Audited `requeued` when the reason changes, and with the
     head and the base tip for every ordered base merge (`basetake.said`)."""
-    looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS) if found.reason in SOON else now
+    looked = _looked(found.reason, now)
     done = _update(
         connection,
         row,
@@ -1445,17 +1465,71 @@ def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, fou
         requests.audit(connection, done, "requeued", now=now, actor=None, said=told)
 
 
-def _take_base(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], call: basetake.Call) -> str:
+def _take_lost(
+    pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, call: basetake.Call
+) -> str | None:
+    """Why an ordered base merge may not be sent now, None once its row is marked used for the send: every check of a
+    merge write once more, on the request as it waits now. First the head is assessed anew (the holds, the order of the
+    pull requests, the reviews, the checks), then, in one transaction committed before the send, the request still
+    waits for exactly this call (`basetake.waiting`), its authority and its pull request hold (`revalidate`), nothing
+    changed since that assessment (`_since_assessed`), and last the rule of the base merge itself
+    (`basetake.stopped`)."""
+    assessment = assessor.assess(pinned(row))
+    with pool.connection() as connection, connection.transaction():
+        now = clock()
+        fresh = basetake.waiting(connection, row[ID], call)
+        if fresh is None:
+            return basetake.SUPERSEDED
+        reason = revalidate(connection, fresh, now, assessor)
+        if reason is None and not _passes(assessment, pinned(fresh)):
+            reason = policy.FACTS_PENDING if _unjudged(assessment) else _failed(assessment)
+        if reason is None:
+            reason = _since_assessed(connection, fresh, assessment, now)
+        return basetake.stopped(connection, fresh, call, now) if reason is None else reason
+
+
+def _take_base(
+    pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, call: basetake.Call
+) -> str:
     """Send an ordered base merge without a claim, a transaction or a lock, and record its answer (`basetake.settle`).
-    A sender that fails in any other way than its own answers says nothing: the call may have been made."""
+    The sender calls `check` right before the send, after its token is there, as the writer does before a merge write
+    (`_proof`): whatever holds no more raises `ProofLost`, nothing is sent, and the order is taken back
+    (`basetake.withdraw`). A sender that fails in any other way than its own answers says nothing: the call may have
+    been made."""
     sender = cast(basetake.Sender, basetake.SENDER[0])  # `judge` ordered it with one in place
+
+    def check() -> None:
+        try:
+            lost = _take_lost(pool, clock, row, assessor, call)
+        except Exception:  # what is not checked is not sent
+            LOG.exception("merging.execute base merge check failed")
+            lost = basetake.UNSENT
+        if lost is not None:
+            raise ProofLost(lost)
+
+    refused: str | None = None
+    withdrawn: str | None = None
     try:
-        refused = sender(call)
+        refused = sender(call, check)
+    except ProofLost as lost:
+        withdrawn = str(lost)
     except Exception:  # never sent again for this head and base tip
         LOG.exception("merging.execute base merge failed")
-        refused = None
     with pool.connection() as connection, connection.transaction():
-        return basetake.settle(connection, row[ID], call, refused, clock())
+        now = clock()
+        if withdrawn is None:
+            ended = basetake.settle(connection, row[ID], call, refused, now)
+        else:
+            again = _looked(withdrawn, now) if withdrawn in AGAIN_LATER else None
+            ended = basetake.withdraw(connection, row[ID], call, withdrawn, now, looked=again)
+    if ended != basetake.TAKING:
+        basewait.moved()  # the row holds its place no more
+    return ended
+
+
+AGAIN_LATER = frozenset({policy.FACTS_PENDING, basetake.BUSY, basetake.UNSENT})
+"""Why a base merge was not sent that the next look does not settle by itself: the request waits for it (`_looked`);
+after every other reason the next claim ends the request or judges it anew."""
 
 
 def _write(
@@ -1828,12 +1902,16 @@ def run_pass(
         }
         bases = connection.execute(_BASES, params).fetchall()
     for org, repo, base in bases:
-        claimed = _claim(pool, clock(), org, repo, base)
-        if claimed is None:
-            continue
-        try:
-            _run(pool, clock, claimed, found_assessor, found_writer)
-        except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
-            LOG.exception("merging.execute request failed")
-        moved += 1
+        for _ in range(PENDING_PER_BASE + 1):  # a request that only waits for the base is followed by the next one
+            claimed = _claim(pool, clock(), org, repo, base)
+            if claimed is None:
+                break
+            moved += 1
+            try:
+                ended = _run(pool, clock, claimed, found_assessor, found_writer)
+            except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
+                LOG.exception("merging.execute request failed")
+                break
+            if not _goes_on(claimed, ended):
+                break
     return moved

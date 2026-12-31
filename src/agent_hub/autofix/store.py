@@ -107,6 +107,11 @@ PUSHED_ROLES = ("pushed", "rebased", "resolved_conflicts")
 REASONS = (FORK_UNWRITABLE, *OPERATION_CODES, NO_TASK, WAKE_FAILED, UNDELIVERED)
 """`contracts/enums/auto-fix-reasons.json`."""
 EVENTS = (ORDERED, HANDED, TAKEN, OUTDATED, SUPERSEDED, LOST, BLOCKED, "started", "notified")
+ENDED = frozenset({OUTDATED, SUPERSEDED, LOST, BLOCKED})
+"""The events after which an order may no longer stand (`repairing`)."""
+FIX_ENDED_SIGNAL = "pull.fix_ended"
+"""The signal after the commit of such an event, or of a clean read that cleared an order (`pull_id`): a merge request
+may wait for it (`agent_hub.merging.signals`)."""
 PRIORITY = 1
 SAME_HEAD_S = 3600
 """For the same head, a new order only when the newest order that reached a device was ordered at least this long ago
@@ -262,6 +267,8 @@ class Decision:
             ),
         )
         self.events.append(event)
+        if event in ENDED:
+            self.effects.signal(FIX_ENDED_SIGNAL, pull_id=order.pull_id)
 
     def append(self, row: AuditRow) -> None:
         """Append `row` to the audit chain now, or hold it for `flush` (`held`)."""
@@ -601,9 +608,11 @@ def decide(
         end(decision, found, (ORDERED,), OUTDATED)
         return
     if pull.mergeable == "clean":
-        connection.execute(
+        cleared = connection.execute(
             "UPDATE hub.pr_fix SET cleared_at = %s WHERE pull_id = %s AND cleared_at IS NULL", (now, pull.id)
         )
+        if cleared.rowcount > 0:  # also a taken order, which ends by this alone (`repairing`)
+            decision.effects.signal(FIX_ENDED_SIGNAL, pull_id=pull.id)
         end(decision, found, OPEN, OUTDATED)
         return
     _conflict(decision, pull, tasks, found, installed)

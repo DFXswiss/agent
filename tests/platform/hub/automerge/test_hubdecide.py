@@ -11,7 +11,7 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -365,7 +365,8 @@ def test_a_review_record_that_arrives_last_brings_the_pull_request_to_its_end(
     assert requests(checkpoints) == 1
     calls: list[str] = []
 
-    def send(call: basetake.Call) -> None:
+    def send(call: basetake.Call, check: Callable[[], None]) -> None:
+        check()
         calls.append(call.head_sha)
 
     monkeypatch.setattr(basetake, "SENDER", [send])

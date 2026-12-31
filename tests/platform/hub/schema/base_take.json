@@ -16,7 +16,8 @@
     ["state", "text"],
     ["reason", "text"],
     ["taken_at", "timestamp with time zone"],
-    ["held_until", "timestamp with time zone"]
+    ["held_until", "timestamp with time zone"],
+    ["sent_at", "timestamp with time zone"]
   ],
   "unique": [
     "(pull_id, head_sha, base_tip)"
