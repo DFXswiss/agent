@@ -146,14 +146,17 @@ def _planned(context: Any, check: SelfCheck, reason: str, failed: float) -> bool
 
     home = getattr(getattr(context, "config", None), "home", None)
     builds, lock = (False, None) if home is None else building.claim(home)
-    work = [SESSION_START] if starts(context) else []
-    if builds:
-        work.append(IMAGE_BUILD)
-    decided = check.ask(reason, failed, work)
-    if decided and getattr(context, "restart", None) is not None:
-        setattr(context, BUILD_LOCK, lock)  # the system closes it with the process, after the store stopped
-    elif lock is not None:
-        os.close(lock)
+    try:
+        work = [SESSION_START] if starts(context) else []
+        if builds:
+            work.append(IMAGE_BUILD)
+        decided = check.ask(reason, failed, work)
+        if decided and getattr(context, "restart", None) is not None:
+            setattr(context, BUILD_LOCK, lock)  # the system closes it with the process, after the store stopped
+            lock = None
+    finally:
+        if lock is not None:
+            os.close(lock)
     return decided
 
 

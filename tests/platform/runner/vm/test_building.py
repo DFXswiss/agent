@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_runner.store import cluster
 from agent_runner.vm import building
 
 SRC = str(Path(building.__file__).parents[2])
@@ -52,9 +53,11 @@ def test_a_killed_build_holds_nothing_back(tmp_path: Path) -> None:
     assert building.running(tmp_path) is False
 
 
-def test_a_build_begins_only_once_the_claim_of_the_daemon_ends(tmp_path: Path) -> None:
+def test_a_build_begins_only_once_the_next_daemon_has_the_store(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     """The daemon looked, found no build and decided its restart: a build begun before its process ended would lose the
-    store."""
+    store, and one begun before the next daemon took the store would keep that daemon waiting until the build ends."""
     runs, descriptor = building.claim(tmp_path)
     assert runs is False
     assert descriptor is not None
@@ -68,11 +71,28 @@ def test_a_build_begins_only_once_the_claim_of_the_daemon_ends(tmp_path: Path) -
     waiting.start()
     waiting.join(0.3)
     assert (waiting.is_alive(), began) == (True, [])
-    os.close(descriptor)
-    waiting.join(10)
-    assert began == [True]
+    os.close(descriptor)  # its process ended, the next one is not there yet
+    waiting.join(0.6)
+    assert (waiting.is_alive(), began) == (True, [])
+    with cluster.store_owner(tmp_path / "pg"):
+        waiting.join(10)
+        assert began == [True]
+    assert capfd.readouterr().err == "image build waits: the daemon restarts itself\n"
     with building.building(tmp_path):
         assert building.claim(tmp_path) == (True, None)
+    assert capfd.readouterr().err == ""  # nothing to wait for
+
+
+def test_a_build_goes_on_when_no_next_daemon_comes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(building, "NEXT_DAEMON_S", 0.1)
+    _, descriptor = building.claim(tmp_path)
+    assert descriptor is not None
+    ending = threading.Timer(0.2, os.close, [descriptor])
+    ending.start()
+    with building.building(tmp_path):
+        assert building.running(tmp_path) is True
+        assert cluster.store_used(tmp_path / "pg") is False
+    ending.join()
 
 
 def test_a_lock_that_cannot_be_opened_is_no_build(tmp_path: Path) -> None:

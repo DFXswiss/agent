@@ -161,7 +161,8 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   Each limit counts from the moment the restart first met that kind of work, also when the kinds take turns; a restart nobody asked for during 5 minutes begins its wait anew (`check.WAIT_LEFT_S`).
   A start counts from the moment it is scheduled.
   A build holds a shared lock on `$AGENT_RUNNER_HOME/image-build.lock` while it runs (`vm.building`), because it needs the store the daemon stops at its end.
-  A daemon that decided a planned restart holds that lock alone until its process ends, so a build begun meanwhile waits for it and then uses the store of the next daemon.
+  A daemon that decided a planned restart holds that lock alone until its process ends, so a build begun meanwhile waits for it and says so on stderr.
+  Then it waits until the next daemon has the store, at most 60 seconds (`building.NEXT_DAEMON_S`), and uses that store; a build that took the store first would hold the next daemon up until its end.
   Once a restart is decided or the daemon stops, it starts no session of the device state any more (`start_left`): the session stays `requested` and the next daemon starts it.
   A restart for a fault of the process waits for nothing.
   When the daemon fails after it decided to end,
