@@ -5,6 +5,8 @@ ADR-1137 sections 2 and 3 finds the list before the first request) and every 10 
 `pulls.sync_overview` writes that list every second once it lags the overview setting of the core organization
 (ADR-1516 section 2, `agent_hub.pulls.sync.sync_overview`): the save of the setting no longer writes it (ADR-1191 V51).
 `pulls.read` is the pull reader (ADR-1137 sections 2 and 3, `agent_hub.pulls.reader`): one pass every second.
+`pulls.reconcile` reconciles the repositories apart from it, in the mirror process or in a lane of the hub (ADR-4716,
+`agent_hub.pulls.reconciler`).
 `pulls.ready` builds the facts a merge waits for beside it, at once by the event (ADR-2939, `agent_hub.pulls.ready`).
 
 `pulls.merge_obligations` reads every minute the merges of core pull requests the hub recorded and the core pull
@@ -41,7 +43,7 @@ when a link's outcome is stored or a repository can no longer be read (ADR-4675,
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import course, history, linked, lives, page_link, ready, skips
+from agent_hub.pulls import course, history, linked, lives, page_link, ready, reconciler, skips
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
@@ -63,8 +65,9 @@ JOBS = (
         at_start=True,
     ),
     Job("pulls.read", PASS_SECONDS, read_pulls, initial_delay_seconds=PASS_SECONDS),
+    reconciler.JOB,
     ready.JOB,
-    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job),
+    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job, wakeable=True),
     Job(
         "pulls.sync_overview",
         OVERVIEW_INTERVAL_SECONDS,
