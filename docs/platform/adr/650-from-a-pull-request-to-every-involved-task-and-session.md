@@ -312,9 +312,10 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   review of #4532), and Review 1 of #4598 at 1ab81b29 found a history where develop gives the true pull request and
   that repair a later one: the new #1 of a repository made anew, open at the push and named by the task only through
   such a read, lost the push to the task's #2 opened after it; so that repair is taken out.
-- The session's own creation (`OWN_CREATION`, CI-02 D-12) and the read a session made before (`read_before`) require
-  equal immutable IDs where both rows name one: the ID of the pull request and the ID of its head's repository, and
-  for a read also its head branch.
+- The session's own creation (`OWN_CREATION`, CI-02 D-12) requires equal immutable IDs where both rows name one: the
+  ID of the pull request and the ID of its head's repository.
+  The read a session made before (`read_before`) compares only the ID of the head's repository and the head branch,
+  each where both rows name one.
   Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
   its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
   lost the adoption that should deny it.

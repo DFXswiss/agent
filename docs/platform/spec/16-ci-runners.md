@@ -2890,7 +2890,9 @@ names exactly this repository and number, and is not sealed as adopted (04-crypt
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12).
 A session that asks again for a pull request it created itself (`existing` with a
-succeeded creation of the same session, repository and number) adopts nothing: its runner settles that operation
+succeeded creation of the same session, repository and number, where the two do not name differing pull request IDs or
+differing head repository IDs: `contexts.store.OWN_CREATION`, so a repository made anew under the same name is never
+taken for the old one) adopts nothing: its runner settles that operation
 without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created.
 `existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same

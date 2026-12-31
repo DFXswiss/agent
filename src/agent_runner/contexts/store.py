@@ -1012,10 +1012,9 @@ def _openings(rows: list[_Known]) -> list[_Known]:
     """The creations of the rows that opened their pull request then: those that did not find it open (`existing`).
     The session's own pull request found again after a lost answer counts as opened at that row, as on develop (ADR-650,
     addendum of 2026-12-31): the rows found again are judged by develop's rule. Whether the session counts as its
-    creator is the role of its operation (`contexts.involvement`), not this order of time."""
-    return sorted(
-        (row for row in rows if row.kind == "github.create_pull_request" and not row.existing), key=lambda row: row.at
-    )
+    creator is the role of its operation (`contexts.involvement`), not this order of time. Develop's comprehension of
+    `_spans` and `_reduced`, unchanged and unsorted: both only count and compare the times of these rows."""
+    return [row for row in rows if row.kind == "github.create_pull_request" and not row.existing]
 
 
 def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
@@ -1388,7 +1387,8 @@ async def pull_of_branch(
     | outcome | a recorded merge or closing of a creation counts for the group of its creation, as on develop |
     | found again | the session's own pull request found again after a lost answer, a creation without `existing`, |
     | | opened it at its row, as on develop |
-    | shared row | a row two pull requests may hold counts whole for each one that may be open then, as on develop |
+    | shared row | a row two pull requests may hold counts whole for each one that may be open then only where it |
+    | | states a state (below); an adoption without IDs belongs only to the one whose time it lies in |
     | closing | a closing without an ID or a branch counts against every one that may be open then: each begun by |
     | | then that no newer one ended before it (rows that interleave tell no order), and a newer one not known |
     | | opened, after the older one's last proof; a reopening, or a read that states a state, without an ID or |

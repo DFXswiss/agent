@@ -2974,7 +2974,8 @@ A hub that went back to a version from before them gets none: what waits is writ
   older one is over (only the next one; ADR-650, addendum of 2026-12-31: the extensions past the neighbour and of a
   recorded merge over other groups did worse than develop and are taken out), a newer one not known opened takes no
   push before the last proof of the one before it, a row without an ID that names no branch (or one both name) counts
-  whole for each one that may be open then, a recorded merge or closing counts for the group of its creation, and a
+  whole for each one that may be open then only where it states a state (an adoption without IDs goes only to the
+  pull request in whose time it lies), a recorded merge or closing counts for the group of its creation, and a
   closing without an ID or a branch
   counts against every one of its number that may be open then (begun by then and not ended by a newer one before it,
   or a newer one not known opened; Review 2 of #4461), and a reopening or a read that says open without them counts
