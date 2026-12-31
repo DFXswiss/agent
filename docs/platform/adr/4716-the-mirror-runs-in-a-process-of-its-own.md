@@ -53,6 +53,7 @@ So this decision removes both.
 4. When a mirror process becomes ready, the hub begins no further pass and gives each duty back after that job's running pass.
    It looks twice a second, so a takeover in either direction takes about a second (measured in section 8).
 5. A process that loses its connection stops its lanes, and a frozen one loses its session after 15 seconds (`idle_session_timeout`).
+   Every look asks the database which locks the session holds, so a process that holds everything and has nothing to take is never idle that long, and a lock that is gone shows at once.
    A pass that runs at that moment ends by itself, possibly beside the first pass of the next holder.
    Every lane job allows that: the projector steps under a lock of its transaction and moves its position in it, the fold skips rows another step holds, the ledger has its lease per webhook, and a doubled reconciliation reads GitHub once more and writes the same.
 6. **No work is lost** by a crash, a stop or a takeover, because a job finds its work in the database: the stored deliveries after the position, the reports not folded, the repositories whose reconciliation is due.
