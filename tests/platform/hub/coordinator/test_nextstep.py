@@ -610,6 +610,21 @@ def test_what_nobody_works_on_is_idle(
     assert shown(derive(Pull(HEAD), kept, None, NOW)) == ("idle", step, None, *times(since, until))
 
 
+def test_the_head_of_a_fork_shows_the_end_of_its_wait_and_then_the_person() -> None:
+    """The machine itself: until its bound the head waits for its checks, then a person acts next. It is no merge that
+    lies with the owner (`owner`), since the checks are missing."""
+    fork = cases._on_a_fork(records=True, leads=True)
+    named = cases.step(fork, State())
+    since, bound = cases.NOW, machine.LIGHT_WAIT
+    found = derive(Pull(HEAD), named.json(since), None, since)
+    assert shown(found) == ("idle", "fork_head", None, *times(since, since + bound))
+    over = cases.step(fork, named, bound * 2)
+    later = since + bound * 2
+    found = derive(Pull(HEAD), over.json(later), None, later)
+    assert shown(found) == ("idle", "person_merge", None, *times(since, None))
+    assert nextstep.actor(found.json(later), ready=False, release=False, task=True) == "person"
+
+
 @pytest.mark.parametrize("reason", ["ready_pending", "merge_pending"])
 def test_a_finished_head_names_the_time_the_hub_has_for_its_own_step(reason: str) -> None:
     """ADR-3371: `HUB_WAIT` from the finish and from the end of the newest check run, `CHECKS_WAIT` while one runs."""
