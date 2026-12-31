@@ -112,7 +112,8 @@ every hub process) ends a session that stays longer:
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
   judged as above. A waiting session the device names waiting again may have taken its prompt and ended the turn
   meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
-  prompt came holds its limit back as long (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
+  prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its limit back as long
+  (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. A session the
   newest heartbeat frame does not name (a heartbeat split into several frames keeps the last one's share) still works
   while a frame named it `working` within `HEARD_SECONDS`, and a device that connected within that time and sent no
@@ -421,6 +422,11 @@ def heard(connection: Connection, device_id: UUID, session_id: UUID) -> Heard:
     return Heard.of(None if found is None else found[0])
 
 
+ENDED_SQL = "SELECT t.at FROM hub.session_transition t WHERE t.session_id = %s ORDER BY t.seq DESC LIMIT 1"
+"""The device's time of the newest transition of a session, by the primary key: when a waiting session began to wait in
+fact, however late its report came."""
+
+
 def moved_on(state: str, named: str | None) -> bool:
     """The device names the session (`named`) in a state that shows that what the watchdog waits for in `state` went
     on, while the report of it is still on its way: for a state of the start chain and `resuming` any other state, for
@@ -437,7 +443,8 @@ class Judged:
     """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
     from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the
     session at work, which ends the judgment (`Heard.works`), when it last named a waiting session so, how much later
-    the limit of a session that moved on runs out (`held`), and the state the heartbeat named (`named`)."""
+    the limit of a session that moved on runs out (`held`), the state the heartbeat named (`named`), and when the last
+    turn of a waiting session ended by its device's clock (`ended`, `ENDED_SQL`)."""
 
     since: datetime
     behind: timedelta = timedelta(0)
@@ -445,6 +452,7 @@ class Judged:
     worked: datetime | None = None
     held: timedelta = timedelta(0)
     named: str | None = None
+    ended: datetime | None = None
 
     def delivering(self, since: datetime, waited: datetime | None) -> datetime:
         """`delivering_since` as far as the reports reach: `since` holds `held` already, and a prompt that came later
@@ -453,12 +461,14 @@ class Judged:
 
     def prompt_behind(self, waited: datetime | None) -> timedelta:
         """How far the hub's knowledge of the prompt a waiting session holds since `waited` runs behind: `HELD_SECONDS`
-        when the device named the session `working` after the prompt came and after the hub read it waiting - a turn
-        the hub holds no report of took the prompt -, else `behind`. A heartbeat sent while the last known turn ended
-        may reach the hub just after the report of that end, so the first `ON_TIME_SECONDS` prove nothing."""
+        when the device named the session `working` after the prompt came and after the last turn the hub knows ended -
+        a turn the hub holds no report of took the prompt -, else `behind`. That end counts by the device's clock, since
+        its report may be late itself and arrive after the next turn (`ended`; at `since` at the latest). A heartbeat
+        sent while that turn ended may cross the report of it, so the first `ON_TIME_SECONDS` prove nothing."""
         if waited is None or self.worked is None:
             return self.behind
-        taken = self.worked > max(waited, self.since) + timedelta(seconds=ON_TIME_SECONDS)
+        ended = self.since if self.ended is None else min(self.ended, self.since)
+        taken = self.worked > max(waited, ended) + timedelta(seconds=ON_TIME_SECONDS)
         return timedelta(seconds=HELD_SECONDS) if taken else self.behind
 
 
@@ -485,7 +495,10 @@ def judged(
     lag = lags[device_id]
     held = timedelta(seconds=HELD_SECONDS) if moved_on(state, said.named) else timedelta(0)
     if state in WAITING:
-        return Judged(since, behind=held or lag, worked=said.worked, named=said.named)
+        # read only where a heartbeat named the session at work: without one the end of its last turn decides nothing
+        found = None if said.worked is None else connection.execute(ENDED_SQL, (session_id,)).fetchone()
+        ended = None if found is None else cast(datetime, found[0])
+        return Judged(since, behind=held or lag, worked=said.worked, named=said.named, ended=ended)
     counted = judged_since(state, since, worked_since(connection, session_id, state, since, now), lag)
     return Judged(max(counted, since + held), held=held, named=said.named)
 
