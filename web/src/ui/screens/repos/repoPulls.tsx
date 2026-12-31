@@ -20,6 +20,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { useUrlFilters } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { MergeHoldLine } from '../../merges/MergeHoldLine';
 import { useAppEnv } from '../../shell/context';
 import { useStoredLabel } from '../../work/TaskName';
 import { BUTTON } from '../members/ActionDialog';
@@ -104,6 +105,7 @@ export function PullLine({ item }: RowProps<Item>) {
           </span>
         )}
       </div>
+      <MergeHoldLine hold={item.mergeHold} testId="repos.pull.hold" />
       <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700">
         <span>{item.author}</span>
         <span>{t('repos.pull.branches', { head: item.head, base: item.base })}</span>

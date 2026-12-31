@@ -1035,6 +1035,63 @@ def test_what_the_hub_judged_itself_is_an_open_check_with_its_reason_beside_the_
     assert set(tree.HELD_LINKS) == check_details.HUB_REASONS
 
 
+def held(blockers: tuple[str, ...], rules: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any] | None:
+    return tree.held(rules or rules_of(tree.FEATURE), blockers, base="develop", now=NOW, **changes)
+
+
+def test_a_decision_without_a_blocker_holds_nothing() -> None:
+    assert held(()) is None
+
+
+@pytest.mark.parametrize(
+    ("stage", "code"),
+    [(stage, code) for stage, codes in tree.STAGE_RULES.items() for code in codes if code not in OF_THE_LINK],
+)
+def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: str, code: str) -> None:
+    """The stored hold (`tree.HOLD`) and the page of the merge conditions never name different things."""
+    rules = rules_of(stage, **{code: ("fail", None)})
+    base = {tree.FEATURE: "develop", tree.STAGING: "staging"}.get(stage, "main")
+    found = tree.held(rules, (code,), base=base, now=NOW, count=2)
+    if code == "merge_blockers":
+        assert found == {"kind": "review1_blockers", "found": {"code": "blockers", "values": {"count": 2}}}
+        return
+    entry = path_of(answer(source(stage, rules=rules, decision_blockers=(code,), mergeable=None)), tree.PLACES[code])
+    assert found == {"kind": tree.PLACES[code], "found": entry[-1]["found"]}
+    assert found["found"]["code"] in tree.FOUND
+
+
+@pytest.mark.parametrize("reason", sorted(check_details.HUB_REASONS))
+def test_what_the_hub_holds_the_checks_for_itself_is_the_hold_and_not_the_word_of_the_rule(reason: str) -> None:
+    """A head whose aggregate judged an earlier definition of the checks: every check is green on GitHub, and the
+    stored hold says why the hub does not merge."""
+    details = tree.Details(ignores=((f"held {reason}", reason),))
+    rules = rules_of(tree.FEATURE, checks=("fail", "pending"))
+    assert held(("checks",), rules, details=details) == {"kind": "all_checks", "found": {"code": reason, "values": {}}}
+    pending = {"kind": "all_checks", "found": {"code": "checks_pending", "values": {}}}
+    assert held(("checks",), rules) == pending
+
+
+@pytest.mark.parametrize(
+    ("blockers", "kind", "code"),
+    [
+        (("frozen", "checks"), "no_freeze", "frozen"),
+        (("assessment_unavailable", "merge_criteria"), "assessor", "assessor_unavailable"),
+        (("merge_criteria",), "criteria_kept", "criteria_missing"),
+        (("decision_contradictory",), "assessor", "assessor_failed"),
+        (("approvals",), "extra_approvals", "unread"),
+        (("a code of a newer hub",), "assessor", "unread"),
+    ],
+)
+def test_the_first_blocker_beside_the_rules_is_the_hold(blockers: tuple[str, ...], kind: str, code: str) -> None:
+    """The gates of the hub come first; a code without an open entry of its own is never shown as met."""
+    assert held(blockers) == {"kind": kind, "found": {"code": code, "values": {}}}
+
+
+def test_missing_facts_are_the_hold_of_a_head_the_hub_reads_again() -> None:
+    rules = {"head": HEAD, "stage": None, "authorization": None, "rules": [["facts", "unknown", "not_read_yet"]]}
+    assert held(("facts",), rules) == {"kind": "fresh_facts", "found": {"code": "facts_waiting", "values": {}}}
+
+
 def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:
     names = ("tests (${{ matrix.shard }})", "tests (${{ matrix.system }})")
     found = answer(
