@@ -463,20 +463,53 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
     )
 
 
+Check = Callable[[int, httpx.Response], None]
+
+
+def rows(count: int, key: str = "rows") -> Check:
+    """The answer lists `count` rows under `key`, and the task row of each names a program."""
+
+    def check(_index: int, response: httpx.Response) -> None:
+        found = response.json()[key]
+        assert len(found) == count, f"{len(found)} {key}, not {count}"
+        assert all(row.get("task", row).get("agent_program") for row in found), "a task row names no program"
+
+    return check
+
+
+def agents(count: int) -> Check:
+    """A full page of the owner's main agents with more of them behind it."""
+
+    def check(index: int, response: httpx.Response) -> None:
+        assert response.json()["next_before"] is not None, "the owner's main agents end with the page"
+        rows(count, "items")(index, response)
+
+    return check
+
+
+def starts(index: int, response: httpx.Response) -> None:
+    """The full page of the session starts."""
+    assert response.json()["total"] >= session_starts.TASKS_MAX, response.json()["total"]
+    rows(session_starts.TASKS_MAX, "tasks")(index, response)
+
+
+def attention(built: Built, count: int) -> Check:
+    """A first page of the category's records with the list's bounded total."""
+
+    def check(index: int, response: httpx.Response) -> None:
+        listed_total = response.json()["total"]
+        assert listed_total >= min(built.records, attention_read.TOTAL_MAX), f"total {listed_total}"
+        rows(min(built.records, count), "items")(index, response)
+
+    return check
+
+
 def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) -> list[Call]:
     """The calls in the order they are measured: the two creations last, since their tasks enter the workgroup's
     pages."""
     reader, writer = desk.scene.reader.browser, desk.scene.writer.browser
     device = Fleet(world).client(desk.scene.device)
     org, wg = desk.org, desk.wg
-
-    def rows(count: int, key: str = "rows") -> Callable[[int, httpx.Response], None]:
-        def check(_index: int, response: httpx.Response) -> None:
-            found = response.json()[key]
-            assert len(found) == count, f"{len(found)} {key}, not {count}"
-            assert all(row.get("task", row).get("agent_program") for row in found), "a task row names no program"
-
-        return check
 
     def total(count: int, key: str, most: int) -> Callable[[int, httpx.Response], None]:
         def check(index: int, response: httpx.Response) -> None:
@@ -496,25 +529,6 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
         assert body["total"] == built.todo, f"the column holds {body['total']} cards, not {built.todo}"
         assert body["tasks"], "the column's page holds no card"
         assert all(card.get("agent_program") for card in body["tasks"]), "a card of the column names no program"
-
-    def agents(count: int) -> Callable[[int, httpx.Response], None]:
-        def check(index: int, response: httpx.Response) -> None:
-            assert response.json()["next_before"] is not None, "the owner's main agents end with the page"
-            rows(count, "items")(index, response)
-
-        return check
-
-    def starts(index: int, response: httpx.Response) -> None:
-        assert response.json()["total"] >= session_starts.TASKS_MAX, response.json()["total"]
-        rows(session_starts.TASKS_MAX, "tasks")(index, response)
-
-    def attention(count: int) -> Callable[[int, httpx.Response], None]:
-        def check(index: int, response: httpx.Response) -> None:
-            listed_total = response.json()["total"]
-            assert listed_total >= min(built.records, attention_read.TOTAL_MAX), f"total {listed_total}"
-            rows(min(built.records, count), "items")(index, response)
-
-        return check
 
     def device_task(_index: int, response: httpx.Response) -> None:
         body = response.json()
@@ -631,7 +645,7 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
             "GET",
             "/v1/orgs/{org}/attention",
             lambda _i: reader.get(f"/v1/orgs/{org}/attention", params={"category": built.category}),
-            attention(attention_read.LIST_DEFAULT),
+            attention(built, attention_read.LIST_DEFAULT),
         ),
         Call(
             "GET attention (largest page)",
@@ -641,7 +655,7 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
                 f"/v1/orgs/{org}/attention",
                 params={"category": built.category, "limit": str(attention_read.LIST_MAX)},
             ),
-            attention(attention_read.LIST_MAX),
+            attention(built, attention_read.LIST_MAX),
         ),
         Call(
             "GET workgroup tasks",
