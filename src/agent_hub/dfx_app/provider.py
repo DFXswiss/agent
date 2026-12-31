@@ -152,7 +152,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, ci_checks, display, release_pull, results
+from agent_hub.dfx_app import base_take, boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.dfx_app.pending import Pending
@@ -233,6 +233,8 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the release pull request of a repository whose checks the platform runs (ADR-1316 P11a), only in the bodies of
     # `release_pull.allowed`
     "pull.release": release_pull.WRITES,
+    # GitHub's merge of the base into the head of a pull request (#4680), only in the body of `base_take.allowed`
+    "pull.base": base_take.WRITES,
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
@@ -1926,6 +1928,8 @@ class ScopedClient:
         if name == "status.release" and not _release_status(body):
             raise DfxAppError("body_refused")
         if name == "pull.release" and not release_pull.allowed(body):
+            raise DfxAppError("body_refused")
+        if name == "pull.base" and not base_take.allowed(body):
             raise DfxAppError("body_refused")
         if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")

@@ -38,9 +38,10 @@ from typing import Any, cast
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import shared
 from agent_hub.features import MERGE_EXECUTOR
 from agent_hub.jobs import Job
-from agent_hub.merging import executor, policy
+from agent_hub.merging import base_writer, basetake, executor, policy
 from agent_hub.merging.github_writer import AppWriter
 from agent_hub.merging.requests import EXECUTE_JOB
 from agent_hub.release import gate as release_gate
@@ -150,6 +151,8 @@ def wire(context: Any) -> bool:
     else:
         return False
     policy.configure(assessor=policy.current(), writer_=writer)
+    # only the shared provider has the operation that writes a head; the other source shows `base_unwritable`
+    basetake.SENDER[0] = base_writer.sender(shared.current, scope) if source == SHARED else None
     _Wired.scope = scope
     LOG.info("merging.execute wired %s", label)
     return True

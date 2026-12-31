@@ -239,6 +239,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import (
     admins,
+    basestate,
     buildhours,
     check_details,
     declared,
@@ -3044,10 +3045,11 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, mergerules.NOTICE_OWED)
+UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, mergerules.NOTICE_OWED, basestate.KEY)
 """The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), the versions
-of the text check and of the judged evidence say nothing of the pull request, and whether the repository owes the mark
-is the rule's, added as it reads (`mergerules.NOTICE_OWED`)."""
+of the text check and of the judged evidence say nothing of the pull request, whether the repository owes the mark
+is the rule's, added as it reads (`mergerules.NOTICE_OWED`), and what the base changed is the merge executor's alone
+(`basestate`): a base that moves orders no head again."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
@@ -4435,6 +4437,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             # ADR-1688: the inputs of the merge assessment, only while the executor is on
             if merge_inputs.enabled(switches):
                 built = await merge_inputs.with_inputs(read, pull.full_name, built, gated=job.gated)
+                # what the base changed since the head last contained it (ADR-1660 section 4)
+                built = await basestate.with_state(read, pull.full_name, pull.number, built)
             # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
             built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)
         except GitHubAppError as error:
@@ -4455,7 +4459,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
     finished = built is not None and hubdecide.finished_of(built, records=records)
-    _remember(context, read, job, None if faults else built, asks, finished=finished, used=used)
+    unsure = bool(faults) or (built is not None and basestate.unread(built.facts))
+    _remember(context, read, job, None if unsure else built, asks, finished=finished, used=used)
     if built is None or _unread(built) or not PASSING.isdisjoint(faults):
         state.missing.append((pull.repo_id, pull.number))
         _note_uncomputed(state, (pull.repo_id, pull.number), built)

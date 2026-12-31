@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from agent_hub.merging import jobs, policy
+from agent_hub.merging import basetake, jobs, policy
 from tests.platform.hub.automerge.support import hub_keys
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
@@ -27,9 +27,11 @@ def fail_closed() -> Iterator[None]:
     """Every test starts and ends with the shipped assessor and writer (`policy.Unassessed`, `policy.Unconfigured`)."""
     policy.configure()
     jobs._Wired.done, jobs._Wired.scope = False, None
+    basetake.SENDER[0] = None
     yield
     policy.configure()
     jobs._Wired.done, jobs._Wired.scope = False, None
+    basetake.SENDER[0] = None
 
 
 __all__ = [

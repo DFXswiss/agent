@@ -137,6 +137,15 @@
         "pull_requests": "write"
       }
     },
+    "pull.base": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
+        "pull_requests": "write",
+        "workflows": "write"
+      }
+    },
     "measuring.results": {
       "role": "coordinator",
       "permissions": {

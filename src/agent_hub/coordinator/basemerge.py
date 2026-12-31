@@ -43,7 +43,7 @@ def enabled(switches: Switches | None) -> bool:
     return switches is not None and switches.enabled(FEATURE)
 
 
-def _paths(answer: object) -> frozenset[str] | None:
+def changed_paths(answer: object) -> frozenset[str] | None:
     """The paths of a comparison's files with the old path of a rename; None for a list GitHub may have cut or one out
     of form."""
     files = answer.get("files") if isinstance(answer, dict) else None
@@ -62,8 +62,8 @@ async def overlap(read: Any, repo: str, head: str, base_ref: str) -> dict[str, A
     (module docstring, "Read"); None when it is unknown."""
     base = quote(base_ref, safe="/")
     try:
-        ours = _paths(await read.get(f"/repos/{repo}/compare/{base}...{head}"))
-        theirs = _paths(await read.get(f"/repos/{repo}/compare/{head}...{base}"))
+        ours = changed_paths(await read.get(f"/repos/{repo}/compare/{base}...{head}"))
+        theirs = changed_paths(await read.get(f"/repos/{repo}/compare/{head}...{base}"))
     except GitHubAppError as error:
         if is_holding(error):
             raise

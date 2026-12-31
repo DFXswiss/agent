@@ -69,7 +69,7 @@ def test_no_write_path_or_mutation_moves_a_ref_outside_the_authorized_merge() ->
         for name, operation in identity.load().operations.items()
         if operation.permissions.get("contents") == "write"
     }
-    assert holders == {"measuring.results", "merge", "merge.workflows", "pull.lifecycle"}
+    assert holders == {"measuring.results", "merge", "merge.workflows", "pull.base", "pull.lifecycle"}
     assert "pull.lifecycle" not in WRITES
 
 
@@ -87,6 +87,7 @@ CATALOGUE = {
     "measuring.source": {"metadata": "read", "contents": "read"},
     "measuring.results": {"metadata": "read", "contents": "write", "pull_requests": "write"},
     "pull.release": {"metadata": "read", "contents": "read", "pull_requests": "write"},
+    "pull.base": {"metadata": "read", "contents": "write", "pull_requests": "write", "workflows": "write"},
     "merge": {"metadata": "read", "contents": "write", "pull_requests": "write"},
     "merge.read": {"metadata": "read", "pull_requests": "read"},
     "merge.workflows": {"metadata": "read", "contents": "write", "pull_requests": "write", "workflows": "write"},
