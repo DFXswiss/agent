@@ -443,13 +443,17 @@ GATE_DISPATCH = 'gh workflow run platform-release-gate.yml --ref "$head" -f pr="
 gate, whose status would be missing until a person approved the held run."""
 SOURCE_DISPATCHERS = frozenset({"auto-release-pr.yaml/create-release-pr"})
 """The jobs that may run `SOURCE_DISPATCH` and `GATE_DISPATCH`: the release automation's only job."""
+GAP = r"(?:[ \t]|\\\n)+"
+"""Between two words of one shell command: blanks, or a line continued with a backslash."""
+OPTIONS = rf"""(?:{GAP}-[^\s;&|]*(?:{GAP}(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|"'-][^\s;&|]*))?)*"""
+"""Any options of a package manager, each with or without a value (`-s`, `--prefix web`)."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
     r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|volume|web(?!-check\b))\S*"
     r"|\bmake\b[^\n]*\blauncher-check\b|light_consistency\.py\s+launcher\b"
     r"|\bdue_tests\.py\s+run\b|\bmeasuring_setup\.sh\b|\bcoverage\s+run\b"
-    r"|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
-    r"|\bvitest\b"
+    rf"""|\b(?:npm|pnpm|yarn){OPTIONS}{GAP}(?:run(?:-script)?{OPTIONS}{GAP})?["']?(?:test|tst|t)\b"""
+    r"|\b(?:vitest|jest)\b"
 )
 """The commands of the heavy suites and of the tools that renew their rows (`make PYTHON=python3 platform-lint
 platform-types` stays light, and so does
@@ -503,7 +507,7 @@ CANCEL_EXPRESSION = (
     "|| github.ref"
 )
 CANCEL_KEY = "${{ " + CANCEL_EXPRESSION + " }}"
-"""The key of every canceller group, light and heavy: the pushed ref of a feature branch (the trigger `CANCEL_PUSH`
+"""The key of every canceller group: the pushed ref of a feature branch (the trigger `CANCEL_PUSH`
 starts no run for develop, staging, main or the merge queue), or for a closed pull request the ref of its head branch
 in this repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request,
 fork pull request or other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge`
@@ -3583,6 +3587,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             "make PYTHON=python3 platform-web",
             "make launcher-check",
             "npx playwright test",
+            "npm run 'test'",
+            "npm run -s test",
+            "npm --prefix web run test",
+            "npx jest",
         )
     ],
     (
@@ -6319,12 +6327,12 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "The label `ci` does not lift that gate, and a new commit voids it.",
-        "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
-        "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
+        "Then only the light checks start automatically (a draft only with the label `ci`); no heavy suite runs in the "
+        "CI, neither by itself nor on an order (ADR-4554).",
+        "A newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
         "section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push "
-        "to a "
-        "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
-        "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
+        "to a branch created before this rule, a push that changes no file); the deploy workflows keep their "
+        "serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a "
         "measuring run wrote gets them from the hub without a review "
         "([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).",
@@ -7435,6 +7443,53 @@ def test_the_web_check_is_light_and_the_other_web_suites_stay_heavy() -> None:
     for command in ("make platform-web", "make platform-volume", "make platform-web-check platform-web"):
         assert HEAVY_COMMAND.search(command), command
     assert violations(committed()) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm test",
+        "npm t",
+        "npm run test",
+        "npm run 'test'",
+        'npm run "test"',
+        "npm run -s test",
+        "npm run --workspace web test",
+        "npm run test:coverage",
+        "npm --prefix web test",
+        "npm --prefix web run test",
+        "npm --prefix 'web' --silent run-script test",
+        "npm --prefix=web run \\\n  test",
+        "cd web && pnpm run test",
+        "yarn test",
+        "npx jest",
+        "node_modules/.bin/jest --ci",
+        "npx vitest run",
+    ],
+)
+def test_a_test_command_of_a_package_manager_is_heavy_in_every_spelling(command: str) -> None:
+    assert HEAVY_COMMAND.search(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm ci --prefix web",
+        "npm ci --no-audit --no-fund && npm run build:check",
+        "npm --prefix web run build:check",
+        "npm run lint && npm run typecheck",
+        "npm run -s lint",
+        "npm --version\ntest -f web/package.json",
+        "npm ci --prefix web; test -d web/node_modules",
+        "make PYTHON=python3 platform-lint platform-types",
+        "make -j4 --output-sync=target PYTHON=python3 platform-static-web",
+        "make platform-web-check",
+        "python3 -I scripts/light_consistency.py platform",
+        "python3 -I scripts/light_consistency.py web",
+    ],
+)
+def test_a_light_command_is_no_heavy_one(command: str) -> None:
+    assert not HEAVY_COMMAND.search(command)
 
 
 def test_without_the_web_check_step_the_pin_fails() -> None:
