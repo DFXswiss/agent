@@ -82,7 +82,7 @@ class Proposal:
     commit and the text of its pull request before the branch moves to it, so that a later pass knows it as the hub's
     own, whoever else could write one that looks the same, and can say what it holds. `refreshes` is the open pull
     request of a run that has ended: its new commit is then in the hub's record of pending refreshes, and is brought
-    there as one that broke off is (`Repository.finish`), so a pass another one overtook sends neither write."""
+    there as one that broke off is (`Repository.finish`), so the record is asked again before both writes."""
 
     message: str
     text: Text

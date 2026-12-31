@@ -9,7 +9,7 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): the pull request also carries a line that gives a row nobody measured its value of production back (points 8 and 18), and a refresh of the open pull request that broke off is finished later (point 15).
 Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a refresh that broke off is finished from what the hub kept, without a read of GitHub (points 15 and 19), and a duration the VM reported decides whether it was slower, not the verdict beside it (point 18).
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
-Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once only one writes (point 15).
+Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -116,7 +116,8 @@ Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): th
     It sends two writes: the branch to the kept commit, never by force, which changes nothing when it is there already, so the checks of that head stay, and then the text.
     GitHub refuses the first when somebody added a commit the hub did not read yet or the branch is gone, and then no text is sent.
     The provider of the App finds the commit and the pull request in the hub's record by itself and refuses any other (`agent_hub.dfx_app.pending`, amendment of 2026-12-31, [#4631](https://github.com/DFXswiss/agent/pull/4631)).
-    It looks again before each of the two writes, also for a refresh that did not break off, so a pass that another one overtook sends neither (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
+    It looks again before each of the two writes, also for a refresh that did not break off, so a pass that another one overtook before that look sends no further write (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
+    Between the look and the request to GitHub a short moment remains: a pass overtaken in it can still write its older text, but it cannot take the branch back, because GitHub moves that only forward.
     Of two passes that write a new commit on the same head at once, the run keeps only the first commit, and the other pass ends before it moves the branch.
     A pull request that somebody pointed at another branch than develop is not refreshed, and a refresh of it that broke off is not finished: neither sends it a commit or a text.
     That holds for the refresh and its recovery alone: the next night's run still moves `measuring/results`, so the head of that pull request moves with it, and opens a pull request of its own into develop (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).

@@ -89,7 +89,7 @@ class GitHub:
 
     def recover(self, commit: str, number: int) -> None:
         """As `provider.ScopedClient.recover`, with the record of the test (`pending`)."""
-        self.seen.taken()
+        self.seen.begins()
         recovery = results.Recovery(commit, number)
         self._check_pending(recovery)
         self.seen.recovers(recovery)

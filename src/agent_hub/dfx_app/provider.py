@@ -1866,8 +1866,9 @@ class ScopedClient:
         """Finish the refresh an earlier client of `measuring.results` began: only with the commit and the pull request
         the hub's own record names as pending for the organization and the repository of this client's token
         (`pending`). The caller's word is never enough, and without a record to ask nothing is pending. It authorizes
-        the two writes of that refresh once (`results.Recovery`); a refusal ends an earlier authorization as well."""
-        self._results.taken()
+        the two writes of that refresh once (`results.Recovery`); a refusal ends an earlier authorization as well, also
+        that for the text of a pull request this client read."""
+        self._results.begins()
         recovery = results.Recovery(commit, number)
         self._check_pending(recovery)
         self._results.recovers(recovery)

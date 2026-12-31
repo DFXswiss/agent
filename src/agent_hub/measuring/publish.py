@@ -25,8 +25,8 @@ pull request are open (`dfx_app.pending`).
 
 Two passes may refresh the same pull request at once, as while one hub takes over from another. Each writes a commit of
 its own, but the run keeps only the first (`store.refreshed`), and the other pass ends before it moves the branch. A
-pass that is overtaken later sends no text either: a new commit goes the same way as one that broke off, so the provider
-asks the record before both writes.
+new commit goes the same way as one that broke off, so the provider refuses the text of a pass that was overtaken before
+it asked the record. Only in the short moment between that look and the request can an older text still be written.
 """
 
 from __future__ import annotations

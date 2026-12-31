@@ -367,6 +367,24 @@ def test_a_refused_recovery_ends_the_one_before_it(key: rsa.RSAPrivateKey, moved
     assert len(github.requests()) == moved
 
 
+@pytest.mark.parametrize("pending", [False, True])
+def test_a_recovery_ends_the_permission_a_read_of_the_pull_request_gave(key: rsa.RSAPrivateKey, pending: bool) -> None:
+    """Refused or not: the client read the open pull request 7 before, and still writes its text only as a recovery."""
+    github = taking()
+    github.answers["GET", "/repos/DFXswiss/agent/pulls"] = (200, [pull(7)], {})
+    client = fresh(key, github, Runs(ENTERED if pending else OTHER))
+    client.request("GET", "/repos/DFXswiss/agent/pulls")
+    assert writes(client, "pulls/7", TEXT) == ""
+    if pending:
+        client.recover(ENTERED, 7)
+    else:
+        with pytest.raises(DfxAppError) as raised:
+            client.recover(ENTERED, 7)
+        assert raised.value.code == "recovery_refused"
+    assert [writes(client, "pulls/7", TEXT), writes(client, "pulls/7", TEXT)] == ["body_refused"] * 2
+    assert len(github.requests()) == 2
+
+
 def test_a_write_github_refused_ends_the_recovery(key: rsa.RSAPrivateKey) -> None:
     github = taking(502)
     client = fresh(key, github, Runs())

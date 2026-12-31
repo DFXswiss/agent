@@ -17,8 +17,9 @@ once GitHub answered that the branch is there. Neither ID serves for anything el
 
 That authorization (`Recovery`) serves for these two writes, once each and in this order. Every write of the client
 takes it away before anything is checked (`Seen.taken`), and it comes back only for the text and only after GitHub
-confirmed the move. So a refusal, a failure, any other write or the finished text ends it, and the provider asks the hub's record
-again before each of the two writes.
+confirmed the move. So a refusal, a failure, any other write or the finished text ends it, and the provider asks the
+hub's record again before each of the two writes. A recovery also takes away what the client may write into a pull
+request it read before (`Seen.begins`), so a refused one leaves no other way to the text.
 """
 
 from __future__ import annotations
@@ -99,6 +100,12 @@ class Seen:
         self._commits: set[str] = set()
         self._pulls: set[int] = set()
         self._recovery: Recovery | None = None
+
+    def begins(self) -> None:
+        """A recovery begins, whatever becomes of it: an earlier one ends, and so does the permission to change the text
+        of a pull request the client read before."""
+        self._recovery = None
+        self._pulls.clear()
 
     def recovers(self, recovery: Recovery | None) -> None:
         """Take the authorization to finish a refresh, once the provider found it pending in the hub's record (module
