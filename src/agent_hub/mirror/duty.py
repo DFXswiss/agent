@@ -8,6 +8,8 @@ The locks are advisory locks of that connection's session, so they end with the 
 - `PRESENT`: held shared by every mirror process that can run the jobs (`ready`).
 
 A mirror process takes `PRESENT` once it is ready and then every duty that is free.
+When it is ready no longer it gives `PRESENT` back at once and each duty after that job's running pass, so the hub or
+another mirror process goes on; ready again, it takes over again.
 The hub takes a free duty only while no mirror process holds `PRESENT`; when one does, the hub begins no further pass
 and gives each duty back as soon as that job's running pass ended, so the mirror process takes over job by job.
 A second mirror process holds `PRESENT` beside the first one and takes the duties the moment that one ends, so the hub
@@ -53,6 +55,7 @@ MIRROR = "mirror"
 TRY = "SELECT pg_catalog.pg_try_advisory_lock(%s, %s)"
 TRY_SHARED = "SELECT pg_catalog.pg_try_advisory_lock_shared(%s, %s)"
 UNLOCK = "SELECT pg_catalog.pg_advisory_unlock(%s, %s)"
+UNLOCK_SHARED = "SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)"
 HELD = (
     "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.classid = %s"
     " AND l.objid = %s AND l.objsubid = 2 AND l.granted AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d"
@@ -172,11 +175,16 @@ class Duty:
         self._told(self._on_tick, connection)
 
     def _takes(self, connection: Any) -> bool:
-        """Whether this process may run lane jobs now."""
+        """Whether this process may run lane jobs now; a mirror process says so to the others with `PRESENT`."""
         if self.role == HUB:
             return not mirror_present(connection)
-        if not self.present and self._ready():
+        ready = self._ready()
+        if ready and not self.present:
             self.present = bool(connection.execute(TRY_SHARED, (LOCK_CLASS, PRESENT)).fetchone()[0])
+        elif self.present and not ready:
+            connection.execute(UNLOCK_SHARED, (LOCK_CLASS, PRESENT))
+            self.present = False
+            LOG.warning("mirror duty: role=%s is ready no longer and gives the jobs back", self.role)
         return self.present
 
     def _take(self, connection: Any, lane: Lane) -> None:

@@ -8,10 +8,11 @@ It serves no request of the Agent API; without it the hub runs the same jobs its
   `GET /health`.
 - **Health**: 200 while the duties were looked at within `LOOK_SECONDS` and no pass runs longer than its bound
   (`STUCK_SECONDS`), else 503; the JSON body names the state, the jobs this process runs and how long each pass has run.
-  The state is `active` with a duty, `standby` beside another mirror process, and `waiting` before the first
-  verification of the one App.
+  The state is `active` with a duty, `standby` beside another mirror process, and `waiting` while the one App is not
+  verified: before the first verification and after a refusal.
 - **When it takes over**: at once without the settings of the one App of DFX Agent, else once the App is verified in
-  this process (`ready`), so a process that cannot read GitHub never takes the jobs from the hub.
+  this process (`ready`), so a process that cannot read GitHub never takes the jobs from the hub; when the App is
+  refused later, it gives them back (`agent_hub.mirror.duty`).
 - **Its own work**: it verifies the one App (`keep_verified`), writes what its GitHub clients measured
   (`github_budgets.jobs.flush_hub_meter`), and writes `agent_hub_mirror.prom` (`write_textfile`) beside the hub's file.
 - **Its end**: SIGTERM and SIGINT halt the lanes, wait up to `STOP_SECONDS` for the running passes and give the duties
@@ -43,7 +44,6 @@ from agent_hub.db.pool import HubPool
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import boundary, shared, socket_key
 from agent_hub.dfx_app import jobs as app_jobs
-from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.github_budgets import hub_meter
 from agent_hub.github_budgets import jobs as budget_jobs
 from agent_hub.http import timing
@@ -83,6 +83,8 @@ VERIFY_LOOK_SECONDS = 20.0
 VERIFY_AGAIN_SECONDS = 480.0
 """How long a verification of the one App is kept before it is renewed: within `provider.VERIFY_SECONDS` (600), so no
 read of the jobs has to verify first, and less often than the hub's own job, which also decides on a new grant."""
+VERIFY_RETRY_SECONDS = app_jobs.INTERVAL_SECONDS
+"""The wait after a verification that failed, as the hub's own job waits: a refused App is not asked for more often."""
 TEXTFILE_SECONDS = 60.0
 FILE_NAME = "agent_hub_mirror.prom"
 REQUESTS = "agent_hub_request"
@@ -90,14 +92,17 @@ REQUESTS = "agent_hub_request"
 
 
 class _Verified:
-    """When this process verified the one App last (monotonic), None before."""
+    """When this process verified the one App last and when that failed since (monotonic), None without."""
 
     at: float | None = None
+    failed_at: float | None = None
 
 
 def keep_verified(context: Any, *, timer: Callable[[], float] = time.monotonic) -> bool:
     """One look at the one App of DFX Agent: build and verify its provider while it is not ready, and again after
-    `VERIFY_AGAIN_SECONDS`; whether it asked GitHub."""
+    `VERIFY_AGAIN_SECONDS`, but not within `VERIFY_RETRY_SECONDS` of a failure; whether it tried."""
+    if _Verified.failed_at is not None and timer() - _Verified.failed_at < VERIFY_RETRY_SECONDS:
+        return False
     provider = shared.current()
     if (
         provider is not None
@@ -106,8 +111,10 @@ def keep_verified(context: Any, *, timer: Callable[[], float] = time.monotonic) 
         and timer() - _Verified.at < VERIFY_AGAIN_SECONDS
     ):
         return False
-    if app_jobs.verified(context) is not None:
-        _Verified.at = timer()
+    if app_jobs.verified(context) is None:
+        _Verified.failed_at = timer()
+    else:
+        _Verified.at, _Verified.failed_at = timer(), None
     return True
 
 
@@ -175,6 +182,8 @@ class Mirror:
     def __init__(self, config: HubConfig, *, jobs: list[Job] | None = None, pool: HubPool | None = None) -> None:
         self.config = config
         self.pool = lane_pool(config, "agent-hub-mirror") if pool is None else pool
+        socket_key.resume()  # the App's key may be read, also after a stop of an earlier start in this process
+        # without `github_tokens`: this process merges nothing, so it holds no source of the merge writer's tokens
         self.context = HubContext(
             config=config,
             pool=self.pool,
@@ -183,7 +192,6 @@ class Mirror:
             resolvers={},
             limiter=RateLimiter(system_clock),
             read_log=ReadLog(self.pool),
-            github_tokens=dfx_tokens.install(config, self.pool),
         )
         lane_jobs = apart(check_jobs(concat_sequences(JOBS)))[1] if jobs is None else jobs
         self.link = Link(self.context, duty.MIRROR)

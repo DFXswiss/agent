@@ -47,6 +47,7 @@ So this decision removes both.
    The locks end with the process, however it ends, so no lease has to run out after a crash.
 2. A mirror process takes the shared lock once it can read GitHub, then every duty that is free.
    A second one waits beside it as the standby and takes the duties the moment the first one ends.
+   When GitHub or the organization's binding refuses the App later, it gives the shared lock back at once and each duty after that job's running pass, so the hub steps in; verified again, it takes over again.
 3. **While no mirror process is ready the hub runs the lanes itself** (`agent_hub.mirror.standin`), on threads and connections of their own.
    So the first release of the hub needs no service, and stopping the service is the way back.
    Nothing is configured for it, and no switch exists.
@@ -87,6 +88,7 @@ A second process adds these, stated so that nobody has to find them:
 
 - One token per installation and hour.
 - The verification of the one App every 480 seconds, counted against the App and not against an installation.
+  After a verification that failed it waits 300 seconds like the hub's own job, so a refused App is asked for at most 12 times an hour, with at most two requests each.
 - For an installation other than the main one, whose repositories the hub does not keep in the database, its listing 7 to 8 times an hour.
 - After a takeover the ledger's own bound of 2,040 requests in 60 minutes begins anew, as after a restart of the hub before.
 

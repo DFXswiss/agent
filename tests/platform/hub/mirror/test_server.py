@@ -30,7 +30,7 @@ from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, HubConfig
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import jobs as app_jobs
-from agent_hub.dfx_app import shared
+from agent_hub.dfx_app import shared, socket_key
 from agent_hub.http import timing
 from agent_hub.jobs import Job, check_jobs
 from agent_hub.mirror import LANE_JOBS, duty, server, standin
@@ -40,7 +40,7 @@ from agent_hub.scheduler import settings
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.core.test_cli import free_port
 from tests.platform.hub.ghmirror.support import Sent, double, pull, stored
-from tests.platform.hub.mirror.support import Runs, until
+from tests.platform.hub.mirror.support import Runs, started, until
 
 ALL = frozenset(LANE_JOBS)
 
@@ -62,7 +62,7 @@ def as_found() -> Iterator[None]:
     for number, handler in handlers.items():
         signal.signal(number, handler)
     sys.setswitchinterval(interval)
-    server._Verified.at = None
+    server._Verified.at = server._Verified.failed_at = None
     shared.configure(None)
     settings.unbind()
 
@@ -176,8 +176,8 @@ def test_the_start_names_a_wrong_configuration_a_missing_database_and_a_taken_ad
 
 
 def test_the_process_keeps_its_own_word_of_the_one_app(monkeypatch: pytest.MonkeyPatch) -> None:
-    """It verifies at once, again after a refusal, and then only once the last word grows old: 480 s, less than the
-    provider keeps it."""
+    """It verifies at once and then only once the last word grows old: 480 s, less than the provider keeps it. After a
+    failure it waits as long as the hub's own job, 300 s, so a refused App is asked for 12 times an hour at most."""
     asked_at: list[float] = []
     now = [100.0]
     ready = [False]
@@ -194,15 +194,44 @@ def test_the_process_keeps_its_own_word_of_the_one_app(monkeypatch: pytest.Monke
         now[0] = at
         return server.keep_verified(None, timer=lambda: now[0])
 
-    assert look(100)  # refused
+    assert server.VERIFY_RETRY_SECONDS == app_jobs.INTERVAL_SECONDS == 300
+    assert [at for at in range(100, 3700, 20) if look(at)] == list(range(100, 3700, 300))  # refused for an hour
+    assert len(asked_at) == 12
     ready[0] = True
-    assert look(120)
-    assert not look(140)
-    assert not look(120 + server.VERIFY_AGAIN_SECONDS - 1)
-    assert look(120 + server.VERIFY_AGAIN_SECONDS)
-    ready[0] = False  # refused since: asked again at the next look
-    assert look(120 + server.VERIFY_AGAIN_SECONDS + 20)
-    assert len(asked_at) == 4
+    assert look(3700)
+    assert not look(3720)
+    assert not look(3700 + server.VERIFY_AGAIN_SECONDS - 1)
+    assert look(4180)
+    ready[0] = False  # refused since: asked again at the next look, and then after the wait
+    assert look(4200)
+    assert not look(4220)
+    assert look(4500)
+    assert asked_at[12:] == [3700, 4180, 4200, 4500]
+
+
+def test_a_process_whose_app_is_refused_later_gives_the_jobs_back_and_holds_no_token_source(
+    hub_config: HubConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed = threading.Event()
+    allowed.set()
+    monkeypatch.setattr(server, "ready", lambda _config: allowed.is_set())
+    runs = Runs()
+    socket_key.stop()  # of an earlier start in this process
+    mirror = Mirror(hub_config, jobs=noted(runs, "mirror"))
+    assert not socket_key._STOPPING.is_set()
+    assert mirror.context.github_tokens is None  # it merges nothing
+    hub = duty.Duty(duty.HUB, runs.lanes("hub"), hub_config.database.connect_kwargs())
+    mirror.start()
+    try:
+        until(lambda: mirror.duty.held == ALL)
+        with started(hub):
+            allowed.clear()
+            until(lambda: hub.held == ALL)
+            until(lambda: mirror.health()[1]["status"] == "waiting")
+            assert mirror.health()[0] == 200
+    finally:
+        assert mirror.stop()
+        socket_key.resume()
 
 
 def test_a_process_that_cannot_read_github_never_takes_the_jobs(monkeypatch: pytest.MonkeyPatch) -> None:

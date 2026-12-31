@@ -534,7 +534,7 @@ It is no second hub process: it answers no request of the Agent API and sends no
 - Image and environment: those of the hub of the same release, unchanged, with the hub's key socket and its textfile directory mounted at the same paths.
   It reads the same settings; two more are its own and optional: `AGENT_MIRROR_HOST` (default `127.0.0.1`) and `AGENT_MIRROR_PORT` (default 8791), the address of its health check alone.
 - Command: `python -m agent_hub.mirror.server`, with a processor limit and a memory limit of its own; no published port.
-- Health: `GET /health` answers 200 with `status` `active` (it runs the jobs), `standby` (another mirror process runs them) or `waiting` (the one App is not verified yet), and 503 when it no longer looks at its duties or a pass is stuck.
+- Health: `GET /health` answers 200 with `status` `active` (it runs the jobs), `standby` (another mirror process runs them) or `waiting` (the one App is not verified yet or was refused; it tries again after 5 minutes, and the hub runs the jobs meanwhile), and 503 when it no longer looks at its duties or a pass is stuck.
 - Stop: SIGTERM; it waits up to 20 s for the running passes, so the grace period of the container is 30 s.
 - Restart policy: always unless stopped, since it ends itself (exit code 4) when a pass runs beyond its bound.
 

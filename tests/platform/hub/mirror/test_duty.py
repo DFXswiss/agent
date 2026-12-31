@@ -141,6 +141,42 @@ def test_a_mirror_process_that_is_not_ready_takes_nothing_from_the_hub(hub_confi
         until(lambda: mirror.held == ALL)
 
 
+def test_a_mirror_process_that_is_ready_no_longer_gives_the_jobs_back_to_the_hub(
+    hub_config: HubConfig, writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The hub steps in at once for every job whose pass does not run there, and for that one after its pass. Ready
+    again, the mirror process takes over again."""
+    name = LANE_JOBS[0]
+    ready, began, free = threading.Event(), threading.Event(), threading.Event()
+    ready.set()
+
+    def long(_context: Any) -> None:
+        began.set()
+        assert free.wait(30)
+
+    runs = Runs()
+    lanes = [lane for lane in runs.lanes(MIRROR) if lane.job.name != name]
+    hub = of(hub_config, HUB, runs.lanes(HUB))
+    mirror = of(hub_config, MIRROR, [Lane(Job(name, 0.02, long), None), *lanes], ready=ready.is_set)
+    with started(mirror):
+        until(lambda: mirror.held == ALL)
+        assert began.wait(30)
+        with started(hub):
+            until(lambda: hub.pid is not None)
+            ready.clear()
+            until(lambda: hub.held == ALL - {name})
+            until(lambda: runs.of(HUB) == ALL - {name})
+            until(lambda: (mirror.present, mirror.held) == (False, {name}))
+            assert not duty.mirror_present(writer)
+            free.set()
+            until(lambda: hub.held == ALL)
+            until(lambda: mirror.held == frozenset())
+            ready.set()
+            until(lambda: mirror.held == ALL)
+            until(lambda: hub.held == frozenset())
+    assert "is ready no longer" in caplog.text
+
+
 def test_the_hub_gives_a_duty_back_only_after_its_running_pass(
     hub_config: HubConfig, writer: psycopg.Connection[Any]
 ) -> None:
