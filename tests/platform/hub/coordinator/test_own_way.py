@@ -195,7 +195,7 @@ def test_a_review_that_hangs_ends_with_the_hubs_own_job() -> None:
     job = order_of(ordered)  # its text ends the review that hangs, which began before the time it names
     assert _own_text(job.at) in texts.text(job, cases.REPO, 7)
     assert "stop that one with subagent.stop and do step 1" in texts.OWN_REVIEW
-    assert cases.NOW < job.at - DELIVERY_BOUND
+    assert job.at - DELIVERY_BOUND > cases.NOW
     # only a review job gives way, and only while the hub leads
     conflict = cases.step(led(mergeable="conflict"), machine.State())
     beside = cases.step(replace(hangs, mergeable="conflict"), conflict, MINUTE)
