@@ -3,8 +3,8 @@ person's agent with full access (`tests/platform/hub/agents/route_parity_table.p
 
 The table is compared with the hub's own route registry, so a route added later fails here, in the light checks of its
 own pull request, until its author covered it: with a parity case or with the generic comparison. There is no entry that
-excepts a route (KONZEPT E-107). What the hub still keeps for the person is compared with ADR-4749 section 4 and with the
-gate of the hub, so a step kept in the code alone fails here too. The requests themselves are sent to the real hub by
+excepts a route (KONZEPT E-107). What the hub still keeps for the person is compared with ADR-4749 section 4 and with
+the gate of the hub, so a step kept in the code alone fails here too. The requests themselves are sent to the real hub by
 `tests/platform/hub/agents/test_agent_person_parity_routes.py`.
 """
 

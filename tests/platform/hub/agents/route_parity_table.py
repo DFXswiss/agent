@@ -7,8 +7,8 @@ the author differs. Every route of the hub's own registry with a writing method 
 browser passes (`PERSON_AUTH`) has exactly one of two entries:
 
 - `CASES`: a parity case of `route_parity_cases.py` or `route_parity_kept.py`. The person and each of the person's
-  agents play the same steps on a fresh hub of their own, and every answer and every stored row is compared. A route that
-  takes something its caller signed needs one, since there the hub sees who the author is.
+  agents play the same steps on a fresh hub of their own, and every answer and every stored row is compared. A route
+  that takes something its caller signed needs one, since there the hub sees who the author is.
 - `BASELINE`: the generic comparison alone: the same request as the person and as the agent has the same answer. Every
   route of `CASES` passes it as well.
 
@@ -196,8 +196,8 @@ RECOVERY = Kept(
     ("POST /v1/recovery/finish",),
     "a new agent is refused on an account with a passkey",
 )
-"""The one kept step of a route without a sign-in: whoever recovers the account has no key yet, so no case can send it as
-the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
+"""The one kept step of a route without a sign-in: whoever recovers the account has no key yet, so no case can send it
+as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
 
 ELSEWHERE: Mapping[str, str] = {
     "B6": "repaired with this guard: the case `release_review`",

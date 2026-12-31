@@ -1,5 +1,5 @@
-"""The guard of the person's agent with full access, over every writing route (KONZEPT E-107, ADR-4749): what a person may
-do, the agent the person connected and the person's hosted orchestrator may do too, with the same outcome.
+"""The guard of the person's agent with full access, over every writing route (KONZEPT E-107, ADR-4749): what a person
+may do, the agent the person connected and the person's hosted orchestrator may do too, with the same outcome.
 
 All checks send real requests to fresh hubs that differ in nothing but the caller (`route_parity_stage.py`):
 
@@ -10,8 +10,8 @@ All checks send real requests to fresh hubs that differ in nothing but the calle
 - the other side: a revoked agent of the person, another user's agent and the agent of an ordinary session send the same
   requests, and pass nowhere they must not.
 
-What the hub still keeps for the person is the list `route_parity_table.KEPT`: a case of it is a strict expected failure,
-so opening a step without taking its row out fails here, and so does a difference no row names. That every route has its
+What the hub still keeps for the person is the list `route_parity_table.KEPT`: a case of it is a strict expected
+failure, so opening a step without taking its row out fails here, and so does a difference no row names. That every route has its
 entry is checked in the light checks (`tests/platform/test_agent_route_parity_table.py`).
 """
 
