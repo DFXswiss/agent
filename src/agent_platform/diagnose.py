@@ -55,8 +55,14 @@ none, and so is every session of a task that failed, is closed or names the reas
 have been open for more than `DECISIONS_SECONDS` (`access_decisions` of `GET /v1/me`) without having failed
 (`decisions_late`).
 
+A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
+attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
+the computer of its agent takes no notice of the hub, so nobody knows whether the agent still works, and
+`pulls_unfinished` once the platform's wakes changed nothing.
+
 A task whose agent the hub is waking for the end of a step, or could not wake for it, is no `task_running` either: its
-attention record names that (`WAKE_RECORDS`, ADR-4685), and the finding carries the record's beginning as `since`.
+attention record names that (`WAKE_RECORDS`, ADR-4685). A finding from the attention record carries the record's
+beginning as `since`.
 """
 
 from __future__ import annotations
@@ -263,7 +269,19 @@ REASONS |= {
         " `agent-platform task queue --task <task_id>`: a prompt listed there still waits; sent again, it would run"
         " twice."
     ),
+    "pulls_unheard": (
+        "Unknown whether the task's agent still works: its computer has not taken the platform's reminder about an open"
+        " pull request. Check that the computer is on and online (`agent-platform device list`); it gets the reminder"
+        " by itself once it answers again."
+    ),
+    "pulls_unfinished": (
+        "The task rests with an open pull request, and the platform's wakes did not move it on; it sends no further one"
+        " for this state. `agent-platform task show --task <task_id>` shows the pull request and what it lacks; write"
+        ' to the task what to do next (`agent-platform task prompt --task <task_id> --text "…"`).'
+    ),
 }
+STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
+"""The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind
@@ -581,8 +599,8 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
 
 def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
     """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, an agent the hub is waking or could not wake (`WAKE_RECORDS`, with the record's `since`), else
-    running."""
+    not finish, a pull request nobody moves on (`STANDING`) or an agent the hub is waking or could not wake
+    (`WAKE_RECORDS`), both with the record's `since`, else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
@@ -592,7 +610,8 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
     record = answer.get("attention")
-    named = WAKE_RECORDS.get(str(record.get("reason"))) if isinstance(record, dict) else None
+    reason = str(record.get("reason")) if isinstance(record, dict) else ""
+    named = reason if reason in STANDING else WAKE_RECORDS.get(reason)
     if named is None:
         return finding("task", "task_running")
     since = cast(dict[str, Any], record).get("since")

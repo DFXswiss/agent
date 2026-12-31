@@ -269,9 +269,10 @@ def end_stored(connection: Connection, owner: UUID, now: datetime) -> None:
     for the first decision of a child in the caller's transaction, which holds the lock of the audit chain: a child
     never starts without an access only because the queue has not come to the login stored before it (#4724). Nearly
     always one read of an index that finds nothing. The rows stay open for the live sessions, and the end of a block is
-    written once, whoever comes first."""
+    written once, whoever comes first. None of them ends at a time before its store: a login stored after `now` but
+    committed before this read ends its blocks at its own time."""
     for kind, stored in connection.execute(_STORED, (owner,)).fetchall():
-        end_blocks(connection, owner, str(kind), now, stored)
+        end_blocks(connection, owner, str(kind), max(now, stored), stored)
 
 
 def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:

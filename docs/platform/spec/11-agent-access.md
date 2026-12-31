@@ -467,6 +467,8 @@ An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `req
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
 The three that change something refuse an agent paired to a session (`mode_needs_instruction`).
+The release of a pull request that changes rules documents ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`) the person's own agents pass on: a local agent and the hosted orchestrator with `pr release-rules`, the hosted orchestrator also with the operation `github.release_rules`.
+The hub checks itself that the person whose agent it is is an admin of that repository on GitHub, and refuses an agent that acts as a session (`mode_needs_instruction`).
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -1185,7 +1187,10 @@ commands and options as `agent-platform <group> --help` lists them):
     or the task's `urgency_hold` naming the session,
     which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
     and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26);
-    then the task's attention record decides (ADR-4685): `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, each with the record's `since`, the last two not healthy; else `task_running`;
+    then the task's attention record decides, each finding with the record's `since`:
+    `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
+    and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10);
+    else `task_running`;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
     a task that neither failed nor is closed nor names the reason it waits for is `session_start_undecided`, before any other finding of it, while one of its sessions has been `requested` for more than 30 seconds although an online device has it, or while its main session has no device and names no reason;
     `access_decisions_late` (check `access`, also without `--task`) while `access_decisions` of `GET /v1/me` names a decision open for more than 60 seconds that has not failed: the platform is late with the live sessions' subscriptions, no start waits for it (ADR-818 section 6)

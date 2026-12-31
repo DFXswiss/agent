@@ -772,8 +772,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
   // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their two list pages;
-  // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address
+  // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address; the notice of
+  // a run that stands still opens it as well
   '/o/:org/repos/measuring': [
+    'src/ui/screens/notifications/useOpen.ts',
     'src/ui/screens/repos/AllMeasuringScreen.tsx',
     'src/ui/screens/repos/AllNightsScreen.tsx',
     'src/ui/screens/repos/MeasuringScreen.tsx',

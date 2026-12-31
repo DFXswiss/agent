@@ -34,7 +34,7 @@ from collections.abc import Mapping
 from typing import Any, LiteralString
 
 from agent_hub import personwaits
-from agent_hub.automerge import admins, mergerules, owners
+from agent_hub.automerge import admins, mergerules, owners, rulesrelease
 from agent_hub.automerge.rules import text
 from agent_hub.pulls import unchanged
 
@@ -121,12 +121,15 @@ FACTS: LiteralString = (
     + mergerules.NOTICE_OWED
     + "', "
     + mergerules.owes_notice("p.repo_id")
+    + ", 'rules_released', "
+    + rulesrelease.CORE
     + ") AS facts"
 )
 """The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the three holds, whether
 it comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull requests the hub merges at once
-(`agent_hub.automerge.owners`), the setting of the merge (`mergerules.KEY`, no hold) and whether a rule has the hub
-judge the repository's database change notice (`mergerules.NOTICE_OWED`) as they are now, for every statement that
+(`agent_hub.automerge.owners`), the setting of the merge (`mergerules.KEY`, no hold), whether a rule has the hub
+judge the repository's database change notice (`mergerules.NOTICE_OWED`) and whether an admin of the repository released
+its rules documents at this head (`agent_hub.automerge.rulesrelease.CORE`) as they are now, for every statement that
 decides Ready or a merge; null without kept facts. The wait is one probe of a primary key, each number one probe of the
 unique key `(repo_id, number)`, at most `NUMBERS_MAX`, the count of changed files two columns of `p`, the owner's fact
 the probes of `owners.CORE`, the setting two probes of primary keys, and the notice one probe of the few rules of the

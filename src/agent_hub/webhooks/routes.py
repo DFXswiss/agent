@@ -43,7 +43,8 @@ Store first, use afterwards (ADR-1937 section 4.5): a delivery of any event that
 the clear and counted by its event in one statement (`store.store_received`: `store.store_raw` - GitHub's headers,
 the body byte for byte, its size and SHA-256 - with its count), and the answer is `{status: "stored", seq}` with
 the `seq` of `hub.github_delivery_raw`; GitHub only looks at the status code. Nothing that uses the delivery runs in
-the request: the job `webhooks.relay` (`agent_hub.webhooks.relay`) hands it on after the commit - into the feed of the
+the request: the store transaction announces the delivery with its commit (`store.announce`), which wakes the job
+`webhooks.relay` (`agent_hub.webhooks.jobs`, `agent_hub.webhooks.relay`), and that hands it on - into the feed of the
 platform devices with its routed fields sealed, to the hub's pull reader (`agent_hub.pulls.handoff`, ADR-1137 section
 3; never a delivery of an `app` hook before ADR-2032 S5, `agent_hub.webhooks.relay.APP_HOOK_HANDOFF`) and as the hint
 `github_events` to every active platform device - so a reader that fails or is slow neither refuses nor loses a
@@ -255,7 +256,10 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
         if checked is not None and not store.bound(connection, int(hook.app_id or 0), checked):
             store.count(connection, "refused", "installation", now)
             return "installation"
-        return store.store_received(connection, raw, now, locked=checked is not None)
+        stored = store.store_received(connection, raw, now, locked=checked is not None)
+        if stored is not None:  # the relay hands it on at this commit, not at its next timed pass (`webhooks.jobs`)
+            store.announce(connection)
+        return stored
 
     seq = await _in_transaction(context, work)
     if isinstance(seq, str):  # counted in the store transaction

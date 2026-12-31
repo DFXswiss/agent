@@ -94,6 +94,24 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
     assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
 
 
+def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) -> None:
+    """A row of a stored login ends blocks itself, so what the same read of rows saw before it no longer holds: a
+    session looked at for an earlier row, without an access because of the block, is decided for the login."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    _settings(keys, "subscription")
+    session = _session(keys)
+    _mark(keys, OWN(writer), "blocked", session)
+    _decide(keys, session, _now(keys), applied=True)
+    assert _current(keys, session)[1] is None
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    assert pending.drain(keys.hub) == 2
+    assert _current(keys, session)[1:3] == ("subscription", "own")
+    assert _log(keys, session)[-1][1] == access.STORED
+
+
 def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """Red before: every row of a reading looked at every waiting session again and read the releases again, so the
     work was rows times sessions. One read of rows looks at a session once and reads the releases once."""

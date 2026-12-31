@@ -107,6 +107,9 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("model.access_none", "2026-12-14T21:40:00.000Z", {"until": "2026-12-14T21:40:00.000Z"}),
         ("model.access_none", "x", None),
         ("model.access_none", None, {"until": None}),
+        # ADR-2852: the measuring run that stands still
+        ("measuring.standstill", ID, {"run": ID}),
+        ("measuring.standstill", "x", None),
         # ADR-1050 C5: the sender person and the message
         ("message.direct", f"{ORG}:{ID}", {"from": ORG, "message": ID}),
         ("message.direct", f"{V4}:{ID}", None),
@@ -164,6 +167,8 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("device.needed", (ORG, WG, None), WG, {"kind": "devices", "org": ORG}),
         ("org.admitted", (ORG, None, None), ID, ORG_TARGET),
         ("model.access_none", (ORG, None, None), "2026-12-14T21:40:00.000Z", ORG_TARGET),
+        # the page of the organization's measuring runs, not the task they belong to (ADR-2852)
+        ("measuring.standstill", (ORG, WG, TASK), ID, {"kind": "measuring", "org": ORG}),
         # the settings section of the row's organization, which the client makes active first (ADR-433)
         ("skills.failed", (ORG, WG, TASK), "skills::symlink", {"kind": "org_skills", "org": ORG}),
         # ADR-1050 C5: the conversation with the sender; a reference of another form opens the org's home
