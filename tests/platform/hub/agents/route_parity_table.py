@@ -190,6 +190,15 @@ KEPT: tuple[Kept, ...] = (
 )
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
 
+RECOVERY = Kept(
+    "A6",
+    "test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person",
+    ("POST /v1/recovery/finish",),
+    "a new agent is refused on an account with a passkey",
+)
+"""The one kept step of a route without a sign-in: whoever recovers the account has no key yet, so no case can send it as
+the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
+
 ELSEWHERE: Mapping[str, str] = {
     "B6": "repaired with this guard: the case `release_review`",
     "B7": "a limit of a text alone, which ADR-4749 lifts",

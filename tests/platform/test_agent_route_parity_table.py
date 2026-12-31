@@ -92,6 +92,11 @@ def test_a_kept_step_has_its_case(row: table.Kept) -> None:
     assert row.why
 
 
+def test_the_kept_step_of_the_recovery_is_a_route_without_a_sign_in() -> None:
+    assert {dict(table.registered())[route] for route in table.RECOVERY.routes} == {"anon"}
+    assert table.RECOVERY.step in {row.step for row in table.KEPT}
+
+
 def test_the_lists_of_the_other_callers_name_routes_of_the_table() -> None:
     assert sorted((table.NOT_FOR_SESSIONS | table.OWN_ACCOUNT | table.LAPTOP) - table.ENTRIES) == []
 

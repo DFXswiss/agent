@@ -26,13 +26,18 @@ from typing import Any
 
 import pytest
 
+from agent_core.signing import b64url_decode
 from agent_hub.agents import scope
 from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.keys import Identity
+from agent_hub.crypto.recovery import sign_proof
 from tests.platform.hub.agents import route_parity_cases as cases
 from tests.platform.hub.agents import route_parity_kept as kept_cases
 from tests.platform.hub.agents import route_parity_table as table
-from tests.platform.hub.agents.route_parity_stage import Side, Stage, Unequal, compare_state, plain, staged
+from tests.platform.hub.agents import test_accounts as accounts_suite
+from tests.platform.hub.agents.route_parity_stage import Side, Stage, Unequal, compare_state, fresh_hub, plain, staged
 from tests.platform.hub.agents.route_parity_table import Agent, Role
+from tests.platform.hub.auth.authenticator import FakeBrowser, seed_invite
 from tests.platform.hub.community.conftest import Member
 from tests.platform.hub.conftest import SignedClient, contracts_registry, endpoints
 from tests.platform.hub.milestones.support import tag
@@ -299,6 +304,36 @@ def test_nobody_else_takes_the_steps_of_the_person(name: str) -> None:
         case.play(stage)
         assert others.passed == []
         assert [answer for answer in stage.answers() if answer[1] >= 300] == []
+
+
+# --- the recovery, which nobody is signed in for ----------------------------------------------------------------------
+
+
+@pytest.mark.xfail(strict=True, raises=Unequal, reason=table.RECOVERY.reason)
+def test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person() -> None:
+    """The recovery code of an account with a passkey opens the account to a new passkey of the person; it has to open
+    it to a new agent of the person as well. The proof of another person's identity opens it to nobody."""
+    with fresh_hub() as (_database, hub):
+        browser = FakeBrowser(hub)
+        person, stranger = browser.register(seed_invite(hub)), browser.register(seed_invite(hub))
+
+        def finish(signer: Identity, *, as_agent: bool) -> int:
+            started = accounts_suite.begin(hub, person.recovery_code)
+            if as_agent:
+                agent = accounts_suite.moved_agent(hub, person.user_id)
+                body = accounts_suite.recover_body(started, person.identity, agent, id_signer=signer)
+            else:
+                challenge = b64url_decode(started["challenge"]) or b""
+                proof = sign_proof(signer.sig, person.user_id, challenge)
+                body = {"user_id": person.user_id, "challenge": started["challenge"], "proof": proof}
+            return int(hub.anon.post("/v1/recovery/finish", json=body).status_code)
+
+        for as_agent in (False, True):
+            assert finish(stranger.identity, as_agent=as_agent) in (401, 403)
+        assert finish(person.identity, as_agent=False) == 200
+        own = finish(person.identity, as_agent=True)
+        if own != 200:
+            raise Unequal(f"the person's recovery is answered with 200, the one to a new agent with {own}")
 
 
 # --- reads that depend on whose agent asks ----------------------------------------------------------------------------
