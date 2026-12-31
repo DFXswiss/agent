@@ -61,6 +61,11 @@ test.describe('with the switch on', () => {
       // all ranges side by side where the header has the room beside the name, else the button with the chosen one
       await expect(page.getByTestId('home.period.open')).toBeVisible({ visible: width < 1440 });
       await expect(page.getByTestId('home.period.wide')).toBeVisible({ visible: width >= 1440 });
+      if (width >= 1440) continue;
+      // a touch target below `md` (861 px), from there the design's height, as the switcher
+      const box = (await page.getByTestId('home.period.open').boundingBox())!;
+      expect(box.height, `${width} px`).toBe(width < 861 ? 44 : 36);
+      expect(box.width, `${width} px`).toBeGreaterThanOrEqual(44);
     }
     // with the keyboard: directly after the switcher, the arrow keys choose, Escape closes with the focus back
     const button = page.getByTestId('home.period.open');
@@ -77,6 +82,14 @@ test.describe('with the switch on', () => {
     await choosePeriod(page, '90d');
     await expect(page).toHaveURL(/[?&]range=90d(&|$)/);
     await expect(page.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '90d');
+    // a width that changes the form closes the open ranges, and the focus stays in the control, there and back
+    await button.click();
+    await expect(page.getByTestId('home.period.menu.90d')).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await expect(page.getByTestId('home.period.90d')).toBeFocused();
+    await page.setViewportSize({ width: 820, height: 800 });
+    await expect(button).toBeFocused();
+    await expect(page.getByTestId('home.period.menu')).toHaveCount(0);
   });
 
   test('a desktop of 1280 px without a credit shows every range beside a short name in each language', async ({

@@ -17,6 +17,7 @@ import { PageTools, PageToolsSlot } from '../../../src/ui/shell/PageTools';
 import { ORIGIN } from '../../core/account/hub';
 import { address, mount } from '../calm/harness';
 import { makeApp } from '../harness';
+import { resized } from '../resize-observer';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -255,9 +256,11 @@ describe('the compact form of the period', () => {
     expect(button()).toHaveTextContent(/^30 Tage$/);
     expect(button()).toHaveAccessibleName('Zeitraum: 30 Tage');
     expect(button()).toHaveAttribute('aria-expanded', 'false');
-    // a touch target on a phone, the height of the switcher from `md`
+    // a touch target below `md`, from there the design's size, as the switcher (06-web.md section 12.3a)
     expect(button()).toHaveClass('h-11', 'min-w-11', 'md:h-9');
     expect(menu()).toBeNull();
+    // it names no ranges that are not there
+    expect(button()).not.toHaveAttribute('aria-controls');
     fireEvent.click(button());
     expect(button()).toHaveAttribute('aria-expanded', 'true');
     expect(menu()).toHaveAttribute('id', button().getAttribute('aria-controls'));
@@ -279,6 +282,53 @@ describe('the compact form of the period', () => {
     expect(screen.getByTestId('home.period.menu.30d')).toHaveFocus();
     fireEvent.click(button());
     expect(menu()).toBeNull();
+    expect(button()).not.toHaveAttribute('aria-controls');
+  });
+
+  /** The width shows the segmented control instead of the button, or the button again; jsdom has no container query. */
+  const widen = (wide: boolean) => {
+    screen.getByTestId('home.period.compact').style.display = wide ? 'none' : '';
+  };
+
+  it('closes when the width changes the form, and the focus goes to the other form, there and back', () => {
+    mount(<Period />, 'en', '/page?range=7d');
+    fireEvent.click(button());
+    // a width that leaves the form leaves the menu
+    act(resized);
+    expect(screen.getByTestId('home.period.menu.7d')).toHaveFocus();
+    widen(true);
+    act(resized);
+    expect(menu()).toBeNull();
+    expect(screen.getByTestId('home.period.7d')).toHaveFocus();
+    widen(false);
+    act(resized);
+    expect(menu()).toBeNull();
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    expect(button()).toHaveFocus();
+  });
+
+  it('finds the focus again that the browser took from the form that went', () => {
+    mount(<Period />);
+    fireEvent.click(button());
+    widen(true);
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
+    act(resized);
+    expect(menu()).toBeNull();
+    expect(screen.getByTestId('home.period.24h')).toHaveFocus();
+  });
+
+  it('takes no focus when the form changes while the focus is elsewhere', () => {
+    mount(<Period />);
+    act(() => button().focus());
+    act(() => button().blur());
+    widen(true);
+    act(resized);
+    expect(document.body).toHaveFocus();
+    act(() => screen.getByTestId('after').focus());
+    widen(false);
+    act(resized);
+    expect(screen.getByTestId('after')).toHaveFocus();
   });
 
   it('chooses with the arrow keys, and Escape closes it with the focus back on the button', () => {

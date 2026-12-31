@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-31), a decision of that day.
 It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (where the one period of the page stands), and with it the texts of [ADR-1189](1189-start-page-net-free.md) and [ADR-796](796-calm-pages.md) that name that place.
-Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): the layer of the place (decision 2), what the button announces (decision 3) and what the end of the loading leaves alone (decision 5).
+Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): the layer of the place (decision 2), what the button announces, its height and what a change of the form does (decision 3) and what the end of the loading leaves alone (decision 5).
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -34,11 +34,15 @@ Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): th
    The place takes the width the switcher and the header items leave and is a size container.
    From 24rem of it the period is the segmented control, below one button with the chosen range that opens the same ranges one below the other.
    From 27rem, the width of the longest texts of a language (German, 428 px), its ranges keep the 12 px at their sides; from 24rem to there they have 8 px (German, 380 px), each still at least 44 px wide.
-   So a long organization name counts as well as a narrow window, and nothing is measured in a script or moves after the first paint.
+   So a long organization name counts as well as a narrow window, and no script picks the form and nothing moves after the first paint.
    The ranges of the segmented control stand in one row and never wrap.
    The menu of the button and the one of the organization switcher close on a press or a focus outside of them (`web/src/ui/hooks/useLeave.ts`), so one of the two is open at a time and neither knows the other.
    A second click on the button closes its menu, also in a browser that gives a clicked button no focus.
-   The button has `aria-expanded` and `aria-controls` and no `aria-haspopup`.
+   When the width changes the form, an open menu closes, and a focus in the form that went moves to the other one: to the chosen range, or to the button.
+   A `ResizeObserver` only notices that change; the styles alone pick the form.
+   The button is 44 px high below `md` and 36 px from there, as the organization switcher beside it, also on a touch screen.
+   From `md` the sizes of the design hold (06-web.md §12.3a), and no control has another height for a coarse pointer.
+   The button is a disclosure: it has `aria-expanded`, names the menu with `aria-controls` while it is open, and has no `aria-haspopup`.
    What it opens is a radio group, and `aria-haspopup` can name only a menu, a list box, a tree, a grid or a dialog, so every value would announce a wrong popup.
    The radio group stays, because both forms are the same choice with the same keys.
 4. **The bar never wraps, nothing in it overlaps, and its parts give up width in a fixed order.**

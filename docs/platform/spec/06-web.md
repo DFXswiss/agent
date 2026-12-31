@@ -1121,6 +1121,7 @@ With less room, also because of a long organization name, it is one button with 
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
 The end of the loading of the page leaves an open menu and the focus in it alone.
+A width that changes the form closes the menu and moves a focus in the control to the form then shown: to the chosen range, or to the button.
 It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
 On other pages the charts keep a range switch of their own.
