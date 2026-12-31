@@ -841,6 +841,75 @@ def test_no_display_carries_the_name_of_a_verdict(
     assert not github.requests()
 
 
+REPORTED = {
+    "name": "agent/ci",
+    "status": "completed",
+    "conclusion": "success",
+    "details_url": "https://agent.invented.example/o/1/t/2?tab=ci",
+    "external_id": "0123456789ab",
+    "output": {"title": "agent/ci: passed", "summary": "[0123456789ab] 2 of 2 passed"},
+}
+
+
+def test_the_ci_controller_reports_its_checks_and_changes_them(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("coordinator").client("ci.checks", "DFXswiss/agent", tenant=TENANT)
+    client.request("POST", "/repos/DFXswiss/agent/check-runs", json={**REPORTED, "head_sha": HEAD})
+    client.request("PATCH", "/repos/DFXswiss/agent/check-runs/7", json=REPORTED)
+    assert [(call.method, call.path) for call in github.requests()] == [
+        ("POST", "/repos/DFXswiss/agent/check-runs"),
+        ("PATCH", "/repos/DFXswiss/agent/check-runs/7"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("agent/approval", "approval_forgery"),
+        ("Agent/Approval", "approval_forgery"),
+        ("agent/light-checks", "verdict_forgery"),
+        ("agent/migrations", "verdict_forgery"),
+        ("agent/hub", "verdict_forgery"),
+        ("release gate", "verdict_forgery"),
+        ("heavy test rows", "verdict_forgery"),
+        ("test", "verdict_forgery"),
+        (None, "body_refused"),
+    ],
+)
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_the_ci_controller_writes_no_other_verdict(
+    made: DfxAppProvider, github: GitHub, method: str, name: str | None, code: str
+) -> None:
+    """ADR-4550: the boundary of trust of `ci.checks` (`ci_checks.refusal`); nothing of it reaches GitHub."""
+    client = made.role("coordinator").client("ci.checks", "DFXswiss/agent", tenant=TENANT)
+    path, body = "/repos/DFXswiss/agent/check-runs", {**REPORTED, "name": name}
+    sent = (path, {**body, "head_sha": HEAD}) if method == "POST" else (f"{path}/7", body)
+    with pytest.raises(DfxAppError) as raised:
+        client.request(method, sent[0], json=sent[1])
+    assert raised.value.code == code
+    unnamed = {key: value for key, value in REPORTED.items() if key != "name"}
+    with pytest.raises(DfxAppError, match="body_refused"):
+        client.request("PATCH", f"{path}/7", json=unnamed)
+    assert not github.requests()
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", f"/repos/DFXswiss/agent/statuses/{HEAD}"),
+        ("POST", "/repos/DFXswiss/agent/check-suites"),
+        ("POST", "/repos/DFXswiss/agent/check-runs/7/rerequest"),
+        ("DELETE", "/repos/DFXswiss/agent/check-runs/7"),
+    ],
+)
+def test_the_operation_of_the_ci_controller_writes_check_runs_alone(
+    made: DfxAppProvider, github: GitHub, method: str, path: str
+) -> None:
+    client = made.role("coordinator").client("ci.checks", "DFXswiss/agent", tenant=TENANT)
+    with pytest.raises(DfxAppError):
+        client.request(method, path, json={"state": "success", "context": "agent/ci"})
+    assert not github.requests()
+
+
 def test_graphql_follows_the_operations_rules(made: DfxAppProvider, github: GitHub) -> None:
     reader = made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
     reader.graphql("query { rateLimit { remaining resetAt } }")

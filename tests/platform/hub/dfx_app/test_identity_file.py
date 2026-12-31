@@ -29,14 +29,16 @@ def test_the_shipped_file_names_the_one_app_dfx_agent_and_no_organization() -> N
         assert word not in text, word
 
 
-def test_only_the_approval_role_and_the_display_write_checks_and_no_writer_writes_statuses() -> None:
-    """ADR-3794: `run.display` holds the permission for the check runs that only show a run, and nothing else."""
+def test_only_the_approval_role_and_two_operations_write_checks_and_no_writer_writes_statuses() -> None:
+    """ADR-3794: `run.display` holds the permission for the check runs that only show a run; ADR-4550: `ci.checks` for
+    those of the hub's CI controller. Each holds nothing else, and `provider` binds the names of both."""
     found = identity.load()
-    display = found.operations["run.display"]
-    assert (display.role, display.graphql, display.protected) == ("coordinator", False, False)
+    named = {name: found.operations[name] for name in ("run.display", "ci.checks")}
+    for held in named.values():
+        assert (held.role, held.graphql, held.protected) == ("coordinator", False, False)
     for operation in found.operations.values():
         writes = {name for name, level in operation.permissions.items() if level == "write"}
-        assert ("checks" in writes) == (operation.role == "approval" or operation is display), operation.name
+        assert ("checks" in writes) == (operation.role == "approval" or operation.name in named), operation.name
         if operation.role == "writer":
             assert writes <= {"contents", "pull_requests", "workflows"}, operation.name
             assert operation.protected
@@ -90,6 +92,7 @@ CATALOGUE = {
     "merge.workflows": {"metadata": "read", "contents": "write", "pull_requests": "write", "workflows": "write"},
     "status.hub": {"metadata": "read", "statuses": "write"},
     "run.display": {"metadata": "read", "checks": "write"},
+    "ci.checks": {"metadata": "read", "checks": "write"},
     "status.release": {"metadata": "read", "statuses": "write"},
     "actions.dispatch": {"metadata": "read", "contents": "read", "actions": "write"},
     "actions.runs": {"metadata": "read", "actions": "write"},
@@ -178,6 +181,10 @@ def test_a_file_out_of_form_or_beyond_least_privilege_is_refused(change: dict[st
         ("run.display", {"graphql": True}, "ADR-3794"),
         ("run.display", {"permissions": {"metadata": "read", "checks": "read"}}, "ADR-3794"),
         ("run.display", {"permissions": {"metadata": "read", "checks": "write", "statuses": "write"}}, "ADR-3794"),
+        ("ci.checks", {"role": "writer"}, "ADR-4550"),
+        ("ci.checks", {"graphql": True}, "ADR-4550"),
+        ("ci.checks", {"permissions": {"metadata": "read", "checks": "read"}}, "ADR-4550"),
+        ("ci.checks", {"permissions": {"metadata": "read", "checks": "write", "statuses": "write"}}, "ADR-4550"),
         ("pull.comment", {"graphql": "yes"}, "true or false"),
         ("approval.check", {"extra": 1}, "keys"),
     ],

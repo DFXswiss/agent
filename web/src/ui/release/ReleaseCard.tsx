@@ -1,7 +1,8 @@
-// The person's approval keys for the one-step production release on a workgroup's pull request page, also while no
-// release pull request is open: an operator allowlists a key before it can approve. Only within the release flow of
-// DFXswiss/agent: it shows only to a person who holds a live release grant of that repository into `main`
-// in this workgroup (ADR-1660, `opensReleaseFlow`), and only while the hub serves merge requests.
+// The person's approval keys for the one-step production release: on the list of the open release pull requests while the
+// hub has the feature `pulls_one_page` on (ADR-1516 section 15), else on a workgroup's pull request page. It shows also
+// while no release pull request is open: an operator allowlists a key before it can approve. Only within the release flow
+// of DFXswiss/agent: it shows only to a person who holds a live release grant of that repository into `main` in this
+// workgroup (ADR-1660, `opensReleaseFlow`), and only while the hub serves merge requests.
 // Calm (ADR-796): the title and one control, which say what the card is for (C15); the approval keys open in a dialog
 // and are read only then. Every read goes through the Agent API.
 import { useCallback, useEffect, useState } from 'react';

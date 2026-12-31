@@ -293,6 +293,33 @@ describe('loadLinks', () => {
     expect(targets).toHaveLength(2);
   });
 
+  it('reads as many pages again as the list holds and shows them at once', async () => {
+    const t = await taskWorld();
+    const [first, second] = [await row(t), await row(t, { ref: { repo: 'a/b', number: 2 } })];
+    const key = listKey(t.wg, null);
+    const list = () => linkList(t.store.getState().pulls, key);
+    const held = await openLink(t.store, t.org, t.wg, 1, first.tag, first);
+    // two pages of rows, as a reader further down has them
+    const rows = Array.from({ length: 150 }, (_, index) => ({ ...held, tag: `t${index}` }));
+    listPage(t.store, key, rows, 'c2', true);
+    const asked: (string | null)[] = [];
+    t.client.on(listRoute(t), (_body, target) => {
+      const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
+      asked.push(cursor);
+      return cursor === null ? { items: [first], next_cursor: 'c1' } : { items: [second], next_cursor: 'c2' };
+    });
+    const lengths = new Set<number>();
+    const forget = t.store.subscribe(() => lengths.add(list().ids.length));
+    await loadLinks(t.context, t.org, t.wg, null, false, { again: true });
+    forget();
+    expect(asked).toEqual([null, 'c1']);
+    expect([...lengths]).toEqual([150, 2]);
+    expect(list()).toMatchObject({ status: 'ready', nextCursor: 'c2' });
+    // a list not read yet has its first page
+    await loadLinks(t.context, t.org, t.wg, TASK, false, { again: true });
+    expect(asked).toEqual([null, 'c1', null]);
+  });
+
   it('leaves out the rows of other tasks in a task list and records failures', async () => {
     const t = await taskWorld();
     const own = await row(t);
