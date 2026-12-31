@@ -1937,7 +1937,7 @@ owner (`agent_hub.attention.derive.served`, contracts/changes/ATTENTION-STATE.md
 stored, so a record of an older release reads with the same values, except a `done/idle` record of a task that never
 had a session, written before HOT-53, which `attention.recheck` re-derives once as `done/unstarted`, `none`/`todo`):
 `agent_state` the one state word of the task
-(`working`, `result`, `question`, `merge`, `pull`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; 06-web.md
+(`working`, `result`, `question`, `merge`, `pull`, `assigned`, `starting`, `failed`, `paused`, `unknown`, `closed`, `none`; 06-web.md
 §4.0), `since_kind` the words of its "since" line, `overview` (`working`, `waiting`, `no_agent`) and `situation` (the
 tiles of HOT-53) of an open task (both null for a closed one), `next_action` the next step a person may take (`answer`,
 `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`; null: none but opening the task; a
@@ -3345,7 +3345,7 @@ The answer and its rules are those of `contracts/changes/TASK-GLANCE.md`; the hu
 
 - Endpoint: `GET /v1/tasks/{task}/glance`
   - Right: task:read (`404 not_found` for an unknown task and one the caller may not read)
-  - Body / response: → `{glance}`: the task row, its attention record and usage totals, the state word (`working`, `waiting`, `done`, `failed`) with `state_since`, `last_step`, `waiting`, `model_id`, `subagents`, and `pulls` (at most 100, newest first) with `pulls_total`.
+  - Body / response: → `{glance}`: the task row, its attention record and usage totals, the state word (`working`, `waiting`, `done`, `failed`, `unknown`) with `state_since`, `last_step`, `waiting`, `model_id`, `subagents`, and `pulls` (at most 100, newest first) with `pulls_total`.
     Each pull request of a core repository (ADR-1137) the task is responsible for names its state, its reviews on the current head, CI, merge state, `reverted_by` and, once merged, its `stages` along its repository's release flow.
 
 The job `glance.stages` (`agent_hub.glance.check`) checks the stages of the merged pull requests at GitHub in the background with the hub's read-only GitHub App and stores them (`hub.core_pull_stage`); it finds reverts by GitHub's revert title (`hub.core_pull_revert`).
@@ -6261,10 +6261,11 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `uncounted` is the number of repositories of the setting without a current count, whose pull requests no row holds.
   - `state` is the first that holds of `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready` (`agent_hub.pulls.shown`).
     `sort=state` orders by the same sequence, then newest first.
-  - `waiting` needs Review 1 and Review 2 on the head without defects, for every author (ADR-1153); which reviews a merge needs is in `docs/a38.md`, "Which reviews Ready and a merge need".
+  - `waiting` and `ready` need each review that is due on the head without defects, for every author (ADR-1153; which one is due is said under `blockers`); which reviews a merge needs is in `docs/a38.md`, "Which reviews Ready and a merge need".
     A superseded pull request, a release one as well, that is otherwise ready is `waiting`, too, since `superseded` keeps it from its merge.
     So is one that only a condition of the hub's merge holds: `merge_hold` names it, stored by the job with the state, else null (contracts/changes/PULL-MERGE-HOLD.md).
   - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`.
+    A missing review is named, here and by `state`, only where it is due: none of a release pull request, and no Review 2 where the merge rule of the base lets it follow the merge (`agent_hub.automerge.mergerules`); defects a review found are always named.
   - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup.
   - `next` says who acts next, the same for every reader, derived with `work` by one function (`agent_hub.coordinator.nextstep.actor`):
     `session` (the responsible task has the work), `person` (only a person can go on), `author` (no task is responsible), `merge`, `ci` (`work` waits for the checks or for GitHub's merge state), `hub` (the hub has the step itself, also the merge of one with a `merge_hold`) or `release`.
@@ -7584,6 +7585,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `pull` (ADR-1517, only while the switch `open_pull_guard` is on): the undelivered orders `notice` and `start` of the guard of open pull requests whose session is the open task's newest main session, runs on the device and has ended its turn.
     Such an order is listed only while it holds: its pull request is open at the ordered head, waits for no person, and its task is not in the working mode `coordinator`.
     A task in the working mode `coordinator` that handed this pull request back counts as a task without the mode here (ADR-1417, addendum "The hand-back").
+    The text names the next step the order keeps (`hub.core_pull_order.next_step`, ADR-1517 section 10), where it keeps one.
     Each is one prompt with the hub's text, `id` the order's ID, `covers` that ID and then the mark of each refused row the text names or counts (`hub.core_pull_order.refused`), `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.

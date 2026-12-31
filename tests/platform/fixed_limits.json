@@ -1427,6 +1427,11 @@
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/openpulls/wakes.py": {
+   "LIMIT": "retry",
+   "MAX_TOTAL": "retry",
+   "MAX_WAKES": "retry"
+  },
   "src/agent_hub/operations/child_refusal.py": {
    "MAX_MODELS": "answer"
   },

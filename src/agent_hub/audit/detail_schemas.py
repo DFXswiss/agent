@@ -3714,7 +3714,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "step": [{"type": "string", "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task"]}],
+            "step": [
+                {
+                    "type": "string",
+                    "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task", "limit", "unheard"],
+                }
+            ],
+            "next_step": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
         },
         "required": ["pull_id", "number", "step"],
     },
