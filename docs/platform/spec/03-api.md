@@ -908,7 +908,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `refused` (also `expired` after one hour without a writer, `rights_lost`, `run_changed`, `no_open_pull` when the branch has another pull request by then, `led_by_other`, `repository_kept` when the hub coordinates by then a repository it did not at the request, or GitHub's answer `http_<status>`) or `unsettled` (GitHub may have taken it; never sent again).
     Right before the call, when it holds its token, it judges the claimed request once more as a whole - right, repository, pull request, slot and the attempt of a re-run - and ends it `refused` with that reason when it no longer applies (`base_mismatch` when the pull request got another base since the claim).
     While GitHub's answer does not decide on the repository yet (ADR-2842), the request stays `queued`; a claimed one of which nothing was sent then becomes `queued` again.
-    No event wakes that job, so what becomes of a request shows only after its next pass, a defect against [E-105](../KONZEPT.md#e-105).
+    That job runs by a timer and no event wakes it: that a queued request waits for the timer is a defect against [E-105](../KONZEPT.md#e-105).
     Audit `pr.workflow_run {event, action, reason}` with the acting agent
 - Endpoint: `GET /v1/orgs/{org}/workflow-run-requests/{request}` / `GET /v1/orgs/{org}/workflow-runs?repo=&branch=` **(contracts/changes/WORKFLOW-RUNS.md)**
   - Right: org:member / org:member
@@ -3319,7 +3319,7 @@ The answer and its rules are those of `contracts/changes/TASK-GLANCE.md`; the hu
 
 The job `glance.stages` (`agent_hub.glance.check`) checks the stages of the merged pull requests at GitHub in the background with the hub's read-only GitHub App and stores them (`hub.core_pull_stage`); it finds reverts by GitHub's revert title (`hub.core_pull_revert`).
 After a change it sends the frame `task` of every task linked to the pull request.
-That a stage changes only with a pass of this job is a defect against [E-105](../KONZEPT.md#e-105).
+That job runs by a timer and no event wakes it: that a change of a stage reaches the user by the timer is a defect against [E-105](../KONZEPT.md#e-105).
 A stage says only that the change is contained in the branch; the hub knows no deployment.
 Its share of the App's budget (ADR-1137 section 3): one pass every 150 s with at most 5 pull requests, each at most 5 GraphQL queries of about 1 point, so at most about 25 points a pass and 600 points an hour (with the pull reader's 4,320 at 120 pushes an hour, 4,920 of the 5,000).
 It runs only while the guard is `ok`: below 1,000 remaining points (`slow`) and while `throttled` it sends nothing and yields the budget to the pull reader, read again before every pull request.
@@ -3976,7 +3976,7 @@ Without such a session every further subscription counts as before.
 While the switch is off the field is absent.
 An answer without `part` also holds `overview` `{at,releases:[{at,gain_percent,free_percent}]\|null,tenths,urgency:{paused,lowest_free_percent,low_runs_again_at},tokens:{zone,day,prepared,providers:[{provider,today,average}]}}` (SUB-OVERVIEW, ADR-4570): the figures a small view shows, one set for all providers together, with the switch "Fable" off.
 The job `subscriptions.overview` computes them every 60 s per person into `hub.subscription_overview`; the request reads that row by its key and computes none of them, and `at` is when the job began to compute them.
-That these figures and those of `urgency_holds` above follow a change only with the next pass of their job is a defect against [E-105](../KONZEPT.md#e-105).
+That these figures and those of `urgency_holds` above follow the timer of their job and not the change itself is a defect against [E-105](../KONZEPT.md#e-105).
 `releases` are the next five moments within seven days at which the mean of the caller's subscriptions of `workspace` rises if nothing more is used, with the rise and the share afterwards, both with one decimal; a rise that rounds to zero counts with the next one, a subscription that does not recover without an action stays in the mean, and `null` means there is no figure.
 `tenths` are ten numbers: how many of these subscriptions stand from 0 to below 10 % and so on, 100 % in the last one.
 `urgency.paused` are the urgencies the pause rule stops for the caller's organizations now: those whose threshold a deciding kept figure is below and those of the tasks it still holds in the workgroups the caller reads.
@@ -4809,7 +4809,7 @@ row a reader does not see.
     A hub process keeps the bytes of the answer it read last, and the statement sends them only when the stored number or that time differs, so a request transfers and decodes the answer once per process and answer stored, and the database decides every time which answer is current.
     A hub that runs its jobs builds the answer once when it starts serving, outside every request, so the answer is stored before the first reader comes and the answer of an earlier release is replaced.
     A platform admin's read asks for the next build and keeps the answer current for 20 s after it: a new build begins once the newest build of any hub process is 3 s old by the database's clock, so a reader who polls every 15 s gets an answer whose `built_at` is at most 3 s and one build before the request; after that span without a reader nothing is built.
-    That a change reaches an open page only because the page asks again every 15 s, with no live frame for it, is a defect against [E-105](../KONZEPT.md#e-105).
+    That an open page learns of a change by asking again on a timer, with no live frame for it, is a defect against [E-105](../KONZEPT.md#e-105).
     The builds of every hub process begin at most once a second and never two at once (a session advisory lock), and the builder runs on a thread of its own, never on a thread of the requests.
     `built_at` names the hub time the answer was built for: a change committed to the database is in the answer once a build that began after it is stored, after at most two builds.
     The stored answer names the form of its fields (`fleet_store.FORM`), and a hub reads only one of its own form: an answer a release with other fields stored is never served.
@@ -6164,7 +6164,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `work` (`{kind, step, unknown, by, since, until, overdue}`, ADR-3368, contracts/changes/PULLS-NEXT-STEP.md) says what happens next on the pull request, who has the step, since when and until when.
     - `kind` is `running`, `ordered`, `waiting`, `owner` (only the owner's merge is missing), `idle` (none of these: nothing works on it) or `hidden` (its task lies in a workgroup the caller does not read).
     - The job `coordinator.next_steps` works it out every five seconds and stores it with the row (`hub.core_pull_shown`); the request reads the stored answer.
-      The frame `pulls` follows such a pass and not the event itself, a defect against [E-105](../KONZEPT.md#e-105).
+      The frame `pulls` is sent when such a pass changed something, and also by others, such as the pull reader for its own commits (`src/agent_hub/pulls/reader.py`).
+      That `work` itself follows the timer of the job and not the event is a defect against [E-105](../KONZEPT.md#e-105).
       A pull request without a first answer is in no list and in no figure yet; `work` is null only from a hub before #4386.
     - `since` and `until` are null where the hub does not know them; a step the contract does not list is `unknown`, with the hub's word in `unknown`.
     - Of a pull request of a covered repository (ADR-4518) it is always the step `not_core`: the platform shows it and starts nothing on it.
@@ -7239,7 +7240,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A booked link that left coverage (the pass wrote `hub.pr_link_outcome_compare.covered` false) takes the item again, except over a merge the hub booked; the same read finds it by the comparison's primary key (`completion._HELD`).
     Every other link takes the item's outcome as before, and while the switch is off every link does.
     Reconciliation: the hub's job `contexts.pulls_done` (every 60 s) applies the completion again to every open task whose pull requests all ended, on which no session runs or starts, whose attention record is `done` or `blocked`, which nobody reopened since its last outcome and that has no open obligation, so a task closes also when no report arrives after its agent went idle.
-    Where a pass of `contexts.pr_watch_outcomes` or `contexts.pulls_done` is what books an outcome or closes a task, the user sees it up to a minute late, a defect against [E-105](../KONZEPT.md#e-105).
+    Where a pass of `contexts.pr_watch_outcomes` or `contexts.pulls_done` is what books an outcome or closes a task, the event reaches the user by the timer of that job, a defect against [E-105](../KONZEPT.md#e-105).
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
   - Right: device:session

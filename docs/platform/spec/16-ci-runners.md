@@ -2172,7 +2172,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A pull
    request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
    head (`superseded`, their statuses become `error` "superseded by a newer head").
-   That the controller learns of a new head, a closed pull request and an ordered start only with this poll is a defect against [E-105](../KONZEPT.md#e-105).
+   That the controller learns of a new head, a closed pull request and an ordered start by the timer of this poll and not by the event is a defect against [E-105](../KONZEPT.md#e-105).
 2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull
    request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
    `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
@@ -2549,7 +2549,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The area seals the order - the key, the owner, the check, the head and the link - under the workgroup key (04-crypto.md section 4.11e) and hands it to the hub (`POST /v1/device/ci-placements`), which only stores the request (`requested`) and answers it.
    The hub's job `ciplace.place` (every 2 s, at most 20 rows a round, `agent_hub.ciplace.jobs`) places it on the first eligible device with room, outside the request; when none has room it ends the request `gone` with `no_room`, and the check runs on the controller's device as before.
    The area polls the request until the hub answers and keeps no deadline of its own (E-76: a device decides nothing): the bound is the hub's.
-   Both the job's pass and this poll delay the start of a check the user sees, a defect against [E-105](../KONZEPT.md#e-105).
+   That the request is placed by the timer of the job, and that the area learns by the timer of its poll what became of it, is a defect against [E-105](../KONZEPT.md#e-105).
    A request the job could not place within `UNPLACED_AFTER` (30 s, counted from the request or, for one a target refused, from its last placement) because another transaction held the placement lock for every try ends `gone` with `unplaced`; the job's step that ends it places nothing and takes no placement lock.
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
@@ -2648,7 +2648,7 @@ A pass starts the runs first and records the nights afterwards, so a record that
    The statement of every placement asks for that limit once more at its own time, so a run that passes it within a round gets no VM either, and the next round ends the job.
    The pull request names the reason beside each row of such a VM.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
-   That the end of a run reaches its pull request only with a pass of this job is a defect against [E-105](../KONZEPT.md#e-105).
+   That the end of a run reaches its pull request by the timer of this job and not by the event is a defect against [E-105](../KONZEPT.md#e-105).
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
