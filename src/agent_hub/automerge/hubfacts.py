@@ -4858,6 +4858,18 @@ def _noting(job: _Job) -> Iterator[tuple[dict[Ask, None], list[str], Used]]:
         ASKS.reset(noted)
 
 
+LINK_STATES_JOB = "contexts.link_states"
+"""The job that stores what the rows of linked pull requests show (`agent_hub.contexts.linkstates.JOB`; that area
+imports auto-merge)."""
+
+
+def _wake_link_states(built: Built | None) -> None:
+    """Wake `LINK_STATES_JOB` for the kept facts of a pull request from a fork: the row of its link then says that the
+    hub starts no checks for it (`PR-LINK-FORK`)."""
+    if built is not None and built.facts.get("fork") is True:
+        wake(LINK_STATES_JOB)
+
+
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
     """Build, keep and count the facts of one taken pull request (`build_due`). Facts during whose build a delivery said
@@ -4921,6 +4933,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         _note_uncomputed(state, (pull.repo_id, pull.number), built)
     if waited:
         wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
+    _wake_link_states(built)
     state.kept += 1
     if finished:
         state.finished.append((pull.repo_id, pull.number))

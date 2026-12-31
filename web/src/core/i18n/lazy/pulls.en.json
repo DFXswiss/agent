@@ -145,6 +145,7 @@
   "verdict.rejected": "Review rejected on {head}.",
   "verdict.outdated": "The branch has new commits since; the verdict does not cover them.",
   "fork": "\"Fix conflicts\" is not available here: the pull request comes from a fork, or its repository is no core repository.",
+  "fork-checks": "The branch is in a fork: the hub starts no light checks for it, so its heavy runs stay refused and the hub does not merge it. Create the branch in the repository itself and open the pull request from there. If no account of the task may write there, an admin enables the platform's GitHub App for this workgroup first.",
   "connect": "Connect GitHub to read the state of this pull request.",
   "fix": "Fix conflicts",
   "fix.sent": "Sent. The task's agent merges the base into the branch.",
