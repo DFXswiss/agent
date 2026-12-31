@@ -1,0 +1,142 @@
+"""The steps of a job that waits for no lock longer than a moment (ADR-4716 section 7).
+
+Nearly every writer of the hub takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) and holds it to its
+commit. A job whose steps waited for it without a bound held a thread of the job runner and a connection of the general
+pool all that time, so a few such jobs left no thread for the others. A job that uses `Turns` keeps these rules:
+
+- Every step runs in a transaction of its own that first bounds each of its lock waits (`bound`, PostgreSQL's
+  `lock_timeout` for that transaction alone). A step that finds a lock held longer is rolled back whole.
+- A pass ends after `REFUSALS` such steps, so it holds its thread and connection for less than a second of waiting. The
+  job then runs again after `AGAIN_S` to `AGAIN_MAX_S` (`agent_hub.jobs.wake`), not only after its interval.
+- The steps left over come first in the next pass, in the order they were refused, and each refusal lengthens the wait
+  of that step's next try (`WAITS_MS`). PostgreSQL grants a lock in the order of the waits, so a step whose wait grows
+  gets its turn also while the lock is never free.
+
+What is left over is kept in the process only and decides nothing but the order: each pass reads from the database what
+is due, so a restart loses the order and no work.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import OrderedDict
+from collections.abc import Hashable, Iterable, Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import psycopg
+
+from agent_hub.audit.chain import BRIEF_WAIT, AuditHeld
+from agent_hub.jobs.runner import wake
+
+WAITS_MS = (80, 80, 160, 320)
+"""The longest wait of a step for a lock by how often it was refused before, the last one for every further try: within
+the bound of a statement (ADR-1191)."""
+REFUSALS = 3
+"""The refused steps that end a pass."""
+AGAIN_S = 1.0
+"""The pause before the job runs again when a pass left steps over; it doubles with each such pass in a row."""
+AGAIN_MAX_S = 8.0
+"""The longest such pause: a pass looks at everything that is due, so passes in a row must not become a load."""
+REFUSED = (psycopg.errors.LockNotAvailable, AuditHeld)
+"""What a step raises when a lock was held longer than its bound."""
+KEPT_MAX = 10_000
+"""The most steps whose place is kept; one beyond it only loses its place in front."""
+
+
+def bound(connection: psycopg.Connection[Any], wait_ms: int) -> None:
+    """Bound every wait for a lock of the open transaction: a longer one raises `psycopg.errors.LockNotAvailable`."""
+    connection.execute(BRIEF_WAIT, (f"{wait_ms}ms",))
+
+
+class Turns[K: Hashable]:
+    """The left-over steps of the job `job` (module docstring), by the key of each step."""
+
+    def __init__(self, job: str) -> None:
+        self.job = job
+        self._lock = threading.Lock()
+        self._left: OrderedDict[K, int] = OrderedDict()
+        self._cuts = 0
+        """The passes in a row that left a step over (one job has one pass at a time)."""
+
+    def left(self) -> dict[K, int]:
+        """The steps left over, in their order, each with how often it was refused."""
+        with self._lock:
+            return dict(self._left)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._left.clear()
+        self._cuts = 0
+
+    @contextmanager
+    def round(self) -> Iterator[Round[K]]:
+        """One pass of the job; at its end the job is woken again when a step was left over."""
+        found = Round(self)
+        try:
+            yield found
+        finally:  # also when a step failed for another reason
+            self._cuts = self._cuts + 1 if found.cut else 0
+            if found.cut:
+                wake(self.job, after=min(AGAIN_S * 2 ** (self._cuts - 1), AGAIN_MAX_S))
+
+    def _refused(self, key: K) -> None:
+        with self._lock:
+            count = self._left.pop(key, 0)
+            if len(self._left) < KEPT_MAX:
+                self._left[key] = count + 1
+
+    def _passed_over(self, keys: Iterable[K]) -> None:
+        """Keep the steps a pass did not reach, behind those refused before."""
+        with self._lock:
+            for key in keys:
+                if len(self._left) >= KEPT_MAX:
+                    return
+                self._left.setdefault(key, 0)
+
+    def _done(self, key: K) -> None:
+        with self._lock:
+            self._left.pop(key, None)
+
+
+class Round[K: Hashable]:
+    """The steps of one pass (`Turns.round`)."""
+
+    def __init__(self, turns: Turns[K]) -> None:
+        self._turns = turns
+        self.refusals = 0
+        self.cut = False
+        """Whether a step was refused or not reached."""
+
+    def turns(self, keys: Iterable[K], *, whole: bool = True) -> Iterator[K]:
+        """`keys` with the left-over ones first, until `REFUSALS` steps of the pass were refused. With `whole` they are
+        everything that is due now, so the place of any other step is forgotten: it is no longer due."""
+        due = list(dict.fromkeys(keys))
+        left = self._turns.left()
+        known = set(due)
+        if whole:
+            for key in left:
+                if key not in known:
+                    self._turns._done(key)
+        ordered = [*(key for key in left if key in known), *(key for key in due if key not in left)]
+        for index, key in enumerate(ordered):
+            if self.refusals >= REFUSALS:
+                self.cut = True
+                self._turns._passed_over(ordered[index:])
+                return
+            yield key
+
+    @contextmanager
+    def step(self, key: K) -> Iterator[int]:
+        """One step: yields the bound of its lock waits in milliseconds, which the step's transaction sets first
+        (`bound`). A lock held longer ends the step here, after its transaction was rolled back, and it is left over;
+        every other failure is raised, and the step is not left over: the job's next pass finds what is due."""
+        tries = self._turns.left().get(key, 0)
+        try:
+            yield WAITS_MS[min(tries, len(WAITS_MS) - 1)]
+        except REFUSED:
+            self.refusals += 1
+            self.cut = True
+            self._turns._refused(key)
+        else:
+            self._turns._done(key)
