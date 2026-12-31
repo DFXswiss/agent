@@ -376,6 +376,7 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end",
         "POST /v1/orgs/{org}/milestones/{milestone}/cancel",
     ),
+    "operations_source": ("POST /v1/platform/ops-sources", "POST /v1/platform/ops-sources/{id}/retire"),
     "organization_log": ("POST /v1/orgs/{org}/log", "POST /v1/wraps"),
     "organization_new": ("POST /v1/orgs",),
     "invitation": ("POST /v1/orgs/{org}/invites", "POST /v1/orgs/{org}/invites/{id}/revoke"),

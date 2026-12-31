@@ -15,6 +15,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import LOG_POLICY
 from tests.platform.hub import subscription_addresses
 from tests.platform.hub.agents.route_parity_stage import Side, Stage
 from tests.platform.hub.agents.route_parity_table import Role
@@ -254,6 +255,20 @@ def github_account(stage: Stage) -> None:
     client = stage.actor.browser
     client.put("/v1/me/github-account", json={"account_id": 101})
     client.post(f"/v1/orgs/{stage.scene.org}/person-pulls", json={"repo": "DFXswiss/example", "number": 41})
+
+
+@case("writer")
+def operations_source(stage: Stage) -> None:
+    """A source of the operations page (ADR-4755), registered and retired by a platform operator. The source is the
+    person's (`created_by`), and its token is answered to whoever registered it."""
+    platform = stage.desk.fleet.platform
+    stage.desk.fleet.execute("UPDATE hub.device SET features = array_append(features, %s)", LOG_POLICY)
+    platform.ensure_root()
+    platform.post({"type": "role_grant", "subject": stage.person.id, "role": "operator"})
+    client, path = stage.actor.browser, "/v1/platform/ops-sources"
+    body = {"kind": "hub_env", "name": "hub-env-a", "origin": "https://hub-a.example"}
+    made = client.post(path, json=body).json()
+    client.post(f"{path}/{made.get('id')}/retire", json={})
 
 
 @case("admin")
