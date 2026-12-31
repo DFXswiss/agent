@@ -138,18 +138,23 @@ def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[
 
 END_APART = (
     "UPDATE hub.core_check k SET status = g.status, conclusion = g.conclusion, completed_at = g.as_of,"
-    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s)"
+    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s),"
+    " name = CASE WHEN EXISTS (SELECT 1 FROM hub.core_check o WHERE o.repo_id = k.repo_id AND o.head_sha = k.head_sha"
+    " AND o.kind = k.kind AND o.workflow = k.workflow AND o.id <> k.id AND (o.name = g.name OR (k.name <> g.name"
+    " AND o.id < k.id))) THEN k.name ELSE g.name END"
     " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id"
     " AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s AND k.repo_id = r.id"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
     " AND k.status <> 'completed' AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
     " AND k.github_id <> ALL(%(besides)s::bigint[]) AND (k.updated_at <= g.as_of OR"
     " ((k.updated_at IS NULL OR k.updated_at = k.started_at) AND g.written_at > k.read_at))"
-    " RETURNING k.id, g.app_id, g.app_slug, k.name, g.suite_id"
+    " RETURNING k.id, k.github_id, g.app_id, g.app_slug, g.name, g.suite_id, k.name <> g.name"
 )
 """End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
 `besides`. An end from before GitHub opened the run again ends nothing: the row's time then lies after it (`Ended`).
-Where the row has no time but the start's, an end that came after the row was written counts, whatever its time."""
+Where the row has no time but the start's, an end that came after the row was written counts, whatever its time. The row
+takes the name the end gives the run; where an earlier version of the hub left the run a second row, one of the two does
+and the other one keeps the old name, which the last column says."""
 TICK = timedelta(microseconds=1)
 """How far the time of a run GitHub opened again lies after its last end: every later end is newer, that one is not."""
 ENDED = (
@@ -210,25 +215,31 @@ PROVE = (
 not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one)."""
 
 
-def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]) -> bool:
+def end_apart(
+    connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]
+) -> dict[int, bool]:
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
-    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; True where a row changed. GitHub's
-    lists may leave such a run out, and its start may be handed over after its end, so no answer and no delivery would
-    end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run again, which then
-    ends by a later end alone (`END_APART`). The end decides what the run is: one that proves its App moves to the row
-    of a proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row."""
+    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; the runs it ended, each with whether
+    it is a proven check now. GitHub's lists may leave such a run out, and its start may be handed over after its end, so
+    no answer and no delivery would end it. The runs `besides` stay: the answer decides over them, and GitHub may open an
+    ended run again, which then ends by a later end alone (`END_APART`). The end decides what the run is and what it is
+    called: one that proves its App moves to the row of a proven run (`PROVE`), and a display of the hub
+    (`display.shown`) is no check and loses its row, as a second row under an old name does."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
-    ended = connection.execute(END_APART, asked).fetchall()
+    found = connection.execute(END_APART, asked).fetchall()
+    ended: dict[int, bool] = {}
     gone = []
-    for row_id, app_id, slug, name, suite in ended:
-        if display.unproven(app_id, slug):
+    for row_id, run, app_id, slug, name, suite, second in found:
+        ended.setdefault(run, False)
+        if display.unproven(app_id, slug) and not second:
             continue
-        if not display.shown(app_id, slug, name):
+        if not second and not display.shown(app_id, slug, name):
             connection.execute(PROVE, {"id": new_id(now), "row": row_id, "suite": suite})
+            ended[run] = True
         gone.append(row_id)
     if gone:
         connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
-    return bool(ended)
+    return ended
 
 
 def _row_key(pair: Pair) -> str:

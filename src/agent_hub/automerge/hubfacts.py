@@ -3952,22 +3952,22 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     # the list says all about the runs it names
     end_apart(connection, pull.repo_id, sha, now, besides=listed.keys())
     held = connection.execute(
-        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at FROM hub.core_check"
+        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at, started_at FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' ORDER BY id FOR UPDATE",
         (now, pull.repo_id, sha),
     ).fetchall()
-    fresh = {ident for _, _, _, ident, newer, _, _ in held if newer}
+    fresh = {ident for _, _, _, ident, newer, *_ in held if newer}
     judged = listed.keys() - fresh
     unfinished = {run["id"] for run in runs if run.get("id") in judged and run["status"] != "completed"}
     ends = ended_runs(connection, pull.repo_id, sha, unfinished, now)
     times = {ident: end.again for ident, end in ends.items() if end.again is not None}
     gone: list[UUID] = []
     left: dict[int, set[tuple[str, str]]] = {}
-    for row_id, workflow, name, ident, _, state, at in held:
+    for row_id, workflow, name, ident, _, state, at, started in held:
         if ident not in judged:
             continue
         if at is not None:
-            kept = at + TICK if ident in unfinished and state == "completed" else at
+            kept = max(at, started or at) + TICK if ident in unfinished and state == "completed" else at
             times[ident] = max(kept, times.get(ident, kept))
         apart = workflow.startswith(derive.APART)
         if apart is not (ident in doubted) or name != listed[ident]:

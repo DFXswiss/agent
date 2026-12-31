@@ -36,7 +36,7 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   A run that does not prove who posted it (`agent_hub.dfx_app.display.apart`) gets a row of its own and counts beside
   the others of its name (`derive.apart`), so it neither takes nor hides another App's result. A later delivery of the
   run may prove it, or take the proof back: then the run moves to the row it now belongs to, the run it had replaced in
-  the old one comes back (`_uncover`), and the pull requests of the head get a new `changed_at`. Then the CI rollup
+  the old one comes back (`uncover`), and the pull requests of the head get a new `changed_at`. Then the CI rollup
   (`agent_hub.pulls.derive`) of every pull request and listed branch with that head is computed again. A suite is named
   by its app and a new one is stored with workflow `''`, so the suites of one app on one head (one per GitHub Actions
   workflow) share one row, the newest suite wins; suites do not count in the rollup, and the reader writes the workflow

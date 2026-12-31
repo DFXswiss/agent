@@ -89,7 +89,13 @@ def _superseded(row: CheckRow, other: CheckRow) -> bool:
     )
 
 
-def counted_results(rows: Iterable[CheckRow], answer: Iterable[CheckRow] = ()) -> list[str | None]:
+def newest(rows: Iterable[CheckRow]) -> list[CheckRow]:
+    """Every one of the `rows` but a run a newer run of its name among them supersedes."""
+    found = list(rows)
+    return [row for row in found if not any(_superseded(row, other) for other in found)]
+
+
+def counted_results(rows:Iterable[CheckRow], answer: Iterable[CheckRow] = ()) -> list[str | None]:
     """The results of the rows of one head that count in the rollup: every row but a run a newer run of its name
     supersedes (module docstring). The checks of GitHub's `answer` count beside the rows: GitHub has left out itself
     what a newer run of the list replaced, so only a run of the `rows` supersedes one of them."""
