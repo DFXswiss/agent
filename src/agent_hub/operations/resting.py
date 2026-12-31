@@ -23,7 +23,8 @@ rest and that nothing keeps:
 
   and two only the hub knows: its device failed within a turn (`INTERRUPTED_SQL`), and an instruction it gave runs
   (`subagent.instruct`, `accepted` or `executing`), which may be one for this very child on its way here;
-- the child itself is kept while an instruction routed to it is open.
+- the child itself is kept for the same reasons: an instruction routed to it is open, or its own turn is continued
+  later (`_KEPT`).
 
 What only the child's device can see - an instruction being handed over, a person's terminal at the child - that device
 still checks itself before it ends the child (`agent_runner.subagents.turns.Turns.release`).
@@ -64,7 +65,8 @@ def _open_prompt(session: str) -> str:
 
 
 _CUT = (
-    f"(s.state_reason IN ({_quoted(PAUSES)}) AND COALESCE((SELECT p.state = 'working' OR (p.state = 'idle'"
+    f"(COALESCE(s.state_reason, '') IN ({_quoted(PAUSES)})"
+    " AND COALESCE((SELECT p.state = 'working' OR (p.state = 'idle'"
     f" AND (COALESCE(p.reason, '') IN ({_quoted(MODEL_STOP_REASONS)})"
     f" OR n.at < p.at + interval '{CUT_SECONDS} seconds'))"
     " FROM hub.session_transition p JOIN hub.session_transition n ON n.session_id = p.session_id AND n.seq = p.seq + 1"
@@ -85,8 +87,8 @@ _KEPT = (
 RESTING_SQL = (
     "WITH RECURSIVE chain (child, id) AS ("
     " SELECT c.id, c.parent_session_id FROM unnest(%s::uuid[]) w(id)"
-    " CROSS JOIN LATERAL (SELECT s.id, s.parent_session_id, s.state FROM hub.session s WHERE s.id = w.id LIMIT 1) c"
-    f" WHERE c.state = 'suspended' AND c.parent_session_id IS NOT NULL AND NOT {_open_prompt('c.id')}"
+    " CROSS JOIN LATERAL (SELECT s.id, s.parent_session_id, s.state = 'suspended' AND s.parent_session_id IS NOT NULL"
+    f" AND NOT {_KEPT} AS rests FROM hub.session s WHERE s.id = w.id LIMIT 1) c WHERE c.rests"
     " UNION SELECT chain.child, a.parent_session_id FROM chain"
     " CROSS JOIN LATERAL (SELECT s.parent_session_id, s.state FROM hub.session s WHERE s.id = chain.id LIMIT 1) a"
     " WHERE a.state = 'suspended' AND a.parent_session_id IS NOT NULL)"
@@ -100,7 +102,8 @@ RESTING_SQL = (
 prompts are not read here (`of`). The chain goes up from the child and ends above an ancestor that does not merely rest
 `suspended`; `UNION` ends it in any case. Every session is a lateral subquery with `LIMIT 1`: one probe of
 `session_pkey` each, which the planner can neither pull up nor turn into a scan of `hub.session`, whatever it guesses
-for the rows of a recursive query. The other reads are index probes per suspended ancestor: `session_transition_pkey`,
+for the rows of a recursive query. The other reads are index probes per child and suspended ancestor:
+`session_transition_pkey`,
 `child_prompt_session` and the partial index `operation_task_running`, whose literal states `LIVE_SQL` names."""
 
 

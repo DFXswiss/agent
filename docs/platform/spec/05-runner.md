@@ -1511,7 +1511,8 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    - its turn is continued later: after a model error (`retry_wait_until`), after a credit or model pause that cut it, or after its device failed;
    - an instruction it gave (`subagent.instruct`) is `accepted` or `executing`.
 
-   The hub does not name a child to which an open instruction is routed.
+   The hub does not name a child to which an open instruction is routed, nor one whose own turn is continued later for the same reasons.
+   The device likewise keeps a child with an open prompt or a continuation of its own, whatever its parent does.
    The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
    Without the field - an older hub, no device state yet - such a child holds the VM as before.
    A resting child does not keep the VM
@@ -1533,6 +1534,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    after its sessions rest, nested children included: a child rests the hub's decision `idle.session_s` (ADR-820) after its
    last turn and its parent the same time after its own (or at once when the parent is idle on this VM).
    For a parent on another device the bound is the next device state after the hub's decision plus one pass (≤ 60 s).
+   The release reads the newest device state again, so a parent that resumed or an instruction listed since then keeps the child.
    An instruction that arrives after the child's end is refused `not_found`, never lost silently.
    The VM then
    moves in that pass unless one of the other holds and steps of this section keeps it (checkpoints, `capacity`,

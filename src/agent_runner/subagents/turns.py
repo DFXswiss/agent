@@ -103,8 +103,8 @@ def released_ping_id(child_session_id: str, ref: str) -> str:
 
 
 async def kept_parents(conn: Any) -> set[str]:
-    """The sessions whose children are not ended for a VM move (addendum PR-540): those a prompt waits to resume
-    (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn the
+    """The sessions that are not ended for a VM move, nor their children (addendum PR-540): those a prompt waits to
+    resume (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn the
     platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model pause
     (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
     `model.retry`)."""
@@ -375,16 +375,18 @@ class Turns:
         self, conn: Any, vm_id: str, child_id: str, kept: set[str]
     ) -> tuple[LocalSession, LocalSession | None, Instruction | None] | None:
         """The child, its parent and its newest instruction when it is `suspended` on `vm_id` - its last turn ended,
-        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits), its
-        parent is not kept (`kept_parents`; the parent's own state is the caller's judgement) and every
+        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits), neither
+        it nor its parent is kept (`kept_parents`: a continuation of its own turn, also of one a person typed, would
+        be lost with it; the parent's own state is the caller's judgement) and every
         ancestor above the parent rests as well: not kept, and `suspended`, ending or ended (a working
         grandparent may instruct the parent, which may instruct the child; above an ancestor that ends, everything
         ends); None otherwise, also while a person's terminal is connecting to the child (`terminal.attached`: it is
         being woken for that person, KONZEPT E-56). A parent or an ancestor without a row here - it runs on another
         device, or its row is gone - rests only by the hub's word (`_hub_rests`); the parent is None then."""
         child = await records.get(conn, child_id)
-        connecting = child_id in attached.sessions()
-        if connecting or child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
+        if child_id in kept or child_id in attached.sessions():
+            return None
+        if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
             return None
         parent = await records.get(conn, child.parent_id)
         ancestor = parent

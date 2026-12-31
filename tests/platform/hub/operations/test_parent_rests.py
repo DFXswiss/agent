@@ -139,7 +139,19 @@ def _routed(ops: Ops, _task: str, parent: str, child: str) -> None:
     _set(ops, parent, "stopped")  # so the open prompt of the child alone decides
 
 
-@pytest.mark.parametrize("keep", [_prompted, _retrying, _interrupted, _instructs, _routed])
+def _child_retrying(ops: Ops, task: str, _parent: str, child: str) -> None:
+    """The child's own turn is continued later: a parent that rests, or that the hub does not know, changes nothing."""
+    _retrying(ops, task, child, child)
+    ops.desk.execute("UPDATE hub.session SET parent_session_id = %s WHERE id = %s", new_id(), child)
+
+
+def _child_interrupted(ops: Ops, task: str, _parent: str, child: str) -> None:
+    _interrupted(ops, task, child, child)
+
+
+@pytest.mark.parametrize(
+    "keep", [_prompted, _retrying, _interrupted, _instructs, _routed, _child_retrying, _child_interrupted]
+)
 def test_a_child_somebody_may_still_instruct_is_not_named(ops: Ops, keep: Callable[[Ops, str, str, str], None]) -> None:
     task, parent, child = _resting(ops)
     assert _named(ops) == {child}
@@ -173,13 +185,17 @@ def test_an_interruption_and_an_instruction_that_ended_keep_nothing(ops: Ops) ->
         (("idle", None), CUT_SECONDS + 1, True),  # it rested before the pause: only a prompt wakes it
     ],
 )
-@pytest.mark.parametrize("pause", ["credit_exhausted", "model_quota_exhausted"])
+@pytest.mark.parametrize(
+    ("pause", "whose"),
+    [("credit_exhausted", "parent"), ("model_quota_exhausted", "parent"), ("credit_exhausted", "child")],
+)
 def test_a_pause_keeps_the_child_only_when_it_cut_a_turn(
-    ops: Ops, pause: str, before: tuple[str, str | None], seconds: int, rests: bool
+    ops: Ops, pause: str, whose: str, before: tuple[str, str | None], seconds: int, rests: bool
 ) -> None:
     _task, parent, child = _resting(ops)
+    paused = parent if whose == "parent" else child
     [(newest,)] = ops.desk.rows(
-        "SELECT coalesce(max(seq), 0) FROM hub.session_transition WHERE session_id = %s", parent
+        "SELECT coalesce(max(seq), 0) FROM hub.session_transition WHERE session_id = %s", paused
     )
     now = ops.hub.clock()
     for step, (state, why, at) in enumerate(
@@ -188,12 +204,12 @@ def test_a_pause_keeps_the_child_only_when_it_cut_a_turn(
         ops.desk.execute(
             "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
             " VALUES (%s, %s, %s, %s, %s, %s)",
-            parent,
+            paused,
             step,
             state,
             why,
             at,
             at,
         )
-    _set(ops, parent, "suspended", pause)
+    _set(ops, paused, "suspended", pause)
     assert _named(ops) == ({child} if rests else set())

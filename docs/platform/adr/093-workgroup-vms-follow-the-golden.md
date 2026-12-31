@@ -756,7 +756,14 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
 
    The hub cannot read whether a pause cut a turn, so it takes one for a cut when the session was `working` before it, had ended its turn on a model error, or was `idle` for less than 60 seconds.
    A wrong guess there only keeps the child for longer.
+   The same reasons keep the child when they are its own: a turn of the child that is continued later would be lost with it.
+   They have no time limit, so a parent that is unknown never releases a VM by itself.
+   The device reads its own store for them too (`kept_parents`), now also for the child itself.
 4. **What the device still checks** right before the end: an instruction listed for the child or being handed over, its newest instruction's turn, the child's lock, a person's terminal, and every ancestor it knows itself.
+   It reads the newest device state again for this, under the child's lock, not the one the switch judged by.
+   A parent that resumes in between takes the word back with the next device state, and its instruction does so from its acceptance on, before it is routed.
+   What is left is the time a device state needs to arrive: an instruction accepted in it finds the child ended and fails `not_found`, and the parent still reads the last result.
+   So the parent learns it, and no instruction is lost silently.
 5. **The end is the one of the addendum PR-540** (`Turns.release`), with nothing new for the parent to handle.
    The hub lists the child `stopped` to the parent's device, which sends the parent a `subagent.finished` notice of its own for this end, without waking it.
    `get_subagent_result` answers `stopped` with the last result, and a later instruction is refused `not_found`.
@@ -775,4 +782,4 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
   So the hub and the runners may be released in either order.
 - The device state runs one statement more for a device with a suspended child, by primary keys and partial indexes, and none for a device without one.
 - The conversation and the workspace of such a child are lost with its VM, as the addendum PR-540 accepts.
-- Tests: `tests/platform/hub/operations/test_parent_rests.py` (the hub's decision with every reason), `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py` (the end and what the parent learns), `tests/platform/runner/vm/test_golden_switch.py` and `test_vm_replace.py` (the switch and the missing instances).
+- Tests: `tests/platform/hub/operations/test_parent_rests.py` (the hub's decision with every reason), `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py` (the end, what the parent learns, and one pass that retires the VM and its golden), `tests/platform/runner/vm/test_golden_switch.py` and `test_vm_replace.py` (the switch and the missing instances).
