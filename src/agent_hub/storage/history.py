@@ -805,6 +805,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # whether the hub leads the pull requests of a workgroup (20261228084800_wg_hub_leads): overwritten by its next
         # change (coordinator/hubleads.py), switching off keeps the row
         "wg_hub_leads": (Kept(WG, ("wg_id",)),),
+        # a question for figures of the pull request process (20261231080000_coordinator_figures): each try of its
+        # job and its end are updates, the answer is written once; asked again it is a new row
+        "coordinator_figures": (Kept(WG, ("id",)),),
         # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
         "auto_merge_order": (Kept(WG, ("id",)),),
         # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
@@ -1006,8 +1009,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
-        # nothing but its times keeps nothing
-        "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
+        # nothing but its times keeps nothing (`proven_at`: 20261231132600_core_pull_facts_proven_at)
+        "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at", "proven_at")),),
         # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
         # changes nothing but its times keeps nothing; the number of the blockers never changes without them
         # (20261229125830_decision_blockers_total), and what the page shows of facts too old to decide on decides
