@@ -2935,6 +2935,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `reconciled_at` is the start of the newest complete reading of its open pull requests, `interval_seconds` and `due_at` its lane and next reading.
     Since migration `20261231013000_covered_follow_up`: `incomplete_since` timestamptz NULL, the start of a reading whose list GitHub answered and that still lacks the first full read of a pull request the hub did not hold; null once a reading is complete.
     While it is set the repository has no current count.
+    Since migration `20261231160000_covered_told`: `archive_told_at` timestamptz NULL, when the hub received the newest `repository` delivery of the actions `archived` or `unarchived` it took over for the repository; `archived` holds its word.
+    The list of what the installations reach changes `archived` only with an answer GitHub was asked for at least 60 s after that time (`agent_hub.pulls.covered.repos.TOLD_SECONDS`).
     None of the four tables references a table of the core repositories, and only a display reads them.
     Since migration `20261231064500_created_pulls` ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): `only_created` boolean, default false.
     It is true for a repository no owner webhook covers, of which the hub keeps only the pull requests the platform created; the job `pulls.covered_created` writes such a row.
@@ -2955,6 +2957,13 @@ The backup exports none of them: a restored hub projects its audit again.
     Since migration `20261231150000_created_pulls_follow_up`: index `covered_pull_reopened` (`org_id`, `closed_at`) of its closed rows, for the reader's question whether one is open again.
     The job `pulls.covered_created` writes such a row before GitHub was asked, with an `updated_at` of 1970, a title that says so and the registered head or 40 zeros.
     `responsible_task` is for display only; no row of `core_pull_task` is written.
+    Since migration `20261231160000_covered_told`: `generation` bigint (>= 0, default 0), the turn of the `pull_request` delivery that wrote the row last, 0 while none did.
+    A full read writes its answer only while the number is the one it found when GitHub was asked, since `updated_at` does not tell a delivery from an answer of the same second.
+    The sequence `covered_turn` (writer USAGE, the same migration) gives the turns: a delivery takes the next one, and a reconciliation takes one before it asks GitHub for a repository's list, so a list never reopens a row a delivery ended after that list was asked for (`agent_hub.pulls.covered.store.write_unread`); it only grows.
+    A restore sets it to the highest restored `generation` (`TURNS` in `agent_hub.backup.restore`), so the turns of a restored hub stand above every restored row.
+    A writer that finds no row of a pull request holds its place by an advisory lock of the transaction and looks again (`store.found`), so of two first writers the second finds the first one's row and its `generation`.
+    When GitHub's ID of the repository's name changes, another repository took the name: the rows held under it are ended and get an `updated_at` of 1970 and the `generation` 0 (`store.OTHER`), so the new repository's pull request of the same number is written by its first delivery or read.
+    Their checks, merge state and reviews are cleared with it.
     No text of a comment or a review and no code is stored (E-67).
     Never deleted; every change is kept in `row_history` (trigger `covered_pull_history`, E-66), except one of `responsible_task`, `changed_at`, `read_at`, `asked_at` or `due_at` alone.
     Exported with its organization.
@@ -4505,7 +4514,9 @@ the hub's `until` and `dfx_choice`, kind `switch`); FIX-02 (migration 0041): `tu
 limit ended and their continuation (`not_before`, migration `20261210235037_retry_not_before`: the provider's
 `Retry-After` after the refusal, before which the continuation is never due while the session stays on that access;
 `not_before_seq` the access order the refusal came under, or the first one seen after it when that was not known; only a newer order releases it;
-migration `20261231100500_turn_retry_login`: also the turn of a subagent a refused login ended, `stop_error` `authentication_failed`), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
+migration `20261231100500_turn_retry_login`: also the turn of a subagent a refused login ended, `stop_error` `authentication_failed`;
+migration `20261231193500_turn_retry_login_attempts`: `login_attempts`, the continuations after a refused login, apart from `attempts`,
+and `undecided`, a refused login read before the first device state, which names the hub's schedule), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migrations `20261231130500_billing_item`, `20261231165000_billing_item_sharers`):
 `billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`)
