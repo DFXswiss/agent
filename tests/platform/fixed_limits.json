@@ -1424,6 +1424,7 @@
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
+   "LIMIT": "retry",
    "MAX_TOTAL": "retry",
    "MAX_WAKES": "retry"
   },
