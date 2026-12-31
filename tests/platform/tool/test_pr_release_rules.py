@@ -1,6 +1,6 @@
-"""`pr release-rules` (ADR-4767, `agent_platform.prrules`) against hub doubles: the tool passes the release of exactly one
-pull request at exactly one head to the hub, repeats every refusal of the hub in its words, waits for the read of the
-right and never decides itself. Nothing here talks to GitHub."""
+"""`pr release-rules` (ADR-4767, `agent_platform.prrules`) against hub doubles: the tool passes the release of exactly
+one pull request at exactly one head to the hub, repeats every refusal of the hub in its words, waits for the read of
+the right and never decides itself. Nothing here talks to GitHub."""
 
 from __future__ import annotations
 

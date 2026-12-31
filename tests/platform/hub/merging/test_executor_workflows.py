@@ -60,8 +60,8 @@ def queued(checkpoints: Checkpoints, number: int, engine: Engine) -> str:
 
 
 def kept(checkpoints: Checkpoints, number: int, facts: dict[str, Any], head: str = HEAD, base: str = "develop") -> None:
-    """The hub's kept facts of pull request `number`, built at `head` against `base`; it changes no rules document unless
-    `facts` say so (ADR-4767)."""
+    """The hub's kept facts of pull request `number`, built at `head` against `base`; it changes no rules document
+    unless `facts` say so (ADR-4767)."""
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"

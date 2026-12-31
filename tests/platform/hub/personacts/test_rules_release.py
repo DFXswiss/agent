@@ -3,7 +3,8 @@
 - An admin of the repository on GitHub releases exactly one pull request at exactly one head, in the browser, through
   their local agent or through their hosted orchestrator; anybody else, and every session, is refused.
 - The merge executor writes no merge of rules documents without that release, whoever or whatever ordered it, and none
-  of rules documents mixed with other files at all: before the assessment is trusted, at the send and in the merge queue.
+  of rules documents mixed with other files at all: before the assessment is trusted, at the send and in the merge
+  queue.
 - A release counts for no other pull request and no other head, and only while the right `admin` is kept and young.
 
 Red on the old state: there was no such condition; every order, grant and owner merged a change of the rules."""

@@ -189,7 +189,7 @@ AUTO_MERGE_PERSON = {
     "release_base": "the hub merges no release by itself: a person merges it",
     "base_not_allowed": "the hub merges nothing into this base by itself: a person merges it",
     "protected_path": "it changes a protected path, or the hub could not rule that out: a person merges it",
-    "rules_release": "it changes rules documents: a person who is an admin of its repository releases it (pr release-rules)",
+    "rules_release": "it changes rules documents: an admin of its repository releases it (pr release-rules)",
 }
 """Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
 from merging and no person."""

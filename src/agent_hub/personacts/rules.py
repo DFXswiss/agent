@@ -17,9 +17,9 @@ It is refused with `409 conflict` and a reason, in this order:
 - `rules_mixed`: the head changes other files too; no release helps.
 - `rules_unchanged`: the head changes no rules document, so there is nothing to release.
 
-A draft may be released: a release counts for its head, not for a state. The same release again changes nothing. A row is
-never changed or deleted; a new head ends what it counts for. It lifts `rules_release` alone: reviews, checks and every
-other condition hold the merge as before. No request reads GitHub (E-93).
+A draft may be released: a release counts for its head, not for a state. The same release again changes nothing. A row
+is never changed or deleted; a new head ends what it counts for. It lifts `rules_release` alone: reviews, checks and
+every other condition hold the merge as before. No request reads GitHub (E-93).
 """
 
 from __future__ import annotations

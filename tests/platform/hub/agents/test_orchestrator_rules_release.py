@@ -1,5 +1,5 @@
-"""MIG-01 for migration 20261231140600_orchestrator_rules_release (ADR-4767): it applies on the previous schema with data.
-Every task and session whose snapshot is the built-in `orchestrator` with the types of ADR-2925 gets
+"""MIG-01 for migration 20261231140600_orchestrator_rules_release (ADR-4767): it applies on the previous schema with
+data. Every task and session whose snapshot is the built-in `orchestrator` with the types of ADR-2925 gets
 `github.release_rules` and keeps its read reach; a snapshot of that name with other operation types, every other profile
 and a missing snapshot stay as they are; the old snapshots are kept; a second run changes nothing."""
 

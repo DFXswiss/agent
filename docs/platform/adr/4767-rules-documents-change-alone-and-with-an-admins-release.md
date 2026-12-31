@@ -1,7 +1,9 @@
 # ADR-4767: Rules documents change alone and with an admin's release
 
 Status: Accepted (2026-12-31), on the owner's order of that day.
-It amends [ADR-695](695-auto-merge-per-task-and-pull-request.md) sections 3 and 4, [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 2 and 4, [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) and [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md): two more conditions hold every merge of the hub, and nothing those decisions grant covers them.
+It amends [ADR-695](695-auto-merge-per-task-and-pull-request.md) sections 3 and 4, [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 2 and 4.
+It also amends [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) and [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md).
+Two more conditions hold every merge of the hub, and nothing those decisions grant covers them.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93), [E-102](../KONZEPT.md#e-102)
 - Deviates from DESIGN.md: no
@@ -47,15 +49,19 @@ It holds for every repository, and no organization, repository or person can set
 - `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release` with the head stores it in `hub.rules_release`: the person, their GitHub account, the repository, the number, the head, the time, and the agent or session it came through.
   The audit row is `pr.rules_release`.
   The hub deletes no release and changes none (rule E-66).
-- **Who.** The person is the user of the signed request, never a name an agent hands over.
+- **Who.**
+  The person is the user of the signed request, never a name an agent hands over.
   They count as an admin only when GitHub gives their confirmed account the role `admin` in this repository, as the hub read it itself in the last 15 minutes (`hub.github_right`, [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) point 5, [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
   A missing or older reading refuses the release and names why; no request and no merge reads GitHub (rule E-93).
-- **Through whom.** The person's local agent and their hosted orchestrator pass it on with `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, and the hosted orchestrator also with the operation `github.release_rules`.
+- **Through whom.**
+  The person's local agent and their hosted orchestrator pass it on with `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, and the hosted orchestrator also with the operation `github.release_rules`.
   An agent that acts as a session is refused, and so is the operation from every session but the main one of a hosted orchestrator, whatever its rights profile says.
   A session can therefore not release the change of the rules it wrote.
-- **For what.** It counts for one repository, one number and one head, as long as the account still is an admin of the repository.
+- **For what.**
+  It counts for one repository, one number and one head, as long as the account still is an admin of the repository.
   Every new head needs a new release.
-- **What follows.** The store signals the hub's decision, and the hub merges the pull request once every other condition holds.
+- **What follows.**
+  The store signals the hub's decision, and the hub merges the pull request once every other condition holds.
   The release lifts nothing else, neither a review nor a check, a class or `not_admin`.
 
 ### 3. What stays
@@ -85,7 +91,8 @@ It holds for every repository, and no organization, repository or person can set
   The hub keeps no rights of accounts there and reads none in a request, so it cannot judge the admin.
   The admin merges it with their own account.
 - **Two reasons in place of one**, because the way on differs: split the pull request, or get the release.
-- **No feature switch.** The conditions hold as soon as the hub runs this version.
+- **No feature switch.**
+  The conditions hold as soon as the hub runs this version.
 
 ## Limits
 

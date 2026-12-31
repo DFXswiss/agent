@@ -99,17 +99,16 @@ def test_a_refused_release_names_its_reason_and_stores_nothing(ops: Ops, acts: A
     ops.desk.execute("DELETE FROM hub.github_right WHERE account_id = %s", ACCOUNT)
     assert refused() == rights.UNREAD
     right(checkpoints, "admin", name=NAME)
+    facts = "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', %s::text)"
     for kind, reason in (("mixed", "rules_mixed"), ("none", "rules_unchanged")):
-        ops.desk.execute(
-            "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', %s::text)", kind
-        )
+        ops.desk.execute(facts, kind)
         assert refused() == reason
     set_pull(checkpoints, NUMBER, state="closed")
     body, answer = _release(ops, session)
     assert answer[rulesops.ANSWER] == {"error": "params_invalid", "reason": "not_open"}
     # a repetition releases nothing, also once the reason is gone
     set_pull(checkpoints, NUMBER, state="open")
-    ops.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"rules_files\": \"only\"}'")
+    ops.desk.execute(facts, "only")
     assert ops.register(body).json()[rulesops.ANSWER] == {"error": "params_invalid", "reason": "first_refused"}
     assert ops.desk.rows(ROWS) == []
 
@@ -118,7 +117,8 @@ def test_a_repository_of_several_organizations_of_the_person_is_refused(ops: Ops
     """The release would name none of the two pull requests for certain."""
     session, other = orchestrator(ops), new_id()
     ops.desk.execute(
-        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'member', 1)",
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'user', 'member', 1)",
         other,
         acts.writer.id,
     )

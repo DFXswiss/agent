@@ -195,12 +195,12 @@ BUILD_DUE: LiteralString = (
 build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` by migration
 `20261224160514_pull_record_pull_merge_built`), each record by its unique index (`outside.BLOCKERS_1`). A build of the
 row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a person gives, a pair of branches off
-the profile's path, a head asked before or rules documents alone), or whose head is asked and not held while its request lives (`LIVE`), is not
-rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull
-request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), one held for a
-person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one held for a head without a change
-(`held:no_change_yet`) once the hub's read counts one, and one of no
-admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
+the profile's path, a head asked before or rules documents alone), or whose head is asked and not held while its request
+lives (`LIVE`), is not rebuilt for its age, only once the row changed (the review findings of #2558 and #2665).
+One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once that one is no longer open
+(`holds.OUTSIDE`), one held for a person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one
+held for a head without a change (`held:no_change_yet`) once the hub's read counts one, and one of no admin
+(`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
 builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`) and that person was named after the build
 (`owners.NAMED_SINCE`): for such a person a protected path no longer waits for one (the owner's decision of 2026-12-28,

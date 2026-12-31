@@ -1459,8 +1459,9 @@ def changes_workflows(changed: list[str] | None) -> bool | None:
 
 
 def rules_files(files: list[dict[str, Any]] | None) -> str | None:
-    """The fact `rules_files` of `changed_files` (`rules.paths.rules_files`, ADR-4767), with both paths of a rename; None
-    also for an entry without its name or a rename without its old one, so nothing GitHub left out passes as clean."""
+    """The fact `rules_files` of `changed_files` (`rules.paths.rules_files`, ADR-4767), with both paths of a rename.
+    None also for an entry without its name or a rename without its old one, so nothing GitHub left out passes as
+    clean."""
     for item in files or ():
         named = [item.get("filename"), *([item.get("previous_filename")] if item.get("status") == "renamed" else [])]
         if not all(isinstance(name, str) and name for name in named):

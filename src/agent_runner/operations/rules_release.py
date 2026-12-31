@@ -20,8 +20,8 @@ NAMES = ("repo", "number", "head_sha")
 MESSAGES = {
     "pull_unknown": "The hub keeps no such pull request in a listed core repository of an organization of the person."
     " An admin of the repository merges it on GitHub.",
-    "several_orgs": "Several organizations of the person list this repository. The person releases the pull request with"
-    " their local agent, which names the organization.",
+    "several_orgs": "Several organizations of the person list this repository. The person releases the pull request"
+    " with their local agent, which names the organization.",
     "not_open": "The pull request is not open.",
     "stale_head": "The pull request has another head now. A release counts for one head only: show the person what"
     " changed and pass on their release of the new head.",
@@ -32,7 +32,7 @@ MESSAGES = {
     "facts_missing": "The hub has not read the changed files of this head yet. Ask again in a few minutes.",
     "rules_mixed": "The pull request changes rules documents and other files. Split it: no release helps.",
     "rules_unchanged": "The pull request changes no rules document, so it needs no release.",
-    "first_refused": "The hub refused this release when it was first registered; request it again with a new operation.",
+    "first_refused": "The hub refused this release when it was first registered. Request it with a new operation.",
 }
 """The sentence of a refused release by its reason (`agent_hub.personacts.rules`)."""
 

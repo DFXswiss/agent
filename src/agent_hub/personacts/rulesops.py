@@ -56,7 +56,8 @@ the repository by its unique name."""
 _KEPT: LiteralString = (
     "SELECT k.released_at FROM hub.org_member m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = %s"
     " AND r.unlisted_at IS NULL"
-    " JOIN hub.rules_release k ON k.repo_id = r.id AND k.number = %s AND k.head_sha = %s AND k.person_id = m.principal_id"
+    " JOIN hub.rules_release k ON k.repo_id = r.id AND k.number = %s AND k.head_sha = %s"
+    " AND k.person_id = m.principal_id"
     " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL ORDER BY k.released_at LIMIT 1"
 )
 """The kept release of the person for exactly this head."""

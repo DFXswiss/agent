@@ -1135,9 +1135,9 @@ def _cleared(
     let the write follow: the first check leaves them to the second, which waits for them once nothing else refuses
     (`_release_held`). Where the write would follow, the merge blockers of the head are read once more (`_blocked`): one
     recorded since the assessment refuses the request like the assessment's own rule `merge_blockers`, and so do the two
-    conditions on rules documents (`_rules`, ADR-4767), which are asked here whatever the assessment said. Last of all the
-    kept facts must still be the ones assessed and still decide (`_facts_moved`): else nothing of the head failed, and
-    the request waits for the next build of them (`_facts_gone`)."""
+    conditions on rules documents (`_rules`, ADR-4767), which are asked here whatever the assessment said. Last of all
+    the kept facts must still be the ones assessed and still decide (`_facts_moved`): else nothing of the head failed,
+    and the request waits for the next build of them (`_facts_gone`)."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)

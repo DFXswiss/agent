@@ -228,7 +228,7 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
     yield Case("feature_rules_unreleased_self_merge", _inputs(repo, branch, base, alone, conditions=itself))
     yield Case("feature_rules_unreleased_owner", _inputs(repo, branch, base, replace(owner, rules_files="only")))
     yield Case("feature_rules_released", _inputs(repo, branch, base, replace(alone, rules_released=True)))
-    yield Case("feature_review2_defects",_inputs(repo, branch, base, feature(repo, review2="defects")))
+    yield Case("feature_review2_defects", _inputs(repo, branch, base, feature(repo, review2="defects")))
     yield Case("feature_review1_unreported", _inputs(repo, branch, base, feature(repo, review1=None)))
     yield Case(
         "feature_draft_ready_wish",
@@ -281,7 +281,7 @@ def _release_cases(repo: Repo, pairs: tuple[tuple[str, str], ...]) -> Iterator[C
 
         yield Case(f"release_{stage}_green", release(release_facts(repo)))
         yield Case(f"release_{stage}_rules_mixed", release(release_facts(repo, rules_files="mixed")))
-        yield Case(f"release_{stage}_bot_draft",release(release_facts(repo, draft=True)))
+        yield Case(f"release_{stage}_bot_draft", release(release_facts(repo, draft=True)))
         yield Case(f"release_{stage}_checks_pending", release(release_facts(repo, checks="pending")))
         yield Case(f"release_{stage}_conflict", release(release_facts(repo, mergeable=False)))
         yield Case(f"release_{stage}_fork", release(release_facts(repo, fork=True)))
@@ -304,7 +304,7 @@ def _direct_cases(repo: Repo) -> Iterator[Case]:
     yield Case("main_direct_green_without_ci", _inputs(repo, branch, "main", direct_facts(repo)))
     yield Case("main_direct_rules_mixed", _inputs(repo, branch, "main", direct_facts(repo, rules_files="mixed")))
     yield Case("main_direct_rules_unreleased", _inputs(repo, branch, "main", direct_facts(repo, rules_files="only")))
-    yield Case("main_direct_check_ran_green",_inputs(repo, branch, "main", direct_facts(repo, checks="success")))
+    yield Case("main_direct_check_ran_green", _inputs(repo, branch, "main", direct_facts(repo, checks="success")))
     yield Case("main_direct_check_failed", _inputs(repo, branch, "main", direct_facts(repo, checks="failure")))
     yield Case("main_direct_fork", _inputs(repo, branch, "main", direct_facts(repo, fork=True)))
     yield Case("main_direct_conflict", _inputs(repo, branch, "main", direct_facts(repo, mergeable=False)))
