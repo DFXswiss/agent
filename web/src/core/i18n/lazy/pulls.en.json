@@ -547,7 +547,7 @@
   "every.work.step.carry_pending": "Whether an earlier review still counts",
   "every.work.step.review2_unread": "The model of Review 2",
   "every.work.step.silent": "The hub waits without a reason: an error",
-  "every.work.step.person_merge": "Only a person makes it Ready or merges it",
+  "every.work.step.person_merge": "Only a person can go on with it",
   "every.work.step.earlier_open": "An earlier pull request that is still open",
   "every.work.step.read_throttled": "The next read: GitHub's limit is used up",
   "every.work.step.read_failed": "The next read: the last one failed",

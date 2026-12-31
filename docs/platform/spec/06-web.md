@@ -5029,6 +5029,7 @@ all still shown, in these places:
   An older hub without `capacity_reasons` reads "Little room left for new VMs".
   Failed starts are no reason of the state and set no "needs attention" (08-monitoring.md §1.2, contracts/changes/FLEET-STATE-STARTS.md); the code `start_failures` of an older hub reads "Another reason".
   The hub's `start_failures` is a detail of the scheduling, apart from the state: while the hub counted any in its window, the i symbol "Starts that did not come up" / "Nicht zustande gekommene Starts" beside the row's active work, and on the page of one device a value of that name beside the active work, say their count, the window and what they mean for new work.
+  While the hub counts operations that wait for their start (`operations_waiting`, 03-api.md §4.5), the page of one device and the device card of the organization show the badge "Operations waiting" / "Operationen warten" with their number and the age of the oldest; it is no reason of the state either.
   For example "4 starts did not come up in the last 30 minutes – new sessions go to another device while one can take them" ("4 Starts kamen in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann").
   Below the threshold "… – it keeps getting new sessions below 3" ("… – unter 3 bekommt es weiter neue Sessions"), and on the device's page without any "None in the last 30 minutes".
   The words are neutral, never "its VMs fail to start": the hub also counts starts without a model access because of the device (`agent_hub.scheduler.health`).
@@ -7624,6 +7625,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   At every width the head is exactly as high as without the magnifier, stays inside the inset of the page, and its tools wrap where they wrap without it (`filter-head` of `src/index.css`).
   This is the one exception to the spacing steps: below `md`, where heading, magnifier and tools share a line that is up to 28 px too short for all of them, the horizontal padding of the last tool gives way, from 16 px down to 2 px, and the tools stand up to 28 px further right.
   Below `md` the magnifier stands beside the tools without the gap of 16 px, its ground drawn 4 px inside its target; at every other width the tools have their full padding and their place.
+  The (i) of the heading keeps its own target of 44 × 44 px beside the magnifier, and the two never overlap: below `md` its target reaches 12 px towards the heading instead of towards the magnifier, over the last 8 px of the heading's text, and its focus ring stands around the icon.
   Opened by the button the search field takes the focus; the button or Escape closes the card, gives the button the focus back and clears no filter.
   Escape closes the card from each of its fields, the select of the workgroup among them; open choices of a select take their own Escape first.
   A filter never works unseen: the card is open when the page opens with one of its filters in the address, and while it is closed the button shows the number of filters set, as a mark and in its accessible name.
