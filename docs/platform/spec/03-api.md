@@ -2340,10 +2340,6 @@ the starts that failed on the device in the hub's window - also a start without 
 whose access decision excluded a subscription as `runner_refused` by a refusal of the device's runner for a reason of
 the device (`missing`, `unreadable` or `record_invalid`, §4.6.2 point 8) - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
 while another eligible device fails less); an older hub does not send it.
-They also carry `operations_waiting` `{count, oldest_seconds, limit_seconds}` (`agent_hub.operations.waiting.state_json`):
-the operations the hub accepted for the device more than `limit_seconds` (120) ago whose start it has not reported, and
-the age of the oldest (null without one); an older hub does not send it.
-The device is the central executor an operation was routed to, else the session's.
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device
@@ -7978,9 +7974,9 @@ failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch st
 previous item) and the runner re-seals it with the current epoch.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
-Events share a part with `operation_transition`, `session_transition` and `audit` items (at most 16 of these together), `metrics`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key: the hub takes the audit lock before the first item and the scope heads last.
-A part ends where an event would share a transaction with any other item, and between other items and an event that is neither one of the kinds without an audit row of their own nor `session.status`, `session.error`, `test.run`, `browser.action`, `browser.state` or `mac.state`.
-Every other batch is one part, unless the database refuses a value of it.
+A part ends where an event would share a transaction with an item that may wait for a lock of other writers.
+An event with an audit row of its own shares a part with other events only, so a part also ends between it and an item that takes no such lock.
+A batch without either is one part, unless the database refuses a value of it.
 When the database refuses, as data, a row the items of a part add to common counters, for example one that would overflow, the hub runs the part again with half of its new items until the item at fault is alone and `rejected`; the items behind it follow in the next parts.
 So such a batch runs in several parts and may end after the fourth with items left, also when it holds no event.
 A part acknowledges no item behind it, also when another push of the device moved the stream position further meanwhile.
