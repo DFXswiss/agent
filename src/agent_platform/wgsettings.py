@@ -28,8 +28,9 @@ publishes their merge constraints in the clear (`publish_constraints`, ADR-1316 
 workgroup until it holds those of the newest settings event. The publication is the same for the same event, so a
 failure that may pass is repeated (`PUBLISH_RETRIES`). One that stays is the failure of the command
 (`constraints_unpublished`): it names the stored event (`seq`, `event_id`) and why (`reason`), and `wg settings publish`
-is the step after it. No command answers `ok` for a save whose constraints are not published. `wg settings` shows the
-hub's state of them (`constraints_state`).
+is the step after it. No command answers `ok` for a save whose constraints are not published: a publication counts only
+with the hub's answer that names them as current, and a change that changes nothing only with their confirmed state
+(`_confirmed_state`). The plain `wg settings` shows the hub's state of them (`constraints_state`) and succeeds without.
 """
 
 from __future__ import annotations
@@ -72,6 +73,9 @@ UNPUBLISHED = "constraints_unpublished"
 """The code of a command whose settings are stored while their merge constraints are not published."""
 MISMATCH = "constraints_mismatch"
 INVALID = "settings_invalid"
+UNCONFIRMED = "state_unconfirmed"
+"""The reason of `constraints_unpublished` when the hub does not confirm that they are published (`cause` says why)."""
+OUTDATED = "hub_outdated"
 CURRENT, STALE, DISPUTED, NONE_KEPT = "current", "stale", "disputed", "unpublished"
 KEPT_STATES = (CURRENT, STALE, DISPUTED, NONE_KEPT)
 """The hub's states of a workgroup's merge constraints: those of the newest settings event; of an older one, or none
@@ -241,22 +245,20 @@ def _may_pass(error: PlatformError) -> bool:
     return unanswered(error) or (isinstance(status, int) and status >= 500)
 
 
-def _put_constraints(account: Account, wg: str, body: dict[str, Any]) -> None:
-    """The publication, repeated at most `PUBLISH_RETRIES` times while its failure may pass: after the hub's
+def _put_constraints(account: Account, wg: str, body: dict[str, Any]) -> dict[str, Any]:
+    """The hub's answer to the publication, repeated at most `PUBLISH_RETRIES` times while its failure may pass: after the hub's
     `Retry-After`, else after the shared backoff, both at most `PUBLISH_BACKOFF_CAP_S`. The hub answers the repetition
     of one it already took with the constraints it keeps, so a lost answer does no harm."""
     backoff = Backoff(cap=PUBLISH_BACKOFF_CAP_S)
     for _ in range(PUBLISH_RETRIES):
         try:
-            account.call("PUT", _constraints_path(wg), body)
+            return account.call("PUT", _constraints_path(wg), body)
         except PlatformError as error:
             if not _may_pass(error):
                 raise
             after = error.fields.get("retry_after")
             SLEEP(min(float(after), backoff.cap) if isinstance(after, int) else backoff.next())
-        else:
-            return
-    account.call("PUT", _constraints_path(wg), body)
+    return account.call("PUT", _constraints_path(wg), body)
 
 
 def refusal_reason(error: PlatformError) -> str:
@@ -283,40 +285,46 @@ def publish_constraints(account: Account, shown: dict[str, Any]) -> dict[str, An
     (KONZEPT E-88)."""
     seq = shown["seq"]
     try:
-        _put_constraints(account, shown["wg_id"], constraints_body(shown["settings"], seq, shown["event_id"]))
+        body = constraints_body(shown["settings"], seq, shown["event_id"])
+        kept = _put_constraints(account, shown["wg_id"], body)
     except PlatformError as error:
         told = {name: error.fields[name] for name in ("hub_error", "status") if name in error.fields}
         raise unpublished(shown, refusal_reason(error), **told) from None
+    if kept.get("scope_seq") != seq or kept.get("current") is not True or kept.get("disputed") is not False:
+        raise unpublished(shown, UNCONFIRMED, cause="response_invalid")
     return {"state": CURRENT, "scope_seq": seq, "newest_seq": seq}
 
 
 def _kept_state(answer: dict[str, Any]) -> str | None:
     """The state the hub names, else (a hub from before the field) the one its other fields say, by the hub's own
     rule (`agent_hub.mergepolicy.kept.state_of`): a dispute is one of its own event, so constraints of an older event
-    are stale whatever they were. None for an answer that says neither."""
+    are stale whatever they were. None for an answer that does not say it: a field is missing or malformed, the state is
+    one this tool does not know, or it is named `current` against the other fields."""
     named, kept, newest = answer.get("state"), answer.get("constraints"), answer.get("newest_seq")
-    if named in KEPT_STATES:
-        return str(named)
-    if "constraints" not in answer or not _count(newest):
+    if "constraints" not in answer or not _count(newest) or ("state" in answer and named not in KEPT_STATES):
         return None
     if kept is None:
-        return NONE_KEPT if newest == 0 else STALE
-    if not isinstance(kept, dict) or not _count(kept.get("scope_seq")):
+        derived = STALE if newest else NONE_KEPT
+    elif not isinstance(kept, dict) or not _count(kept.get("scope_seq")) or not isinstance(kept.get("disputed"), bool):
         return None
-    if kept["scope_seq"] != newest:
-        return STALE
-    return DISPUTED if kept.get("disputed") is True else CURRENT
+    elif kept["scope_seq"] != newest:
+        derived = STALE
+    else:
+        derived = DISPUTED if kept["disputed"] else CURRENT
+    if named is None:
+        return derived
+    return None if named == CURRENT and derived != CURRENT else str(named)
 
 
-def constraints_state(account: Account, wg: str, *, needed: bool = False) -> dict[str, Any]:
+def constraints_state(account: Account, wg: str) -> dict[str, Any]:
     """`{state, scope_seq, newest_seq}` of the merge constraints the hub keeps (`KEPT_STATES`; the settings event they
     are of, null for none, and the newest one), with the `next` step while the state is not `current`. One request, and
-    it never fails the read it belongs to: `state` is null with the `reason` when the hub does not say. With `needed`
-    a failure that may pass (`_may_pass`) is raised: the caller's success depends on the state."""
+    it never fails the plain read of the settings, which changes and promises nothing: `state` is null with the
+    `reason` when the hub does not say. A command whose success depends on the state asks `_confirmed_state`."""
     try:
         answer = account.call("GET", _constraints_path(wg))
     except PlatformError as error:
-        if (error.code != "hub_refused" and not unanswered(error)) or (needed and _may_pass(error)):
+        if error.code != "hub_refused" and not unanswered(error):
             raise
         return {"state": None, "reason": refusal_reason(error)}
     state = _kept_state(answer)
@@ -331,6 +339,35 @@ def constraints_state(account: Account, wg: str, *, needed: bool = False) -> dic
     if state == CURRENT:
         return found
     return {**found, "next": NEXT_FOR_REASON[(UNPUBLISHED, MISMATCH)] if state == DISPUTED else NEXT[UNPUBLISHED]}
+
+
+def _route_missing(account: Account, wg: str) -> bool:
+    """Whether a `404 not_found` of the constraints' route means a hub without that route. The hub answers a missing
+    route and a workgroup the caller may not read alike, so the workgroup itself is read, which needs the same right
+    (`wg:read`): served, only the route can be missing; refused or not answered, it was a refusal."""
+    try:
+        account.call("GET", f"/v1/workgroups/{wg}")
+    except PlatformError:
+        return False
+    return True
+
+
+def _confirmed_state(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
+    """The state of the constraints for a command that saves nothing because the stored settings `shown` are the wanted
+    ones already: with a settings event (`shown`'s, or one only the hub names) only `current` is returned, everything
+    else is `constraints_unpublished` with `changed` false; a state the hub does not say has the reason
+    `state_unconfirmed` and its `cause`. Two cases have none to confirm: a workgroup without any settings event, and a
+    hub without the route (`_route_missing`; `state` null, `reason` `hub_outdated`)."""
+    kept = constraints_state(account, shown["wg_id"])
+    state, seq = kept["state"], shown["seq"] or kept.get("newest_seq", 0)
+    if state == CURRENT or seq == 0:
+        return kept
+    stored = {**shown, "seq": seq}
+    if state is not None:
+        raise unpublished(stored, MISMATCH if state == DISPUTED else state, changed=False)
+    if kept["reason"] == "not_found" and _route_missing(account, shown["wg_id"]):
+        return {"state": None, "reason": OUTDATED}
+    raise unpublished(stored, UNCONFIRMED, cause=kept["reason"], changed=False)
 
 
 def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None = None) -> dict[str, Any]:
@@ -398,12 +435,8 @@ def repos_list(account: Account, wg: str) -> dict[str, Any]:
 
 def _unchanged(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
     """The answer of a change that changes nothing. It may be the repetition of a command whose save was stored and not
-    published, so it is no success while the constraints of a stored event are not published, nor while the hub cannot
-    be asked for their state."""
-    kept = constraints_state(account, shown["wg_id"], needed=shown["seq"] > 0)
-    if shown["seq"] > 0 and kept["state"] in (STALE, DISPUTED, NONE_KEPT):
-        reason = MISMATCH if kept["state"] == DISPUTED else kept["state"]
-        raise unpublished(shown, reason, changed=False)
+    published, so with stored settings it is a success only while the hub confirms their constraints as `current`."""
+    kept = _confirmed_state(account, shown)
     return {**_repos_result({**shown, "merge_constraints": kept}), "changed": False}
 
 

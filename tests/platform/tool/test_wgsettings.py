@@ -719,8 +719,6 @@ def test_the_read_never_fails_for_the_state(
         code, shown = tool.run("wg", "settings", "--wg", listed)
         assert (code, shown["settings"]["repositories"]) == (0, ["acme/app"])
         assert shown["merge_constraints"] == {"state": None, "reason": reason}
-    # a hub that does not say is no reason to refuse a change of nothing
-    assert tool.run("repos", "allow", "--wg", listed, "--repo", "acme/app")[1]["changed"] is False
     real = Account.call
 
     def failing(code: str) -> Any:
@@ -736,7 +734,117 @@ def test_the_read_never_fails_for_the_state(
     assert shown["merge_constraints"] == {"state": None, "reason": "hub_unreachable"}
     # but a change of nothing may repeat a save that was not published: without the state it is no success
     code, failed = tool.run("repos", "allow", "--wg", listed, "--repo", "acme/app")
-    assert (code, failed["error"]) == (1, "hub_unreachable")
+    assert (code, failed["reason"], failed["cause"]) == (1, "state_unconfirmed", "hub_unreachable")
     # a revoked agent is no missing state
     monkeypatch.setattr(Account, "call", failing("agent_revoked"))
     assert tool.run("wg", "settings", "--wg", listed)[1]["error"] == "agent_revoked"
+
+
+UNCHANGED = {
+    "allow": ("repos", "allow", "--repo", "acme/app"),
+    "disallow": ("repos", "disallow", "--repo", "acme/none"),
+}
+"""The changes that change nothing on a workgroup whose list holds `acme/app`."""
+
+
+def kept_answer(state: object, *, seq: int = 1, newest: object = 1, disputed: object = False) -> tuple[int, Any]:
+    kept = {"scope_seq": seq, "current": seq == newest, "disputed": disputed}
+    return 200, {"constraints": kept, "newest_seq": newest, "state": state}
+
+
+@pytest.mark.parametrize("command", UNCHANGED)
+@pytest.mark.parametrize(
+    ("answer", "cause"),
+    [
+        ((403, {"error": "forbidden"}), "forbidden"),
+        ((404, {"error": "not_found"}), "not_found"),
+        ((503, {"error": "unavailable"}), "unavailable"),
+        ((200, {}), "response_invalid"),
+        ((200, {"state": "current"}), "response_invalid"),
+        ((200, {"constraints": None, "newest_seq": 1, "state": "current"}), "response_invalid"),
+        (kept_answer("paused"), "response_invalid"),
+        (kept_answer(None), "response_invalid"),
+        (kept_answer("current", newest="1"), "response_invalid"),
+        (kept_answer("current", newest=2), "response_invalid"),
+        (kept_answer("current", disputed=None), "response_invalid"),
+    ],
+    ids=[
+        "forbidden",
+        "not-readable",
+        "unavailable",
+        "empty",
+        "state-alone",
+        "current-of-none",
+        "unknown-state",
+        "null-state",
+        "malformed-seq",
+        "current-of-older",
+        "malformed-dispute",
+    ],
+)
+def test_a_change_of_nothing_needs_the_confirmed_state(
+    tool: Tool, hub: HubFake, listed: str, *, command: str, answer: tuple[int, Any], cause: str
+) -> None:
+    hub.hooks[("GET", constraints_path(listed))] = lambda body, request: answer
+    before = len(settings_events(hub, listed)), len(sent_constraints(hub, listed))
+    code, failed = tool.run(*UNCHANGED[command], "--wg", listed)
+    assert (code, failed["ok"], failed["error"]) == (1, False, "constraints_unpublished"), failed
+    assert (failed["reason"], failed["cause"]) == ("state_unconfirmed", cause)
+    assert (failed["changed"], failed["stored"]) == (False, True)
+    assert failed["seq"] == settings_events(hub, listed)[-1]["scope_seq"]
+    assert PUBLISH in failed["next"]
+    assert (len(settings_events(hub, listed)), len(sent_constraints(hub, listed))) == before
+
+
+@pytest.mark.parametrize("command", UNCHANGED)
+def test_a_change_of_nothing_by_the_state_the_hub_names(tool: Tool, hub: HubFake, listed: str, command: str) -> None:
+    code, unchanged = tool.run(*UNCHANGED[command], "--wg", listed)
+    assert (code, unchanged["changed"], unchanged["merge_constraints"]["state"]) == (0, False, "current")
+    row = kept_constraints(hub).rows[listed]
+    row["disputed"] = True
+    code, failed = tool.run(*UNCHANGED[command], "--wg", listed)
+    assert (code, failed["reason"], failed["changed"], failed["stored"]) == (1, "constraints_mismatch", False, True)
+    assert SAVE_AGAIN in failed["next"]
+    row.update(disputed=False, scope_seq=0)
+    code, failed = tool.run(*UNCHANGED[command], "--wg", listed)
+    assert (code, failed["reason"], failed["changed"], failed["stored"]) == (1, "stale", False, True)
+    assert PUBLISH in failed["next"]
+
+
+def test_a_change_of_nothing_at_a_hub_without_the_route_succeeds(tool: Tool, hub: HubFake, listed: str) -> None:
+    """The hub answers a missing route as it answers a workgroup the caller may not read; that it serves the workgroup
+    itself tells them apart."""
+    hub.hooks[("GET", constraints_path(listed))] = lambda body, request: (404, {"error": "not_found"})
+    hub.hooks[("GET", f"/v1/workgroups/{listed}")] = lambda body, request: (200, {"id": listed})
+    code, unchanged = tool.run("repos", "allow", "--wg", listed, "--repo", "acme/app")
+    assert (code, unchanged["changed"]) == (0, False), unchanged
+    assert unchanged["merge_constraints"] == {"state": None, "reason": "hub_outdated"}
+
+
+def test_settings_only_the_hub_names_are_stored_settings(tool: Tool, hub: HubFake, account: User) -> None:
+    """Such as an event this user cannot open: the workgroup is not one without settings."""
+    wg = default_wg(hub, account)
+    hub.hooks[("GET", constraints_path(wg))] = lambda body, request: (
+        200,
+        {"constraints": None, "newest_seq": 7, "state": "stale"},
+    )
+    code, failed = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
+    assert (code, failed["reason"], failed["stored"], failed["seq"]) == (1, "stale", True, 7)
+
+
+@pytest.mark.parametrize("command", [*SAVES.values(), ("wg", "settings", "publish")], ids=[*SAVES, "publish"])
+@pytest.mark.parametrize("field", ["scope_seq", "current", "disputed"])
+def test_a_publication_counts_only_with_the_answer_that_confirms_it(
+    tool: Tool, hub: HubFake, listed: str, command: tuple[str, ...], field: str
+) -> None:
+    def hook(body: Any, request: Any) -> tuple[int, Any]:
+        answer = {"scope_seq": body["scope_seq"], "current": True, "disputed": False}
+        del answer[field]
+        return 200, answer
+
+    hub.hooks[("PUT", constraints_path(listed))] = hook
+    code, failed = tool.run(*command, "--wg", listed)
+    assert (code, failed["error"], failed["reason"]) == (1, "constraints_unpublished", "state_unconfirmed")
+    assert (failed["cause"], failed["stored"]) == ("response_invalid", True)
+    assert failed["seq"] == settings_events(hub, listed)[-1]["scope_seq"]
+    assert PUBLISH in failed["next"]
