@@ -14,7 +14,7 @@ actor CommandSlots {
         }
         let id = UUID()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { turn in
+            try await withCheckedThrowingContinuation { (turn: CheckedContinuation<Void, Error>) in
                 // Cancelled before it queued: the handler below may have looked for it already.
                 if Task.isCancelled { turn.resume(throwing: CancellationError()) } else { queue.append((id, turn)) }
             }

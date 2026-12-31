@@ -604,7 +604,9 @@ final class MenuBarStoreTests: XCTestCase {
         let client = Numbered()
         let store = store(client, now: { date })
         store.start()
-        for _ in 0..<400 where store.readAt == nil { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<400 where store.questions.value == nil { try await Task.sleep(for: .milliseconds(5)) }
+        // The first refresh ends after its last answer; while it runs, waking starts nothing anyway.
+        try await Task.sleep(for: .milliseconds(50))
         date = date.addingTimeInterval(601)
         store.woke()
         store.stop()
