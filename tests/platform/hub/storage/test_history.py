@@ -199,7 +199,7 @@ UPSERT = re.compile(
     r"(?:(?!\bINSERT\s+INTO\b)[^;])*?\bDO\s+UPDATE\b",
     re.IGNORECASE | re.DOTALL,
 )
-"""An insert with its own `DO UPDATE`: that of a later insert of the same statement, after a `DO NOTHING`, is not its."""
+"""An insert with its own `DO UPDATE`; that of a later insert of the same statement belongs to the later one."""
 UPDATE = re.compile(
     r"\bUPDATE\s+hub\.(\w+)\b(?:\s+(?:AS\s+)?\w+)?\s+SET\b(.*?)(?=\bWHERE\b|\bRETURNING\b|\bFROM\b|$)",
     re.IGNORECASE | re.DOTALL,
@@ -224,6 +224,9 @@ UNWATCHED_ON_PURPOSE = {
     # `held`): they move with every judgement, every 3 s, and are cleared with the reason they belong to, which the
     # history keeps; a device's own figures over time are in the metric series
     ("work_start", "held"),
+    # when the hub looks at a ping again (migration 20261231071000_step_wake): it moves with every try and is cleared
+    # when the next main session took the step over; what became of the ping stays in its row (`EXEMPT`, `kept`)
+    ("session_ping", "next_at"),
 }
 """The columns the hub sets to NULL although the history trigger of their table does not watch them, each a decision of
 the data model with its reason; every other column stays in the guard."""
