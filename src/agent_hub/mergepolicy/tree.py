@@ -914,7 +914,9 @@ class Tree:
         if self.stage == FEATURE:
             owner = {BY_OWNER: "from_owner"}
             found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
+        if self.stage in (FEATURE, DIRECT):
             found.extend(self.rules_documents())
+        if self.stage == FEATURE:
             found.append(self.change_class())
         return group("files", found)
 

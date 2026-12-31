@@ -206,6 +206,7 @@ FINISHED = Facts(
     wording=True,
     merge_methods=("squash",),
     from_owner=True,
+    rules_files="none",
 )
 """A finished head of an owner's pull request of nobody admin (`from_admin` false) in no class that changes a protected
 path."""
@@ -247,6 +248,9 @@ def test_an_owner_lifts_exactly_the_three_holds() -> None:
         ({"changes_requested": True}, "changes_requested"),
         ({"wording": False}, "pr_text"),
         ({"criteria": False}, "merge_criteria"),
+        ({"rules_files": "mixed"}, "rules_mixed"),  # ADR-4767: no owner lifts the rules documents
+        ({"rules_files": None}, "rules_mixed"),
+        ({"rules_files": "only"}, "rules_release"),
         ({"merge_methods": ()}, "merge_method"),
     ],
 )
