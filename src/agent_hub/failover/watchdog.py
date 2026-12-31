@@ -116,10 +116,11 @@ every hub process) ends a session that stays longer:
   meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
   prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its limit back as long
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
-  unseen there and only the delay above covers it. `stopping` is judged as before. A session the
-  newest heartbeat frame does not name (a heartbeat split into several frames keeps the last one's share) still works
-  while a frame named it `working` within `HEARD_SECONDS`, and a device that connected within that time and sent no
-  heartbeat yet is not judged; otherwise the rules above alone count. What the heartbeat says is read again with the
+  unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
+  holds until a later frame names it again, 45 s at most (`agent_hub.stream.presence.NAMED_KEPT_SECONDS`), because a
+  heartbeat may be split into several frames. A session no frame named since its device connected is not judged for
+  the first `HEARD_SECONDS` of the connection; otherwise the rules above alone count. What the heartbeat says is read
+  again with the
   locked row (`Watched.heard`), and a session of which it says something else by then is left to the next pass. A prompt
   that came to a session at its terminal gets the later limit from its own arrival (`Judged.delivering`).
 
@@ -365,17 +366,17 @@ NEWEST_SQL = (
 of the statement that locks the session row (`_locked`), so an operation registered until then is seen."""
 WORKING = "working"
 HEARD_SECONDS = 45
-"""How long the last word of a device's heartbeats holds where the newest frame says nothing of a session: three
-heartbeats. A heartbeat split into several frames names the session in one of them and the last one may name none, and
-a new connection names nothing before its first heartbeat."""
+"""How long a session its device does not name counts as working after a frame named it `working` or after the device
+connected: three heartbeats. A new connection names nothing before its first heartbeat, and the first frame of a split
+one names only a part of the sessions."""
 
 
 def _heard_sql(session: str, device: str) -> str:
     """SQL: what the heartbeats of the device's connection say of a session (`Heard.of`), by the primary key of the
     row; NULL for a device without a connection."""
     return (
-        f"(SELECT jsonb_build_array(p.reported_states ->> {session}, p.worked_at -> {session},"
-        " p.reported_states IS NULL, extract(epoch FROM p.connected_at)) FROM hub.device_presence p"
+        f"(SELECT jsonb_build_array(p.reported_states -> {session}, p.worked_at -> {session},"
+        " extract(epoch FROM p.connected_at)) FROM hub.device_presence p"
         f" WHERE p.device_id = {device} AND p.disconnected_at IS NULL)"
     )
 
@@ -389,33 +390,33 @@ committed until then is seen."""
 @dataclass(frozen=True)
 class Heard:
     """What the heartbeats of a device say of a session (module docstring, "What the device's heartbeat names"): the
-    state the newest frame names (None: it names none), when a frame last named it `working` (None: not lately,
-    `agent_hub.stream.presence.WORKED_KEPT_SECONDS`), and since when a connection waits for its first heartbeat."""
+    state the last frame that named it gave (None: no frame of the connection did so lately,
+    `agent_hub.stream.presence.NAMED_KEPT_SECONDS`), when a frame last named it `working` (None: not lately,
+    `WORKED_KEPT_SECONDS` there), and when the device connected."""
 
     named: str | None = None
     worked: datetime | None = None
-    silent: datetime | None = None
+    connected: datetime | None = None
 
     @classmethod
     def of(cls, found: Any) -> Heard:
         if found is None:
             return cls()
-        named, worked, waits, connected = found
+        named, worked, connected = found
         return cls(
-            named,
+            named[0] if isinstance(named, list) else named,  # a hub process of the release before keeps the state alone
             None if worked is None else datetime.fromtimestamp(worked, UTC),
-            datetime.fromtimestamp(connected, UTC) if waits else None,
+            datetime.fromtimestamp(connected, UTC),
         )
 
     def works(self, now: datetime) -> bool:
-        """The session is not to be ended for what the hub reads of it: the newest frame names it `working`; or that
-        frame does not name it and one did so within `HEARD_SECONDS`; or its device connected within that time and has
-        not said yet what its sessions do. The last ends with the first heartbeat, without which the device soon counts
-        as offline."""
+        """The session is not to be ended for what the hub reads of it: the last frame that named it says `working`; or
+        none names it, and one said so within `HEARD_SECONDS` or its device connected within that time, so the frame
+        that names it may still come."""
         if self.named is not None:
             return self.named == WORKING
         since = now - timedelta(seconds=HEARD_SECONDS)
-        return any(moment is not None and moment > since for moment in (self.worked, self.silent))
+        return any(moment is not None and moment > since for moment in (self.worked, self.connected))
 
 
 def heard(connection: Connection, device_id: UUID, session_id: UUID) -> Heard:
@@ -466,11 +467,12 @@ class Judged:
         when the device named the session `working` after the prompt came and after the last turn the hub knows ended -
         a turn the hub holds no report of took the prompt -, else `behind`. That end counts by the device's clock, since
         its report may be late itself and arrive after the next turn (`ended`; at `since` at the latest). A heartbeat
-        sent while that turn ended may cross the report of it, so the first `ON_TIME_SECONDS` prove nothing."""
+        sent while that turn ended may cross the report of it, so the first `ON_TIME_SECONDS` after it prove nothing;
+        the prompt's arrival is the hub's own time and needs no such margin."""
         if waited is None or self.worked is None:
             return self.behind
         ended = self.since if self.ended is None else min(self.ended, self.since)
-        taken = self.worked > max(waited, ended) + timedelta(seconds=ON_TIME_SECONDS)
+        taken = self.worked > max(waited, ended + timedelta(seconds=ON_TIME_SECONDS))
         return timedelta(seconds=HELD_SECONDS) if taken else self.behind
 
 
