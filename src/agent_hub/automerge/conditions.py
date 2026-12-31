@@ -83,6 +83,12 @@ hat keine inteligenz, der kann nicht die art von einem pr erkennen" - and merges
 `not_eligible` holds: both reviews clean at the head, the checks green, no conflict, no protected path, no release, no
 draft, not set off.
 
+**What a draft shows** (`draft_reason`, ADR-695 addendum of 2026-12-31): `draft` stands before most
+conditions, so the first missing condition of a finished draft says nothing about why the hub leaves it a draft. The
+reason stored and shown for it is the one thing that keeps the hub from marking it ready, or `draft` while nothing does.
+Every decision - Ready, the start of the light checks, what the task is told, the merge - still rests on
+`first_missing`.
+
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
 hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds,
 as under a merge order; the class stays recorded information. Where the organization's setting of the repository and
@@ -143,6 +149,43 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons"). Without facts of the head
 the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (ADR-1316 P5); `unread`, the silent
 reason before them, is never decided any more and stays only on rows a previous hub wrote."""
+HEAVY_ROWS = "heavy_rows"
+"""The rows of the heavy runs hold the hub's Ready of a draft (`Facts.rows_open`)."""
+SUMMARY_MISSING = "summary_missing"
+"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`): with `HEAVY_ROWS` the holds
+of Ready that are no condition of the merge (`holding`)."""
+NO_READY_WRITER = "ready_writer_unavailable"
+"""Nothing holds the draft, but the hub cannot write for the organization now, so it marks none ready
+(`agent_hub.automerge.store._not_marked`)."""
+READY_ENDED = "ready_stopped"
+"""Nothing holds the draft, but every try of the hub to mark this head ready ended without the write
+(`agent_hub.automerge.store._not_marked`, `readying.MAX_ATTEMPTS`)."""
+READY_UNREAD = "ready_unread"
+"""Nothing holds the draft, but the hub could not read whether a person does or which approval policy applies, so its
+Ready rule refuses until it reads them (`agent_hub.automerge.store._not_marked`, `readying.refusal_of`)."""
+CONFLICT = "not_mergeable"
+"""GitHub reports a conflict with the base: a draft shows it while it does (`Facts.conflict`)."""
+DRAFT_HOLDS = (HEAVY_ROWS, SUMMARY_MISSING, NO_READY_WRITER, READY_ENDED, READY_UNREAD)
+"""The reasons only a draft shows (`draft_reason`, the last three `store._not_marked`). They are no condition and never
+what `first_missing` answers."""
+DRAFT_NAMED = frozenset(
+    {
+        "fork",
+        "release_base",
+        "base_not_allowed",
+        "draft_hold",
+        CONFLICT,
+        "review1",
+        "review2",
+        "checks",
+        "changes_requested",
+        "pr_text",
+        "protected_path",
+        "merge_method",
+        *DRAFT_HOLDS,
+    }
+)
+"""Every reason a draft shows in place of the word `draft` (`_draft_waits`, `store._not_marked`)."""
 HAND_OVER = ("executor_unavailable", "out_of_scope", "constraints_unjudged")
 """The reasons of a candidate whose every condition holds but whose attempt the hub cannot hand to its merge executor
 (`agent_hub.automerge.store._not_handed`, WP-29a, RG-04): no executor to hand over to, or a writer that cannot write
@@ -259,6 +302,12 @@ class Facts:
     rows_open: bool = False
     """The check of the rows of the heavy runs is red, has open runs or no result yet (`rules.checks.ROWS`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
+    light_open: bool = False
+    """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
+    reason `checks` of a draft (`draft_reason`), and asked by no decision."""
+    conflict: bool = False
+    """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
+    a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""
 
 
 def classed(facts: Facts) -> bool:
@@ -488,6 +537,44 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
 
 
+def _draft_waits(facts: Facts, conditions: Conditions, now: datetime) -> tuple[tuple[str, bool], ...]:
+    """What may hold the hub's Ready of a draft, in the order it is named (`draft_reason`), each with whether it does:
+    what no work on the head lifts, a person's hold, a conflict with the base, during which no light check starts
+    (`agent_hub.prflow.plan`), then the steps in the order they are done - Review 1, a merge blocker of Review 2, the
+    light checks, the rows of the heavy runs, a Review 2 that is not there yet - and last what the text and GitHub's
+    settings owe. Without the conflict, which is only named while something else holds the draft as well, they are
+    exactly what `ready_wanted` asks."""
+    lacks = {reason for reason, test in CHECKS if test(facts, conditions, now)}
+    rows = facts.rows_open is not False
+    red = facts.red_checks is not False
+    owed = conditions.review2_after is True and facts.checks != "success"
+    first = ("fork", "release_base", "base_not_allowed", "draft_hold")
+    return (
+        *((reason, reason in lacks) for reason in first),
+        (CONFLICT, facts.conflict is True),
+        ("review1", "review1" in lacks),
+        ("review2", facts.review2 == "defects"),
+        # the rows and Review 2 wait for the light checks, so of these the checks are named first
+        ("checks", facts.light_open is not False and (rows or red or owed or "review2" in lacks)),
+        (HEAVY_ROWS, rows),
+        ("review2", "review2" in lacks),
+        ("checks", red or owed),
+        *((reason, reason in lacks) for reason in ("changes_requested", "pr_text")),
+        (SUMMARY_MISSING, facts.summary_both is not True),
+        *((reason, reason in lacks) for reason in ("protected_path", "merge_method")),
+    )
+
+
+def draft_reason(facts: Facts, conditions: Conditions, now: datetime) -> str:
+    """The one reason a draft shows: the first of `_draft_waits` that keeps the hub from marking it ready, and `draft`
+    exactly while nothing does (`ready_wanted`): then the hub takes it out of draft itself, unless it cannot
+    (`agent_hub.automerge.store._draft_shown`). What the hub does next is decided on the first missing condition alone,
+    never on this."""
+    if ready_wanted(facts, conditions, now, "draft"):
+        return "draft"
+    return next((reason for reason, holds in _draft_waits(facts, conditions, now) if holds), "draft")
+
+
 def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
     """Only `not_admin` keeps the hub from the next step of the head: an admin's would be merged now, or taken out of
     draft (`ready_wanted`)."""
@@ -495,9 +582,6 @@ def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
     return beside is None or ready_wanted(facts, replace(conditions, merge_order=True), now, beside)
 
 
-SUMMARY_MISSING = "summary_missing"
-"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`), the one hold of Ready
-beside the open rows of the heavy runs (`Facts.rows_open`) that is no condition of the merge (`holding`)."""
 SESSION_ENDS = ("pr_text", SUMMARY_MISSING, "migrations", "changes_requested")
 """What holds a finished head that a session can remove (`holding`), in the order it is named: a change of the text
 needs no new head, a requested change does."""

@@ -1280,8 +1280,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
+- The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota): a new prompt starts the next turn.
+- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota with no continuation due): a new prompt starts the next turn.
 - The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
@@ -1572,7 +1573,7 @@ For a pull request such a person opened on github.com from an own confirmed acco
 The reviews as the merge rule asks them, green checks, no conflict, no requested change, the text, the merge method, the workgroup's switch and criteria, a fork, `off` on any link, a draft hold, `waits_for`, an open earlier pull request, the merge freeze, `staging`, `main` and a base outside `auto_merge.bases` still do.
 A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub is not seen.
 Such a pull request of a core repository without a task that links it is merged in the organization's default workgroup, asked once per head and again only after a refusal whose reason passes, at most three times.
-Outside the core repositories only a pull request a platform task created counts; the hub has no row of any other there.
+Outside the core repositories only a pull request a platform task created counts here; what the hub shows of any other one there merges nothing.
 A session never changes the setting; an org admin does:
 
 ```sh
@@ -1585,6 +1586,7 @@ The hub leads it from start to end; no session and no model takes part.
 Its setting bounds the VMs that run at the same time, by day and by night: 2 with 4 cores on one device and 8 with 24 cores in all, until an org admin sets other values.
 The cores in all are at least 16, those of the largest VM a run may need.
 While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
+Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
@@ -1649,8 +1651,10 @@ changes a protected path (every file below `.github/`, the guard and its configu
 with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
-`review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
-checks`), which also says who can merge it when only a person can (`not_admin`, `protected_path`, `release_base` ...).
+`review2`, `checks`, `release_base`, `protected_path`, for a draft what keeps the hub from marking it ready, also
+`heavy_rows`, `summary_missing`, `ready_writer_unavailable`, `ready_stopped` or `ready_unread`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting - checks (next: ...)`), which
+also says what comes next and who does it, or who can merge it when only a person can (`not_admin`, `protected_path`,
+`release_base` ...).
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.
@@ -1686,19 +1690,21 @@ was never read).
 `watch` and `untold` are shown as the hub serves them; they decide no state.
 The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137) and of its covered repositories, read from GitHub by the hub's own reader.
 A covered repository is any other repository of a GitHub owner whose webhook reaches the hub.
-Its state is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
+Of every other repository the hub keeps the open pull requests the platform created, whether or not its owner has a webhook (ADR-4675).
+Where the hub cannot read such a repository, the pull request stays in every list with the state the hub last knew and the reason, and never as ready.
+The state of a covered repository or of such a pull request is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
 `pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
 It answers `without_link` the same way, with `task` (`{id, number}`) in addition: the open pull requests whose task you may read and that no listed link names, because the hub recorded the task from the pull request's title alone.
 Every open pull request of these repositories is so in `links`, in `without_task` or in `without_link`, except one whose task is in a workgroup you do not read.
 It also answers `unread`, the repositories whose pull requests may be missing or old, each with its reason as `read_error`.
 The hub cannot read one that is `archived`, `not_installed`, `forbidden` or `alias_unmapped`, and its newest read of one that is `read_failing` failed.
 A covered repository it has not read completely yet is `not_read_yet`, `read_failing` or `budget_pause` (the hub waits for GitHub's rate limit).
-The hub names a covered repository it cannot read, or not yet, to an admin of the organization only; for anybody else its pull requests are `not_kept`.
+The hub names a covered repository it cannot read, or not yet, to an admin of the organization only, unless it holds an open pull request the platform created; for anybody else its other pull requests are `not_kept`.
 Everybody gets the numbers: `unreadable_total` counts the repositories the hub cannot read and `pending_total` those it has not read completely yet.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, `not_configured`, or `failing` for a covered repository whose newest read failed; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
 `status_error` names what the hub could not read: `throttled`, `not_configured` or `failing` (the row is shown as the hub last read it), a reason of `unread`, `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` or `not_kept`.
 `no_row` means that the hub keeps the repository, but no row of that number yet; of a covered repository it shows only the open ones.
-`not_kept` means that the repository is neither a core nor a covered one, so the hub keeps no state row of it.
+`not_kept` means that the repository is neither a core nor a covered one and holds no open pull request the platform created, so the hub keeps no state row of it.
 No device reads such a repository instead.
 For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
