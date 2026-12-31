@@ -21,7 +21,7 @@ import pytest
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import checks
 from agent_hub.pulls import handoff
-from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers
+from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.queue import Key
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge import test_hubfacts_build as built
@@ -70,9 +70,23 @@ class Noted(built.Answers):
     """The answers of a build with every read it asked."""
 
     asked: list[tuple[str, Any]] = field(default_factory=list)
+    tips: list[str | GitHubAppError] = field(default_factory=list)
+    """The tips of a base that moves, one read after the other; empty: it stands at `TIP`."""
+    trees: dict[str, Any] = field(default_factory=dict)
+    """The listing of the workflows at a commit; at any other one it is the answer of `listing_at`."""
 
     async def get(self, path: str, params: Any = None) -> Any:
         self.asked.append((path, params))
+        if path == tip_at() and self.tips:
+            tip = self.tips.pop(0)
+            if isinstance(tip, GitHubAppError):
+                raise tip
+            return {"object": {"sha": tip}}
+        if path == listing_at() and params["ref"] in self.trees:
+            tree = self.trees[params["ref"]]
+            if isinstance(tree, GitHubAppError):
+                raise tree
+            return tree
         return await super().get(path, params)
 
     async def items(self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10) -> Any:
@@ -90,6 +104,11 @@ def tip_at(base: str = "develop") -> str:
 
 def listing_at() -> str:
     return f"/repos/{built.REPO}/contents/.github/workflows"
+
+
+def entry(name: str) -> dict[str, Any]:
+    """A file of `.github/workflows` as GitHub's listing names it."""
+    return {"name": name, "path": f"{DIRECTORY}{name}"}
 
 
 def workflow(path: Any, suite: int | None, conclusion: str | None = "skipped", number: int = NUMBER) -> dict[str, Any]:
@@ -115,7 +134,7 @@ def head(*paths: str, conclusion: str | None = "skipped", number: int = NUMBER) 
     read.answers[f"{base}/pulls/{NUMBER}/files"] = [dict(item) for item in FILES]
     read.answers.update({f"{base}/check-runs/{run['id']}/annotations": [] for run in runs})
     read.answers[tip_at()] = {"object": {"sha": TIP}}
-    read.answers[listing_at()] = [{"name": name} for name in PRESENT]
+    read.answers[listing_at()] = [entry(name) for name in PRESENT]
     return read
 
 
@@ -134,8 +153,8 @@ def test_a_finished_head_is_not_held_by_the_deleted_cancellers(app: Rules, paths
     assert (facts["checks"], facts["red_checks"], facts["light_missing"]) == ("success", False, False)
     assert facts["check_details"] == {"not_started": [], "helpers": ["cancel older run"], "time_limit": []}
     assert checks.RUNNING not in facts
-    # one listing for all of them, at the commit the base points to
-    assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": TIP})]
+    # one listing for all of them, at the commit the base points to, which the end of the build reads once more
+    assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": TIP}), (tip_at(), None)]
 
 
 def test_a_head_without_such_a_run_asks_nothing_more(app: Rules) -> None:
@@ -171,6 +190,18 @@ def test_a_repository_whose_lifecycle_names_no_workflow_is_not_held(app: Rules, 
     assert read.of_base() == []
 
 
+def test_a_skipped_check_run_without_a_suite_belongs_to_no_deleted_workflow(app: Rules) -> None:
+    """Nothing ties it to a workflow run, so it stays a check and the workflow runs are not asked for it."""
+    app.config = {name: value for name, value in built.CONFIG.items() if name != "lifecycle"}
+    read = head()
+    runs = read.answers[f"/repos/{built.REPO}/commits/{HEAD}/check-runs"]["check_runs"]
+    runs.append(run_("cancel older run", "skipped", None, ident=100))
+    read.answers[f"/repos/{built.REPO}/check-runs/100/annotations"] = []
+    assert built.build(read).facts["checks"] == "failure"
+    assert not of_runs(read)
+    assert read.of_base() == []
+
+
 def test_a_head_with_nothing_but_such_runs_does_not_pass(app: Rules) -> None:
     app.config = {**built.CONFIG, "lifecycle": {"required_workflows": [], "ignored_workflows": [PR_YML]}}
     read, root = head(GONE), f"/repos/{built.REPO}/commits"
@@ -203,18 +234,26 @@ def touches(**item: Any) -> Change:
     return change
 
 
-NAMES = [{"name": name} for name in PRESENT]
+NAMES = [entry(name) for name in PRESENT]
+FILE = GONE.removeprefix(DIRECTORY)
 STAYS: dict[str, tuple[Change, bool]] = {
     # what is different, and whether the base is asked at all
-    "the base still has it": (lists(*NAMES, {"name": GONE.removeprefix(DIRECTORY)}), True),
+    "the base still has it": (lists(*NAMES, entry(FILE)), True),
+    # a listing out of GitHub's form: the first three name the workflow the base still has
+    "an entry named by its path": (lists(*NAMES, {"name": GONE, "path": GONE}), True),
+    "an entry with another name than its path": (lists(*NAMES, {"name": "x.yml", "path": GONE}), True),
+    "an entry with another path than its name": (lists(*NAMES, {"name": FILE, "path": "x.yml"}), True),
+    "an entry without a path": (lists(*NAMES, {"name": "x.yml"}), True),
+    "an entry of a directory below": (lists(*NAMES, entry(f"sub/{FILE}")), True),
+    "an entry named twice": (lists(*NAMES, NAMES[0]), True),
     "the tree does not read": (fails(listing_at, "unavailable", 502), True),
     "the tree is not found": (fails(listing_at, "not_found", 404), True),
     "the tip does not read": (fails(tip_at, "unavailable", 502), True),
     "the tree is empty": (lists(), True),
     "the tree is no list": (lambda read: read.answers.update({listing_at(): {"name": "pr.yml"}}), True),
     "an entry without a name": (lists(*NAMES, {"path": "x"}), True),
-    "an entry with an empty name": (lists(*NAMES, {"name": ""}), True),
-    "the tree may be cut": (lists(*[{"name": f"{at}.yml"} for at in range(hubfacts.LISTING_MAX)]), True),
+    "an entry with an empty name": (lists(*NAMES, entry("")), True),
+    "the tree may be cut": (lists(*[entry(f"{at}.yml") for at in range(hubfacts.LISTING_MAX)]), True),
     "the pull request adds it": (touches(filename=GONE, status="added"), False),
     "the pull request changes it": (touches(filename=GONE, status="modified"), False),
     "the pull request deletes it": (touches(filename=GONE, status="removed"), False),
@@ -240,6 +279,142 @@ def test_what_is_not_proven_keeps_the_run_a_check_of_the_head(app: Rules, name: 
     assert facts["checks"] == "failure"
     assert facts["check_details"]["helpers"] == []
     assert bool(read.of_base()) is asks
+    assert read.of_base().count((tip_at(), None)) == asks  # nothing was left out, so the end of the build asks nothing
+
+
+# ------------------------------------------------------------------------- a list GitHub names more entries of
+
+
+@dataclass
+class Paged:
+    """The answers of a head behind the reader's App client, in GitHub's form: a list under a key with its
+    `total_count`, which names `more` entries than the page holds at the path `at`."""
+
+    read: Noted
+    at: str = ""
+    more: int = 0
+
+    async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        try:
+            data = await self.read.get(path, params)
+        except KeyError:
+            raise GitHubAppError("not_found", 404) from None
+        for key in ("check_runs", "workflow_runs"):
+            if isinstance(data, dict) and key in data:
+                data = {**data, "total_count": len(data[key]) + (self.more if path == self.at else 0)}
+        return RestAnswer(data)
+
+
+@pytest.mark.parametrize(
+    "at",
+    [f"commits/{HEAD}/check-runs", f"commits/{built.MERGE}/check-runs", "actions/runs"],
+    ids=["head", "merge commit", "workflow runs"],
+)
+@pytest.mark.parametrize("more", [0, 1])
+def test_a_list_that_lacks_an_entry_leaves_nothing_out(app: Rules, at: str, more: int) -> None:
+    """The entry GitHub counts and does not give may be a failed run of the suite. Red before: `checks` was `success`
+    with every one of the lists cut."""
+    paged = Paged(head(GONE), f"/repos/{built.REPO}/{at}", more)
+    read = hubfacts.AppRead(cast(Any, paged), lambda: NOW)
+    facts = asyncio.run(hubfacts.build(read, built.REPO, NUMBER, protected=(), now=NOW)).facts
+    assert facts["checks"] == ("failure" if more else "success")
+    assert bool(paged.read.of_base()) is not bool(more)
+
+
+@pytest.mark.parametrize(
+    ("pages", "whole"),
+    [
+        ([([1, 2], 2)], True),
+        ([([], 0)], True),
+        ([([1, 2], 1)], True),
+        ([([1, 2], 3)], False),
+        ([([1, 2], None)], False),
+        ([([1, 2], True)], False),
+        ([([1, 2], "2")], False),
+        ([([1, None], 2)], False),
+        ([([1, 2], 3), ([3], 3)], True),
+        ([([1, 2], 3), ([3], 4)], False),
+        # one ended or left between the two pages: the higher number counts
+        ([([1, 2], 4), ([3], 3)], False),
+        # a new one came between the two pages and moved the second to the next page
+        ([([1, 2], 3), ([2, 3], 4)], False),
+    ],
+)
+def test_a_list_is_whole_only_when_it_names_as_many_as_github_counts(
+    pages: list[tuple[list[int | None], Any]], whole: bool
+) -> None:
+    async def rest(path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        idents, total = pages[params["page"] - 1]
+        link = '<https://api.github.com/x>; rel="next"' if params["page"] < len(pages) else ""
+        return RestAnswer({"check_runs": [{"id": ident} for ident in idents], "total_count": total}, link)
+
+    read = hubfacts.AppRead(cast(Any, SimpleNamespace(rest=rest)), lambda: NOW)
+    for _ in range(2):  # the second time from the build's own answers
+        found = asyncio.run(read.items("/repos/o/r/commits/x/check-runs", key="check_runs"))
+        assert found == [{"id": ident} for idents, _total in pages for ident in idents]
+        assert isinstance(found, hubfacts.Cut) is not whole
+
+
+# ------------------------------------------------------------------------------ a base that moves during the build
+
+
+def test_a_workflow_restored_during_the_build_is_never_left_out(app: Rules) -> None:
+    """Red before: the build kept `success` from the listing at its first tip. The next build judges the new base."""
+    read = head(GONE)
+    read.tips, read.trees = [TIP, MOVED], {MOVED: [*NAMES, entry(FILE)]}
+    with pytest.raises(hubfacts.Moved):
+        built.build(read)
+    read.tips = [MOVED]
+    assert built.build(read).facts["checks"] == "failure"
+
+
+def test_a_base_that_moves_without_the_workflow_keeps_the_build(app: Rules) -> None:
+    """One new judgement, whatever happens to the base after it: a base that moves often starves no build."""
+    read = head(GONE)
+    read.tips, read.trees = [TIP, MOVED, "9" * 40], {MOVED: [*NAMES, entry("new.yml")]}
+    assert built.build(read).facts["checks"] == "success"
+    judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (tip_at(), None), (listing_at(), {"ref": MOVED})]
+    assert read.of_base() == judged
+
+
+UNREADABLE = GitHubAppError("unavailable", 502)
+
+
+@pytest.mark.parametrize(
+    ("last", "tree"),
+    [(UNREADABLE, NAMES), (MOVED, UNREADABLE), (MOVED, []), (MOVED, [{"name": GONE, "path": GONE}])],
+    ids=["the tip", "the listing", "an empty listing", "a listing out of form"],
+)
+def test_a_moved_base_that_does_not_read_holds_the_head(app: Rules, last: str | GitHubAppError, tree: Any) -> None:
+    read = head(GONE)
+    read.tips, read.trees = [TIP, last], {MOVED: tree}
+    with pytest.raises(hubfacts.Moved):
+        built.build(read)
+    assert not read.tips
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_where_the_platform_runs_the_checks_one_read_of_the_tip_serves_both(
+    monkeypatch: pytest.MonkeyPatch, restored: bool
+) -> None:
+    monkeypatch.setattr("agent_hub.coordinator.light.platform_runs", lambda _repo: True)
+    read = head(GONE)
+    read.tips, read.trees = [MOVED], {MOVED: [*NAMES, *([entry(FILE)] if restored else [])]}
+
+    async def end() -> None:
+        definition = await hubfacts._definition(read, built.REPO, TIP)
+        assert definition is not None
+        await hubfacts._still(
+            read, built.REPO, NUMBER, pull(), head=HEAD, base_ref="develop", noticing=(), tip=TIP,
+            definition=definition, excluded=hubfacts.Excluded(TIP, frozenset({GONE})),
+        )  # fmt: skip
+
+    if restored:
+        with pytest.raises(hubfacts.Moved):
+            asyncio.run(end())
+    else:
+        asyncio.run(end())
+    assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": MOVED})]
 
 
 @pytest.mark.parametrize(
@@ -334,9 +509,13 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
             "runs": runs,
             "others": others,
             "check_runs": hubfacts._runs_in(run_("job", "skipped", one["check_suite_id"]) for one in flows),
+            "whole": True,
         }
         tip = change.pop("tip", None)
-        return await hubfacts._left_out(read, built.REPO, "develop", tip, **{**named, **change})
+        suites, excluded = await hubfacts._left_out(read, built.REPO, "develop", tip, **{**named, **change})
+        ignored = hubfacts._ignored_suites({**named, **change}["ignored_names"], runs, others)
+        assert (excluded is None) is (suites is None or suites == ignored)  # named only for a deleted workflow
+        return suites
 
     return asyncio.run(run())
 
@@ -381,7 +560,7 @@ def test_the_ignored_workflows_stay_left_out_beside_a_deleted_one() -> None:
 )
 def test_every_workflow_run_of_the_suite_meets_the_conditions(other: dict[str, Any], left: bool) -> None:
     read = head()
-    read.answers[listing_at()].append({"name": "heavy.yml"})
+    read.answers[listing_at()].append(entry("heavy.yml"))
     found = left_out(read, workflow(GONE, 6), other, ignored_names=set())
     assert found == (frozenset({6}) if left else frozenset())
 
@@ -477,7 +656,7 @@ CLEAN = {
 def base_has(lane: Lane, tip: str, *names: str) -> None:
     answers = lane.github.world.answers
     answers[f"/repos/{requests.REPO}/git/ref/heads/develop"] = {"object": {"sha": tip}}
-    answers[f"{requests.ROOT}/.github/workflows"] = [{"name": name} for name in names]
+    answers[f"{requests.ROOT}/.github/workflows"] = [entry(name) for name in names]
 
 
 def held_lane(stored: Desk, monkeypatch: pytest.MonkeyPatch, *, current: bool) -> Lane:

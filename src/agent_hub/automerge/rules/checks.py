@@ -339,8 +339,9 @@ LIFECYCLE_OPEN = "lifecycle_open"
 """The kept fact with what the trusted lifecycle requires and did not get (`lifecycle_open`); absent when nothing."""
 
 IGNORED = "ignored_checks"
-"""The kept fact with the checks of the workflows the trusted lifecycle ignores (`ignored_checks`), for the release page
-and its exception alone; absent when nothing is ignored."""
+"""The kept fact with the checks of the workflows the trusted lifecycle ignores and of the skipped runs of workflows the
+base deleted (`ignored_checks`, `hubfacts._left_out`), for the release page and its exception alone; absent when nothing
+is left out."""
 
 
 def ignored_checks(

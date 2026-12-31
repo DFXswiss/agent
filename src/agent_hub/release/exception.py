@@ -10,9 +10,10 @@ checks as long as GitHub itself does not require them.
   hub cannot name, or more than `MAX_OPEN` checks), `running`, `missing`, `red` or `green`. `open` names every check
   that failed, is missing or runs, by `label`, with its state; the skipped ones, which GitHub takes as passed, only
   where nothing else explains why the head did not pass (`unpassed`). The runs of a workflow the trusted lifecycle
-  ignores (`rules.checks.IGNORED`) are left out as the merge leaves them out, unless GitHub requires their name; one
-  newer than the facts counts until the next build. With `wg` also why that workgroup's own merge
-  constraints hold the head (`Found.workgroup`, `constraints.hold_before_order`, the executor's own judgement).
+  ignores and the skipped runs of a workflow the base deleted (`rules.checks.IGNORED`) are left out as the merge
+  leaves them out, unless GitHub requires their name; one newer than the facts counts until the next build. With `wg`
+  also why that workgroup's own merge constraints hold the head (`Found.workgroup`, `constraints.hold_before_order`,
+  the executor's own judgement).
 - **Refused** (`refusal`): the one reason why the release takes no approval as it stands, None when nothing holds it.
   The missing approving review is none (`merge_word.REVIEW`, the workgroup's `constraints.APPROVALS`): the approval
   itself gives it (`release.review`), and the merge waits for it.

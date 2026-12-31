@@ -1180,9 +1180,12 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 5. Every listed check run of the suite is completed and skipped, and there is at least one.
    GitHub adds a check run a workflow creates with its token to any suite of GitHub Actions on the commit ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a failed, cancelled or running one may stand in the suite of a skipped run.
 6. Every other workflow run of the suite meets points 1 to 4 as well.
+7. The lists of the check runs and of the workflow runs are complete: GitHub's `total_count` names no more entries than it gave.
+   A list that lacks one may lack a failed run of the suite.
 
 What is unknown or did not read counts as before, and so does every other conclusion of such a run: a failed or cancelled run of a deleted workflow still holds the head.
 A base without any workflow file cannot be told from a commit GitHub does not serve yet, so its answer `404` leaves nothing out.
+A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
 A skipped run in general stays no pass.
 
 - **One set of suites:** `checks`, the state of the light checks alone, the running checks, the helper jobs, the ignored checks of the release page and the state of the checks in the triage of the coordinator leave out the same check suites.
@@ -1190,6 +1193,10 @@ A skipped run in general stays no pass.
 - **The workflow runs** are read for a head with a skipped check run also where the lifecycle names no workflow, so a repository may delete its last ignored entry together with the workflow.
 - **Reads:** the hub asks for the tip of the base and the listing of `.github/workflows` at that commit only for a head with a skipped run that may be left out.
   The listing is read at the commit and not by the branch's name, whose answer may be up to 30 seconds old; at a commit it never changes, so all pull requests of the base share one read per commit.
+- **A base that moves during the build:** a build that left such a run out reads the tip of the base again at its end (`hubfacts._restored`).
+  Where the base moved, the build judges the run once more by the listing at the new tip.
+  Without the workflow there the build stands, so a base that moves often holds nothing up.
+  With the workflow back, or with a tip or listing that does not read, the build is dropped and the head is held until the next build.
 - **No push is needed:** the push that deletes the workflow makes the facts of the open pull requests of the base due at once where their merge state was current.
   Otherwise the facts of a finished pull request are due five minutes after their last build (`REBUILD_S`), and a remembered build never outlives a moved base.
 - **The entries of a deleted workflow** in `ignored_workflows` may go with it, as long as its runs on older branches are skipped.
