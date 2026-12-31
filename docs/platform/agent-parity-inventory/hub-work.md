@@ -281,7 +281,7 @@ Pull request #4749 repaired the first two at the hub; their entries describe the
   - Protects: no session orders the review of its own release.
   - Without it: a connected agent of a person with a live grant for `main` could start the review, and the check of that grant would stay.
   - Note: the reason covers sessions only, while the check also refuses a connected agent and the hosted orchestrator, whom the person has to replace with a click.
-  - **Repaired** by #4749 (B6): `_check_review` asks `session_agent` as `_canary_of` does, and the three texts say so.
+  - **Repaired** by #4749 (B6): `_check_review` admits an agent with full access (`full_access` in `agents/store.py`) as `_canary_of` does, and the three texts say so.
 - The actor of a rule: `automation/engine.py:179` `_person`
   - Blocks: a rule takes a change by any agent for a change by no person.
   - Changes concerned: creating a task, changing its fields and closing it, through `POST /v1/tasks`, `PUT /v1/tasks/{task}/fields` and `POST /v1/tasks/{task}/close`.

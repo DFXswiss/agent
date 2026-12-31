@@ -103,7 +103,7 @@ Each group is opened by a later pull request of its own, unless an entry says ot
 Such a pull request shows that nobody but the person's own agent with full access gains anything: no other user, no ordinary session, no revoked agent, no replayed or altered request.
 
 "Confirmation" means the person's single-use confirmation with a fresh passkey gesture ([ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G1, `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
-Paths without a directory of their own lie in `src/agent_hub/`.
+Paths without a directory of their own lie in `src/agent_hub/`, and line numbers are those of commit `1d6cc9537c88efc8e22259d0ece5739630b45909`, as in the inventory.
 
 #### Group A: agents, sign-in and keys
 
