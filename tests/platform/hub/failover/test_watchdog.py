@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -255,10 +254,8 @@ def test_a_quota_paused_session_held_by_its_order_or_by_credit_is_left(
     assert desk.session(by_order)["state"] == "suspended"
 
 
-def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:
-    """KONZEPT E-56: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
-    for the person as long as it takes; once a prompt of the queue is routed to it and is not delivered in time, it is
-    a stalled delivery like any other."""
+def at_its_terminal(desk: Desk) -> tuple[str, str]:
+    """A task whose main session started without a first prompt and waits at its terminal; `(task, session)`."""
     writer = desk.scene.writer
     task = new_id()
     meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
@@ -270,6 +267,15 @@ def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Des
     desk.walk(
         session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", device=device
     )
+    return str(task), str(session)
+
+
+def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:
+    """KONZEPT E-56: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
+    for the person as long as it takes; once a prompt of the queue is routed to it and is not delivered in time, it is
+    a stalled delivery like any other."""
+    writer = desk.scene.writer
+    task, session = at_its_terminal(desk)
     desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + 1)
     keep_online(desk)
     assert run(desk) == 0
@@ -662,6 +668,73 @@ def test_a_start_its_device_names_further_on_is_not_placed_again_for_reports_38_
     assert [row[0] for row in mains(desk, task)] == [first]
 
 
+def test_a_device_that_reconnected_is_not_judged_before_its_first_heartbeat(desk: Desk) -> None:
+    """Review 2 of #4603: a connect clears what the last heartbeat named, so a session that worked on its prompt looked
+    idle until the first heartbeat of the new connection."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
+    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    heartbeat_names(desk, first, "idle")  # it waits, and its prompt was lost
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+@pytest.mark.parametrize("named", ["working", "prompt_delivering"])
+def test_a_heartbeat_that_comes_while_the_end_is_prepared_still_counts(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, named: str
+) -> None:
+    """Review 2 of #4603: `handle` reads its evidence before the locks, and a heartbeat changes neither the session's
+    row nor its transitions. What it names is read again with the locked row: the session is left to the next pass."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    read = watchdog._evidence
+
+    def beats(connection: Any, session_id: UUID, now: Any) -> Any:
+        found = read(connection, session_id, now)
+        heartbeat_names(desk, first, named)
+        return found
+
+    monkeypatch.setattr(watchdog, "_evidence", beats)
+    assert run(desk) == 0
+    assert mains(desk, task) == [(first, "idle", None, None)]
+    monkeypatch.setattr(watchdog, "_evidence", read)
+    heartbeat_names(desk, first, "idle")
+    assert run(desk) == 1
+
+
+def test_a_prompt_at_a_terminal_gets_the_whole_later_limit_from_its_arrival(desk: Desk) -> None:
+    """Review 2 of #4603: a session waited 40 min at its terminal, then a prompt came and the runner finished it behind
+    late reports. The later limit counted from the start of the wait and was over before the delivery began."""
+    since = datetime(2026, 12, 31, tzinfo=UTC)
+    held, waited = timedelta(seconds=watchdog.HELD_SECONDS), since + timedelta(minutes=70)
+    late = watchdog.Judged(since + held, held=held)
+    assert late.delivering(late.since, waited) == waited + held
+    assert late.delivering(late.since, None) == since + held
+    assert late.delivering(late.since, since - timedelta(minutes=1)) == since + held  # its own first prompt
+    assert watchdog.Judged(since).delivering(since, waited) == waited
+
+    task, first = at_its_terminal(desk)
+    desk.hub.clock.advance(2400)
+    assert desk.prompt(desk.scene.writer, task).json()["session_id"] == first
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + watchdog.HELD_SECONDS - 1)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
 def test_what_the_heartbeat_names_does_not_hold_a_stop_back(desk: Desk) -> None:
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "stopping")
@@ -698,24 +771,46 @@ def test_the_watchdog_does_not_wait_for_a_held_audit_lock(desk: Desk) -> None:
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
-def test_a_session_whose_lock_is_held_does_not_hold_the_others_up(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A later lock of the transaction is bounded as well: the session is passed over and the pass goes on."""
+BUSY_LOCK = 4_613_000_001
+"""A lock no code of the hub takes: another transaction of the test holds it."""
+
+
+def test_a_session_whose_lock_is_held_does_not_hold_the_others_up(
+    desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later lock of the transaction is bounded as well (`brief_audit_lock`). The end of the first session is written
+    already when the lock it needs next is really held by another transaction: the wait ends by itself, everything
+    written is rolled back, no hint goes out for it, and the pass goes on with the next session. Once the lock is free
+    the next pass ends the first one too."""
     started = [desk.started() for _ in range(2)]
     for _task, session in started:
         desk.transition(session, "agent_starting", device=placed_on(desk, session))
     desk.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"])
     keep_online(desk)
-    held, locked = started[0][1], watchdog._locked
+    published.clear()
+    (held_task, held), (other_task, other) = started
+    start = recovery.start
+    written: list[Any] = []
 
-    def busy(connection: Any, task_id: UUID, session_id: UUID) -> Any:
+    def busy(connection: Any, task: Any, session_id: UUID, *args: Any, **options: Any) -> Any:
+        found = start(connection, task, session_id, *args, **options)
         if str(session_id) == held:
-            raise psycopg.errors.LockNotAvailable
-        return locked(connection, task_id, session_id)
+            written.append(connection.execute("SELECT state FROM hub.session WHERE id = %s", (session_id,)).fetchone())
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (BUSY_LOCK,))
+        return found
 
-    monkeypatch.setattr(watchdog, "_locked", busy)
+    monkeypatch.setattr(recovery, "start", busy)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (BUSY_LOCK,))
+        assert run(desk) == 1
+    assert written == [("failed",)]  # the wait began after the write
+    assert mains(desk, held_task) == [(held, "agent_starting", None, None)]
+    assert len(audit_rows(desk, "session.failed")) == 1  # the other session's alone
+    assert mains(desk, other_task)[0][1:3] == ("failed", "stalled")
+    assert reconciled(published) == [desk.session(other)["device_id"]]
+    keep_online(desk)
     assert run(desk) == 1
-    assert desk.session(held)["state"] == "agent_starting"
-    assert mains(desk, started[1][0])[0][1:3] == ("failed", "stalled")
+    assert mains(desk, held_task)[0][1:3] == ("failed", "stalled")
 
 
 def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_nothing(desk: Desk) -> None:

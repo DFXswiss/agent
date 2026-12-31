@@ -2710,6 +2710,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   **The heartbeat counts before late reports (2026-12-31):** the state the device's newest heartbeat names for the session (`device_presence.reported_states`, `watchdog.judged`) does not pass the device's outbox.
   A session it names `working` is not ended, except in `stopping`; one it names in another state than the hub reads has moved on, and its time runs out 60 min later at the earliest (`HELD_SECONDS`); one it names in the state the hub reads is judged as above.
   The 5 min of an undelivered prompt run out 60 min later as well when a heartbeat named the waiting session `working` after the prompt came (`device_presence.worked_at`): its turn took the prompt and ended again before the reports of it arrived.
+  A session the newest frame does not name is not ended either while a frame named it `working` within 45 s, nor one of a device that connected within that time and sent no heartbeat yet (`HEARD_SECONDS`).
   The watchdog waits at most 80 ms for the audit lock and leaves the rest to its next pass.
   **A start that only waits for room (ADR-4588):** when the device of such a session has no room for its VM now, the session is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, and its attempt goes to a device with room or waits in the queue; one in `requested` after 2 min also without another device with room.
   A session that joins a running VM needs no room and is judged as before.

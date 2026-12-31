@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.backup import restore as restore_module
@@ -47,7 +48,7 @@ from tests.platform.hub.backup.support import (
     rows_of,
     table_rows,
 )
-from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.conftest import HubDatabase, admin_params, hub_environ
 
 Change = Callable[[list[Json]], None]
 
@@ -665,10 +666,24 @@ def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, targe
         )
     kept = estate.rows(
         "SELECT old_values -> 'inbox_drained' FROM hub.row_history WHERE table_name = 'device_presence'"
-        " AND row_key ->> 'device_id' = %s ORDER BY id DESC LIMIT 1",
+        " AND row_key ->> 'device_id' = %s ORDER BY changed_at DESC LIMIT 1",
         device,
     )
     assert kept == [([str(wg) for wg in both],)]  # the hub keeps them
+    # the trigger of the table keeps no value of the heartbeat's columns today; a kept row that has them, as one of a
+    # trigger that keeps whole rows, must not carry them out either
+    with estate.hub.pool.connection() as connection:
+        database = connection.info.dbname
+    with psycopg.connect(**{**admin_params(), "dbname": database}, autocommit=True) as admin:
+        seeded = admin.execute(
+            "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
+            " SELECT table_name, op, row_key, old_values || jsonb_build_object("
+            "'reported_states', jsonb_build_object(%s::text, 'working'), 'worked_at', jsonb_build_object(%s::text, 1)),"
+            " sel_kind, sel_id FROM hub.row_history WHERE table_name = 'device_presence'"
+            " AND row_key ->> 'device_id' = %s ORDER BY changed_at DESC LIMIT 1 RETURNING id",
+            (str(other_wg), str(other_wg), device),
+        ).fetchall()
+    assert len(seeded) == 1
     files = [estate.export(), estate.export(estate.other_org)]
     for data in files:
         presence = [row for row in rows_of(data, "device_presence") if row["device_id"] == device]
@@ -680,7 +695,8 @@ def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, targe
         assert presence
         assert history
         assert all(row["inbox_drained"] is None for row in presence)
-        assert all("inbox_drained" not in row["old_values"] for row in history)
+        assert str(seeded[0][0]) in {row["id"] for row in history}
+        assert all(not {"inbox_drained", "reported_states", "worked_at"} & set(row["old_values"]) for row in history)
         assert all((row["reported_states"], row["worked_at"]) == (None, None) for row in presence)
         assert not any(str(wg) in json.dumps(presence + history) for wg in both)
     assert run(target, files).startswith("restored ")

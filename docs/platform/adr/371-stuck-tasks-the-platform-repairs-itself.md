@@ -485,6 +485,9 @@ smallest ID, so mostly on the device it had just failed on.
 - A waiting session took a prompt, worked and waited again before one report of it arrived: the newest heartbeat names it waiting, as if it had never taken the prompt.
   Where the measured delay was none, because the last report was on time or older than 20 min, the session was ended after 5 min and its prompt carried out twice.
 - A start the heartbeat named further on was ended 32 min after its placement when another device had room, below the delay of 38 min measured on 2026-12-30.
+- The last frame of a heartbeat split into several names no session, and a new connection names none before its first heartbeat: a session at work looked as if the device said nothing of it.
+- A heartbeat stored between the evidence and the locks changes neither the session's row nor its transitions, so the watchdog did not see it.
+- A prompt that came to a session after a long wait at its terminal got no later limit, because that counted from the start of the wait.
 
 ### Decision
 - **The hub keeps when a heartbeat last named each session `working`** (`device_presence.worked_at`, migration `20261231005000_device_worked_at`).
@@ -492,8 +495,13 @@ smallest ID, so mostly on the device it had just failed on.
   The first 10 s after the state began prove nothing, since a heartbeat and the report of a turn's end may cross.
 - **What the heartbeat proves holds a limit back 60 min** (`HELD_SECONDS`), for this turn and for a session that moved on; it replaces the 30 min of the addendum before there.
   The measured delay keeps its bound of 30 min, because it rests on the device's own clock.
+  A prompt that came to a session at its terminal gets the 60 min from its own arrival (`Judged.delivering`).
+- **A session the newest frame does not name works while a frame named it `working` within 45 s** (`HEARD_SECONDS`, three heartbeats), and a device that connected within that time and sent no heartbeat yet is not judged (`Heard.works`).
+- **What the heartbeat says is read again in the statement that locks the session row**; when it says something else than the evidence, the next pass judges the session.
+  No statement was added under the audit lock.
 
 ### Consequences
+- A session that hangs is ended up to 45 s later after a reconnect of its device; a connection that sends no heartbeat counts as offline after 30 s.
 - A prompt lost after such a turn, on a device whose reports are late, is given to a new session up to 60 min later than its limit.
 - A start that hangs behind late reports, in a later state than the hub reads, ends up to 60 min later than its limit.
 - A turn that began and ended between two heartbeats, under 15 s, is not seen; only the measured delay covers it.

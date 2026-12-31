@@ -22,7 +22,8 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   watchdog sees by them that a session moved on whose report is late (`agent_hub.failover.watchdog`), and nothing else
   reads them. Of a heartbeat split into several frames the last frame's share stays. `worked_at` keeps for each
   session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; every frame adds its
-  share and a connect keeps it), so the watchdog also sees a turn that ended again. A heartbeat that carries a
+  share and a connect keeps it), so the watchdog also sees a turn that ended again and a session at work the last
+  frame does not name (`agent_hub.failover.watchdog.Heard`). A heartbeat that carries a
   load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
   `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
   (`agent_hub.scheduler.core.score`) and the free figure (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_share`:
