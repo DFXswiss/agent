@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-12); amended by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (2026-12-14)
 The device reader of sections 2 to 4 is removed from the code (2026-12-15).
+Amended by [ADR-4679](4679-the-hub-names-a-red-branch-with-its-cause.md) (2026-12-31): `blocked` follows the hub's verdict on the branch, and a red branch holds no merge.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the overview and a person's ignored pull requests show and take only repositories the reader reaches: those assigned to one of their workgroups, and every one for an admin; the watched repositories (`hub.repo_watch`) and their overview route end.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
