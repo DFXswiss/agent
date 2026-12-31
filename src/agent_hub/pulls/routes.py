@@ -15,7 +15,7 @@ pull request, the stored decision of ADR-1869 part 1, which only the switches `p
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
 | `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
 | `GET /v1/orgs/{org}/pulls/open-all` | `org:member`: read resource `org.pull_open_all` (ADR-1516 section 10) |
-| `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.course`, `pulls.history`) |
+| `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.course`) |
 | `GET /v1/orgs/{org}/pulls/states` | `org:member`: read resource `org.pull_states` (`pulls.states`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |

@@ -1,0 +1,273 @@
+"""U-HUB-open-course (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md): the course of the open pull requests over
+time, `GET /v1/orgs/{org}/pulls/open-history` with `form=3`.
+
+Checked here against a count over the invented pull requests (`Story.expected`), which knows neither the stored times nor
+the stored lines: every point of every combination of person (the caller, everyone, another one, `none` and `hidden`),
+age and period, for two callers who read different workgroups; the last point is the total of `open-counts` for the same
+filter. A repository that begins to count, or stops, changes the whole past and leaves no step, and until its past is
+known the answer is `building` without a point."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from itertools import pairwise
+from typing import Any
+from uuid import UUID
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.http import limits
+from agent_hub.pulls import course, frames, history, lives, persons
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, HOURS, LATER, Story, tell
+from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
+from tests.platform.hub.pulls.routes.test_person_bars import ask
+from tests.platform.hub.pulls.routes.test_pull_overview import count
+
+Json = dict[str, Any]
+SLOT = timedelta(seconds=history.SLOT_SECONDS)
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def story(desk: Desk, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch) -> Story:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)
+    return tell(desk, CoveredSeed(desk.hub.pool, desk.scene.org, desk.hub.clock()), key)
+
+
+def read(story: Story, actor: Any = None, who: str | None = None, days: int = 30, age: str | None = None) -> Json:
+    return ask(story.desk, "open-history", actor, person=who, days=str(days), age=age)
+
+
+def reads(story: Story, actor: Any) -> list[str]:
+    """The workgroups the member reads."""
+    rows = story.desk.fleet.rows(
+        "SELECT wg_id::text FROM hub.wg_access WHERE user_id = %s AND revoked_seq IS NULL", actor.id
+    )
+    return [row[0] for row in rows]
+
+
+def points(answer: Json) -> list[tuple[datetime, int]]:
+    return [(datetime.fromisoformat(point["at"]), point["open"]) for point in answer["points"]]
+
+
+def check(story: Story, actor: Any, who: str | None, days: int, age: str | None, wgs: list[str]) -> None:
+    """The answer, point for point."""
+    said = (who, days, age)
+    answer = read(story, actor, who, days, age)
+    person = str(actor.id) if who == history.MINE else who
+    assert answer["counts"] == {"wg": None, "person": person, "age": age}, said
+    assert (answer["state"], answer["days"], answer["slot_seconds"]) == ("ready", days, history.SLOT_SECONDS), said
+    *before, last = points(answer)
+    size = days * 24 * 2
+    assert len(before) in (size - 1, size), said
+    assert all(later - at == SLOT for (at, _), (later, _) in pairwise(before)), said
+    assert timedelta() < last[0] - before[-1][0] <= SLOT, said
+    assert [(at, value) for at, value in before if value != story.expected(at, person, age, wgs)] == [], said
+    total = ask(story.desk, "open-counts", actor, person=person, age=age)["total"]
+    assert last == (datetime.fromisoformat(answer["counted_at"]), total), said
+    assert total == story.expected(last[0], person, age, wgs), said
+
+
+def check_all(story: Story, *actors: Any) -> None:
+    """Every combination of person, age and period for each of these callers."""
+    scene = story.desk.scene
+    for actor in actors:
+        wgs = reads(story, actor)
+        [other] = {str(scene.writer.id), str(scene.admin.id)} - {str(actor.id)}
+        for who in (None, history.MINE, other, persons.NOBODY, persons.HIDDEN):
+            for age in HOURS:
+                for days in history.DAYS:
+                    check(story, actor, who, days, age, wgs)
+
+
+def test_every_point_of_every_filter_is_the_count_of_the_pull_requests_open_then(story: Story) -> None:
+    story.complete()
+    story.later(300)
+    story.count()
+    check_all(story, story.desk.scene.writer, story.desk.scene.admin)
+    # both callers see the same course of everyone, and another one of the same person
+    member, admin = story.desk.scene.writer, story.desk.scene.admin
+    writer = str(member.id)
+    assert read(story, member)["points"] == read(story, admin)["points"]
+    assert read(story, member, writer)["points"] != read(story, admin, writer)["points"]
+    # one who has no pull request has a line of zeros, not a missing one
+    nobody = read(story, admin, str(story.desk.scene.reader.id))
+    assert (nobody["state"], {point["open"] for point in nobody["points"]}) == ("ready", {0})
+
+
+def test_a_new_an_ended_and_a_reopened_one_follow_without_a_request_to_github(story: Story) -> None:
+    story.complete()
+    story.later(7000)
+    story.change(story.pasts[0], opened=False)
+    hour_ago = (story.start - story.desk.hub.clock()).total_seconds() / 3600 + 1
+    story.add(COVERED, (hour_ago,), whose=(str(story.desk.scene.wg), str(story.desk.scene.writer.id)))
+    story.github.queries.clear()
+    assert story.count() == 1
+    check_all(story, story.desk.scene.writer)
+    # reopened: the hub's own row says since when, and GitHub is asked for its times again
+    ended = next(past for past in story.pasts if past.kept and not past.is_open and past.repo == CORE)
+    story.later(7200)
+    story.change(ended, opened=True)
+    story.count()
+    assert story.github.queries == []
+    check_all(story, story.desk.scene.writer)
+    assert story.read() == 1
+    assert [asked["name"] for _operation, asked in story.github.queries] == ["app"]
+    story.later(60)
+    story.count()
+    check_all(story, story.desk.scene.writer)
+
+
+def test_the_past_of_a_pull_request_counts_for_the_person_responsible_today(story: Story) -> None:
+    story.complete()
+    writer, admin = str(story.desk.scene.writer.id), str(story.desk.scene.admin.id)
+    for task in story.tasks.values():
+        story.seed.run("UPDATE hub.task SET assignee_id = %(admin)s WHERE id = %(id)s", {"admin": admin, "id": task})
+    story.later(course.COUNT_SECONDS)
+    assert story.count() == 1
+    everyone, theirs = (points(read(story, story.desk.scene.admin, who)) for who in (None, admin))
+    nobody = points(read(story, story.desk.scene.admin, persons.NOBODY))
+    assert [value for _, value in everyone] == [
+        mine + none for (_, mine), (_, none) in zip(theirs, nobody, strict=True)
+    ]
+    assert {value for _, value in points(read(story, story.desk.scene.admin, writer))} == {0}
+
+
+def test_a_new_repository_counts_in_the_whole_past_and_until_then_there_is_no_line(story: Story) -> None:
+    story.complete()
+    before = points(read(story))
+    story.add_repo(LATER, covered=True)
+    story.add(LATER, (640,), (4,), kept=False)
+    story.add(LATER, (320,))
+    # the page counts it at once, so the line of before is not the page's any more
+    count(story.desk)
+    building = read(story)
+    assert (building["state"], building["points"]) == ("building", [])
+    assert course.run_job(story.context) == 1
+    assert course.run_job(story.context) == 0  # said once
+    assert read(story)["state"] == "building"
+    assert story.read() == 1
+    assert story.count() == 1
+    check_all(story, story.desk.scene.writer)
+    # the new repository's pull requests stand in the past as well: no step where it began to count
+    after = points(read(story))
+    assert sum(value for _, value in after) > sum(value for _, value in before)
+    last, now = after[-2][1], after[-1][1]
+    assert now - last == story.expected(after[-1][0], None, None, ()) - story.expected(after[-2][0], None, None, ())
+
+
+def test_a_repository_that_stops_counting_leaves_the_past_and_is_read_again_when_it_returns(story: Story) -> None:
+    story.complete()
+    kept = list(story.pasts)
+    change = "UPDATE hub.covered_repo SET state = %(state)s WHERE full_name = %(name)s"
+    story.seed.run(change, {"state": "archived", "name": COVERED})
+    story.pasts = [past for past in kept if past.repo == CORE]
+    story.later(30)
+    story.count()  # its past is known, so nothing has to be read for the smaller set
+    check_all(story, story.desk.scene.writer)
+    story.later(lives.AWAY.total_seconds() + lives.NOTE_SECONDS)
+    story.count()
+    story.seed.run(change, {"state": "covered", "name": COVERED})
+    story.pasts = kept
+    story.count()
+    assert read(story)["state"] == "building"
+    assert story.read() == 1
+    story.count()
+    check_all(story, story.desk.scene.writer)
+
+
+def test_a_changed_access_shows_no_line_of_the_access_before(story: Story) -> None:
+    story.complete()
+    reader, wg = story.desk.scene.reader, str(story.desk.scene.wg)
+    writer = str(story.desk.scene.writer.id)
+    revoke = "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s"
+    story.seed.run(revoke, {"wg": wg, "user": str(reader.id)})
+    assert read(story, reader)["state"] == "ready"  # everyone's line names nobody
+    for who in (writer, persons.HIDDEN):
+        assert (read(story, reader, who)["state"], read(story, reader, who)["points"]) == ("building", [])
+    assert story.count() == 1
+    wgs = reads(story, reader)
+    for who in (writer, persons.HIDDEN):
+        check(story, reader, who, 30, None, wgs)
+
+
+def test_a_course_that_stands_still_or_was_never_counted_is_no_line(story: Story, desk: Desk) -> None:
+    assert read(story)["state"] == "building"
+    story.complete()
+    assert read(story)["state"] == "ready"
+    story.later((course.LATE + 2 * SLOT).total_seconds())
+    count(desk)
+    assert (read(story)["state"], read(story)["points"]) == ("building", [])
+    story.count()
+    assert read(story)["state"] == "ready"
+
+
+def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
+    answer = ask(desk, "open-history", days="7")
+    assert answer == {
+        "slot_seconds": 1800,
+        "days": 7,
+        "counts": {"wg": None, "person": None, "age": None},
+        "state": "none",
+        "counted_at": answer["counted_at"],
+        "points": [],
+    }
+    for name, value in (("wg", str(desk.scene.wg)), ("person", "nobody"), ("days", "90"), ("form", "4")):
+        refused = {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}}
+        assert ask(desk, "open-history", status=400, **{name: value}) == refused
+
+
+# --- the job
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[UUID]]]:
+    found: list[list[UUID]] = []
+    monkeypatch.setattr(frames, "send", lambda orgs: found.append(list(orgs)))
+    yield found
+
+
+def test_a_pass_tells_the_pages_only_of_another_course(story: Story, sent: list[list[UUID]]) -> None:
+    story.complete()
+    org = UUID(str(story.seed.org))
+    sent.clear()
+    assert course.run_job(story.context) == 0
+    story.later(course.COUNT_SECONDS)
+    assert course.run_job(story.context) == 0  # counted again, and nothing is another
+    assert sent == [[], []]
+    story.later(history.SLOT_SECONDS)
+    assert course.run_job(story.context) == 1  # the next slot
+    assert sent[-1] == [org]
+
+
+def test_a_pass_leaves_the_course_to_the_hub_that_counts_it(story: Story) -> None:
+    story.complete()
+    story.later(history.SLOT_SECONDS)
+    with story.desk.hub.pool.connection() as other, other.transaction():
+        course.lock(other, UUID(str(story.seed.org)))
+        assert course.run_job(story.context) == 0
+    assert course.run_job(story.context) == 1
+
+
+def test_a_pass_that_fails_holds_back_nothing_else(
+    story: Story, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fail(*_args: Any) -> bool:
+        raise ValueError("invented")
+
+    monkeypatch.setattr(course, "build", fail)
+    assert course.run_job(story.context) == 0
+    assert "pulls.course: the pass of organization" in caplog.text
+
+
+def test_a_page_whose_repositories_have_no_current_count_has_nothing_to_count(story: Story) -> None:
+    story.desk.hub.clock.advance(100_000)
+    assert story.count() == 0
+    assert story.desk.fleet.rows("SELECT count(*) FROM hub.pull_course") == [(0,)]

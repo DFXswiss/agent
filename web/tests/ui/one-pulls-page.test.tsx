@@ -113,6 +113,13 @@ async function scene(t: TaskWorld) {
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => counts(target));
+  // the course over time has its own tests (`open-pull-history.test.tsx`, `pulls-one-filter.test.tsx`)
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, (_body: unknown, target: string) => ({
+    days: Number(queryIn(target).get('days')),
+    counts: { person: queryIn(target).get('person'), age: queryIn(target).get('age') },
+    state: 'building',
+    points: [],
+  }));
   const old = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, person_id: t.me.id };
   const young = {
     ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
@@ -255,9 +262,12 @@ describe('the overview "Pull Requests" (switch on)', () => {
       expect(pathOf(href), item).toBe(path);
       expect(paramsOf(href), item).toEqual({ person: 'all', age: '3d', ...filter });
     }
-    // one answer for the set filter holds all of them: no other age, no course over time and no list is read
+    // one answer for the set filter holds all of them: no other age and no list is read, and the course over time of the
+    // same filter once
     expect(countReads(t)).toEqual([{ age: '3d', limit: '1' }]);
-    expect(reads(t, '/open-history')).toEqual([]);
+    expect(reads(t, '/open-history').map((call) => Object.fromEntries(queryIn(call.target)))).toEqual([
+      { form: '3', days: '30', age: '3d' },
+    ]);
     expect(reads(t, '/open-all')).toEqual([]);
     for (const id of ['pulls.item', 'pulls.every.row', 'open-pulls.table', 'pulls.link.open'])
       expect(screen.queryByTestId(id), id).toBeNull();
@@ -273,6 +283,7 @@ describe('the overview "Pull Requests" (switch on)', () => {
       'pulls.one.figures',
       'pulls.one.total',
       'pulls.one.bars.chart',
+      'open-pulls.history',
       'pulls.one.holds',
       'pulls.one.next',
       'pulls.one.kinds',
