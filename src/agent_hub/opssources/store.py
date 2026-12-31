@@ -1,5 +1,5 @@
 """The registered operations sources and their newest results in the hub database (ADR-4755, migration
-`MIGRATIONSTEM`).
+`20261231121540_ops_sources`).
 
 - `hub.ops_source`: one row per source a platform operator registered (`create`), of the kind `hub_env` (a hub
   environment with its public `origin`) or `live_tests` (the live tests of the platform, no origin). Its report token is
@@ -58,7 +58,7 @@ STALE_AFTER: Mapping[str, timedelta] = {
 log access; for the live tests a day and two hours, the slack of the daily backup
 (`agent_hub.health.backup.STALE_AFTER_SECONDS`)."""
 MAX_LIVE = 20
-"""Sources that are not retired at most: every pass of the job probes each environment."""
+"""Sources that are not retired at most: a pass of the job reads every environment at the same time."""
 MAX_LISTED = 100
 """Sources of one list answer, live ones first, then the newest retired ones; `truncated` names a cut."""
 TOKEN_BYTES = 32
