@@ -15,15 +15,7 @@ export type OperationsOrder = 'state' | 'kind';
 /** The most items the hub answers. */
 export const OPERATIONS_MAX = 500;
 /** The kinds and the states the page has words for; any other - of a newer hub or a further writer - reads as "other". */
-const KINDS: readonly string[] = [
-  'device',
-  'hub',
-  'database',
-  'volume',
-  'backup',
-  'subscriptions',
-  'log_access',
-];
+const KINDS: readonly string[] = ['device', 'hub', 'database', 'volume', 'backup', 'subscriptions', 'log_access'];
 const STATES: readonly string[] = [
   'ok',
   'online',
