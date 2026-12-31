@@ -13,7 +13,8 @@ them.
   pass holds it. `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
   still holds it, so no write of a pass whose lease ran out lands (`ledger.LeaseLost`). `release` ends it.
 - `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index), each with the hook
-  whose signature verified it.
+  whose signature verified it and its arrival.
+- `signing_of`, `set_signing`: which hook of the hub signed the webhook, and when (`signing`), on the hook's row.
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once, with the attempt a
   redelivery names; a `failed` or `unstored` gap is due for its redelivery at once (`ask_at`), a `signature` gap not
   yet; the reasons of the rows that were new.
@@ -42,6 +43,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
+from agent_hub.deliveryledger import signing
 from agent_hub.deliveryledger.listing import Attempt
 
 BATCH = 50
@@ -167,18 +171,35 @@ def release(connection: Any, hook: str, holder: UUID, now: datetime) -> None:
 
 
 STORED_OF = (
-    "SELECT delivery_id, CASE WHEN headers ? 'x-hub-signature-256' THEN hook_id END FROM hub.github_delivery_raw"
-    " WHERE delivery_id = ANY(%s)"
+    "SELECT delivery_id, CASE WHEN headers ? 'x-hub-signature-256' THEN hook_id END, received_at"
+    " FROM hub.github_delivery_raw WHERE delivery_id = ANY(%s)"
 )
 
 
-def stored_of(connection: Any, delivery_ids: Sequence[str]) -> dict[str, UUID | None]:
+def stored_of(connection: Any, delivery_ids: Sequence[str]) -> dict[str, tuple[UUID, datetime] | None]:
     """The listed delivery IDs that `hub.github_delivery_raw` holds, each with the hub's hook whose signature verified
-    it; None for one the ledger took in from GitHub's record, which no signature verified (`contents`)."""
+    it and its arrival; None for one the ledger took in from GitHub's record, which no signature verified (`contents`).
+    The route stores nothing without a verified signature and `contents` leaves the signature out, so the hub itself
+    decides whether a row has one; what a stored header says is never read."""
     if not delivery_ids:
         return {}
     rows = connection.execute(STORED_OF, (list(delivery_ids),)).fetchall()
-    return {str(row[0]): None if row[1] is None else UUID(str(row[1])) for row in rows}
+    return {str(row[0]): None if row[1] is None else (UUID(str(row[1])), row[2]) for row in rows}
+
+
+SIGNING = "SELECT signing FROM hub.gh_hook_health WHERE hook = %s"
+SET_SIGNING = "UPDATE hub.gh_hook_health SET signing = %s, updated_at = %s WHERE hook = %s"
+
+
+def signing_of(connection: Any, hook: str) -> list[signing.Run]:
+    """Which hook of the hub signed the webhook `hook`, and when (`signing`)."""
+    row = connection.execute(SIGNING, (hook,)).fetchone()
+    return [] if row is None else signing.loaded(row[0])
+
+
+def set_signing(connection: Any, hook: str, runs: Sequence[signing.Run], now: datetime) -> None:
+    """Keep `runs` (`signing.merged`) on the hook's row, which the pass holds (`hold`)."""
+    connection.execute(SET_SIGNING, (Jsonb(signing.dumped(runs)), now, hook))
 
 
 OPEN_GAPS = (

@@ -67,10 +67,10 @@ show, as in S1a.
    newest delivery the hub stored that a walk saw GitHub list accepted is kept on the hook (`accepted_at`, `_accepted`):
    it makes a `signature` gap due. A gap still open after its last ask has its content read from GitHub's record
    (`redelivery`, step 7, and `agent_hub.deliveryledger.contents`): the delivery is taken in through the checks of the
-   webhook route, or the gap closes `settled` or `expired`. The hook that speaks for it is the one the walks saw prove
-   itself (`_accepted`, `redelivery.PROVEN`); since this step follows the pass's own walk, a hub that just started
-   knows it before its first read of a content wherever that walk met the newest accepted delivery the hub holds. A
-   process whose own walks did not meet it, as `accepted_at` on the hook's row tells every process, reads no content.
+   webhook route, or the gap closes `settled` or `expired`. The hook that speaks for it is the one that verified
+   accepted deliveries before and after it with none of another hook between them. The walks keep that evidence on the
+   hook's row (`_accepted`, `signing`), so it is the same for every hub process and after a restart, and it is complete when this
+   step runs, since that is only after a walk ended. Without it no content is read.
 
 **The App's budget.** The ledger is the lowest-priority user of the App's own limit: before each request it reads the
 source's `budget`, its own reading of the App's JWT limit, and sends nothing while fewer than `BUDGET_FLOOR` points are
@@ -117,7 +117,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from agent_hub.db.pool import transaction
-from agent_hub.deliveryledger import listing, redelivery, sources, store
+from agent_hub.deliveryledger import listing, redelivery, signing, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY, GITHUB_HOOK_KINDS
 from agent_hub.pulls.github_app import PAUSE_BELOW, SLOW_RECONCILE_SECONDS, TIMEOUT_SECONDS
 
@@ -174,6 +174,9 @@ repository within `SLOW_RECONCILE_SECONDS`, also while slowed (ADR-1137), twice 
 SETTLE_SECONDS = 60
 """How old a stored delivery is before the cursor of `store.close_stored` moves past it: one that arrived since may be
 committed out of the order of its `seq`, so the younger ones are read again by the next pass."""
+ARRIVAL_SECONDS = 60
+"""How far the arrival of a stored delivery may lie from GitHub's time of the attempt it answered `2XX` to be taken for
+that attempt (`_accepted`): GitHub waits ten seconds for an answer, the rest is the difference of the two clocks."""
 MAX_STATS_HOOKS = 50
 """Hooks `STATS` keeps counts for at most (`store.MAX_HOOKS`); another one counts under `OTHER`."""
 OTHER = "(other)"
@@ -379,19 +382,28 @@ class _Walk:
     signature: int = 0
 
 
-def _accepted(connection: Any, hook: str, attempts: tuple[listing.Attempt, ...]) -> datetime | None:
+def _accepted(connection: Any, hook: str, attempts: tuple[listing.Attempt, ...], now: datetime) -> datetime | None:
     """The newest of `attempts` GitHub lists accepted (`2XX`) whose delivery the hub stored after it verified its
     signature (S1c: another receiver's `2XX` proves nothing of this hub's secret, also when the hub took the delivery in
-    from GitHub's record later, `contents`). The hub's hook whose signature verified the newest of them is kept as the
-    one that speaks for the ledger's `hook` (`redelivery.prove`)."""
+    from GitHub's record later, `contents`). Which hook of the hub verified each of them is kept on the row of the
+    ledger's `hook` (`signing`), but not of one that arrived more than `ARRIVAL_SECONDS` from the attempt's time:
+    another attempt of the delivery brought it, which may be signed with another secret."""
     answered = [a for a in attempts if 200 <= a.status_code <= 299]
     stored = store.stored_of(connection, [a.delivery_id for a in answered])
     newest: datetime | None = None
+    points: list[tuple[datetime, UUID]] = []
     for attempt in answered:
         verified = stored.get(attempt.delivery_id)
-        if verified is not None:
-            redelivery.prove(hook, attempt.delivered_at, verified)
-            newest = _later(newest, attempt.delivered_at)
+        if verified is None:
+            continue
+        newest = _later(newest, attempt.delivered_at)
+        if abs(verified[1] - attempt.delivered_at) <= timedelta(seconds=ARRIVAL_SECONDS):
+            points.append((attempt.delivered_at, verified[0]))
+    if points:
+        known = store.signing_of(connection, hook)
+        runs = signing.merged(known, points, after=now - timedelta(seconds=WINDOW_SECONDS))
+        if runs != known:
+            store.set_signing(connection, hook, runs, now)
     return newest
 
 
@@ -543,7 +555,7 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         measured = last and walk.sweep and claimed.compared_through is not None
         below = tuple(a for a in inside if a not in relevant) if measured else ()
         with run.write() as connection:
-            walk.accepted_at = _later(walk.accepted_at, _accepted(connection, run.hook, inside))
+            walk.accepted_at = _later(walk.accepted_at, _accepted(connection, run.hook, inside, run.now_of()))
             opened = compare_page(connection, run.hook, relevant, run.now_of())
             beyond = compare_page(connection, run.hook, below, run.now_of()) if below else []
             refused = store.settle_listed(connection, run.hook, inside, run.now_of())

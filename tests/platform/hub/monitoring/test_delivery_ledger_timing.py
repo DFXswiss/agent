@@ -50,7 +50,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, store
+from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, signing, store
 from agent_hub.ghmirror import figures as mirror_figures
 from agent_hub.ghmirror import totals
 from agent_hub.http import limits
@@ -454,7 +454,6 @@ def _plans(now: Any, share: int) -> dict[str, tuple[Any, ...]]:
             {"hook": HOOK, "now": now, "n": 1, "contents": False},
             "gh_delivery_gap_due",
         ),
-        "UNREAD": (askstore.UNREAD, {"hook": HOOK, "now": now, "n": redelivery.SPENT_ROWS}, "gh_delivery_gap_due"),
         "TAKE_GAP": (askstore.TAKE_GAP, {"hook": HOOK, "delivery": newest, "now": now, "next": now}, KEY),
         "ANSWER_GAP": (askstore.ANSWER_GAP, _answer(newest, now), "gh_delivery_gap_pending", KEY),
         "RECOVER_PENDING": (askstore.RECOVER_PENDING, {"hook": HOOK, "n": store.BATCH}, "gh_delivery_gap_pending"),
@@ -523,6 +522,9 @@ def test_every_gap_statement_reads_only_the_hook_s_own_rows(watch: Watch, owner:
 def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
     """The statements that close a gap by a listed refusal or by the read of its delivery's content."""
     read, closed_by, met = itertools.count(1), itertools.count(1), itertools.count(0)
+    put_off = askstore.Due("content-1", 6_000_001, askstore.MAX_ASKS, now, "failed")
+    ends = [now - timedelta(minutes=n) for n in range(signing.MAX_RUNS, 0, -1)]
+    runs = [signing.Run(uuid.uuid4(), at, at + timedelta(seconds=30)) for at in ends]
 
     def took_content(connection: Any) -> None:
         """The read of the next `content-` gap, counted with the identity's hour."""
@@ -559,7 +561,9 @@ def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
             c, HOOK, now, wait=redelivery.CONTENT_SECONDS, most=redelivery.SPENT_ROWS
         ),
         "due without contents (DUE)": lambda c: askstore.due(c, HOOK, now, 1, contents=False),
-        "unread (UNREAD)": lambda c: askstore.unread(c, HOOK, now, redelivery.SPENT_ROWS),
+        "set_signing (SET_SIGNING, 50 runs)": lambda c: store.set_signing(c, HOOK, runs, now),
+        "signing_of (SIGNING, 50 runs)": lambda c: store.signing_of(c, HOOK) == runs or pytest.fail("other runs"),
+        "content_later (TAKE_CONTENT)": lambda c: askstore.content_later(c, HOOK, put_off, now),
         "take_content (TAKE_CONTENT, BUDGET_ROW, TAKE_BUDGET)": took_content,
         "close_content (CLOSE_CONTENT)": closed_content,
         "active_hook (ACTIVE_HOOK)": lambda c: webhooks.active_hook(c, uuid.uuid4(), now),

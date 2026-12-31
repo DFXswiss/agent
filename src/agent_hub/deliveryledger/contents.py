@@ -18,27 +18,25 @@ and gives it to this module, which closes the gap:
   commit of a delivery, so the repository is the closest there is; a gap that names none leaves it to the regular
   reconciliation of every repository. The gap still counts as lost for good, as every one that closes without its
   delivery (`mirrored.LOST`, `ghmirror.losses`).
-- **No hook** (`no_hook`): no walk of this process saw a hook of the hub prove itself for the App's webhook, another
-  process saw a newer accepted delivery than this one, or the proven hook is no longer active, so nobody may speak for
-  the delivery yet. Nothing is then read or counted against a bound: the gap stays open and due (`redelivery`, step 7).
-  Only a hook retired while the read was out ends an answered read so; that gap is read again.
+- **No hook** (`no_hook`): nothing proves which hook of the hub signed the App's webhook when GitHub sent the delivery,
+  or that hook is no longer active, so nobody may speak for the delivery. Nothing is then read, taken in or settled, and
+  no bound counts it: the gap stays open and is looked at again an hour later (`redelivery`, step 7), until it expires
+  and counts as lost. The repository it names is read once more meanwhile, as above.
+  Only a hook retired while the read was out ends an answered read so; that gap is due again like the others.
 
-**Which hook speaks for it.** The hook GitHub signs the App's webhook with now, whatever its kind; the delivery is then
-judged as the route judges one posted with that hook's secret: an `owner` hook speaks for its own owner alone, an `app`
-hook for a bound installation. It is proven by GitHub's own list of that webhook (`ledger._accepted`,
-`redelivery.prove`): the hook whose signature verified the newest delivery the list names accepted (`2XX`) and the hub
-holds. The delivery ID comes from GitHub's answer to the App's JWT and from nothing posted to the hub, and the stored
+**Which hook speaks for it.** The hook GitHub signed the App's webhook with when it sent the delivery, of either kind;
+the delivery is then judged as the route judges one posted with that hook's secret: an `owner` hook speaks for its own
+owner alone, an `app` hook for a bound installation. Judged by another hook, a delivery of the right owner would be
+refused for good and its loss hidden. The evidence is GitHub's own list of that webhook (`ledger._accepted`, `signing`):
+the same hook verified a delivery the list names accepted (`2XX`) and the hub holds both before and after the lost one,
+and no other hook one between them. One side alone proves nothing: the secret may have moved to another hook since.
+
+The delivery ID comes from GitHub's answer to the App's JWT and from nothing posted to the hub, and the stored
 row names the hook whose secret verified its signature. Whoever holds only another hook's secret can store rows as they
 like, but none under an ID of that list: GitHub's IDs are random, so one would have to be known before GitHub delivers
 it, and GitHub's own try would then be answered `409` and not `2XX`. No header of a request is trusted: one such as
-`X-GitHub-Hook-ID` lies outside the signature. After a rotation of the secret the newest accepted delivery names the new
-hook. A later try of a delivery held since before the rotation, answered `409`, proves nothing, and neither does a row
-this module stored, which no signature verified (`store.stored_of`).
-
-Each hub process knows only the deliveries its own walks met, while the time of the newest accepted one is on the hook's
-row for all of them (`gh_hook_health.accepted_at`). Where the row's time is newer than that of the delivery a process
-keeps as its proof, another process met a delivery that may name another hook, so this one judges nothing
-(`redelivery._speaker`): with the old hook it could refuse a delivery of the new hook's owner for good.
+`X-GitHub-Hook-ID` lies outside the signature. A later try of a delivery held already, answered `409`, proves nothing,
+and neither does a row this module stored, which no signature verified (`store.stored_of`).
 
 **The order of the writes.** The insert of a stored delivery holds the lock of the order of arrival, for which every
 post to the webhook route waits. So the gap's own writes come first and the store last (`_keep`), and the commit ends
@@ -56,7 +54,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -68,6 +66,10 @@ TAKEN, HELD, REFUSED, GONE, MISMATCH, NO_HOOK = "taken", "held", "refused", "gon
 OUTCOMES = (TAKEN, HELD, REFUSED, GONE, MISMATCH, NO_HOOK)
 """What the content of a lost delivery came to (module docstring)."""
 _CLOSES = {TAKEN: "stored", HELD: "stored", REFUSED: "settled", GONE: "expired", MISMATCH: "expired"}
+READ: dict[tuple[str, str], datetime] = {}
+"""The gaps, by hook and delivery, whose repository this process had read once more, and when (`read_again`)."""
+READ_KEPT = timedelta(days=3)
+"""How long `READ` keeps a gap: no gap stays open longer than GitHub's three days."""
 
 
 def body_of(payload: dict[str, Any]) -> bytes:
@@ -221,13 +223,18 @@ def take_in(run: Any, gap: askstore.Due, content: listing.Content | None, hook_i
 
 
 def read_again(run: Any, gap: askstore.Due) -> None:
-    """Let the pull reader read the repository of a delivery GitHub cannot give any more once more as a whole (module
-    docstring). The reader's queue lives in the process: what a restart loses the regular reconciliation reads."""
+    """Let the pull reader read the repository of a delivery GitHub cannot give any more, or that nobody may judge, once
+    more as a whole (module docstring): once a gap and process (`READ`), however often the gap comes due. The reader's
+    queue lives in the process: what a restart loses the regular reconciliation reads."""
     from agent_hub.pulls.queue import QUEUE, Key  # noqa: PLC0415 - the reader's module, which only this needs
 
-    if gap.repository_id is None:
+    key, now = (run.hook, gap.delivery_id), run.now_of()
+    if gap.repository_id is None or key in READ:
         return
     with transaction(run.pool) as connection:
         found = askstore.repositories(connection, gap.repository_id)
     for repo_id in found:
         QUEUE.enqueue(Key.repo(repo_id), "reconcile")
+    for old in [item for item, at in READ.items() if now - at > READ_KEPT]:
+        del READ[old]
+    READ[key] = now

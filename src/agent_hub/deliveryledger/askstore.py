@@ -15,8 +15,7 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
   leaves it waiting). Once a statement armed fewer than `store.BATCH`, the hook's `armed_through` records that accepted
   delivery and the arm runs again only after a newer one, so the gaps it leaves in the index (asked after that
   delivery) are not read again each pass.
-- `due`: the due gaps of a hook in the order they became due (index `gh_delivery_gap_due`); `unread` counts those of
-  them that are due for the read of their content (the same index).
+- `due`: the due gaps of a hook in the order they became due (index `gh_delivery_gap_due`).
 - `take`, before the request leaves, in the pass's lease-checked transaction: the gap's ask (`asks`, `asked_at`, the
   next `ask_at`, `ask_pending`) and the ask of its identity in the estimated rolling hour (`gh_redelivery_budget`);
   `NoRoom`, which rolls the transaction back, when the identity's bound is reached; a real 60 minutes can hold more
@@ -26,7 +25,7 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
   and the hook's hold set or cleared.
 - The read of a lost delivery's content (`contents`, ADR-2032, amendment of 2026-12-31): `arm_spent` makes the gaps due
   whose asks an earlier version of the hub spent and left due for nothing, `take_content` counts the read before its
-  request as `take` counts an ask, `content_back` makes the gap of a read that did not leave due again, `close_content`
+  request as `take` counts an ask, `content_later` makes the gap of a read that did not leave due again, `close_content`
   closes the gap by what the read brought, `note_hold` holds the hook after an answer that is the hook's, and
   `repositories` names the core repositories to read again where GitHub has no content.
 - `note_address`: where the App's webhook posts, read at a time; None when that read failed.
@@ -107,10 +106,13 @@ class Due:
     """The repository GitHub's list names for it, None when it named none."""
     event: str | None = None
     """The event GitHub's list names for it, None when it named none."""
+    delivered_at: datetime | None = None
+    """When GitHub sent that attempt, by its list (`signing.speaker`)."""
 
 
 DUE = (
-    "SELECT delivery_id, attempt_id, asks, asked_at, reason, repository_id, event FROM hub.gh_delivery_gap"
+    "SELECT delivery_id, attempt_id, asks, asked_at, reason, repository_id, event, delivered_at"
+    " FROM hub.gh_delivery_gap"
     " WHERE hook = %(hook)s AND closed_at IS NULL AND ask_at IS NOT NULL AND ask_at <= %(now)s"
     f" AND (%(contents)s OR asks < {MAX_ASKS}) ORDER BY ask_at, id LIMIT %(n)s"
 )
@@ -120,18 +122,7 @@ def due(connection: Any, hook: str, now: datetime, limit: int, *, contents: bool
     """The open gaps of the hook due at `now`, in the order they became due, at most `limit`; without `contents` only
     those due for a redelivery, not for the read of their content."""
     rows = connection.execute(DUE, {"hook": hook, "now": now, "n": limit, "contents": contents}).fetchall()
-    return [Due(str(r[0]), int(r[1]), int(r[2]), r[3], str(r[4]), r[5], r[6]) for r in rows]
-
-
-UNREAD = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.gh_delivery_gap WHERE hook = %(hook)s AND closed_at IS NULL"
-    f" AND ask_at IS NOT NULL AND ask_at <= %(now)s AND asks >= {MAX_ASKS} LIMIT %(n)s) d"
-)
-
-
-def unread(connection: Any, hook: str, now: datetime, most: int) -> int:
-    """How many open gaps of the hook are due at `now` for the read of their content, counted up to `most`."""
-    return int(connection.execute(UNREAD, {"hook": hook, "now": now, "n": most}).fetchone()[0])
+    return [Due(str(r[0]), int(r[1]), int(r[2]), r[3], str(r[4]), r[5], r[6], r[7]) for r in rows]
 
 
 ARM_SPENT = (
@@ -253,10 +244,10 @@ def take_content(
     return True
 
 
-def content_back(connection: Any, hook: str, gap: Due, now: datetime) -> None:
-    """Take back the read of the content of `gap` that did not leave, as `answered` does for an ask (`back`): the gap
-    is due again at once, and the identity's hour keeps the count."""
-    connection.execute(TAKE_CONTENT, {"hook": hook, "delivery": gap.delivery_id, "next": now})
+def content_later(connection: Any, hook: str, gap: Due, at: datetime) -> None:
+    """Make `gap` due for the read of its content at `at`, without a count: now for a read that did not leave, as
+    `answered` does for an ask (`back`; the identity's hour keeps that count), later for one no hook speaks for."""
+    connection.execute(TAKE_CONTENT, {"hook": hook, "delivery": gap.delivery_id, "next": at})
 
 
 CLOSE_CONTENT = (

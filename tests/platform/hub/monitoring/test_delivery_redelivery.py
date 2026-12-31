@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, sources, store
+from agent_hub.deliveryledger import askstore, contents, ledger, listing, redelivery, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY, Switches
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_delivery_ledger import ADDRESS, APP_ID, HOOK, Scene
@@ -38,10 +38,10 @@ WRONG = b"\x01" * 32
 def stats() -> Iterator[ledger.Stats]:
     """The process's counts and what it knows of the hooks, fresh for each test (not by `monkeypatch`, whose `undo` some
     tests call themselves)."""
-    previous, armed, proven = ledger.STATS, redelivery.ARMED, redelivery.PROVEN
-    ledger.STATS, redelivery.ARMED, redelivery.PROVEN = ledger.Stats(), set(), {}
+    previous, armed, read = ledger.STATS, redelivery.ARMED, contents.READ
+    ledger.STATS, redelivery.ARMED, contents.READ = ledger.Stats(), set(), {}
     yield ledger.STATS
-    ledger.STATS, redelivery.ARMED, redelivery.PROVEN = previous, armed, proven
+    ledger.STATS, redelivery.ARMED, contents.READ = previous, armed, read
 
 
 @pytest.fixture
@@ -871,6 +871,8 @@ def test_a_signature_gap_asked_into_a_second_wrong_secret_waits_for_the_next_acc
 
 
 def test_a_signature_gap_whose_asks_are_spent_is_never_asked_again(scene: Scene) -> None:
+    scene.push(after="b" * 40)  # the hook of before and after it is the same, so its content may be judged
+    scene.watch.hub.clock.advance(1)
     refused = scene.push(secret=WRONG)
     scene.run()
     scene.hooks.refuse = 400
