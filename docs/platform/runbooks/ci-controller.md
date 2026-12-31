@@ -931,7 +931,7 @@ Where another pull request reported the same name on that commit, or the ledger 
 After an upgrade from such a controller that holds for every head that was open then.
 When that draft got a newer head, the `error` "superseded by a newer head" below is left out on the same names.
 Every other decision below gets its `error` also where another pull request had reported on the commit, unless that one is followed and reports the name itself.
-A pull request that comes to the commit of such a draft posts nothing while the controller cannot write its ledger (`ci.ledger_unwritable`).
+A pull request that comes to the commit of such a draft posts nothing while the controller cannot write its ledger (`ci.ledger_unwritable`), also no last word for a head it left; the reports go out with the first write that succeeds.
 A restart of the controller keeps the waiting decision in the ledger (`ended` with `pending`) and judges it for the
 rest of its 300 s - it never starts the check afresh.
 It follows the pull request for that also when it is a draft without `ci` now, but only for a decision of the base's

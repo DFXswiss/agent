@@ -112,3 +112,6 @@ No heavy check runs in the CI any more, so nothing above that starts or repeats 
   A ledger without `parties`, or with one that does not fit, proves nothing: number 0 stands for that, and no end is posted.
   It is set for every commit such a ledger names and for every head of the next list of open pull requests; `unproven` names the repositories whose list is still due.
   An older controller reads past the word and writes a ledger without it.
+- The ledger names in `left_ends` the waiting decisions of this kind, `[repository, number, commit, digest, name]`, absent while none waits.
+  Their mark in `poll_only` goes as soon as the pull request has another head, which may be before the decision ends.
+  An older controller reads past this word too.

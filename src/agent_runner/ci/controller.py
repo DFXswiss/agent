@@ -257,7 +257,8 @@ began since, `served`; an admin's start past the review rule always as revoked, 
 releases was spent (`past_review`, `Exemption`), what only starts of ADR-4463 asked for (`poll_only`), the queued
 checks whose start got no answer (`unsure` of a head) and, for `LEFT_KEEP_S`, the last run of each check of a head or
 definition it left (`left`: key, attempt, end and when; `left_runs`), and which pull requests reported which checks on
-a commit (`parties`: a left retry decision posts its end only where nobody else did, `_sole`). A restarted controller
+a commit (`parties`: a left retry decision posts its end only where nobody else did, `_sole`; written before the
+report, which waits for it beside such a decision alone, `_vouched`). A restarted controller
 reads it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands are never
 applied again, its pending ones wait for their head again, the end of its starts is asked again, its heads become
 orphans, and each poll decides on the orphans of a repository with the complete list of its open pull requests
@@ -989,6 +990,12 @@ class Leftover:
     """The place of a check's result in the order of all statuses (`Controller._order`); 0 for every other last word."""
     note: str = NEW_DEFINITION
     """Why its turn ended: the text of the `error` posted in its place (`Controller._as_error`)."""
+    party: int = 0
+    """The pull request whose last word this is, followed by this start or not: the ledger names it on the commit before
+    the word is posted (`Controller._vouched`)."""
+    alone: bool = False
+    """Posted only where nobody else has anything for the context (`Controller._alone`), asked with every post: the end
+    of a left retry decision, and one on a status the repository's `statuses` no longer names."""
 
     @property
     def place(self) -> tuple[str, str, str]:
@@ -1911,15 +1918,23 @@ class Controller:
     `_judge_left`); in memory only, an entry goes with its decision."""
     parties: dict[tuple[str, str], dict[int, set[str]]] = field(default_factory=dict)
     """`(repository key, commit)` -> every pull request that reported on the commit, with the names of the checks it had
-    there, whatever became of them (`_enter`, before the first report); in the ledger as well. Number 0 stands for
+    there, whatever became of them (`_vouched`, before the first report); in the ledger as well. Number 0 stands for
     what a ledger from before this record does not say. By it a left retry decision knows whether it is alone (`_sole`).
     Kept while the commit is the head of an open pull request or the ledger holds something of it (`_prune_ended`)."""
+    written: set[tuple[str, str, int, str]] = field(default_factory=set)
+    """What the ledger on the disk surely names of `parties` (`_named`): that of the last write or of the file read, less
+    what a write that failed since did not name any more, since the disk may hold that one."""
+    marked: set[tuple[str, str, int]] = field(default_factory=set)
+    """The pull requests of `_marks` a ledger on the disk may name: those of the last write or of the file read, and of
+    every write that failed since. A restart may read one, so a report beside them waits for the ledger (`_vouched`)."""
     unproven: set[str] = field(default_factory=set)
     """The repositories whose first list of open pull requests after a ledger without `parties` is still due
     (`_mark_unproven`); in the ledger as well."""
     left_ends: set[EndedKey] = field(default_factory=set)
-    """The waiting retry decisions of the ledger only starts of ADR-4463 asked for (`_is_left`), as it was read: the
-    marks (`poll_only`) go with the head, and `_end_waiting` ends such a decision after that."""
+    """The waiting retry decisions of the ledger only starts of ADR-4463 asked for (`_is_left`), as it was read, and in
+    the ledger again while they wait: the marks (`poll_only`) go with the head, and `_end_waiting` ends such a decision
+    after that. The difference to develop for a head replaced by a newer one: there "superseded by a newer head" goes
+    out for each of them, here only on a name nobody else has anything for on the commit (`_alone`)."""
     left_runs: dict[EndedKey, tuple[int, str, float]] = field(default_factory=dict)
     """The runs of a head or definition the controller left (`_leave_run`): the last attempt, its end state and when it
     was left (wall clock); a run still open then counts as `error`. When the head or definition comes back, a check goes
@@ -2295,7 +2310,13 @@ class Controller:
         self.poll_only.update(dict(item for item in found_polled if item is not None))
         self._load_starts(data.get("starts", []))
         self._load_ended(data.get("ended", []))
-        self.left_ends = {key for key, ended in self.ended_runs.items() if ended[6] is not None and self._is_left(key)}
+        left = data.get("left_ends", [])  # absent while none waits, and in a ledger of an older start
+        left = left if isinstance(left, list) else []
+        self.left_ends = {
+            key
+            for key, ended in self.ended_runs.items()
+            if ended[6] is not None and (self._is_left(key) or [*key] in left)
+        }
         self._load_left(data.get("left", []))
         if "orders" not in data:
             # a ledger of a start before #895 knows no handled command: the first successful and complete read of each
@@ -2323,6 +2344,7 @@ class Controller:
         unproven = data.get("unproven", [])
         self.unproven = {key for key in (unproven if isinstance(unproven, list) else []) if isinstance(key, str)}
         self._load_parties(data.get("parties"))
+        self.written, self.marked = self._named(), self._marks()
         dropped = len(heads) - len(self.orphans)
         self.log(f"ci.ledger_loaded heads={len(self.orphans)} cancels={len(self.cancels)} dropped={dropped}")
 
@@ -2723,23 +2745,60 @@ class Controller:
         held = set(current.values()) | {key[2] for key in self.ended_runs if key[0] == repository.key}
         held |= {orphan.sha for orphan in self.orphans if orphan.repo.lower() == repository.key}
         held |= {head.sha for head in self.heads.values() if head.repository.key == repository.key}
+        held |= {item.sha for item in self.leftovers if item.repository.key == repository.key}
         self.parties = {key: known for key, known in self.parties.items() if key[0] != repository.key or key[1] in held}
 
     def _enter(self, head: Head) -> bool:
-        """Remember, before the head's first report, that its pull request reports on the commit (`parties`). The ledger
-        says it at once where another one did already: a restart in between must not take the commit for unshared.
-        Whether the head may report now: while the ledger takes no write it waits where another one has a check of
-        starts of ADR-4463 alone on the commit, whose retry decision a restart would then end over this report."""
+        """`_vouched` for all the head reports: whether it may post now. A head `_accept` takes up right now is not in
+        `heads` yet; a ledger written here names it as the next one does, so a controller that stops in between loses no
+        check, order or end the head took over."""
         names = {run.check.name for run in head.runs}
         if not names and not head.extra:
             return True
-        known = self.parties.setdefault((head.repository.key, head.sha), {})
-        new = head.number not in known or not names <= known[head.number]
-        known.setdefault(head.number, set()).update(names)
-        if len(known) == 1 or not self.ledger_loaded or not (new or self.ledger_text is None):
+        key, orphans = (head.repository.key, head.number), self.orphans
+        if key in self.heads:
+            return self._vouched(head.repository, head.number, head.sha, names)
+        taken = (*key, head.sha, head.version)  # its orphan's checks are the head's already (`_adopt`)
+        self.orphans = [item for item in orphans if (item.repo.lower(), item.number, item.sha, item.version) != taken]
+        self.heads[key] = head
+        try:
+            return self._vouched(head.repository, head.number, head.sha, names)
+        finally:
+            self.orphans = orphans
+            del self.heads[key]
+
+    def _vouched(self, repository: Repository, number: int, sha: str, names: set[str]) -> bool:
+        """Remember that the pull request reports on the commit, on the statuses of the checks `names` and the aggregate
+        (`parties`), and write it into the ledger before the report. Every report passes here: those of a followed head
+        (`_enter`), and each last word whenever it is posted (`_flush`). Whether the report may go out now: always, but
+        while the ledger takes no write it waits where another pull request has a check of starts of ADR-4463 alone on
+        the commit, now or in a ledger the disk may hold (`marked`). A restart would read a ledger that does not name
+        this report, and end that check's retry decision over it (`_sole`)."""
+        place = (repository.key, sha)
+        self.parties.setdefault(place, {}).setdefault(number, set()).update(names)
+        if not self.ledger_loaded or all((*place, number, name) in self.written for name in ("", *names)):
             return True
-        marks = [self.poll_only.get((head.repository.key, number)) for number in known if number != head.number]
-        return self._save_ledger() or not any(found is not None and found.sha == head.sha for found in marks)
+        left = any(mark[:2] == place and mark[2] != number for mark in self.marked | self._marks())
+        return self._save_ledger() or not left
+
+    def _named(self) -> set[tuple[str, str, int, str]]:
+        """`parties` as single entries: repository key, commit, pull request, check name ("" for the pull request)."""
+        return {
+            (*place, number, name)
+            for place, known in self.parties.items()
+            for number, names in known.items()
+            for name in ("", *names)
+        }
+
+    def _marks(self) -> set[tuple[str, str, int]]:
+        """Repository key, commit and pull request of every check only starts of ADR-4463 asked for (`poll_only`), and
+        of every such retry decision that waits (`left_ends`), also when its mark went with the head."""
+        found = {(key[0], kept.sha, key[1]) for key, kept in self.poll_only.items()}
+        return found | {(key[0], key[2], key[1]) for key in self._left_waiting()}
+
+    def _left_waiting(self) -> list[EndedKey]:
+        """Those of `left_ends` whose decision still waits."""
+        return sorted(key for key in self.left_ends if key in self.ended_runs and self.ended_runs[key][6] is not None)
 
     def _is_left(self, place: EndedKey) -> bool:
         """Whether only starts of ADR-4463 asked for the ended run's check on the pull request's head (`PollOnly`)."""
@@ -2787,19 +2846,32 @@ class Controller:
 
     def _sole(self, repository: Repository, number: int, sha: str, name: str | None) -> bool:
         """Whether the ledger proves that nobody but pull request `number` has anything for the check `name` (None: the
-        aggregate) on the commit, so its own report was the last one there. False where the ledger cannot tell."""
+        aggregate) on the commit, so its own report was the last one there. False where the ledger cannot tell, also for
+        a check named like the status of the migrations, which `MigrationGate` posts for every head."""
         known = self.parties.get((repository.key, sha), {})
         if number not in known or (name is not None and name not in known[number]):
             return False
-        return not self._beside(repository, number, sha, name)
+        return f"agent/{name}" != migration_numbers.CONTEXT and not self._beside(repository, number, sha, name)
+
+    def _alone(self, item: Leftover, number: int) -> bool:
+        """Whether `item` of pull request `number`, which goes out only where nobody else has anything (`_sole`), may be
+        posted. A followed head that has not reported there yet and a `failure` GitHub took last (`settled`) keep it
+        back as well. Only asked, nothing changes: an end that stays unsaid leaves every other head as it is, so nothing
+        is posted once more for it (unlike `_yields`)."""
+        sole = self._sole(item.repository, number, item.sha, check_named(item.context))
+        return sole and not self._reporters(item, number) and not self.settled.get(item.place, (0, False))[1]
+
+    @staticmethod
+    def _names(repository: Repository, context: str) -> bool:
+        """Whether the repository's `statuses` names the context."""
+        return repository.aggregated if check_named(context) is None else repository.per_check
 
     def _may_say(self, head: Head, context: str) -> bool:
         """Whether the head posts on `context`. A status the repository's `statuses` no longer names, which the head
         only goes on with from before a restart (`Run.own`, `Head.whole`), stands as it is while another pull request
         has anything for it on the commit (`_beside`): nobody would post that one's result there again."""
-        name = check_named(context)
-        named = head.repository.aggregated if name is None else head.repository.per_check
-        return named or not self._beside(head.repository, head.number, head.sha, name)
+        beside = self._beside(head.repository, head.number, head.sha, check_named(context))
+        return self._names(head.repository, context) or not beside
 
     def _end_waiting(
         self,
@@ -2817,9 +2889,9 @@ class Controller:
         stamped with its definition's digest, on its own status and the aggregate, as the repository's `statuses` names
         them, and on those it named when the check ended (kept as `own` and `whole`), as the own status of a heavy check
         of an older controller, again on later ticks until GitHub takes it (`_leave`). Only two of them stay unsaid
-        where another pull request has anything for the same name on the commit (`_beside`): with `left`, for a head
-        replaced by a newer one, those of a decision nobody followed the head for (`left_ends`), and an aggregate the
-        repository's `statuses` no longer names."""
+        where another pull request has anything for the same name on the commit (`_alone`, asked again with each post):
+        with `left`, for a head replaced by a newer one, those of a decision nobody followed the head for (`left_ends`),
+        and an aggregate the repository's `statuses` no longer names."""
         ended: dict[str, dict[str, bool]] = {}  # digest -> context -> whether it is posted only where nobody else is
         for key in [
             key
@@ -2838,9 +2910,11 @@ class Controller:
                     words[aggregate.CONTEXT] = words.get(aggregate.CONTEXT, True) and alone
         for version, words in sorted(ended.items()):
             for context in sorted(words, key=lambda name: (name == aggregate.CONTEXT, name)):
-                item = Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock())
-                silent = words[context] and self._beside(repository, number, sha, check_named(context))
-                if not silent and not self._reported(item, number) and not self._yields(item, number):
+                text, alone = stamped(version, note), words[context]
+                item = Leftover(repository, sha, context, "error", text, None, self.clock(), party=number, alone=alone)
+                if self._reported(item, number):
+                    continue
+                if self._alone(item, number) if alone else not self._yields(item, number):
                     self._leave(item)
 
     async def _judge_left(self, repository: Repository, pull: Pull) -> None:
@@ -2887,9 +2961,10 @@ class Controller:
         not passed. No report reads GitHub (ADR-4550).
 
         The answer is the contexts that get no report: where the ledger does not prove that nobody else has anything
-        for the context on the commit (`_sole`), an end posted now could stand over the result or the running check of
-        another pull request, and GitHub never reopens a check run. What stands there stays, at worst `pending`; a
-        followed one posts its own once more. Of left decisions that share a context alone, the last one posts its end.
+        for the context on the commit (`_alone`), an end posted now could stand over the result or the running check of
+        another pull request, and GitHub never reopens a check run. What stands there stays, at worst `pending`, and no
+        other head is asked for anything: its status once more could go over the result of a third one that closed
+        (Review 2 of #4658). Of left decisions that share a context alone, the last one posts its end.
         None when GitHub did not take a report now, also while the hub's record cannot tell yet what became of a check
         run asked for: a later poll posts it."""
         words: list[tuple[str, str, str]] = []
@@ -2907,14 +2982,17 @@ class Controller:
             state = aggregate.aggregate(checks, held=False)[0]
             named = ", ".join(f"{name} ({aggregate.WORDS[how]})" for name, how in checks)
             words.append((aggregate.CONTEXT, state, aggregate.shorten(f"not passed: {named}")))
-        taken, silent = True, set[str]()
+        taken, silent, number = True, set[str](), pull.number
         for context, state, text in words:
-            item = Leftover(repository, pull.head_sha, context, state, stamped(version, text), None, self.clock())
-            sole = self._sole(repository, pull.number, pull.head_sha, check_named(context))
-            if self._yields(item, pull.number) or not sole:
+            said, now = stamped(version, text), self.clock()
+            item = Leftover(repository, pull.head_sha, context, state, said, None, now, party=number, alone=True)
+            if not self._alone(item, number):
                 silent.add(context)
                 continue
-            self._leave(item)
+            if not self._vouched(repository, number, pull.head_sha, set(ended)):
+                taken = False
+                continue
+            self.leftovers.append(item)  # not `_leave`: a full list would drop the last word of another head for it
             await self._flush(item)
             if item in self.leftovers:
                 self.leftovers.remove(item)  # the ledger keeps the decision: posted again on the next poll
@@ -3069,6 +3147,9 @@ class Controller:
         ended = self._ended_entries()
         if ended:  # absent while no ended run needs its key kept (and in a ledger of an older start)
             data["ended"] = ended
+        left = self._left_waiting()
+        if left:  # their marks may go before the decision does (`_pull`); absent while none waits
+            data["left_ends"] = [[*key] for key in left]
         for key in [key for key, found in self.left_runs.items() if self.wall() - found[2] >= LEFT_KEEP_S]:
             del self.left_runs[key]
         if self.left_runs:  # absent while empty, as in a ledger of an older start
@@ -3076,6 +3157,7 @@ class Controller:
         text = json.dumps(data, sort_keys=True)
         if text == self.ledger_text:
             return True
+        named, marks = self._named(), self._marks()
         try:
             descriptor, temporary = tempfile.mkstemp(prefix=f".{LEDGER}.", dir=self.config.spool)
             try:
@@ -3096,8 +3178,9 @@ class Controller:
         except OSError as error:
             self.log(f"ci.ledger_unwritable error={type(error).__name__}")
             self.ledger_text = None  # the file may be the old one or this one: only the next whole write says which
+            self.written, self.marked = self.written & named, self.marked | marks
             return False
-        self.ledger_text = text
+        self.ledger_text, self.written, self.marked = text, named, marks
         return True
 
     async def _settle(self, repository: Repository, pulls: Sequence[Pull]) -> None:
@@ -3202,7 +3285,17 @@ class Controller:
             contexts += [aggregate.CONTEXT] if repository.aggregated or whole else []
             description = stamped(orphan.version, note)
             for context in contexts:
-                item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
+                item = Leftover(
+                    repository,
+                    orphan.sha,
+                    context,
+                    "error",
+                    description,
+                    orphan.link,
+                    self.clock(),
+                    party=orphan.number,
+                    alone=context == aggregate.CONTEXT and not repository.aggregated,
+                )
                 if not self._reported(item, orphan.number) and not self._yields(item, orphan.number):
                     self._leave(item)
                     await self._flush(item)
@@ -4146,6 +4239,8 @@ class Controller:
         GitHub refuses here is posted again on later ticks (`_last_word`). The keys its runs used are remembered for the
         case that the head or the definition comes back (`left_runs`)."""
         repository = head.repository
+        if reason == "superseded":
+            self._enter(head)  # while its checks are open in the ledger; each last word asks again (`_flush`)
         self._end_releases(head)
         for run in head.runs:
             if run.state != "queued" or run.attempt or run.unsure:  # else the runner knows no key of the check
@@ -5294,6 +5389,8 @@ class Controller:
             head.number,
             order,
             note,
+            party=head.number,
+            alone=not self._names(head.repository, context),
         )
         if self._may_say(head, context) and not self._yields(item, head.number):
             self._leave(item)
@@ -5437,10 +5534,19 @@ class Controller:
 
     async def _flush(self, only: Leftover | None = None) -> None:
         """Post the leftovers (`Leftover`), or `only` that one, again; each stays until GitHub takes it, refuses it for
-        good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed."""
+        good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed. One the ledger has to name first (`_vouched`) waits for that
+        without a limit, and one that goes out only where nobody else has anything (`Leftover.alone`) is forgotten once
+        somebody has."""
         now = self.clock()
         for waiting in list(self.leftovers) if only is None else [only]:
-            item = waiting
+            item, name = waiting, check_named(waiting.context)
+            names = set[str]() if name is None else {name}
+            if item.party and not self._vouched(item.repository, item.party, item.sha, names):
+                self.leftovers[self.leftovers.index(item)] = replace(item, since=now)
+                continue
+            if item.alone and not self._alone(item, item.party):
+                self.leftovers.remove(item)
+                continue
             if now - item.since >= LEFTOVER_KEEP_S:
                 self._drop(item, "expired")
                 continue

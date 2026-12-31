@@ -180,17 +180,23 @@ However the results reach GitHub, nothing is read there for that end, nor for th
   A head that takes the decision over, because the label `ci` came back, goes on with them until the check ended.
 - The end is posted on a name only where the ledger proves that no other pull request has anything for that name on the commit (`Controller._sole`).
   The rule is the same for the status of a check and for `agent/ci`, and for commit statuses and check runs.
-  For that the ledger keeps, per commit, every pull request that reported there and the names of its checks (`parties`), written before the first report beside another one.
+  For that the ledger keeps, per commit, every pull request that reported there and the names of its checks (`parties`), written before the first report (`Controller._vouched`).
+  Where that write fails, the report goes out all the same, except beside a check of such a start (below).
   A check that runs, a head nobody follows yet, a result of any kind and age, a waiting decision and a status still owed all count, under the old and the new `statuses`.
   So does a pull request that closed or got another head meanwhile.
   For `agent/ci` every other pull request that reported on the commit counts, whatever its checks are.
   In every other case, and where the ledger cannot tell, the decision ends without a report on that name, and what stands there stays.
+  It then changes nothing of another head either: no other pull request posts its status once more for it (`Controller._alone`).
   Where left decisions share a name and nobody else does, the last one decided posts the end, so there is exactly one.
-  The last word "superseded by a newer head" of such a decision, where its pull request got another head and nobody had followed the old one, follows the same rule.
+  The last word "superseded by a newer head" of such a decision, where its pull request got another head and nobody had followed the old one, follows the same rule, asked again with each repeat.
+  The ledger names these decisions in `left_ends` while they wait, because their mark in `poll_only` goes with the head.
 - That rule is for these ends alone, and for a status `statuses` no longer names (next point).
   Every other last word goes out as before this change, whoever else reported on the commit: the end of a waiting decision an ordinary start or the label `ci` had ordered, for a newer head, a refused head or a changed definition, and that of a head the controller follows or takes back.
   It gives way only to a pull request that is followed and reports the name itself (`Controller._yields`).
-- The report of a pull request beside a left decision waits while the ledger takes no write: a restart would read a ledger that does not name it.
+- Every report of a pull request waits while the ledger takes no write and another one has a check that only such starts ordered on the commit: a restart would read a ledger that does not name it.
+  That holds for the reports of a followed head, for each last word of a head that was replaced, refused or changed its definition, and for every repeat of them.
+  A check in a ledger the disk may still hold counts as well, also when the controller itself is done with it.
+  Such a last word waits without the limit of one hour the others have.
 - A ledger without `parties` proves nothing: every commit it names, and every head of the first list of open pull requests after it, counts as one others may have reported on, for as long as the ledger keeps that commit.
 - A pull request whose check runs on after a restart goes on with `agent/ci` as well where `statuses` no longer names it.
   A head posts on a status `statuses` no longer names only while no other pull request has anything for it on the commit (`Controller._may_say`), also as its last word.
@@ -360,6 +366,8 @@ The tests are in `tests/platform/runner/ci/`, in `test_starts_controller.py`, `t
   `test_a_left_decision_reads_nothing_at_github` and the tests after it (`test_left_reports.py`);
   beside another pull request at the commit
   `test_a_left_decision_ends_a_name_only_where_nobody_else_has_anything_for_it`,
+  `test_a_left_decision_asks_no_other_head_to_report_once_more`,
+  `test_a_last_word_beside_a_left_decision_waits_until_the_ledger_names_it`,
   and for an ordinary decision there
   `test_an_ordinary_waiting_decision_ends_as_before_beside_another_pull_request`
 - R1: `test_a_spent_release_starts_one_check_whatever_the_runner_forgot`, against the runner's real area
@@ -465,6 +473,11 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
   A left decision whose mark went is no longer known as one: a restarted controller follows its draft for it, as for an ordinary check.
 - A ledger file that is lost altogether cannot be told from the first start of a controller, so nothing marks the commits of before.
   Neither is a pull request marked that closed before the upgrade, or was missing in the first list after it, and comes back to its commit later.
+- While the ledger takes no write, a pull request reports as before where no check of such a start is on its commit.
+  If the controller stops before a write succeeds, no ledger names that report.
+  A left decision that another pull request gets on the same commit after that can go over it.
+  Holding every report until the disk takes a write again would stop the checks of ordinary pull requests.
+- Last words that wait for the ledger are in memory only, as those GitHub refused: a restart loses them, and 200 wait at most.
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.

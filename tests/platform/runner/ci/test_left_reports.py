@@ -6,6 +6,7 @@ is counted: those of the controller (`Counted`) and those a report makes on its 
 from __future__ import annotations
 
 import json
+import os
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.controller import LEDGER, NEWER_HEAD, NO_HEAVY, NOT_CHECKED
+from agent_runner.ci.controller import LEDGER, LEFTOVER_MAX, NEWER_HEAD, NO_HEAVY, NOT_CHECKED, Leftover
 from agent_runner.ci.github import GIVEN_UP_S, Pull
 from agent_runner.ci.link import LinkDown
 
@@ -743,6 +744,210 @@ def test_a_report_beside_a_left_decision_waits_until_the_ledger_names_it(
     assert _all(left) != stood
     [[_repo, _sha, parties]] = json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))["parties"]
     assert [number for number, _names in parties] == [7, 8]
+
+
+NINTH = replace(EIGHTH, number=9)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_left_decision_asks_no_other_head_to_report_once_more(tmp_path: Path, mode: str) -> None:
+    """Review 2 of #4658 at `b9fc020a`: 7 waits for the schedule after a restart, the check of 8 runs, and 9 passed on
+    the commit and closed. The decision of 7 said nothing itself, but let 8 post its `pending` once more, over the two
+    successes nobody would post again."""
+    left = Left(tmp_path, mode, ALONE)
+    scene, link = left.scene, left.link
+    scene.record.delay = 0.0
+    left.ticks(1)
+    left.restart(mode)
+    link.first[SHA], link.pulls[9] = True, link.pulls[8]
+    link.hub.starts[START] = start(number=8, checks=("lint",))
+    link.hub.starts[THIRD] = start(THIRD, number=9, checks=("lint",))
+    scene.open = [DRAFT, EIGHTH, NINTH]
+    left.ticks(4)
+    assert _started(link) == [(number, SHA, "lint") for number in (7, 8, 9)]
+    link.finish(f"ck-{3:012x}")
+    left.ticks(1)
+    scene.open = [DRAFT, EIGHTH]
+    left.ticks(2)
+    stood, (states, shown) = _all(left), _shown(left, mode)
+    assert {*states, *(how for how, _text in shown)} == {"success"}
+    assert (list(scene.control.heads), left.waiting()) == ([(KEY[0], 8)], ["lint"])
+    left.decide()
+    left.ticks(4)
+    assert (left.waiting(), _all(left)) == ([], stood)
+    link.finish(f"ck-{2:012x}", "failed")
+    left.ticks(1)
+    states, shown = _shown(left, mode)
+    assert {*states, *(how for how, _text in shown)} == {"failure"}
+
+
+def _unwritable(patched: pytest.MonkeyPatch) -> None:
+    """The ledger takes no write; every other file does."""
+    real = os.replace
+
+    def refuse(source: Any, target: Any) -> None:
+        if Path(target).name == LEDGER:
+            raise OSError("no space left on device")
+        real(source, target)
+
+    patched.setattr(os, "replace", refuse)
+
+
+@pytest.mark.parametrize("then", ["restart", "written again"])
+@pytest.mark.parametrize("mode", MODES)
+def test_a_last_word_beside_a_left_decision_waits_until_the_ledger_names_it(
+    tmp_path: Path, mode: str, then: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4658 at `b9fc020a`: 8 passed on the commit of 7 while the ledger took no write, and its reports
+    waited for it. Then 8 got a newer head: its successes went out as last words all the same, and a restart, whose
+    ledger named 7 alone, ended the decision of 7 over them. They wait as well, however long; after a restart 8 has said
+    nothing there, and once the ledger names it the decision is the one that says nothing."""
+    left = Left(tmp_path, mode, ALONE)
+    scene, link = left.scene, left.link
+    scene.record.delay = 0.0
+    left.ticks(1)
+    left.restart(mode)
+    left.ticks(1)
+    stood = _all(left)
+    with monkeypatch.context() as patched:
+        _unwritable(patched)
+        link.first[SHA], scene.open = True, [DRAFT, LABELLED]
+        left.ticks(3)
+        assert _started(link) == [(7, SHA, "lint"), (8, SHA, "lint")]
+        scene.finish()
+        left.ticks(1)
+        assert ((KEY[0], 8) in scene.control.heads, _all(left)) == (True, stood)
+        scene.open = [DRAFT, replace(LABELLED, head_sha=NEW)]
+        left.ticks(2)
+        assert _all(left) == stood
+        if then == "written again":
+            scene.tick(after=4000.0)
+            assert _all(left) == stood
+    if then == "written again":
+        left.ticks(2)
+        stood, (states, shown) = _all(left), _shown(left, mode)
+        assert {*states, *(how for how, _text in shown)} == {"success"}
+    left.restart(mode)
+    left.decide()
+    left.ticks(4)
+    assert left.waiting() == []
+    if then == "restart":
+        _said(left, mode)
+    else:
+        assert (_all(left), _ends(left)) == (stood, [])
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_report_waits_also_for_a_left_decision_only_the_old_ledger_names(
+    tmp_path: Path, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """7 got another head and its decision ended, but the ledger took no write, so the one on the disk still has the
+    decision. A restart would end it over what 8 reports on the commit now."""
+    left = Left(tmp_path, mode, ALONE)
+    scene, link = left.scene, left.link
+    scene.record.delay = 0.0
+    left.ticks(1)
+    left.restart(mode)
+    left.ticks(1)
+    with monkeypatch.context() as patched:
+        _unwritable(patched)
+        moved = replace(DRAFT, head_sha=NEW)
+        scene.open = [moved]
+        left.ticks(2)
+        stood = _all(left)
+        link.first[SHA], scene.open = True, [moved, LABELLED]
+        left.ticks(3)
+        scene.finish()
+        left.ticks(1)
+        assert ((KEY[0], 8) in scene.control.heads, _all(left)) == (True, stood)
+    left.ticks(1)
+    states, shown = _shown(left, mode)
+    assert {*states, *(how for how, _text in shown)} == {"success"}
+    stood = _all(left)
+    left.restart(mode)
+    scene.open = [moved]
+    left.ticks(3)
+    assert _all(left) == stood
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_left_decision_whose_mark_went_first_says_nothing_beside_another_pull_request(
+    tmp_path: Path, mode: str
+) -> None:
+    """The controller stopped between the poll that saw the newer head of 7, which drops the mark (`poll_only`), and the
+    end of the decision. The ledger still says that it is a left one."""
+    left = _shared(tmp_path, mode, first=True, definition=ALONE)
+    scene, stood, path = left.scene, _all(left), tmp_path / "spool" / LEDGER
+    left.link.fail["retry"] = [LinkDown("x")] * 5
+    left.ticks(1)
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    assert ([key[1:3] for key in ledger["left_ends"]], left.waiting()) == ([[7, SHA]], ["lint"])
+    del ledger["poll_only"]
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    left.restart(mode)
+    scene.github.fail["definition"] = ["server_error"] * 500
+    scene.open = [replace(DRAFT, head_sha=NEW), EIGHTH]
+    left.ticks(4)
+    assert (scene.control.heads, left.waiting(), _all(left)) == ({}, [], stood)
+
+
+def test_a_left_decision_drops_no_last_word_of_another_head(tmp_path: Path) -> None:
+    """The list of the last words that wait is full, and GitHub takes nothing: the end of 7 waits in the ledger."""
+    left = Left(tmp_path, "statuses", ALONE)
+    scene = left.scene
+    left.restart("statuses")
+    left.ticks(1)
+    control = scene.control
+    [repository] = control.config.repositories
+    words = [
+        Leftover(repository, NEW, f"agent/check-{at}", "error", NEWER_HEAD, None, scene.time, party=8)
+        for at in range(LEFTOVER_MAX)
+    ]
+    control.leftovers = list(words)
+    scene.double.faults["statuses"] = [(502, {})] * 20_000
+    left.decide()
+    left.ticks(3)
+    assert (control.leftovers, left.waiting()) == (words, ["lint"])
+
+
+def test_the_end_of_a_replaced_head_is_forgotten_once_somebody_else_reports_there(tmp_path: Path) -> None:
+    """GitHub refused "superseded" of the old head of 7; it is asked again with each repeat whether 7 is alone."""
+    left = Left(tmp_path, "statuses", ALONE)
+    scene = left.scene
+    scene.open = [replace(DRAFT, head_sha=NEW)]
+    left.restart("statuses")
+    stood = _all(left)
+    scene.double.faults["statuses"] = [(502, {})] * 500
+    left.ticks(2)
+    control = scene.control
+    assert {(item.context, item.party, item.alone) for item in control.leftovers} == {(LINT, 7, True), (ALL, 7, True)}
+    assert control._vouched(control.config.repositories[0], 8, SHA, {"lint"})
+    scene.double.faults.clear()
+    left.ticks(1)
+    assert (control.leftovers, _all(left)) == ([], stood)
+
+
+def test_a_ledger_written_while_a_head_is_taken_up_names_its_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger names 8 on the commit before its first report, in the middle of taking the head up. A controller that
+    stops right then still finds the check that runs."""
+    left = _shared(tmp_path, "statuses", first=True, definition=ALONE)
+    scene, path = left.scene, tmp_path / "spool" / LEDGER
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    ledger["parties"] = [[KEY[0], SHA, [[7, ["lint"]]]]]
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    scene.github.fail["definition"] = []
+
+    async def stops(_head: Any) -> bool:
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(scene.control, "_report", stops)
+    with pytest.raises(RuntimeError, match="stopped"):
+        left.ticks(1)
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    assert [number for number, _names in ledger["parties"][0][2]] == [7, 8]
+    assert [(head["number"], head["checks"]) for head in ledger["heads"]] == [(8, {"lint": f"ck-{2:012x}"})]
 
 
 @pytest.mark.parametrize(
