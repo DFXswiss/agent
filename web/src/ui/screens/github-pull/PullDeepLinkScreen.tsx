@@ -146,9 +146,7 @@ export function PullDeepLinkAllScreen() {
   if (list === FINDINGS_LIST) return <FindingsAll key={pullKey(ref)} pull={ref} />;
   if (list === BLOCKERS_LIST) return <BlockersAll key={pullKey(ref)} pull={ref} />;
   if (list === PASSED_LIST) return <PassedAll key={pullKey(ref)} pull={ref} />;
-  return (
-    <Lookup key={pullKey(ref)} pull={ref} page={(pull, status) => <AllLinks pull={pull} status={status} />} />
-  );
+  return <Lookup key={pullKey(ref)} pull={ref} page={(pull, status) => <AllLinks pull={pull} status={status} />} />;
 }
 
 /** A malformed address, in the frame of the error pages (module comment). */

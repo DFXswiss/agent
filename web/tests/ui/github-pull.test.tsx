@@ -685,9 +685,7 @@ describe('the reviews of a release', () => {
     base(t, [t.wg]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
     t.client.on('GET /v1/me/pr-involvement', fails('unavailable', 503));
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () =>
-      answer(t.wg, { number: EXAMPLE.number, start_in: [] }),
-    );
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => answer(t.wg, { number: EXAMPLE.number, start_in: [] }));
     const acts = `GET ${actsRoute(t)}`;
     t.client.on(acts, fails('unavailable', 503));
     mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
