@@ -35,11 +35,13 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
+from agent_hub.http import timing
 from agent_hub.mergepolicy import engine, tree
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.pulls import handoff, signals
 from agent_hub.pulls.queue import DirtyQueue
-from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.commit_waits import watched_pool
+from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.evaluation import test_decide_timing as volume
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
 
@@ -145,6 +147,18 @@ def _rows(owner: psycopg.Connection[Any], repo: UUID) -> dict[int, tuple[Any, ..
         (repo,),
     ).fetchall()
     return {int(row[0]): tuple(row[1:]) for row in found}
+
+
+def test_a_decision_of_the_pass_does_not_wait_for_the_disk(
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """KONZEPT E-105: an event of a whole repository decides all its pull requests one after the other within a second.
+    Red before: each of their commits waited for a flush of its own."""
+    repo, name = _seed(owner), "the decisions"
+    with watched_pool(migrated_db) as (pool, commits), timing.attributed(name):
+        decide._Pass(_context(pool, FixedClock(NOW), *ALL_ON, RECORDS_DECIDE)).decide((repo, OPEN_WITH_FACTS))
+    assert commits.none_waited(name) == 1
+    assert _rows(owner, repo)[OPEN_WITH_FACTS][5] == NOW, "it is stored"
 
 
 def _versions(owner: psycopg.Connection[Any], number: int) -> int:

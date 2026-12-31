@@ -479,7 +479,7 @@ def test_fresh_facts_of_the_old_base_judge_no_constraint_of_the_workgroup(checkp
     desk.execute(store, Jsonb(tree.view(tree.of_branches((), HEAD), "staging")), None, NUMBER)
     found = read(checkpoints)
     assert found["facts_built_at"] is None
-    for kind in ("text", "green_checks", "github_approvals"):
+    for kind in ("all_checks", "green_checks", "github_approvals"):
         assert entry(found, kind)["state"] not in ("met", "not_needed"), kind
 
 

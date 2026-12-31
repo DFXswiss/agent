@@ -270,8 +270,9 @@ def _in_each_state(scene: Scene, repo: UUID, request: str) -> dict[tuple[bool, b
     for classes, records in STATES:
         asked: list[str] = []
         verdict, _kept, blockers = _decided(scene, repo, _switches(classes, records), asked)
-        # beside the write, `_EXCUSED` is for the view of the page alone
-        read = [sql for sql in asked if sql not in (decide._WRITE, decide._WRITE_GUARDED, decide._EXCUSED)]
+        # beside the write, `_KEPT_VIEW` and `_EXCUSED` are for the view of the page alone
+        beside = (decide._WRITE, decide._WRITE_GUARDED, decide._KEPT_VIEW, decide._EXCUSED)
+        read = [sql for sql in asked if sql not in beside]
         assessed: list[str] = []
         assessment = _assessed(scene, request, classes=classes, records=records, asked=assessed)
         found[classes, records] = (verdict, blockers, read, assessment.passes, assessment.reasons, assessed)

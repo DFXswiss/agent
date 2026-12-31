@@ -40,6 +40,7 @@ NO_BLOCKERS = frozenset(
         *SWITCHES,
         decide.ENDED,
         decide.SUPERSEDED,
+        decide.AGED,
         decide.ORIGIN,
         tree.HOLD,
         "facts",
@@ -48,12 +49,14 @@ NO_BLOCKERS = frozenset(
         "open",
         "shown",
         "branches",
+        "refreshing",
     )
 )
-"""Words of `decide` that are no blocker of its own: verdicts, switches, outcomes, the origin, the key of the condition
-that holds the pull request (`tree.HOLD`), the provenance keys `merge_method` and `from_owner` (the merge owner's
-exemption, ADR-695, addendum of 2026-12-29), the state of a pull request and the names `shown` and `branches` of the
-page's outcomes in the log (`decide._for_page`); `facts` is a rule of `assess.SOURCES`."""
+"""Words of `decide` that are no blocker of its own: verdicts, switches, outcomes, the count of aged views, the origin,
+the key of the condition that holds the pull request (`tree.HOLD`), the provenance keys `merge_method` and `from_owner`
+(the merge owner's exemption, ADR-695, addendum of 2026-12-29), the state of a pull request, the names `shown` and
+`branches` of the page's outcomes in the log (`decide._for_page`) and the flag `refreshing` of the view; `facts` is a
+rule of `assess.SOURCES`."""
 
 
 def _value(node: ast.AST) -> object:

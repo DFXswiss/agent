@@ -152,7 +152,9 @@ class FakePool:
             def transaction(self) -> Iterator[None]:
                 yield
 
-            def execute(self, sql: str, params: Any) -> Any:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                if sql == decide._DERIVED:  # a setting of the transaction, no read or write
+                    return None
                 pool.asked.append((sql, params))
                 lists: dict[str, list[Any]] = {
                     decide._OPEN: pool.opened,
@@ -274,9 +276,9 @@ def test_events_that_outdate_facts_begin_one_pass_with_a_space_to_the_last(monke
         decide.outdated()
     assert woken == [(decide.JOB, 0.0)], "the pass that is coming looks at every view"
     decide._asked()  # it begins
-    at[0] += 0.2
+    at[0] += 0.1
     decide.outdated()
-    assert woken[1:] == [(decide.JOB, 0.3)]
+    assert woken[1:] == [(decide.JOB, round(decide.SPACING_SECONDS - 0.1, 3))]
     decide._asked()
     monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: False)
     decide.outdated()

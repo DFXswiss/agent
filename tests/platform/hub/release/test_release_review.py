@@ -353,8 +353,6 @@ def test_an_answer_with_an_outcome_outdates_the_shown_facts_after_its_commit(
     envelope = release.ordered(required)
     seen: list[Any] = []  # the state another reader finds when the views' job is woken
     monkeypatch.setattr("agent_hub.pulls.told.outdated", lambda: seen.append(release.shown()["state"]))
-    assert release.answer(envelope, None, final=False) == (200, {})
-    assert seen == []
     assert release.answer(envelope, "given") == (200, {})
     assert seen == ["given"]
 

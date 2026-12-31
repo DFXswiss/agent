@@ -164,8 +164,10 @@ ENDED_BATCH = 100
 """The most decisions one pass ends (step 4)."""
 AGED_BATCH = 100
 """The most views one statement of the ageing step finds and marks (`age`); the step repeats it until none is left."""
-SPACING_SECONDS = 0.5
-"""The least time between two passes an event or an ageing view begins (`outdated`, `run`)."""
+SPACING_SECONDS = 0.25
+"""The least time between two passes `outdated` or an ageing view begins (`run`): short enough that the decisions after
+it still reach the pages within a second (KONZEPT E-105), long enough that a stream of events costs four looks a second
+at the live decisions at most."""
 TELL_SECONDS = 0.25
 """The longest a pass keeps a stored change from its pages while it decides on (`_Pass.tell`): one frame then names the
 changes of many pull requests of an organization, and a frame per pull request never floods its pages."""
@@ -467,6 +469,11 @@ _READABLE = (
 repository changed since the decision, for example a reader that is no longer throttled, on `core_pull_decision_live`. A
 decision made since then read the repository's newest revision, so none is found twice; one the switch `records_decide`
 did not write keeps no revision and waits for the cycle."""
+_DERIVED = "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
+"""The first statement of a decision of the pass, for its transaction alone (as `agent_hub.contexts.linkstates` does for
+derived rows): the commit does not wait for the disk, so an event that concerns every pull request of a repository
+reaches their pages within a second (KONZEPT E-105). Every reader sees the decision at once; one that a crash of the
+database loses, the first cycle after it makes again. The merge executor's own transaction keeps waiting."""
 _ENDED_REVIEWS = (
     "SELECT d.shown_rules, d.org_id, "
     + review_columns.COLUMNS
@@ -1065,11 +1072,13 @@ class _Pass:
         repo_id, number = key
         try:
             with transaction(self.context.pool) as connection:
+                connection.execute(_DERIVED)
                 now = self.context.clock()
                 outcome = decide_switched(connection, repo_id, number, now, self.switches, told=changed.append)
-                if outcome == "not_open" and named:
-                    self.over = True
-                    if self.switches.enabled(RECORDS_DECIDE):
+            if outcome == "not_open" and named:
+                self.over = True
+                if self.switches.enabled(RECORDS_DECIDE):
+                    with transaction(self.context.pool) as connection:  # no cycle writes these again: it waits
                         reviewed = review_after_end(connection, repo_id, number, now)
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)

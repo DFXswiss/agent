@@ -44,8 +44,9 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    With them it holds each check the passed rule of all checks excused (`tree.excused`, read by `decide._EXCUSED`), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
    The request only reads these and compares no age or time for them; the background turns the flag.
    Every pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
-   A pass begins when the next stored view reaches 600 s, and within 0.5 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
+   A pass begins when the next stored view reaches 600 s, and within 0.25 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
    After a lost wake or a restart the interval of 60 s finds it.
+   A decision of the pass commits without waiting for the disk (`synchronous_commit` off for its transaction only, #4848), so an event that concerns a whole repository reaches its pages within a second; what a crash of the database loses, the next cycle decides again, and the merge executor's transaction keeps waiting.
    Until then the card may name such facts as current, while every merge still refuses them at once.
    The card always shows the stored time of these facts.
    What the request still puts together from the hub's rows of now, such as the groups, the pull request's own row, the checks, the workgroup's constraints and a link's conditions, is listed in `contracts/changes/HUB-MERGE-REQUESTS.md`.
