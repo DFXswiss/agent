@@ -110,67 +110,21 @@ def ended(state: str, reason: str | None, duration_ms: int, counts: Mapping[str,
     return f"{text}: {', '.join(shown)}" if shown else text
 
 
-POINTS = {
-    "offline": "offline",
-    "paused": "closed for new work",
-    "outside": "not open to VMs of this workgroup",
-    "organization": "not assigned to this workgroup itself",
-    "version": "runner too old",
-    "credit": "not available to this organization now",
-    "refused": "refused a VM",
-    "feature": "does not run the hub's checks",
-    "size": "offers no VM of this size",
-    "cpu": "not enough free CPU",
-    "memory": "not enough free memory",
-    "disk": "not enough free disk",
-}
-"""What keeps a device from taking a check, by the word the job keeps (`agent_hub.ciplace.store`, `waits`)."""
-DEVICES_MAX = 800
-"""The longest list of devices of a check run, whose whole text holds `display.TEXT_MAX`."""
-
-
 def _at(time: datetime) -> str:
     return f"{time.astimezone(UTC):%H:%M} UTC"
 
 
-def _short(device: str) -> str:
-    """The ID of a device as the page shows enough of it to tell two apart. No name: a check run is public, and the name
-    of an older runner may be that of its host."""
-    return f"{device[:8]}…{device[-4:]}"
-
-
 def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> str:
-    """Why a check waits for a device. Only a judgement of the devices (`room`) says that none has room."""
+    """Why a check waits for a device. Only a judgement of the devices (`room`) says that none has room. A check run is
+    public, so it says nothing about the devices themselves: no ID, no number of them and no reason of a single one
+    (CONTRIBUTING.md, "Which machines exist is data of the hub"). `queue` and `busy` share their words: a check may
+    change between the two with every round, and each change of the words is a write to GitHub."""
     why = None if waits is None else waits.get("why")
     if waits is not None and why == "room":
         judged = _at(datetime.fromisoformat(waits["since"]))
-        said = f"no room for a {cpus}-core CI VM on any of {len(waits['devices'])} devices at {judged}"
-    elif why == "queue":
-        said = "behind an earlier check of the queue"
-    elif why == "busy":
-        said = "no device judged now: other work of the hub went first"
+        said = f"no device had room for a {cpus}-core CI VM at {judged}"
+    elif why in ("queue", "busy"):
+        said = "not judged yet: earlier checks or other work of the hub went first"
     else:
         said = "in the queue for the next round of placements"
     return f"{said}; waits since {_at(asked_at)}"
-
-
-def devices(waits: Mapping[str, Any] | None) -> str:
-    """One line for each reason that keeps devices from taking the check, with every device it holds for; empty without
-    a judgement. Every reason is named: where the IDs do not fit, the rest of them is counted under its reason."""
-    if waits is None or waits.get("why") != "room":
-        return ""
-    found: dict[str, list[str]] = {}
-    for device, point in sorted(waits["devices"].items()):
-        found.setdefault(POINTS.get(point, point), []).append(_short(device))
-    shown = min(max(map(len, found.values()), default=0), DEVICES_MAX)
-    while shown > 1 and len(_by_reason(found, shown)) > DEVICES_MAX:
-        shown -= 1
-    return _by_reason(found, shown)
-
-
-def _by_reason(found: Mapping[str, Sequence[str]], shown: int) -> str:
-    """The lines of `devices` with at most `shown` IDs each."""
-    return "\n".join(
-        f"- {reason}: {', '.join(ids[:shown])}" + (f" and {len(ids) - shown} more" if len(ids) > shown else "")
-        for reason, ids in sorted(found.items())
-    )
