@@ -314,6 +314,8 @@ AUDIT_ACTIONS = frozenset(
         "session.interruption_ended",
         "session.recovered",
         "session.recovery_exhausted",
+        "session.wake",
+        "session.wake_undelivered",
         "session.urgency_held",
         "session.urgency_released",
         "task.moved",

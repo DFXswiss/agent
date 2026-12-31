@@ -3407,7 +3407,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 
 ## 9. Pings (ADR-020)
 
-- Sources: hub `ping` hint and the durable `pings` list of `GET /v1/device/state` (hub table `session_ping`; whiteboard entry with notification), runner-internal `subagent.finished`,
+- Sources: hub `ping` hint and the durable `pings` list of `GET /v1/device/state` (hub table `session_ping`; whiteboard entry with notification, and the end of a step the session's task waits for, ADR-4685), runner-internal `subagent.finished`,
   `operation.finished` (operation finished after the MCP call returned `pending`).
 - Runner → `POST /v1/sessions/{id}/pings` for every active session in scope (org level: all sessions of that org
   on this device; wg level: of the wg; task level: of the task).
@@ -3458,10 +3458,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   or times out pings like a turn's end (§13), a failed or expired operation is final like a successful one (§12 step
   7), a ping survives a runner restart in `runner.ping` and the next reconcile run hands its wake over, and the
   pipeline sends the notice before it marks the answer answered, so a restart in between sends it again.
-  The wake
+  This wake
   needs nothing of the hub.
+  The hub lists the same end in `pings` as well, with the ID of the runner's own ping, so the device stores and wakes once; for a session that ended, or a step the hub ended itself, that listed ping is the only one (ADR-4685).
 - Delivery journaled (`ping.delivered`) and audited (`ping.delivered`) for every ping; for a hub ping the audit also
-  marks the hub `session_ping` row delivered, the runner's own pings have no hub row (KOR-07).
+  marks the hub `session_ping` row delivered; a ping only the runner made has no hub row (KOR-07).
   Never via `Stop` (a `Stop` hook answer with context would force the session to continue).
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)

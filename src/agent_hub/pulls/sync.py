@@ -334,6 +334,11 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
             connection.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE id = %s", (now, row_id))
 
 
+_LOCK_REPOS = "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY listed_at, id FOR NO KEY UPDATE"
+"""Lock the organization's repository rows, those of its list and the unlisted ones, in the order in which the reader's
+pass writes their states (`store.listed`) and in a mode that lets the foreign keys of other rows pass."""
+
+
 def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool]) -> None:
     """Take the claim locks (`agent_hub.pulls.tasks.lock_claims`) of every repository row of the organization whose
     `coordinated` this pass may change - a listed or unlisted row of a pair with the other value - in the order of
@@ -341,7 +346,12 @@ def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool])
     of a change of `coordinated` takes the repository's lock, and the close, the reopen and the creation of a task take
     the locks of several repositories in the order of their keys, so a pass that took them in the order of the list
     could hold one while it waits for another that such a writer holds, and that writer for the one it holds. A row
-    that keeps its value takes no lock; the trigger's own lock is reentrant."""
+    that keeps its value takes no lock; the trigger's own lock is reentrant.
+
+    Before the claim locks it locks the repository rows the pass may write (`_LOCK_REPOS`): the reader's first page
+    holds such a row while it waits for the repository's heads, and the read of a pull request holds the heads while it
+    waits for the claim lock, so a pass that held a claim lock and then asked for the row would close the circle
+    (`agent_hub.pulls.locks`)."""
     rows = connection.execute(
         "SELECT id, alias, full_name, coordinated FROM hub.core_repo WHERE org_id = %s", (org_id,)
     ).fetchall()
@@ -352,6 +362,7 @@ def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool])
     ]
     if not changing:
         return
+    connection.execute(_LOCK_REPOS, (org_id,))
     keys = connection.execute(
         "SELECT k FROM (SELECT DISTINCT pg_catalog.hashtextextended('core_pull_claimed:' || id, 0) AS k"
         " FROM hub.core_repo WHERE id = ANY(%s::uuid[])) keys ORDER BY k",
