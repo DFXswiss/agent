@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -391,6 +392,23 @@ def test_a_login_stored_before_a_child_counts_for_its_first_decision(
     _started_once(keys, published, child)
     assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL", key) == [(0,)]
     assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+
+
+def test_a_login_stored_after_the_time_of_a_child_ends_the_blocks_at_its_own_time(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher
+) -> None:
+    """The login was committed before the child is decided, but at a later time than the registration's: no block ends
+    before the login that ends it was stored."""
+    session, _ops = parent
+    writer = keys.bill.scene.writer.id
+    key = limits.own_key(writer, "openai")
+    _mark(keys, key, "blocked", session)
+    stored = keys.hub.clock() + timedelta(seconds=2)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", stored)
+    child, _answer = _registered(parent)
+    _started_once(keys, published, child)
+    assert keys.rows("SELECT ended_at FROM hub.access_limit WHERE access_key = %s", key) == [(stored,)]
 
 
 def test_a_start_an_older_hub_left_is_named_to_its_person_and_its_parents_device(
