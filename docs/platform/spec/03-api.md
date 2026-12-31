@@ -5232,6 +5232,38 @@ Its three routes exist only while the hub has the feature `ai_value` on; off, th
   The settings write follows the write rule of §1: after the form of the body (`400 request_invalid`), a caller who is no admin of a known organization (a member or not) `403 forbidden`, an unknown or malformed organization `404 not_found`.
   CLI: `agent-platform costs value --org <org> [period options] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` and `agent-platform costs value-settings --org <org> [--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...`; both end as `hub_refused` with `reason` `ai_value_off` while the hub has the feature off.
 
+#### 4.11c Operations sources **(new, ADR-4755)**
+
+The registered hub environments and live tests of the platform with the newest result of each (`agent_hub.opssources`, [ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md)).
+No request contacts an environment: the job `ops.probe` does, and the list reads stored rows only.
+
+- `POST /v1/platform/ops-sources` (browser, `platform:operator`): `{kind, name, origin?}` → `{id, kind, name, origin, token}`; audit `ops_source.create {kind}`.
+  - `kind` is `hub_env`, which needs `origin` (`https`, a lower-case host name with a dot, an optional port, nothing else), or `live_tests`, which has none (`400 request_invalid` otherwise).
+  - `name` has lower-case letters, digits and hyphens, at most 63; a name a live source has is `409 conflict`, a 21st live source `413 quota_exceeded`.
+  - `token` is the report token, answered only here.
+- `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{sources:[{id, kind, name, origin, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
+  - An item is `{kind, state, colour, value, measured_at, stale_at, changed_at}`; every result a source should have is there from the start, grey and `not_reported`.
+  - An item whose `stale_at` has passed is answered `outdated` and grey, whatever is stored and whether or not the job has turned its row yet; a reader that keeps an answer shows it so from `stale_at` on.
+  - After every stored result, also an unchanged one, and after a register, a retire and an expiry the hub sends the frame `platform_ops_sources` (§5).
+- `POST /v1/platform/ops-sources/{id}/retire` (browser, `platform:operator`): `{}` → `{id, retired:true}`; an unknown or ended source is `404 not_found`; audit `ops_source.retire {kind}`.
+- `POST /v1/ops/reports` (`anon`, with the report token as `Authorization: Bearer <token>`, body at most 2 KiB): one of three closed bodies → `{status}`, `stored`, or `superseded` when the hub has a newer measurement.
+  - `{kind:"host", at, cpu_ratio, mem_used_bytes, mem_total_bytes, disk_used_bytes, disk_total_bytes}` from a `hub_env`; `cpu_ratio` is the busy share of all cores from 0 to 1.
+  - `{kind:"log_access", at, ok}` from a `hub_env`.
+  - `{kind:"live_tests", environment, started_at, ended_at, exit_code, passed, failed}` from a `live_tests` source.
+  - A missing, unknown or retired token and a kind the source may not send are all `401 unauthorized` without a detail.
+  - A body that is none of the three, more used than there is, a run that ended before it started and a time more than 5 minutes ahead are `400 request_invalid` without a detail, a larger body `413 size_exceeded`.
+  - The route has the rate class of anonymous requests (§12), and its success is the generic audit row `request.write`.
+
+States and colours:
+
+- `hub` and `tunnel`: `ok` green, `unreachable` red (not reachable through its public address; from outside a dead tunnel and a dead hub look the same).
+- `postgres`: `ok` green, `failing` red, `unknown` grey while the hub cannot be asked.
+- `backup`: `ok` green, `degraded` yellow, `stale` and `failed` red, `unknown` and `not_measured` grey; `value.last_success_at` names the last good one.
+- `host`: `ok` green, `high` yellow from 80 %, `full` red from 90 %; `value` holds `cpu_percent`, `mem_percent` and `disk_percent`.
+- `log_access`: `ok` green, `failed` red.
+- `live_tests`: `passed` green, `failed` red, `not_checked` grey (exit code 3 or no test at all).
+- Every kind: `not_reported` and `outdated` grey.
+
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are
@@ -6482,6 +6514,8 @@ A refused client waits the
     the build of the facts of such a pull request wakes that job, and a frame without `fork` says nothing of it.
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
+- Frame: `platform_ops_sources`
+  - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 

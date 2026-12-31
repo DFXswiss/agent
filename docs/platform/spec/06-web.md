@@ -704,6 +704,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/platform/invites/all`
   - Screen: every platform invitation, newest or oldest first, with search by the ID (§7.4)
   - Right: platform:inviter
+- Route: `/platform/operations/sources`
+  - Screen: the operations sources: each registered hub environment and the live tests with their newest results (§7.7)
+  - Right: platform:admin
 - Route: `/platform/fleet`
   - Screen: the platform's devices and VMs: the figures and one row per device (§7.6)
   - Right: platform:admin
@@ -5219,6 +5222,18 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
   visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
   age counted every second in its own cell.
+
+### 7.7 Operations sources (`/platform/operations/sources`, `platform:admin`, ADR-4755)
+
+Shown to platform admins as §7.6; anyone else gets the neutral "not available" page, and no read is made for them.
+The page lists every result of every registered source in one list: the source, what was measured, its state as a colour with a word, the measured values and when it was measured.
+It reads `GET /v1/platform/ops-sources` when it opens, on each frame `platform_ops_sources`, after a reconnect of the live channel and when it is shown again; a hidden page reads nothing, and no timer reads.
+The hub sends that frame for every result it stores, also an unchanged one, so the new `measured_at` and `stale_at` arrive by the event.
+From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored; a timer in the browser redraws it then and makes no request.
+The value of a backup is the age of the last good one, with the exact time on demand (§12.3c C7), counted in the browser from the stored time.
+A retired source is not on the page; `agent-platform platform source list` names it.
+Without a source the page says so.
+It has no form: a visible sentence says that sources are registered and retired with a command of the agent tool and links the guide (§12.3c C11, [hub-operation.md](../runbooks/hub-operation.md#27-the-operations-sources-adr-4755) section 2.7).
 
 ## 8. Integrations and settings
 

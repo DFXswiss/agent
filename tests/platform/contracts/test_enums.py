@@ -262,6 +262,9 @@ DECIDED_AUDIT = (
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
+# ADR-4755: a platform operator registers or ends an operations source
+ADR4755_AUDIT = "ops_source.create ops_source.retire"
+
 ADR544_AUDIT = "terminal.connect terminal.close"
 # ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
 ADR904_S2C_AUDIT = "mailbox.use"
