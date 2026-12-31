@@ -11,6 +11,10 @@
 // starts no action on such a pull request (`display_only`): its state names no head repository (`head_repo` null), so
 // the view offers no "Fix conflicts" (`view.canFix`). Only a repository the route does not name is `not_kept`; one of
 // such an owner that the hub cannot read is named to an admin of the organization alone.
+//
+// A repository of that route whose reader is `failing` (its newest read failed for another reason than GitHub's
+// budget) carries that to its rows like the two states of the summary: the row is that of the read before, and the
+// view says so (`pulls.reader.failing`). A row it lacks stays `no_row`: it may simply not be read yet.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
@@ -49,6 +53,8 @@ interface Kept {
 function readerOf(value: unknown): HubReader | null {
   if (!isRecord(value)) return null;
   if (value.state === 'not_configured') return { state: 'not_configured' };
+  // only the states route names it: the row of such a repository is that of the read before (module comment)
+  if (value.state === 'failing') return { state: 'failing' };
   if (value.state !== 'throttled') return null;
   return { state: 'throttled', reset_at: typeof value.reset_at === 'string' ? value.reset_at : null };
 }
@@ -73,7 +79,12 @@ async function keptRepos(context: TasksContext, org: string): Promise<Map<string
 function withReader(read: PullState | string, reader: HubReader | null): PullState | string {
   if (reader === null) return read;
   if (typeof read !== 'string') return { ...read, reader };
-  return read === NO_ROW ? `${NO_ROW}_${reader.state}` : read;
+  return read === NO_ROW ? noRow(reader) : read;
+}
+
+/** The code of a missing row by its reader: a failing one has no words of its own, the row may simply be missing. */
+function noRow(reader: HubReader): string {
+  return reader.state === 'failing' ? NO_ROW : `${NO_ROW}_${reader.state}`;
 }
 
 /** The hub's row of `ref` in the view's form, or the failure code of its read (module comment). */
@@ -124,9 +135,10 @@ function unlisted(repo: Record<string, unknown> | null): string {
   if (repo === null) return NOT_KEPT;
   if (typeof repo.read_error === 'string') return `${READ_ERROR}${repo.read_error}`;
   const reader = readerOf({ state: repo.reader });
-  if (reader !== null) return `${NO_ROW}_${reader.state}`;
-  // one the hub never read, or whose newest read failed, may lack the row; in one it read, the pull request is not open
-  return repo.read_at === null || repo.reader === 'failing' ? NO_ROW : NOT_OPEN;
+  // one whose newest read failed may lack the row (`noRow`)
+  if (reader !== null) return noRow(reader);
+  // so may one the hub never read; in one it read, the pull request is not open
+  return repo.read_at === null ? NO_ROW : NOT_OPEN;
 }
 
 /** A row of the states in the view's form; one of a pull request the platform only shows names no head repository

@@ -1688,6 +1688,8 @@ The state of a pull request (`merge_state`, `pull`) comes from the hub alone, ne
 A covered repository is any other repository of a GitHub owner whose webhook reaches the hub.
 Its state is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
 `pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
+It answers `without_link` the same way, with `task` (`{id, number}`) in addition: the open pull requests whose task you may read and that no listed link names, because the hub recorded the task from the pull request's title alone.
+Every open pull request of these repositories is so in `links`, in `without_task` or in `without_link`, except one whose task is in a workgroup you do not read.
 It also answers `unread`, the repositories whose pull requests may be missing or old, each with its reason as `read_error`.
 The hub cannot read one that is `archived`, `not_installed`, `forbidden` or `alias_unmapped`, and its newest read of one that is `read_failing` failed.
 A covered repository it has not read completely yet is `not_read_yet`, `read_failing` or `budget_pause` (the hub waits for GitHub's rate limit).
