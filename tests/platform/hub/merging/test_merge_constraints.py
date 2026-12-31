@@ -521,7 +521,7 @@ def test_the_stored_state_keeps_since_when_merges_may_have_been_refused(owner: p
 
 def test_the_existing_workgroups_get_their_state_with_the_migration(hub_db: HubDatabase, tmp_path: Path) -> None:
     """MIG-01 for migration `20261231214800_merge_constraints_state`: on the schema before it, a workgroup of every
-    kind; afterwards each has the state the triggers would have stored, and one without settings and publication no row."""
+    kind; afterwards each has the state the triggers would have stored, one without settings and publication no row."""
     name = "20261231214800_merge_constraints_state"
     source = Path(migrate.__file__).with_name("migrations")
 
