@@ -453,14 +453,13 @@ SPEC_ATTENTION = {
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
         " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
-        " ended_early",  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
+        " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
+        " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
-        " end_unchecked"  # ADR-4681 section 7
-        " result_unread pull_missing terminal_open files_unsaved files_unknown"  # ADR-4681 sections 2 and 8
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
         " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
         " pull_late_light_missing pull_late_review2_unread"

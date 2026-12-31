@@ -84,11 +84,12 @@ that an open question (rule 3a) comes before the record of every other rule but 
    neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
    nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task that rested
    15 minutes since a turn the early-stop check found to have stopped early (`Inputs.ended_early`, ADR-4681 section 7)
-   → `blocked/ended_early` (ref: the main session); one that rested as long and the end of whose turn nobody
-   checked, so nobody knows (`Inputs.end_unchecked`) → `done/end_unchecked`; one that rested as long and whose last
-   turn left an operation or a subagent at work (`Inputs.result_unread`) → `done/result_unread`; one that rested as
-   long and that a close would maybe cost files or a text (`Inputs.unsaved`, ADR-4681 section 8) → `done/pull_missing`,
-   `done/terminal_open`, `done/files_unsaved` or `done/files_unknown`; otherwise `done/idle`.
+   → `blocked/ended_early` (ref: the main session); one that rested as long and whose end the hub cannot prove
+   (`UNPROVEN`, ref: the main session): nobody checked the end of its turn (`Inputs.end_unchecked`) →
+   `blocked/end_unchecked`, that turn left an operation or a subagent at work (`Inputs.result_unread`) →
+   `blocked/result_unread`, a close would maybe cost files or a text (`Inputs.unsaved`, ADR-4681 section 8) →
+   `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` or `blocked/files_unknown`; otherwise
+   `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
@@ -102,11 +103,10 @@ The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 sec
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull requests are finished and wait for a person's merge),
 `decision` (another decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked`
-record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
-card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
-low, ADR-1148), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge, which the reason
-names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done; `done/end_unchecked`:
-the same, but whether the turn stopped early is unknown), `todo`
+record: somebody must push it, or its end is not proven, `UNPROVEN`), `paused` (`blocked/quota_wait`: it waits for model
+quota and continues by itself, the card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its
+organization's free subscription quota is low, ADR-1148), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge, which the reason
+names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
 (`done/unstarted`: nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page,
 the task overview and the tools count the same tasks.
 
@@ -198,6 +198,12 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "pulls_unfinished",
                 "model_refused",
                 "ended_early",
+                "end_unchecked",
+                "result_unread",
+                "pull_missing",
+                "terminal_open",
+                "files_unsaved",
+                "files_unknown",
             ),
         ),
         WORKING: (
@@ -206,11 +212,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
         ),
         DONE: (
             DESCENDING,
-            (
-                *("idle", "closed", "unstarted", "end_unchecked", "result_unread"),
-                *("pull_missing", "terminal_open", "files_unsaved", "files_unknown"),
-                *PULL_LACKS,
-            ),
+            ("idle", "closed", "unstarted", *PULL_LACKS),
         ),
     }
 )
@@ -325,20 +327,22 @@ requests of the task: what they lack waits for the agent that stands still."""
 ENDED_EARLY: Outcome = (BLOCKED, "ended_early")
 """Rule 6 (ADR-4681 section 7): the early-stop check found that the last turn of an idle task ended with a plain-text
 question, an announced step or open work, and no turn followed: the hub does not close it, and somebody must push it."""
-END_UNCHECKED: Outcome = (DONE, "end_unchecked")
+END_UNCHECKED: Outcome = (BLOCKED, "end_unchecked")
 """Rule 6 (ADR-4681 section 7): the guest reported neither an early stop of the task's last turn nor that it checked
 the end of that turn, so whether the work is finished is unknown, and the hub does not call its result delivered."""
-RESULT_UNREAD: Outcome = (DONE, "result_unread")
+RESULT_UNREAD: Outcome = (BLOCKED, "result_unread")
 """Rule 6 (ADR-4681 section 2): an operation or a subagent of the task was still at work when its last turn ended, and
 no turn followed: the agent has not read that result."""
 UNSAVED: tuple[str, ...] = ("pull_missing", "terminal_open", "files_unsaved", "files_unknown")
 """Rule 6 (ADR-4681 section 8): what a close of the task may lose, in the words of
 `agent_hub.tasks.pending.unsaved_sql`."""
 UNPROVEN: tuple[str, ...] = (END_UNCHECKED[1], RESULT_UNREAD[1], *UNSAVED)
-"""The `done` reasons of a resting task whose end the hub cannot prove, so it keeps the task open."""
+"""The `blocked` reasons of a resting task whose end the hub cannot prove, so it keeps the task open. They are no
+result: their state word is `unknown` and they count as `stuck`. A device that proves no end is the usual case until it
+is updated, so they start no notification (`agent_hub.attention.store`)."""
 RESTS: tuple[str, ...] = (IDLE, ENDED_EARLY[1], *UNPROVEN)
 """The reasons of an idle task of which rule 6 names no pull request."""
-RESTING: frozenset[Outcome] = frozenset({(DONE, IDLE), ENDED_EARLY, *((DONE, reason) for reason in UNPROVEN)})
+RESTING: frozenset[Outcome] = frozenset({(DONE, IDLE), ENDED_EARLY, *((BLOCKED, reason) for reason in UNPROVEN)})
 """The records of `RESTS`."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
@@ -426,7 +430,14 @@ WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
-        BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", "": "failed"}),
+        BLOCKED: MappingProxyType(
+            {
+                QUOTA_WAIT[1]: "paused",
+                URGENCY_HOLD[1]: "paused",
+                **dict.fromkeys(UNPROVEN, "unknown"),
+                "": "failed",
+            }
+        ),
         DONE: MappingProxyType(
             {CLOSED: "closed", UNSTARTED: "none", **dict.fromkeys(PULL_LACKS, "pull"), "": "result"}
         ),
@@ -450,7 +461,8 @@ the GitHub quota, or its helpers work), `result` (the agent ended its turn), `qu
 or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
 something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
 computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model refusal
-ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent on it).
+ended at a known time, or the urgency rule holds it), `unknown` (the hub cannot prove that the work is finished, and the
+reason names why), `closed` and `none` (nobody started an agent on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
@@ -463,6 +475,7 @@ SINCE_KINDS: Mapping[str, str] = MappingProxyType(
         "starting": "starting",
         "failed": "blocked",
         "paused": "paused",
+        "unknown": "unknown",
         "closed": "done",
         "none": "none",
     }
@@ -801,10 +814,12 @@ def _idle(inputs: Inputs) -> Attention:
         return _session(ENDED_EARLY, inputs.main_id)
     # an ended session's turn is no longer the question: nobody waits for what it would do next
     if inputs.end_unchecked and live(inputs.main_state):
-        return Attention(*END_UNCHECKED)
+        return _session(END_UNCHECKED, inputs.main_id)
     if inputs.result_unread and live(inputs.main_state):
-        return Attention(*RESULT_UNREAD)
-    return Attention(DONE, inputs.unsaved or IDLE)  # its files stay on the device after it ended as well
+        return _session(RESULT_UNREAD, inputs.main_id)
+    if inputs.unsaved is not None:  # its files stay on the device after it ended as well
+        return _session((BLOCKED, inputs.unsaved), inputs.main_id)
+    return Attention(DONE, IDLE)
 
 
 def _by_state(inputs: Inputs) -> Attention:

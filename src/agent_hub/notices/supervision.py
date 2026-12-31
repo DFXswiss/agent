@@ -59,7 +59,8 @@ _LISTED = (
     " AND {person} IS NOT DISTINCT FROM w.person_at ORDER BY w.at, w.id LIMIT %(limit)s"
 )
 """The wakes of the module docstring, read from the device's live sessions (the partial index `session_device_live`)
-and the newest row of each kind (`rules.OF_TODOS`) of each of their tasks, so the wakes of other devices are never read (ADR-1191)."""
+and the newest row of each kind (`rules.OF_TODOS`) of each of their tasks, so the wakes of other devices are never read
+(ADR-1191)."""
 _NAMES = (
     "SELECT p.id::text, r.full_name, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.id = ANY(%s::uuid[])"

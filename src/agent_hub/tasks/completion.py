@@ -89,7 +89,7 @@ never in the middle of it (closing stops every live session, also the one still 
 2. no pull request the task opened is open, and none it created lacks its link (an open pull
    request keeps it open - its record names what the pull request lacks, attention rule 6 - and the rule above
    books it when the last one ended);
-3. its attention record is `done/idle` or a `done` reason of `agent_hub.attention.derive.UNPROVEN` (the report itself
+3. its attention record is `done/idle` or a reason of `agent_hub.attention.derive.UNPROVEN` (the report itself
    says that the work is done), or shows a question or an approval recorded before ADR-2911 was amended by #3282
    (`BOOKED_FROM`), and no session runs or starts. No session waits for a person: neither such a question nor an open
    step it recorded holds a booking.
@@ -1231,9 +1231,9 @@ _ENDED = (
 session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
 outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
 brings them applies the rule itself), nothing of them waits, their last turn did not stop early and a close loses
-nothing (`agent_hub.tasks.pending`) - the steps `complete_all` decides again under the task's lock. So a task the rule cannot
-book now is no candidate, and no such task holds a place of the pass; only an undelivered prompt, which its delivery
-soon ends, is read by `complete_all` alone.
+nothing (`agent_hub.tasks.pending`) - the steps `complete_all` decides again under the task's lock. So a task the rule
+cannot book now is no candidate, and no such task holds a place of the pass; only an undelivered prompt, which its
+delivery soon ends, is read by `complete_all` alone.
 
 Whether somebody reopened a task, whether something of it waits and whether its last turn stopped early is asked last,
 of the tasks `c` every other condition left (`OFFSET 0` keeps the planner from merging the two), by the primary key of

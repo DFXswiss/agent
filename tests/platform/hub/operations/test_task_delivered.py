@@ -687,7 +687,7 @@ def test_a_task_whose_turn_end_nobody_checked_stays_open_as_unknown(ops: Ops, ve
     _wait(ops)
     assert _why(ops, task) == "end_unchecked"
     assert _pass(ops) == 0
-    assert _record(ops, task) == ("done", "end_unchecked", None, ended)
+    assert _record(ops, task) == ("blocked", "end_unchecked", session, ended)
     _prompt(ops, task)
     _turn(ops, session)
     _wait(ops)
@@ -784,9 +784,12 @@ def test_a_task_whose_close_may_lose_something_stays_open_and_says_so(
         _merged(ops, task, session)
     _wait(ops)
     assert _pass(ops) == 0
-    assert _record(ops, task) == ("done", reason, None, ended)
+    assert _record(ops, task) == ("blocked", reason, session, ended)
     assert _why(ops, task) == reason
     assert audit_rows(ops.desk, "task.close") == []
+    worker.wait()  # nobody is told a second time that the turn ended
+    told = "SELECT ref FROM hub.notification WHERE task_id = %s AND kind = 'task.attention'"
+    assert ops.desk.rows(told, task) == []
     # what ends it: the files are saved, the terminal is gone, the helper is ended, a pull request holds the change
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE task_id = %s AND depth = 1", task)
     ops.desk.execute("UPDATE hub.session SET draft_missing_since = NULL WHERE id = %s", session)
@@ -846,7 +849,7 @@ def test_a_task_stays_open_until_its_agent_read_what_its_turn_waited_for(
     _wait(ops)
     assert _pass(ops) == 0
     assert _why(ops, task) == "result_unread"
-    assert _record(ops, task)[:2] == ("done", "result_unread")
+    assert _record(ops, task)[:2] == ("blocked", "result_unread")
     _wait(ops, 86400)
     assert _why(ops, task) == "result_unread"  # time alone never makes it read
     _prompt(ops, task)
@@ -951,7 +954,7 @@ def test_the_report_of_the_files_closes_the_task_in_the_next_pass(ops: Ops, owne
     _wait(ops)
     _unwatched(ops, task)
     assert _pass(ops) == 0
-    assert _record(ops, task)[:2] == ("done", "files_unknown")
+    assert _record(ops, task)[:2] == ("blocked", "files_unknown")
     assert reported(ops, session) == "ok"
     assert _pass(ops) == 1
     assert _closed(ops, task)

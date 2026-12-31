@@ -601,7 +601,7 @@ def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> 
     early = Attention("blocked", "ended_early", "session", MAIN)
     assert derive.derive(_inputs("idle", main_state="idle", ended_early=True)) == early
     assert derive.derive(_inputs("idle", main_state="idle", ended_early=True, end_unchecked=True)) == early
-    unchecked = Attention("done", "end_unchecked")
+    unchecked = Attention("blocked", "end_unchecked", "session", MAIN)
     assert derive.derive(_inputs("idle", main_state="idle", end_unchecked=True)) == unchecked
     assert derive.derive(_inputs("idle", main_state="stopped", end_unchecked=True)) == Attention("done", "idle")
     for field in ("ended_early", "end_unchecked"):
@@ -610,16 +610,25 @@ def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> 
         assert derive.derive(_inputs("working", main_state="working", **{field: True})).category == "working"
         assert derive.derive(_inputs("closed", **{field: True})) == Attention("done", "closed")
     unread = _inputs("idle", main_state="idle", result_unread=True, unsaved="files_unknown")
-    assert derive.derive(unread) == Attention("done", "result_unread")
+    assert derive.derive(unread) == Attention("blocked", "result_unread", "session", MAIN)
     for word in derive.UNSAVED:
         # its files stay on the device after the session ended as well
         for state in ("idle", "stopped"):
-            assert derive.derive(_inputs("idle", main_state=state, unsaved=word)) == Attention("done", word)
+            found = derive.derive(_inputs("idle", main_state=state, unsaved=word))
+            assert found == Attention("blocked", word, "session", MAIN)
         assert derive.derive(_inputs("closed", unsaved=word)) == Attention("done", "closed")
     assert set(derive.UNSAVED) == {PULL_MISSING, TERMINAL_OPEN, FILES_UNSAVED, FILES_UNKNOWN}
     assert derive.situation_of(*derive.ENDED_EARLY) == derive.SITUATION_STUCK
-    assert derive.situation_of(*derive.END_UNCHECKED) == derive.SITUATION_RESULT
-    assert (derive.agent_state(*derive.ENDED_EARLY), derive.agent_state(*derive.END_UNCHECKED)) == ("failed", "result")
+    assert derive.agent_state(*derive.ENDED_EARLY) == "failed"
+
+
+def test_an_end_nobody_proved_never_counts_as_a_result() -> None:
+    assert len(derive.UNPROVEN) == 6
+    for reason in derive.UNPROVEN:
+        assert derive.agent_state("blocked", reason) == "unknown"
+        assert derive.situation_of("blocked", reason) == derive.SITUATION_STUCK
+        assert derive.work_state_of("blocked", reason) == derive.WORK_NO_AGENT
+        assert derive.next_action("blocked", reason) is None
 
 
 def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> None:

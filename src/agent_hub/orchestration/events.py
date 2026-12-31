@@ -33,6 +33,7 @@ _OF_STATE: Mapping[str, str] = {
     "result": IDLE,
     "merge": IDLE,
     "pull": IDLE,
+    "unknown": IDLE,
     "question": QUESTION,
     "assigned": QUESTION,
     "failed": FAILED,

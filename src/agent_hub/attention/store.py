@@ -24,20 +24,22 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581), as of `blocked/ended_early` and every `done` reason of `derive.UNPROVEN` the end of the turn (ADR-4681).
+   ADR-4581), as of `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681).
    A new row starts with `seq` 1 and `since` = the task's last state change. The `since` of an open step (rule 1a) is
    always the time the step was captured, so a record that is derived again and a step that was closed and opened again
-   keep the step's age. `need` is what the agent on an open step waits for (rule 1a); it is never served, and its start counts as an
-   occasion (`seq` +1, `since` stays);
+   keep the step's age. `need` is what the agent on an open step waits for (rule 1a); it is never served, and its start
+   counts as an occasion (`seq` +1, `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
-   the step was recorded, gets no second one;
+   the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
+   already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
 5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
    watch it (`agent_hub.orchestration.events`), in the same transaction and after the attention rows; a `need` that
-   starts is such an event as well.
+   starts is such an event as well. A task that went idle is told once, not again when a reason of `derive.UNPROVEN`
+   comes or goes.
 
 `refresh_all(connection, task_ids, now, effects)` does the same for several tasks with each step once for all of them
 (ADR-1191: a request that ends the work of many tasks, `agent_hub.tasks.completion.report`): the audit lock once, the
@@ -72,6 +74,7 @@ from agent_hub.attention.derive import (
     RESTING,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
+    UNPROVEN,
     WORKING,
     Attention,
     Inputs,
@@ -630,8 +633,9 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
 
 def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
     """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
-    entered it or its ref changed, and the need of an agent on an open step when that starts."""
-    if stored.category not in OCCASIONS:
+    entered it or its ref changed, and the need of an agent on an open step when that starts; none for an end the hub
+    cannot prove."""
+    if stored.category not in OCCASIONS or stored.reason in UNPROVEN:
         return []
     own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
     entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
@@ -800,7 +804,8 @@ def refresh_all(
         fresh = not new or stored.since >= now
         event = events.kind_of(stored.category, stored.reason)
         before = None if new else events.kind_of(current.category, current.reason)
-        if event is not None and fresh and (stored.seq != current.seq or event != before):
+        again = stored.seq != current.seq and not {stored.reason, current.reason} & set(UNPROVEN)
+        if event is not None and fresh and (again or event != before):
             woken.append((task_id, event))
         for reason in _occasions(current, stored, new) if fresh else []:
             effects.signal(

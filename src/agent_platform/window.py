@@ -931,26 +931,26 @@ RECORDS = {
         "The session ended its last turn with a question, an announced step or open work, and nothing continued it: the"
         " task is not finished; a prompt starts the next turn."
     ),
-    ("done", "end_unchecked"): (
-        "The session finished its turn; whether the work is finished is unknown, because nobody checked whether the turn"
-        " stopped early."
+    ("blocked", "end_unchecked"): (
+        "The session finished its turn; whether the work is finished is unknown, because nobody checked whether the"
+        " turn stopped early."
     ),
-    ("done", "result_unread"): (
+    ("blocked", "result_unread"): (
         "The session finished its turn while an operation or a subagent was still at work, and has not read that result"
         " yet; a prompt starts the next turn."
     ),
-    ("done", "pull_missing"): (
+    ("blocked", "pull_missing"): (
         "The session finished its turn, but it changed a repository and no pull request holds the changes; closing the"
         " task would lose them."
     ),
-    ("done", "terminal_open"): (
+    ("blocked", "terminal_open"): (
         "The session finished its turn; a terminal is attached to it, so the hub does not close the task before it is"
         " detached."
     ),
-    ("done", "files_unsaved"): (
+    ("blocked", "files_unsaved"): (
         "The session finished its turn, but it holds files git does not; closing the task would lose them."
     ),
-    ("done", "files_unknown"): (
+    ("blocked", "files_unknown"): (
         "The session finished its turn; whether git holds all its files is unknown, because its computer has not said"
         " so or a subagent is still open, so the hub does not close the task."
     ),

@@ -56,7 +56,7 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 7. No to-do of it is open.
 8. The early-stop check has no case for that turn end, or found it legitimate, and the guest proved that it checked that end (section 7).
 9. That turn left no operation and no subagent at work (`agent_hub.sessions.recovery.open_below`).
-   Otherwise its agent has not read the result, also when it is there by now: the record is `done/result_unread`, and the next turn ends it.
+   Otherwise its agent has not read the result, also when it is there by now: the record is `blocked/result_unread`, and the next turn ends it.
 10. The close loses nothing (section 8).
 11. No working mode, orchestrator, process analysis or urgency hold leads it.
    The mode `auto_merge` leads no task: it only decides about pull requests.
@@ -139,14 +139,14 @@ A turn that ends with a question in plain text, an announced step or open work h
 The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to-the-end.md)) and the hub keeps it as a case.
 
 - After 15 minutes without a new turn, the attention record of such an idle task is `blocked/ended_early`, with the end of the turn as its beginning.
-  Like every other `blocked` record it tells the task's owner once.
+  Like most `blocked` records it tells the task's owner once.
 - A case the hub gave up (`limit`, `no_progress`, `no_person`) gives that record at once, since no continuation can come.
 - A case the hub decided as `legitimate`, or for a session with its own rules of rest, gives no such record.
 - Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
   The agent's own report still does: with it, the agent named the end.
 - The absence of a case proves nothing by itself: the switch `work_through` may be off, the session may have started without the rule, the guest's process may have started again, or the report named an ambiguous time.
   The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
-- A turn with neither a case nor that proof is `done/end_unchecked` and is not closed as a delivered result.
+- A turn with neither a case nor that proof is `blocked/end_unchecked` and is not closed as a delivered result.
   The rule of the ended pull requests closes it as before, since the merge is its proof.
 - An older guest or runner sends no such report, so its turns stay unchecked; the version of a runner decides nothing here.
 - The job `contexts.pulls_done` writes both records, since time makes them and no event; the page, the CLI and the Agent API read the one stored row.
@@ -159,7 +159,7 @@ What git does not hold is gone, and so is a text a person has typed into an atta
 Every close the hub makes later than the end of a turn therefore needs a proof (`agent_hub.tasks.pending.unsaved_sql`): the rule of the ended pull requests, the late booking of the agent's own report and the delivered result.
 The first of these that holds keeps the task open and is the reason of its record once it rested 15 minutes:
 
-| Reason (`done/…`) | What is missing | What ends it |
+| Reason (`blocked/…`) | What is missing | What ends it |
 |---|---|---|
 | `pull_missing` | a session changed a repository, and no pull request of the task is open or merged | a pull request, or a person closes the task |
 | `files_unknown` | the device has not reported this rest, cannot say what git holds, or a subagent with files of its own is live | the report of the device, or the end of the subagent |
@@ -175,6 +175,12 @@ The first of these that holds keeps the task open and is the reason of its recor
 - The booking of the agent's own report at the end of its turn stays as it is: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
 - An older runner sends no report, so none of these closes happens on its device until it is updated; the runner sends the report only to a hub that takes it (`contexts.api` 3).
 
+These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) are no result:
+
+- Their state word is `unknown`, "Unknown" on the page and in the CLI, with the reason beside it; "Failed" would claim a failure nobody saw.
+- They count in the situation `stuck` and in the overview of the tasks without an agent, never in `result`.
+- They start no notification, and a hosted orchestrator hears of the end of the turn once: a device that proves nothing is the usual case until it is updated, so each resting task would tell its owner a second time.
+
 ## Consequences
 
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
@@ -187,6 +193,7 @@ The first of these that holds keeps the task open and is the reason of its recor
   So does a task whose pull requests all ended.
 - A finished task whose last turn nobody checked stays open until a person closes it or a checked turn follows.
   That is every task without a pull request while `work_through` is off, and every turn from before the update of its device.
+  Each of them counts as stuck and unknown after 15 minutes, so the number of stuck tasks grows until then.
 - Tasks of ended pull requests closed without a look at the device before; one with a live subagent, unsaved files or a device not updated yet now stays open with its reason.
 - The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes.
 - A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.

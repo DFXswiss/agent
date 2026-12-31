@@ -1737,7 +1737,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
-    - When (the hub's record): `done/idle`, and `done/end_unchecked` (nobody could check whether the turn finished its work; the reason beside the word says so, ADR-4681 section 7)
+    - When (the hub's record): `done/idle`
   - State: `question`
     - English: Question for you
     - Deutsch: Frage an dich
@@ -1761,13 +1761,17 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
-    - When (the hub's record): every `blocked` record except `quota_wait` and `urgency_hold`
+    - When (the hub's record): every `blocked` record except `quota_wait`, `urgency_hold` and those of `unknown`
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
     - When (the hub's record): also `working/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
+  - State: `unknown`
+    - English: Unknown
+    - Deutsch: Unbekannt
+    - When (the hub's record): `blocked/end_unchecked`, `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`: the hub cannot prove that the work is finished or that closing the task loses nothing; the reason beside the word names the cause (ADR-4681 section 8)
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1823,8 +1827,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `model_refused` (category `blocked`, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `ended_early` (category `blocked`, ADR-4681 section 7) says that the agent's last turn ended with a question in plain text, an announced step or open work and that nothing continued it for 15 minutes; its "since" is the end of that turn, and it offers nothing but the link to its task.
-  `end_unchecked` (category `done`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.
-  `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown` (category `done`, sections 2 and 8) say why the hub leaves a task open whose close may lose something, and what ends that.
+  `end_unchecked` (category `blocked`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.
+  `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown` (category `blocked`, sections 2 and 8) say why the hub leaves a task open whose close may lose something, and what ends that.
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
   Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
   Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 minutes." /

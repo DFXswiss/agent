@@ -9,7 +9,7 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
 - `audit/session.turn_checked.json` and the outbox: the runner carries it as `session.turn_checked {rule}` for the turn end of a main session.
   It enqueues the report right after the `idle` transition of that turn, so the hub binds it to the session's newest transition and stores nothing when that one is no `idle`.
 - Hub migration `20261231150000_session_turn_checked`: `hub.session.checked_turn_seq`, the transition of the newest turn end that was checked.
-- The attention reason `done/end_unchecked` now says that nobody checked this turn, whatever runner the device has.
+- The attention reason `blocked/end_unchecked` says that nobody checked this turn, whatever runner the device has.
 
 ## A session at rest
 
@@ -20,7 +20,14 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
 - `api/device-state.response.json`: `contexts.api` 3 says that the hub takes it.
 - Hub migration `20261231150500_session_rest`: `hub.session.rest_seq` (the transition the report is about), `rest_workspace`, `rest_terminal` and `rest_at`.
 - Runner migration `20261231150500_rest_reported`: `runner.context_session.rest_reported`, the last report of this rest.
-- `enums/attention.json`: the `done` reasons `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`.
+- `enums/attention.json`: the `blocked` reasons `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`.
+
+## An end nobody proved is no result
+
+- `api/objects.json`, `attention_row`: `agent_state` and `since_kind` add the word `unknown`, for `end_unchecked` and the five reasons above.
+  Such a task counts in the situation `stuck`, never in `result`; its `next_action` is null and it starts no notification.
+- `api/task-glance.response.json`: `state` adds `unknown` for such a task.
+- The hub and the web client are released together, as [ATTENTION-STATE.md](ATTENTION-STATE.md) says: an older web client refuses a record with a word it does not know.
 
 ## Old and new side by side
 

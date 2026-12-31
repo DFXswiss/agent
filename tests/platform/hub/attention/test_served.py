@@ -85,6 +85,13 @@ BY_RECORD = {
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
     "blocked/ended_early": "failed",  # ADR-4681: the last turn stopped early and nothing continued it
+    # ADR-4681: the hub cannot prove the end of the work, or that a close loses nothing: no result and no failure
+    "blocked/end_unchecked": "unknown",
+    "blocked/result_unread": "unknown",
+    "blocked/pull_missing": "unknown",
+    "blocked/terminal_open": "unknown",
+    "blocked/files_unsaved": "unknown",
+    "blocked/files_unknown": "unknown",
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -95,13 +102,6 @@ BY_RECORD = {
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
-    "done/end_unchecked": "result",  # ADR-4681: a result, but whether the turn stopped early is unknown
-    # ADR-4681: the hub cannot prove that closing the task loses nothing
-    "done/result_unread": "result",
-    "done/pull_missing": "result",
-    "done/terminal_open": "result",
-    "done/files_unsaved": "result",
-    "done/files_unknown": "result",
     # what an open pull request of the resting task lacks (contracts/changes/PULL-LACKS.md)
     "done/pull_late_silent": "pull",
     "done/pull_late_change_unread": "pull",

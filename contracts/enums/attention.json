@@ -34,7 +34,13 @@
         "urgency_hold",
         "pulls_unfinished",
         "model_refused",
-        "ended_early"
+        "ended_early",
+        "end_unchecked",
+        "result_unread",
+        "pull_missing",
+        "terminal_open",
+        "files_unsaved",
+        "files_unknown"
       ]
     },
     {
@@ -57,12 +63,6 @@
         "idle",
         "closed",
         "unstarted",
-        "end_unchecked",
-        "result_unread",
-        "pull_missing",
-        "terminal_open",
-        "files_unsaved",
-        "files_unknown",
         "pull_late_silent",
         "pull_late_change_unread",
         "pull_late_merge_unknown",

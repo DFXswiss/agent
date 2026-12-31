@@ -65,27 +65,22 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
     // continued it (ADR-4681): the hub does not close the task
     'ended_early',
-  ],
-  // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
-  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
-  // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
-  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
-  // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
-  // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`); `end_unchecked`: the end of
-  // the last turn was not checked, so nobody knows whether the work is finished; `result_unread` to `files_unknown`: the
-  // hub cannot prove that closing the task loses nothing, so it stays open (ADR-4681)
-  done: [
-    'idle',
-    'closed',
-    'unstarted',
+    // the hub cannot prove that the work is finished or that closing the task loses nothing, so the task stays open and
+    // its state word is `unknown` (ADR-4681): the end of its last turn was not checked, or one of the causes after it
     'end_unchecked',
     'result_unread',
     'pull_missing',
     'terminal_open',
     'files_unsaved',
     'files_unknown',
-    ...PULL_LACKS,
   ],
+  // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
+  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
+  // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
+  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
+  // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
+  // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)
+  done: ['idle', 'closed', 'unstarted', ...PULL_LACKS],
 };
 
 /** The message key of a reason's plain words (`attention` catalog). */
