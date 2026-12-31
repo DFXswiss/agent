@@ -21,6 +21,7 @@ INSTALLERS: tuple[str, ...] = (
     "model_access",
     "pulls",
     "hubleads",
+    "coordinatorfigures",
     "stream",
     "subscriptions",
     "main_agents",

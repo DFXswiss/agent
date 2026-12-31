@@ -1402,6 +1402,7 @@ agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <us
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
 agent-platform wg hub-leads --wg <wg_id>               # whether the hub leads the workgroup's pull requests (off by default); --on/--off (admins, never a session)
+agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --since <time> --compare   # how the pull requests of named tasks went, with and without the mode coordinator; --task once per task, --until
 ```
 
 `wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
@@ -1409,6 +1410,14 @@ It is a setting of each workgroup, off by default (owner order of 2026-12-28).
 On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
 Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
 Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
+
+`wg coordinator-figures` answers how the pull requests of 1 to 50 tasks of a workgroup went that were created between `--since` and `--until` (default now, at most 62 days apart), for everybody who may read the workgroup.
+`all` holds every figure with its number, median, 90th percentile and maximum in seconds, `tasks` the same per task, `items` each wait without a named reason and each doubled, skipped or lost step, and `hub` the load of the hub.
+What the hub did again on purpose is `repeated`, and a merge without a review its repository's rules do not ask for before the merge is `permitted`: neither is an error.
+The waits of the whole hub for the budget of GitHub are `withheld` from everybody but a platform admin.
+With `--compare`, `compare` puts each figure of the tasks with the working mode `coordinator` beside the one of those without it.
+A figure with `count` null was not measured, and `not_measured` says why; it is never a 0.
+The hub computes the figures in the background and keeps them for five minutes: `state` `computing` after two minutes means the same command with the `until` of that answer shows them later.
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
@@ -1594,6 +1603,7 @@ Its setting bounds the VMs that run at the same time, by day and by night: 2 wit
 The cores in all are at least 16, those of the largest VM a run may need.
 While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
 Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
+A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 

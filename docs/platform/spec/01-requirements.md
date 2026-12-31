@@ -1929,7 +1929,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (rule, guards, the steps still to be opened); [agent-parity-inventory](../agent-parity-inventory/README.md); `CONTRIBUTING.md` ("Rules for every change"), `REVIEW.md` ("An agent with full access is never restricted (E-107)")
 - ID: E-108
   - Ref: [E-108](../KONZEPT.md#e-108)
-  - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes nothing else, and each such pull request needs an admin's release of exactly its head; there is no general release.
+  - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.
   - Status: built
   - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
 

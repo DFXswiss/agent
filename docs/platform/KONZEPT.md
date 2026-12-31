@@ -2432,7 +2432,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Supplement of 2026-12-28:** Every merge this entry leaves to a person is possible on agent.dfx.swiss as well ([E-102](#e-102), [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
   The person merges there through their own GitHub account, without a merge grant and past every open condition they name; GitHub judges the right.
   What the hub merges by itself or for an agent keeps every condition above.
-- **Supplement of 2026-12-31:** A pull request that changes a rules document changes nothing else and needs an admin's release of exactly its head, whichever way above would merge it ([E-108](#e-108)).
+- **Supplement of 2026-12-31:** A pull request that changes a rules document changes no file that is no rules document and needs an admin's release of exactly its head, whichever way above would merge it ([E-108](#e-108)).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -4962,7 +4962,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      `rules/README.md` is the index with the kinds of unit and every file, and `rules/<kind>/<address>.md` holds the requirements of one unit under the address known from outside.
      Each repository names its own kinds; the frame is the same everywhere.
   3. **No mixed pull request.**
-     A pull request never changes rules documents together with anything else.
+     A pull request never changes rules documents together with files that are no rules documents.
   4. **One release per pull request.**
      Every pull request that changes a rules document needs the explicit release of an admin of the repository for exactly that pull request.
      The admin may give it through an AI agent, which passes it to the hub, and the hub accepts it and merges.
