@@ -251,6 +251,28 @@ def test_a_session_that_acted_elsewhere_leaves_the_next_subscription_too(keys: K
         assert _candidates(keys, session)[second]["reason"] == reason
 
 
+def test_a_429_of_a_used_up_subscription_is_no_act_of_its_session(keys: Keys) -> None:
+    """A wave: the first `429` marks the subscription used up; those of the others that still ran there tell nobody
+    anything new. Red before: each was such a session's act, so its `429` on the next subscription was ignored
+    and everybody else went on being placed there."""
+    writer = keys.bill.scene.writer.id
+    first, second, third = (_further(keys, writer, used) for used in (1, 50, 90))
+    one, two = _placed(keys)[0], _placed(keys)[0]
+    assert _on(keys, one, two) == [first, first]
+    _wait(keys, 61)
+    assert _observe(keys, one, "429", seq=1, retry_after=HOURS) == ("ok", None)
+    marked = _held(keys, first)
+    assert _observe(keys, two, "429", seq=1, retry_after=HOURS) == ("ok", None)
+    assert _effects(keys, two) == ["counted"]
+    assert _held(keys, first) == marked
+    assert _on(keys, one, two) == [second, second]
+    _wait(keys, 61)
+    assert _observe(keys, two, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    assert _effects(keys, two) == ["counted", "deferred"]
+    assert ("exhausted", _now(keys) + timedelta(seconds=HOURS), None) in _held(keys, second)
+    assert _on(keys, one, two) == [third, third]
+
+
 # --- the reading that ends a provider's wait ---
 
 
@@ -286,8 +308,8 @@ def test_only_a_settled_reading_without_a_full_window_ends_the_wait(
     keys: Keys, after: timedelta, fable: timedelta | None, ends: bool
 ) -> None:
     """Through the outbox: the figures lag behind a refusal, so a reading taken right after it still shows quota;
-    before, it ended the mark and the sessions went back into the used-up subscription. A forged wait still ends at the first
-    settled free reading. `fable`: the full week of one model resets this long after the wait's end."""
+    before, it ended the mark and the sessions went back into the used-up subscription. A forged wait still ends at the
+    first settled free reading. `fable`: the full week of one model resets this long after the wait's end."""
     meter, writer = keys.bill.meter, keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     session = _placed(keys)[0]

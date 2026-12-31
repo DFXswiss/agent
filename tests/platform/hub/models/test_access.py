@@ -1,8 +1,7 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
-kind by the order and the crossing rules that moved from the runner, and among the subscriptions the one with the
-most left for one more session - the product of its 5-hour and week share divided by one more than the sessions on it,
-on any device (ADR-818 amendment of 2026-12-31) - keeps the order per session and logs every decision with all
-candidates. Nothing is deleted."""
+kind by the order and the crossing rules that moved from the runner, and among the subscriptions by
+[KONZEPT E-73](docs/platform/KONZEPT.md#e-73) - keeps the order per session and logs every decision with all
+candidates. Nothing is deleted. Which sessions count is tested in `test_access_placed.py`."""
 
 from __future__ import annotations
 
@@ -303,7 +302,7 @@ def test_the_choice_among_candidates() -> None:
 
     assert access.choose([]) is None
     assert access.choose([candidate("a", 99.0, reason=USED_UP)]) is None
-    # the most left for one more session wins: the selection figure divided by one more than the sessions on it
+    # by KONZEPT E-73
     assert access.choose([candidate("a", 60.0), candidate("b", 70.0)]) == candidate("b", 70.0)
     assert access.choose([candidate("a", 60.0), candidate("b", 70.0, 1)]) == candidate("a", 60.0)
     assert access.choose([candidate("a", 20.0), candidate("b", 70.0, 2)]) == candidate("b", 70.0, 2)
@@ -311,11 +310,10 @@ def test_the_choice_among_candidates() -> None:
     assert (candidate("b", 70.0, 1).rank, candidate("b", 70.0, 1).free) == (35.0, 70.0)  # the true quota stays
     assert candidate("b", 70.0, 1).as_json()["free"] == 70.0
     assert candidate("b", None, 2).rank is None
-    # at an equal share the fewest placements, then the key
+    # at an equal rank the fewest placements, then the key (ADR-818 section 4)
     assert access.choose([candidate("a", 80.0, 1), candidate("b", 40.0)]) == candidate("b", 40.0)
     assert access.choose([candidate("b", 60.0, 1), candidate("a", 60.0, 1)]) == candidate("a", 60.0, 1)
-    # one without a figure after every one with a figure, however little that one has; among them the fewest live
-    # placements first, then the key
+    # one without a figure after every one with a figure; among them the fewest placements first, then the key
     assert access.choose([candidate("u", None), candidate("a", 5.0, 3)]) == candidate("a", 5.0, 3)
     assert access.choose([candidate("u", None), candidate("a", 0.0001, 3)]) == candidate("a", 0.0001, 3)
     assert access.choose([candidate("u", None, 2), candidate("v", None, 1)]) == candidate("v", None, 1)
@@ -352,8 +350,8 @@ def test_the_own_subscription_competes_with_the_pool_only_where_the_pool_may_ser
 
 
 def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() -> None:
-    """The owner's rule of 2026-12-16: the share left of the 5-hour window times the share left of the week, exact
-    and unrounded - 80 % x 40 % = 32 % loses to 60 % x 60 % = 36 %."""
+    """The free quota of KONZEPT E-73 (`access.product`), exact and unrounded, and what it makes of a reading without a
+    window."""
     later = format_time(LATER)
 
     def figure(*used: tuple[str, float], fable: bool = False, resets: str = later) -> float | None:
@@ -792,8 +790,7 @@ def test_the_subscription_with_the_most_free_quota_wins(keys: Keys, caplog: pyte
 
 
 def test_the_starts_spread_by_the_quota_left_for_one_more_session(keys: Keys) -> None:
-    """ADR-818 amendment of 2026-12-31: each start takes the subscription with the most left for one more session; the
-    larger of the live sessions on it and those placed since its reading divides its figure, on any device."""
+    """KONZEPT E-73 over a sequence of starts on two devices."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
 
@@ -806,7 +803,7 @@ def test_the_starts_spread_by_the_quota_left_for_one_more_session(keys: Keys) ->
     one, key = start(1)
     assert key == first
     assert _current(keys, one)[6] is True
-    # starts in flight on any device: 40 against 75, then 40 against 37.5, then 26.7 against 37.5
+    # the starts before count, on any device
     assert [start(n, device)[1] for n, device in ((2, keys.issuer), (3, None), (4, keys.issuer))] == [
         second,
         first,
@@ -820,7 +817,7 @@ def test_the_starts_spread_by_the_quota_left_for_one_more_session(keys: Keys) ->
     # a session does not count itself when the hub decides for it again
     assert _decide(keys, one, T0 + timedelta(seconds=7), applied=True) == Order("subscription", SHARED, first)
     assert _candidates(keys, one)[first]["placements"] == 2
-    # a new reading changes the figure; the sessions that still run there count on, although it is newer than they are
+    # a new reading changes the figure and not the count: it is newer than the sessions there, and they go on
     _read(
         keys,
         first,
@@ -831,7 +828,7 @@ def test_the_starts_spread_by_the_quota_left_for_one_more_session(keys: Keys) ->
     session, key = start(660)
     assert key == second
     assert (_candidates(keys, session)[first]["placements"], _candidates(keys, session)[first]["rank"]) == (3, 17.5)
-    # at an equal share and as many sessions the key decides, and the next start takes the other one
+    # at an equal rank and as many sessions the key decides, and the next start takes the other one
     _read(
         keys,
         second,
@@ -854,8 +851,8 @@ def test_a_burst_onto_subscriptions_without_a_reading_spreads(keys: Keys) -> Non
         return order.key
 
     assert [start(1), start(2), start(3), start(4)] == [first, second, first, second]
-    assert start(5) == first  # two live sessions each: by key
-    # only live sessions count for a subscription without a reading
+    assert start(5) == first  # two sessions each: by key
+    # an ended session counts no more
     keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = ANY(%s::uuid[])", [sessions[1], sessions[3]])
     assert start(6) == second
     assert _candidates(keys, sessions[-1])[first]["placements"] == 3
@@ -943,7 +940,7 @@ def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys)
     go.set()
     for thread in threads:
         thread.join(30)
-    # ... and then counts it: 80 for two sessions against 75 for one
+    # ... and then counts it
     assert orders == {0: Order("subscription", SHARED, first), 1: Order("subscription", SHARED, second)}
     assert _candidates(keys, sessions[1])[first]["placements"] == 1
     assert _candidates(keys, sessions[1])[second]["rank"] == 75.0

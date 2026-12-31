@@ -293,9 +293,8 @@ export interface AccessCandidate {
 
 /** Why a session runs on its model access: the hub's newest decision (`subscriptions.decision` of
  * `GET /v1/sessions/{id}`, ADR-818 section 8). `chosen`: the subscription of the organization it was placed on, else
- * null; `mostFree`: the hub's statement that it had the most free quota (by its rank); `inFlight`: the hub's
- * statement that the starts in flight decided - another one had the higher figure and ranked behind it;
- * `candidates`: the others it looked at. */
+ * null; `mostFree` and `inFlight`: the hub's statement what put it first, its free quota or the counted sessions
+ * (`placements`), at most one of the two; `candidates`: the others it looked at. */
 export interface AccessDecision {
   readonly seq: number;
   readonly trigger: string;

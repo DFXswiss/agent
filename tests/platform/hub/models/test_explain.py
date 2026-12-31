@@ -125,12 +125,11 @@ def test_a_second_placement_counts_and_a_runner_that_does_not_obey_is_named(keys
     session = _session(keys)
     assert _decide(keys, session, AT + timedelta(seconds=1), applied=False) is not None
     found = _get(writer, session)["decision"]
-    # the first one carries a session: 75 for one beat 80 for two (ADR-818 amendment of 2026-12-31), and the figures
-    # shown stay the true quota
+    # the first one carries a session, and the figures shown stay the true quota
     assert (found["applied"], found["chosen"]) == (False, _shared(second, 75.0))
     assert found["candidates"] == [_shared(first, 80.0, placements=1, rank=40.0)]
-    assert found["most_free"] is True
     assert found["in_flight"] is True  # the sessions on the freer subscription put it behind the chosen one
+    assert found["most_free"] is False  # so nobody claims that the chosen one had the most
     # a freer subscription is released, and the runner of the second session starts to obey: the hub decides again,
     # the session keeps the subscription it runs on (it is moved only when its access must change, no running work is
     # interrupted) and the order is recorded because it counts as a placement now. The hub says that the kept one is
@@ -145,10 +144,10 @@ def test_a_second_placement_counts_and_a_runner_that_does_not_obey_is_named(keys
 
 
 def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: Keys) -> None:
-    """Two candidates with the same share for one more session, 80 % for two and 40 % for one: the choice takes the
-    one without a session - at an equal share the fewer placements decide, then the key (`access.order_key`). The
-    explanation orders the logged candidates with the same function: the chosen one is first and the hub says that
-    it ranked first."""
+    """Two candidates of the same rank, 80 % with a session and 40 % without: the choice takes the one without a
+    session - at an equal rank the fewer placements decide, then the key (`access.order_key`). The explanation orders
+    the logged candidates with the same function: the chosen one is first and the hub says that the sessions counted
+    decided it."""
     writer = keys.bill.scene.writer
     low, high = sorted([_further(keys, writer.id, 20), _further(keys, writer.id, 20)])
     session = _session(keys)
@@ -173,17 +172,16 @@ def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: K
             AT,
         )
         shown = _get(writer, session)["decision"]
-        assert (shown["seq"], shown["chosen"]["subscription_id"], shown["most_free"]) == (seq, free, True)
+        assert (shown["seq"], shown["chosen"]["subscription_id"], shown["most_free"]) == (seq, free, False)
         assert [item["subscription_id"] for item in shown["candidates"]] == [placed]
         # the session on the freer one put it behind the chosen one
         assert shown["in_flight"] is True
 
 
 def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys: Keys) -> None:
-    """A decision logged before the amendment of 2026-12-16 of ADR-818 keeps the rank it was made with - the figure
-    less 10 points per placement - and the explanation reads it as it is: the chosen one with 70 % free ranked first
-    against one with 80 % free and a placement (rank 70), so `most_free` holds and `in_flight` says that the starts in
-    flight decided."""
+    """A decision logged under a former rule keeps the rank it was made with, and the explanation reads it as it is:
+    the chosen one with 70 % free ranked first against one with 80 % free and a placement of the same rank, so
+    `in_flight` says that the starts in flight decided, and `most_free` does not hold."""
     writer = keys.bill.scene.writer
     chosen, freer = sorted([_further(keys, writer.id, 30), _further(keys, writer.id, 20)])
     session = _session(keys)
@@ -226,7 +224,7 @@ def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys
     )
     shown = _get(writer, session)["decision"]
     assert (shown["seq"], shown["chosen"]["subscription_id"], shown["chosen"]["rank"]) == (2, chosen, 70.0)
-    assert (shown["most_free"], shown["in_flight"]) == (True, True)
+    assert (shown["most_free"], shown["in_flight"]) == (False, True)
     assert [(item["subscription_id"], item["rank"]) for item in shown["candidates"]] == [(freer, 70.0)]
 
 

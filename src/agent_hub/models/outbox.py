@@ -13,8 +13,8 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now -
   after a deferral, which holds for new placements only, and after a `429` that made no limit for the refused session
   alone (ADR-818 amendment of 2026-12-31; before, that one waited for the periodic review). A refusal of a session that
-  ran on no other access before counts also within the grace after its order (`limits.Observed.before`). Only the item's own content
-  refuses it: an error of the hub or its database fails the push.
+  ran on no other access before counts also within the grace after its order (`limits.Observed.before`). Only the
+  item's own content refuses it: an error of the hub or its database fails the push.
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal

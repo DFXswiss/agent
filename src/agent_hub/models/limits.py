@@ -52,7 +52,9 @@ of it as `effect`):
   away). A `429` defers it for new placements until the provider's time, at least `SHORTEST_WAIT` and at most `DEFER`,
   which it is without a time (`deferred`), and counts towards its streak; further
   `429` of the session that deferred it count as well (`counted`), any other observation of a session that acted
-  within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`) until its version changes (a new login)
+  within `ONE_ACT` is ignored (`limited`). A `429` of a subscription marked used up already is `counted` and no act:
+  it tells nobody anything new, and in a wave each session must stay able to mark the subscription it moves to. A
+  `401`/`403` blocks it (`blocked`) until its version changes (a new login)
   or until its current version is shown to work after the block ("A record that works again" below). A `401`/`403` of a
   record is judged by the record version it names (`record_version`, the version the session's gateway was provisioned
   from, `_replaced`): one that names another version than the record's current one is nothing (`none`) - an older one is
@@ -385,8 +387,8 @@ _ACTIVE = (
     " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text) ORDER BY l.access_key, l.at, l.id"
 )
 """The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
-the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `access.PLACED`,
-`access.PLACED_SINCE`, `access.NEEDS_LOGIN`): its text format quotes every element with a regular expression in Python
+the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `assigned.COUNT`,
+`access.NEEDS_LOGIN`): its text format quotes every element with a regular expression in Python
 (ADR-1191, as `agent_hub.audit.chain` found for its insert)."""
 
 
@@ -778,6 +780,9 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
             return NONE, None
     acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
     if seen.status == "429":
+        if acted is None and _marked(connection, key, seen.at):
+            # everybody knows already: no new limit and no act, so the session can still mark the one it moves to
+            return COUNTED, None
         if acted is None:
             # until the provider's own time; a wait longer than that is the mark for everybody (`_long_wait`), and a
             # deferral that outlived it would hold on after a reading ended the mark

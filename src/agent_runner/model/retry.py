@@ -213,9 +213,10 @@ async def align(
     """The time of a waiting continuation follows the session's access order `seq` (module docstring): its own
     backoff time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None
     it is back at its backoff time, so an order that waits no more continues the turn at once. Never before the
-    provider's `not_before` while the session stays on the access it was observed on; only a known, newer order
-    without a wait (the hub moved the session to another access, also in place) releases it (`_released`). A time
-    that moves is reported to the hub (`_report`)."""
+    provider's `not_before` while the session's order is the one it was observed under; a newer order releases it
+    (`_released`): the hub decided after the refusal, so its access or its own wait `until` holds instead. A refusal
+    whose order was not known is bound to the first order seen here, so the next newer one releases it. A time that
+    moves is reported to the hub (`_report`)."""
     cursor = await conn.execute(
         "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq FROM runner.turn_retry"
         " WHERE session_id = %s AND continued_at IS NULL FOR UPDATE",
@@ -227,7 +228,9 @@ async def align(
     delay = backoff(found[0], int(found[1]))
     assert delay is not None  # a waiting row was recorded with a backoff (`observe`)
     not_before = found[3]
-    if not_before is not None and _released(found[5], seq, until):
+    if not_before is not None and found[5] is None and seq is not None:
+        await conn.execute("UPDATE runner.turn_retry SET not_before_seq = %s WHERE session_id = %s", (seq, session_id))
+    if not_before is not None and _released(found[5], seq):
         not_before = None
         await conn.execute(
             "UPDATE runner.turn_retry SET not_before = NULL, not_before_seq = NULL WHERE session_id = %s",
@@ -243,13 +246,12 @@ async def align(
     await _report(env, conn, session_id, due)
 
 
-def _released(observed_seq: int | None, seq: int | None, until: float | None) -> bool:
-    """The provider's time no longer holds: the session's order is newer than the order the refusal came under and
-    names no wait (the hub put the session on an access it counts as usable). Only a known, newer order releases it:
-    the same order, an older one (the desired state's entry may lag behind the order a start was given), an order
-    that waits, and a refusal whose order is not known (`observed_seq` None) keep it - a wait that cannot be bound to
-    an access is never given up for the access the session may still be on."""
-    return observed_seq is not None and seq is not None and until is None and seq > observed_seq
+def _released(observed_seq: int | None, seq: int | None) -> bool:
+    """The provider's time no longer holds: the session's order is newer than the order the refusal came under. The
+    same order, an older one (the desired state's entry may lag behind the order a start was given) and a refusal
+    whose order is not known yet (`observed_seq` None; `align` binds it to the order it sees) keep it: the session may
+    still be on the access that refused it."""
+    return observed_seq is not None and seq is not None and seq > observed_seq
 
 
 def _due(failed_at: datetime, delay: float, not_before: datetime | None) -> datetime:

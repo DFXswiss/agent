@@ -69,7 +69,7 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
     _settings(keys, "subscription")
     best, next_, third = program.shared(keys, 10, 0), program.shared(keys, 20, 0), program.shared(keys, 30, 0)
     sessions = [_started(keys, program)[0] for _ in range(4)]
-    # spread by the quota left for one more session (ADR-818 amendment of 2026-12-31)
+    # spread by KONZEPT E-73
     assert [_on(keys, session)[2] for session in sessions] == [best, next_, third, best]
     before = {session: _on(keys, session) for session in sessions[1:]}
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)  # past the grace of the placement

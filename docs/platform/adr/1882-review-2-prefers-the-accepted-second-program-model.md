@@ -548,7 +548,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason, a record that refuses the session's model with `refuses_model` as the first program's.
 3. **The reads.**
    The primary record is found first and the further ones by one statement of their own (`shared.ORG_FURTHER`, for the organizations of ADR-1907 `shared.ADMIN_FURTHER` under the same volume bound).
-   Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
+   Limits, readings, needs, probation and `429` marks and the counted sessions (`agent_hub.models.assigned`) are one statement each for all records, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    A record the hub's verdict does not verify, for example because its writer is no admin of the organization any more, counts as not held (`review_child._verified`, amended on 2026-12-27).

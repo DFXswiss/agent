@@ -62,7 +62,7 @@ def test_each_of_several_refused_subscriptions_is_logged_once_with_the_values_of
     assert _current(keys, session)[1] is None
 
     read = dict(keys.rows("SELECT credential_id::text, fetched_at FROM hub.subscription_quota"))
-    # the figure, the placements and the figure divided by one more than them
+    # the figure, the placements and the rank
     ranking = {first: (40.0, 0, 40.0), second: (90.0, 1, 45.0), third: (None, 0, None)}
     assert _log(keys, session)[-1][8] == [
         {

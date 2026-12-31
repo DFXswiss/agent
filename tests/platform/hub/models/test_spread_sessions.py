@@ -1,13 +1,11 @@
-"""U-HUB-models (ADR-818 amendment of 2026-12-31): 100 sessions on ten subscriptions of different free quota, decided
-by the real code against the test database.
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 4): 100 sessions on ten subscriptions, decided by the real code against
+the test database, spread as [E-73](docs/platform/KONZEPT.md#e-73) says.
 
 Measured on 2026-12-31: almost all sessions ran on one subscription at a time, emptied its five-hour window within
 minutes, got the `429` together and then waited hours for its release, while about forty others were free.
 
-The bound no subscription may pass (`_bound`): each session is placed where `free / (1 + n)` is highest, so when a
-subscription with the free quota `f` takes its `n`-th session, every other one `j` has `f_j / (1 + n_j) <= f / n`.
-Summed over the `k` subscriptions that serve, with `F` their free quota and `N` sessions in all, that is
-`n <= f * (N + k - 1) / F`: its part of the free quota, and hardly a session more."""
+The bound no subscription may pass (`_bound`) follows from E-73 for sessions that start one after the other: a
+subscription gets its part of the free quota of all that serve, and hardly a session more."""
 
 from __future__ import annotations
 
@@ -22,7 +20,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, _further
+from tests.platform.hub.models.test_access import LATER, _further, _read
 from tests.platform.hub.models.test_deferral import _placed
 from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _wait
 from tests.platform.hub.usage.support import window
@@ -82,6 +80,50 @@ def _fresh(keys: Keys, key: str, but: Iterable[str]) -> str:
     """A session on the subscription since its start that was refused nowhere."""
     left = set(but)
     return next(session for session in _on(keys, key) if _orders(keys)[session][0] == 1 and session not in left)
+
+
+@pytest.mark.timeout(600)
+def test_a_hundred_starts_spread_evenly_over_equal_subscriptions_and_by_quota_over_unequal_ones(keys: Keys) -> None:
+    owner = keys.bill.scene.writer.id
+    equal = [_further(keys, owner, 20) for _ in range(10)]
+    for _ in range(SESSIONS):
+        _placed(keys)
+        _wait(keys, 0.1)
+    assert Counter(order[1] for order in _orders(keys).values()) == dict.fromkeys(equal, 10)
+
+    # everybody went home; five of the ten have half as much left as the others and get half as many
+    keys.execute("UPDATE hub.session SET state = 'stopped'")
+    keys.execute("DELETE FROM hub.session_access")
+    low = equal[5:]
+    for record in low:
+        windows = [window("five_hour", 60, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+        _read(keys, record, owner, windows, _now(keys))
+    for _ in range(SESSIONS):
+        _placed(keys)
+        _wait(keys, 0.1)
+    found = Counter(order[1] for order in _orders(keys).values())
+    assert sum(found.values()) == SESSIONS
+    assert [found[record] in (13, 14) for record in equal[:5]] == [True] * 5, found
+    assert [found[record] in (6, 7) for record in low] == [True] * 5, found
+
+
+@pytest.mark.parametrize("state", ["working", "idle"])
+def test_the_sessions_of_a_used_up_subscription_see_each_others_move(keys: Keys, state: str) -> None:
+    """All sessions of one subscription leave it in one pass, whether their turn is still counted as work or the runner
+    reported its end and when it goes on (`retry_wait_until`): each move is counted by the next, so they spread."""
+    owner = keys.bill.scene.writer.id
+    full = _further(keys, owner, 10)
+    sessions = [_placed(keys)[0] for _ in range(12)]
+    assert _on(keys, full) == sorted(sessions)
+    others = [_further(keys, owner, 40) for _ in range(6)]
+    if state == "idle":
+        keys.execute(
+            "UPDATE hub.session SET state = 'idle', retry_wait_until = %s WHERE id = ANY(%s::uuid[])",
+            _now(keys) + MINUTE,
+            sessions,
+        )
+    _use_up(keys, full, sessions[0], HOURS)
+    assert Counter(order[1] for order in _orders(keys).values()) == dict.fromkeys(others, 2)
 
 
 @pytest.mark.timeout(600)

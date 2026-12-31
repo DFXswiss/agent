@@ -412,10 +412,10 @@ NO_JIT: LiteralString = (
 """The statements of `_unlinked` run without JIT compilation and with a plan of their own values on every call, local to
 the caller's transaction (one statement, so psycopg may prepare it). Their estimate of a window with a question per pull
 request can pass `jit_above_cost`, and compiling costs more than the read of a window takes (as
-`agent_hub.models.access.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs). And a connection that
-prepared them (psycopg's `prepare_threshold`) built a generic plan on their eleventh call: that one call took up to
-79 ms in the measuring run of #3829, every other one of the same connection 2 to 16 ms (as
-`agent_hub.monitoring.rollup.OWN_PLANS` keeps its own plans)."""
+`agent_hub.monitoring.capacity._no_jit` found for its own). And a connection that prepared them (psycopg's
+`prepare_threshold`) built a generic plan on their eleventh call: that one call took up to 79 ms in the
+measuring run of #3829, every other one of the same connection 2 to 16 ms (as `agent_hub.monitoring.rollup.OWN_PLANS`
+keeps its own plans)."""
 _UNLINKED_FACTS = (
     " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
     " WHERE f.repo_id = p.repo_id AND f.number = p.number"
