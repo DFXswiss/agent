@@ -150,25 +150,21 @@ describe('the list page', () => {
     expect(chips.map((chip) => chip.dataset.key)).toEqual(['onext']);
   });
 
-  it('names the workgroup whose list a chosen person has, and leaves it out without a person', async () => {
+  it('lists a chosen person in every workgroup, whichever the address names', async () => {
     const t = await taskWorld();
     const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
-    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${t.wg}`);
-    await screen.findByTestId('pulls.every.row');
-    expect([asked.at(-1)!.get('wg'), asked.at(-1)!.get('person')]).toEqual([t.wg, t.me.id]);
-    const named = await screen.findByTestId('pulls.open.wg');
-    expect(named).toHaveAttribute('data-wg', t.wg);
-    expect(named).toHaveTextContent('whose responsible task lies in the workgroup');
-    cleanup();
-    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=all&wg=${t.wg}`);
-    await screen.findByTestId('pulls.every.row');
-    expect(asked.at(-1)!.toString()).toBe('kind=all&form=2');
-    expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
-    // a workgroup the person cannot read has no name here
-    cleanup();
-    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${id(99)}`);
-    await screen.findByTestId('pulls.every.row');
-    expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
+    for (const [search, query] of [
+      [`person=${t.me.id}&wg=${t.wg}`, `kind=all&person=${t.me.id}&form=3`],
+      [`person=${t.me.id}&wg=${id(99)}`, `kind=all&person=${t.me.id}&form=3`],
+      [`person=none&wg=${t.wg}`, 'kind=all&person=none&form=3'],
+      ['person=hidden', 'kind=all&person=hidden&form=3'],
+      [`person=all&wg=${t.wg}`, 'kind=all&form=2'],
+    ] as const) {
+      mount(t, ROUTES, `/o/${t.org}/pulls/open?${search}`);
+      await screen.findByTestId('pulls.every.row');
+      expect(asked.at(-1)!.toString(), search).toBe(query);
+      cleanup();
+    }
   });
 
   it('leads to the list of another workgroup with the chosen person and the filters', async () => {

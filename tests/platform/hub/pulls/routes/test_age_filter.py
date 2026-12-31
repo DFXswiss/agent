@@ -54,7 +54,7 @@ def seed(desk: Desk) -> Seed:
 
 def read(desk: Desk, route: str, status: int = 200, **params: str) -> Json:
     extensions = NOT_CONTRACT if status != 200 else {}
-    params |= {"form": every.FORM} if "person" in params else {}
+    params |= {"form": every.FORM_WG} if "person" in params else {}
     response = desk.scene.reader.browser.get(
         f"/v1/orgs/{desk.scene.org}/pulls/{route}", params=params, extensions=extensions
     )

@@ -69,8 +69,9 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
     Its fixtures prove that each form fails and that an ID, a duration or a date that looks alike does not.
     It cannot see a relative command alone in its template, a path joined from an array, `<line>` or `<circle>` elements placed from values, bars of `<div>`s sized from values in a style, or a path built by a helper of another name; these are for the review (REVIEW.md "Every chart spans its card").
     The two arrows of the timeline screen are no time series: `ACCEPTED` names their exact code, and the rest of that file is guarded like every other.
-12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/pulls.spec.ts` at 360, 735 and 1280 px and on both phones at their own width, and by `web/e2e/devices/ci-timeline.spec.ts`.
-    That spec opens the timeline of a check in the CI tab and checks its three charts at 861 and 1280 px and, with the cell "Log" on a line of its own, at 735 px, in English and German.
+12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/ci-timeline.spec.ts`.
+    `web/e2e/devices/pulls.spec.ts` measured the course of the open pull requests as well while it stood on the page Pull Requests (ADR-1516 section 16).
+    The spec opens the timeline of a check in the CI tab and checks its three charts at 861 and 1280 px and, with the cell "Log" on a line of its own, at 735 px, in English and German.
     The browser helper `expectSpansItsCard` compares the drawing with the frame of its chart and that frame with the content box of the card or cell it stands in.
 13. The same check reads the parsed tree of every file of `web/src` (the TypeScript parser) and reads every value as the list of all values it may have: a number, a text or an object literal, also through a constant of its own scope (the nearest block, function or file that declares the name, in any order of the declarations),
     through what does not change a value (`as const`, `satisfies`, `!`, parentheses), on both sides of a condition,

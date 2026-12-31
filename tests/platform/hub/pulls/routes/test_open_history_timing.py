@@ -148,7 +148,7 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     assert len(everyone) == slots
     assert {point["state"] for point in everyone} == {"complete"}
     assert everyone[-1]["open"] == REPOS * (PULLS - PULLS // 10)
-    person_query = f"{base}&wg={desk.scene.wg}&person={person}&form={every.FORM}"
+    person_query = f"{base}&wg={desk.scene.wg}&person={person}&form={every.FORM_WG}"
     mine = reader.get(person_query).json()["points"]
     assert len(mine) == slots
     assert {point["open"] for point in mine[:-2]} == {1125}  # the last two are the slots the job took itself

@@ -79,7 +79,7 @@ SEEDED = ("hub.core_repo", "hub.core_pull", "hub.audit_read_wait", "hub.task", "
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
 
-FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_figure", "hub.core_pull_counted")
 """The tables `counted` fills."""
 BATCH = 1000
 
