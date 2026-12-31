@@ -608,11 +608,11 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     False when `FIRST` was left out because another transaction holds the organization's row (below), else True.
 
     A pass of `coordinator.next_steps` that inserts or updates the organization's row (`settle`) and has not committed
-    holds it, and `FIRST` would wait for that commit only to insert nothing (`ON CONFLICT DO NOTHING`). So `FIRST` runs in
-    a savepoint with the bound `FIRST_WAIT_MS` and is left out when it meets such a row: the save of the setting waits
-    for no pass (ADR-1191 V51). The row is then the pass's, written from a snapshot without the new setting, exactly as
-    after a wait; the next pass reads the committed setting and settles it (`settle`). The caller's own `lock_timeout`
-    holds again afterwards."""
+    holds it, and `FIRST` would wait for that commit only to insert nothing (`ON CONFLICT DO NOTHING`). So `FIRST` runs
+    in a savepoint with the bound `FIRST_WAIT_MS` and is left out when it meets such a row: the save of the setting
+    waits for no pass (ADR-1191 V51). The row is then the pass's, written from a snapshot without the new setting,
+    exactly as after a wait; the next pass reads the committed setting and settles it (`settle`). The caller's own
+    `lock_timeout` holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None

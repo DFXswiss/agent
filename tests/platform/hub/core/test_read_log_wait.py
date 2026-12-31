@@ -1054,9 +1054,12 @@ def test_the_table_refuses_a_write_log_row_without_its_method_or_route(
     full = write_row(action=action)
     kept = {name: value for name, value in full.detail.items() if name not in ("method", "route")}
     row = replace(full, detail={**kept, **detail})
-    with hub_pool.connection() as connection:
-        with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
-            readwait.store(connection, row)
+    with (
+        hub_pool.connection() as connection,
+        pytest.raises(psycopg.errors.CheckViolation),
+        connection.transaction(),
+    ):
+        readwait.store(connection, row)
     assert waiting_rows(hub_pool) == []
 
 
