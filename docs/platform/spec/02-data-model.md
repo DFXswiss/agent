@@ -920,8 +920,10 @@ keep every report.
 
 The end of a turn that was checked (ADR-4681 section 7, hub migration `20261231220800_session_turn_checked`):
 `session.checked_turn_seq` integer NULL is the `seq` of the newest `idle` transition of a main session whose final text
-its guest checked for an early stop without a finding (outbox audit `session.turn_checked {rule}`).
+its guest checked for an early stop without a finding (outbox audit `session.turn_checked {rule, scope?}`).
 A turn without that proof and without a case of the check counts as unchecked (`agent_hub.tasks.pending`).
+`session.worked_turn_seq` integer NULL (hub migration `20261231235000_session_turn_worked`) is the newest of these turn ends whose last instruction of a person asked for work (`scope` `work` of that audit).
+Only such a turn end settles an early stop of an earlier turn.
 
 What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal}`):
 `session.rest_seq` integer NULL is the transition the newest report is bound to, `rest_workspace` text NULL (`git`, `git_unsaved`, `unknown`) says whether git holds every file of the session, `rest_terminal` boolean NULL whether a terminal is attached, and `rest_at` timestamptz NULL when the hub received it.

@@ -58,10 +58,12 @@ def _restart() -> None:
     looks.TODOS.clear()
 
 
-def checked(ops: Ops, session: str, version: int = rule.VERSION) -> str:
+def checked(ops: Ops, session: str, version: int = rule.VERSION, scope: str | None = "work") -> str:
     """The runner's report that the guest checked the end of the session's turn (ADR-4681 section 7), sent after the
-    turn's `idle` transition; the hub's answer to it."""
-    item = ops.outbox.audit(ops.outbox.position() + 1, "session.turn_checked", {"rule": version}, session_id=session)
+    turn's `idle` transition; the hub's answer to it. `scope`: what the person's last instruction asked for, None from
+    an older guest or runner."""
+    detail = {"rule": version} if scope is None else {"rule": version, "scope": scope}
+    item = ops.outbox.audit(ops.outbox.position() + 1, "session.turn_checked", detail, session_id=session)
     [(_seq, status, _error)] = ops.outbox.statuses(item)
     return str(status)
 
@@ -101,8 +103,17 @@ def _says(ops: Ops, session: str) -> None:
     assert status == "ok", error
 
 
-def _turn(ops: Ops, session: str, *, answer: bool = True, reason: str | None = None, proven: bool = True) -> datetime:
-    """A turn of the session, with an answer and a checked end (`proven`) unless said otherwise; when it ended."""
+def _turn(
+    ops: Ops,
+    session: str,
+    *,
+    answer: bool = True,
+    reason: str | None = None,
+    proven: bool = True,
+    scope: str | None = "work",
+) -> datetime:
+    """A turn of the session, with an answer and a checked end (`proven`, with `scope`) unless said otherwise; when it
+    ended."""
     ops.desk.transition(session, "working")
     ops.hub.clock.advance(20)
     if answer:
@@ -111,8 +122,21 @@ def _turn(ops: Ops, session: str, *, answer: bool = True, reason: str | None = N
     ops.desk.transition(session, "idle", reason)
     ended: datetime = ops.hub.clock()
     if proven and reason is None:
-        assert checked(ops, session) == "ok"
+        assert checked(ops, session, scope=scope) == "ok"
     return ended
+
+
+def _successor(ops: Ops, task: str) -> str:
+    """The main session a person's prompt gave the task after its last one had ended, started on the device."""
+    [(newest,)] = ops.desk.rows(
+        "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
+        task,
+    )
+    ops.desk.execute(
+        "UPDATE hub.session SET device_id = %s, state = 'agent_starting' WHERE id = %s", ops.device.id, newest
+    )
+    ops.scene.sessions[newest] = (task, ops.desk.wg)
+    return str(newest)
 
 
 def _asked(ops: Ops) -> tuple[str, str]:
@@ -201,15 +225,7 @@ def test_a_task_reopened_after_its_last_merge_closes_after_its_next_turn(ops: Op
     _wait(ops)
     assert _pass(ops) == 0  # reopened and nothing done since: the person's word counts
     _prompt(ops, task)
-    [(newest,)] = ops.desk.rows(
-        "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
-        task,
-    )
-    ops.desk.execute(
-        "UPDATE hub.session SET device_id = %s, state = 'agent_starting' WHERE id = %s", ops.device.id, newest
-    )
-    ops.scene.sessions[newest] = (task, ops.desk.wg)
-    ended = _turn(ops, newest)
+    ended = _turn(ops, _successor(ops, task))
     assert _pass(ops) == 0
     _wait(ops)
     assert _pass(ops) == 1
@@ -646,6 +662,69 @@ def test_the_next_turn_ends_the_record_of_an_early_stop_and_the_task_closes(ops:
     assert _closed(ops, task)
 
 
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize("scope", ["only", None])
+def test_the_answer_to_a_mere_question_settles_no_early_stop(ops: Ops, scope: str | None, merged: bool) -> None:
+    """Red before: a turn stopped early, a person asked for the state, and the checked answer was the newest turn, so
+    both rules of the job closed the task with its work open. `None`: an older guest or runner names no scope."""
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _prompt(ops, task)
+    ended = _turn(ops, session, scope=scope)
+    if merged:
+        _merged(ops, task, session)
+        assert _pass(ops) == 0  # that rule waits for no quiet time
+    _wait(ops)
+    assert _pass(ops) == 0
+    assert _why(ops, task) == "early_stop"
+    assert _record(ops, task) == ("blocked", "ended_early", session, ended)
+    assert audit_rows(ops.desk, "task.close") == []
+    _prompt(ops, task)
+    _turn(ops, session)  # the person ordered the work to go on, and it ended
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_a_later_turn_nobody_checked_settles_no_early_stop(ops: Ops, merged: bool) -> None:
+    """Whether that turn finished the work is unknown, and the record says so; a merge does not prove it here."""
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _prompt(ops, task)
+    ended = _turn(ops, session, proven=False)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 0
+    assert _record(ops, task) == ("blocked", "end_unchecked", session, ended)
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_an_early_stop_holds_the_task_in_its_next_session_until_a_close(ops: Ops, closed: bool) -> None:
+    """The case of an ended main session counts on in the next one. A close of the task settles it: who opens the task
+    again asks for something new, here a mere question."""
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    ops.hub.clock.advance(1)
+    ops.desk.transition(session, "stopped")
+    if closed:
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            row = taskstate.lock_task(connection, UUID(task))
+            assert row is not None
+            taskstate.close_task(connection, row, ops.hub.clock(), taskstate.HUB, Effects())
+    _prompt(ops, task)
+    newest = _successor(ops, task)
+    assert newest != session
+    _turn(ops, newest, scope="only")
+    _wait(ops)
+    assert _pass(ops) == int(closed)
+    assert _closed(ops, task) is closed
+    if not closed:
+        assert _record(ops, task)[:3] == ("blocked", "ended_early", newest)
+
+
 def test_a_late_decision_that_the_end_was_legitimate_closes_the_task(ops: Ops) -> None:
     task, session = _asked(ops)
     _undecided(ops, task, session)
@@ -712,6 +791,26 @@ def test_the_proof_of_a_checked_turn_binds_to_its_own_end_alone(ops: Ops) -> Non
     ops.desk.execute("UPDATE hub.session SET depth = 1, checked_turn_seq = NULL WHERE id = %s", session)
     assert checked(ops, session) == "rejected"
     assert ops.desk.rows(kept, session) == [(None,)]
+
+
+def test_only_a_turn_checked_as_work_is_kept_as_the_end_of_work(ops: Ops) -> None:
+    _task, session = _asked(ops)
+    kept = "SELECT checked_turn_seq, worked_turn_seq FROM hub.session WHERE id = %s"
+    newest = "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s"
+    ops.desk.transition(session, "working")
+    ops.desk.transition(session, "idle")
+    assert checked(ops, session, scope="plan") == "rejected"
+    assert ops.desk.rows(kept, session) == [(None, None)]
+    assert checked(ops, session, scope="work") == "ok"
+    [(worked,)] = ops.desk.rows(newest, session)
+    assert ops.desk.rows(kept, session) == [(worked, worked)]
+    for scope in ("only", None):  # each proves its own end and leaves the end of the work where it was
+        ops.desk.transition(session, "working")
+        ops.desk.transition(session, "idle")
+        assert checked(ops, session, scope=scope) == "ok"
+        [(answered,)] = ops.desk.rows(newest, session)
+        assert answered > worked
+        assert ops.desk.rows(kept, session) == [(answered, worked)]
 
 
 def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -> None:

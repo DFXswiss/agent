@@ -70,10 +70,11 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'wake_pending',
     'wake_unknown',
     // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
-    // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
+    // section 10): whether the agent still works is unknown; the "since" line reads "Unknown for" and counts from the
+    // beginning of the computer's silence
     'pulls_unheard',
-    // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
-    // continued it (ADR-4681): the hub does not close the task
+    // the early-stop check found that a turn ended with a question, an announced step or open work, and no turn
+    // finished that work since (ADR-4681): the hub does not close the task
     'ended_early',
     // the hub cannot prove that the work is finished or that closing the task loses nothing, so the task stays open and
     // its state word is `unknown` (ADR-4681): the end of its last turn was not checked, or one of the causes after it

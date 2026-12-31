@@ -54,7 +54,7 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 5. Nobody reopened the task since that turn began.
 6. Every pull request it opened ended and owes nothing, and none its own work is in is open.
 7. No to-do of it is open.
-8. The early-stop check has no case for that turn end, or found it legitimate, and the guest proved that it checked that end (section 7).
+8. The early-stop check has no case for that turn end, or found it legitimate, no early stop of an earlier turn is unsettled, and the guest proved that it checked that end (section 7).
 9. No wake for what that turn left at work may still come (`agent_hub.tasks.pending.unread_sql`).
    An operation or a subagent that ended after the turn wakes the agent, which has not read the result before: the record is `blocked/result_unread`, and the next turn ends it.
    The rule of the ended pull requests asks the same, since that wake may arrive after the merge.
@@ -146,17 +146,25 @@ Every rule that closes a task shares one check of it (`agent_hub.tasks.completio
 A turn that ends with a question in plain text, an announced step or open work has not finished its task.
 The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to-the-end.md)) and the hub keeps it as a case.
 
-- After 15 minutes without a new turn, the attention record of such an idle task is `blocked/ended_early`, with the end of the turn as its beginning.
+- An early stop holds its task until something settles it, whatever turns follow.
+  The newest early stop of the task's main sessions counts, and one of these settles it:
+  - a later turn whose end the guest checked without a finding, while the last instruction of a person asked for work (`session.turn_checked {scope: work}`, `hub.session.worked_turn_seq`): a continuation of the hub or a person's order to go on; a later session of the task counts as well;
+  - the hub's decision that the end was `legitimate`, or that the session has rules of its own for when it rests;
+  - a close of the task: who opens it again asks for something new.
+- What settles none: the answer to a mere question, a plan or a stop (`scope: only`), a turn of the platform after it, a turn whose end nobody checked, and a report of an older guest or runner that names no scope.
+  A person who asks for the state after an early stop has not said that the work is done.
+- So the task never waits without a reason and an end: its record names the early stop, or `blocked/end_unchecked` where nobody checked the last turn, and a person's order to go on, the agent's own report or a close of the task ends it.
+- After 15 minutes without a new turn, the attention record of such an idle task is `blocked/ended_early`, with the end of the last turn as its beginning.
   Like most `blocked` records it tells the task's owner once.
-- A case the hub gave up (`limit`, `no_progress`, `no_person`) gives that record at once, since no continuation can come.
+- A case of the last turn the hub gave up (`limit`, `no_progress`, `no_person`) gives that record at once, since no continuation can come.
 - A case the hub decided as `legitimate`, or for a session with its own rules of rest, gives no such record.
 - Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
   The agent's own report still does: with it, the agent named the end.
 - The absence of a case proves nothing by itself: the session may have started without the rule, the guest's process may have started again, the report named an ambiguous time, or the switch `work_through` is off.
   That switch is on in every environment (`agent_hub/features.json`), and it exists per environment only, so no organization can switch it off.
-  The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
+  The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule, scope}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
 - A turn with neither a case nor that proof is `blocked/end_unchecked` and is not closed as a delivered result.
-  The rule of the ended pull requests closes it as before, since the merge is its proof.
+  The rule of the ended pull requests closes it as before, since the merge is its proof, unless an earlier early stop is not settled.
 - An older guest or runner sends no such report, so its turns stay unchecked; the version of a runner decides nothing here.
 - The job `contexts.pulls_done` writes both records, since time makes them and no event; the page, the CLI and the Agent API read the one stored row.
 
@@ -209,8 +217,8 @@ For every row a person can close the task at once, and the close by the hub foll
 | Model quota, the urgency rule | every rule | the quota's reset or the end of the hold; no limit here |
 | A silent device | every rule | the return of the device; a retired one never returns, so a person closes the task |
 | A question, an approval, a refused operation or another record that needs a person | delivered result, ended pull requests | the person; no limit |
-| `ended_early`: the turn stopped before its work was finished | delivered result, ended pull requests | the next turn, or the check's decision that the end was legitimate; no limit |
-| `end_unchecked`: nobody checked the end of the turn | the delivered result | the next checked turn; no limit |
+| `ended_early`: a turn stopped before its work was finished, and nothing settled that since | delivered result, ended pull requests | a later turn that was checked as the end of work, or the check's decision that the end was legitimate, never the answer to a mere question (section 7); no limit |
+| `end_unchecked`: nobody checked the end of the turn | the delivered result; the ended pull requests only with an earlier early stop that is not settled | the next checked turn, with such an early stop one that was checked as the end of work; no limit |
 | `wake_pending`, `wake_unknown`: the hub wakes the agent for the end of a step (ADR-4685) | delivered result, ended pull requests | the next turn, or the hub, which gives the wake up after the times below the table |
 | `wake_undelivered`: the hub gave that wake up | the delivered result | the next turn, begun by a prompt or by the wake the returning device still delivers; no limit, and the people are told |
 | `result_unread`: the agent has not read what its turn left at work | delivered result, ended pull requests | the wake and its turn, at the latest 75 minutes after the operation or the subagent ended |
@@ -256,7 +264,10 @@ For every row a person can close the task at once, and the close by the hub foll
 - Where an environment switched `work_through` off, no turn there would be checked: no task without a pull request would close as a delivered result, and each would count as stuck and unknown after 15 minutes.
   Tasks whose pull requests all ended would still close.
 - Tasks of ended pull requests closed without a look at the device before; one with a live subagent, a result its agent has not read, unsaved files or a device not updated yet now stays open with its reason.
-- The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes.
+- The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes unless an earlier early stop is not settled.
+- A task whose agent stopped early and whose person then only asked for the state stays open although the platform wakes its agent later: those turns keep the scope of the question.
+  The person's next order to work, the agent's own report or a close ends it.
+- An open task with an early stop from before this rule stays open until its next turn on an updated device: whether a turn since then ended work was not kept.
 - A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.
 
 ## Alternatives

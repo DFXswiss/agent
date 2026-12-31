@@ -590,7 +590,7 @@ PROMPT = "prompt"
 """The word of `waits_sent` for a prompt of the task that is not delivered yet: somebody wrote into the task while the
 agent worked or before it starts again, and no result answers that prompt."""
 EARLY = "early_stop"
-"""The word for a task whose last turn stopped early (`agent_hub.tasks.pending.ended_early_sql`)."""
+"""The word for a task with an early stop nothing settled since (`agent_hub.tasks.pending.ended_early_sql`)."""
 UNREAD = RESULT_UNREAD[1]
 """The word for a task whose agent has not read what its last turn left at work while the wake for it may still come
 (`agent_hub.tasks.pending.unread_sql`), the reason of its attention record as well."""
@@ -598,7 +598,7 @@ _WAITS = (
     f"SELECT k.id, {waits_sql('k.id')}, {ended_early_sql('k.id')}, {unread_sql('k.id', 'n.at')},"
     f" {unsaved_sql('k.id')} FROM unnest(%b::uuid[]) AS k(id) CROSS JOIN (SELECT %s::timestamptz AS at) n"
 )
-"""What each task waits for (`agent_hub.tasks.pending`), NULL for nothing, whether its last turn stopped early, whether
+"""What each task waits for (`agent_hub.tasks.pending`), NULL for nothing, whether an early stop of it is open, whether
 a wake for what it left may still come at the time given (false without one), and what a close of it may lose, NULL for
 nothing."""
 
@@ -610,10 +610,10 @@ def waits_sent(
     `prompts.undelivered_sent`), else a wait or a silent device (`agent_hub.tasks.pending`, ADR-4681 section 6); a task
     nothing waits for is left out. The one check of every rule that closes a task from the hub's own facts - the rule
     of the ended pull requests (`complete_all`), the agent's own report (`agent_done`) and the delivered result
-    (`agent_hub.tasks.delivered`). With `early`, the time now, a last turn that is no end keeps the task as well: one
-    that stopped early (`EARLY`) or left an operation or a subagent at work whose result its agent has not read while
-    the wake for it may still come (`UNREAD`); the agent's own report needs neither, since it names the end. With
-    `saved` a task whose close may lose files or the text of an open terminal is kept as well, by the word of
+    (`agent_hub.tasks.delivered`). With `early`, the time now, a turn that is no end keeps the task as well: one that
+    stopped early and nothing settled since (`EARLY`), or a last one that left an operation or a subagent at work whose
+    result its agent has not read while the wake for it may still come (`UNREAD`); the agent's own report needs neither,
+    since it names the end. With `saved` a task whose close may lose files or the text of an open terminal is kept as well, by the word of
     `pending.unsaved_sql`: every close the hub makes later than the turn's own end asks for it (ADR-4681 section 8).
     Four statements for one task and for many, sent now and read by the returned function (ADR-1191)."""
     ids = list(task_ids)
