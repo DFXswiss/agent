@@ -32,6 +32,9 @@ NUMBER = 7
 BASE = "e" * 40
 APPROVAL = frozenset({"agent/approval"})
 LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/x"
+ORIGIN = "https://hub.invented.example"
+"""The hub's address in the links of the controller. A check run links only to a page under `https`
+(`display.form_holds`), and the address of the test hub is `http`."""
 CHECKS = [
     {"name": "checks", "kind": "light", "command": "make checks", "cpus": 1, "timeout_seconds": 600},
     {"name": "format", "kind": "light", "command": "make format", "cpus": 1, "timeout_seconds": 600},
@@ -196,7 +199,8 @@ class Scene:
     def __init__(self, checkpoints: Checkpoints, github: GitHub) -> None:
         self.checkpoints, self.github = checkpoints, github
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
-        self.context = SimpleNamespace(pool=self.hub.pool, clock=self.hub.clock, config=self.hub.config)
+        config = replace(self.hub.config, public=replace(self.hub.config.public, origin=ORIGIN))
+        self.context = SimpleNamespace(pool=self.hub.pool, clock=self.hub.clock, config=config)
         self.task = pull(checkpoints, NUMBER, name=BACKEND)
         self.repo = repo_id(checkpoints, name=BACKEND)
         self.set(responsible_task=self.task)

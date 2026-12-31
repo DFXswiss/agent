@@ -17,6 +17,8 @@ from tests.platform.hub.merging.support import HEAD
 __all__ = ["github", "scene"]
 
 NEXT = "d" * 40
+OVER = "c" * 40
+"""A commit that is the head of no open pull request."""
 AGAIN_S = int(statuses.AGAIN.total_seconds()) + 1
 SETTLED_S = int(checkruns.SETTLED.total_seconds()) + 1
 SILENT_S = int(lead.SILENT.total_seconds())
@@ -184,7 +186,7 @@ def test_a_head_that_cannot_be_judged_ends_no_write_of_another(scene: Scene, mon
 
 
 def test_a_left_check_run_that_cannot_be_ended_holds_up_no_other(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    first, second = (scene.left(name, ident=index, sha="b" * 40, ago=SILENT_S) for index, name in LEFT_THERE)
+    first, second = (scene.left(name, ident=index, sha=OVER, ago=SILENT_S) for index, name in LEFT_THERE)
     with monkeypatch.context() as patch:
         failing(scene, patch, first.id)
         assert scene.write() == 1
@@ -379,8 +381,8 @@ def test_the_check_runs_a_devices_controller_left_end_once_the_hub_leads(scene: 
 
 
 def test_left_check_runs_of_a_head_that_is_over_end_as_well(scene: Scene) -> None:
-    old = scene.left("agent/checks", ident=1, sha="b" * 40, ago=SILENT_S)
-    fresh = scene.left("agent/format", ident=2, sha="b" * 40, ago=SILENT_S - 60)
+    old = scene.left("agent/checks", ident=1, sha=OVER, ago=SILENT_S)
+    fresh = scene.left("agent/format", ident=2, sha=OVER, ago=SILENT_S - 60)
     scene.turn(0)
     assert (old.shown, fresh.status) == (("error", texts.LEFT), "in_progress")
 
@@ -396,7 +398,7 @@ def test_on_an_open_head_the_hub_does_not_check_they_end_after_its_patience(scen
 
 @pytest.mark.parametrize("name", ["agent/light-checks", "agent/migrations", "agent/hub", "agent/approval", "test"])
 def test_the_hub_ends_no_check_run_it_does_not_report(scene: Scene, name: str) -> None:
-    left = scene.left(name, ident=1, sha="b" * 40, ago=10 * SILENT_S)
+    left = scene.left(name, ident=1, sha=OVER, ago=10 * SILENT_S)
     assert scene.write() == 0
     assert left.status == "in_progress"
 
