@@ -61,7 +61,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL
+from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL, MODEL_STOP_REASONS
 
 Connection = psycopg.Connection[Any]
 
@@ -433,7 +433,9 @@ def _live(facts: Facts, session: str, since: datetime, now: datetime) -> Status:
         scheduled = facts.task_reason if facts.task_state == "scheduling" else None
         return Status("starting", since, step=session, reason=scheduled, prompt_waiting=waiting)
     if session == "suspended":
-        reason = facts.session_reason
+        # the row of a paused session keeps the stop of a turn the model provider refused (ADR-4581,
+        # `agent_hub.sessions.transitions`): that is no reason of the pause
+        reason = None if facts.session_reason in MODEL_STOP_REASONS else facts.session_reason
         until = facts.wait_until if reason == QUOTA else None
         ahead = until is not None and until > now
         resumable = reason not in CREDIT and not ahead and not waiting
