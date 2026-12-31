@@ -2958,7 +2958,9 @@ A hub that went back to a version from before them gets none: what waits is writ
   operation counts, by the same rule (ADR-650, addendum of 2026-12-30): in and outside the core repositories, with
   the hub's switch on or off, the pull request of the push's own time - never one merged by then or known closed then
   (unless the device itself opened it again later), first one that could be open at the push (the newest row at or
-  before it), else the one opened (or opened again) first after it, by that moment alone; rows of one number whose
+  before it), else the one opened (or opened again) first after it, by that moment alone (GitHub's `opened_at` where
+  the creation names it, the only time of opening of the session's own pull request found again after a lost answer;
+  without it, or closer to the push than 30 s, no link); rows of one number whose
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
   find it open (the session's own pull request found again after a lost answer, `found_again`, is no such creation,
   nor one that names the pull request ID of an earlier opening), are never one pull request, and they follow each

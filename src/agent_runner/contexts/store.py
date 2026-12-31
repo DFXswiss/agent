@@ -898,7 +898,8 @@ row - type, branch, state, ID of the head's repository ('' for none) and task -,
 _SEEN_COLUMNS = (
     "type, task_id::text, created_at, params->>'number', NULLIF(" + _SEEN_BRANCH + ", ''),"
     " CASE WHEN type = 'github.merge_base' THEN 'open' ELSE NULLIF(" + _SEEN_STATE + ", '') END,"
-    " NULLIF(" + _SEEN_HEAD + ", ''), NULL::text, NULL::text, false, NULL::text, NULL::timestamptz, id::text"
+    " NULLIF(" + _SEEN_HEAD + ", ''), NULL::text, NULL::text, false, NULL::text, NULL::timestamptz, id::text,"
+    " false, NULL::text"
 )
 _CLASS = f"type, {_SEEN_BRANCH}, {_SEEN_STATE}, {_SEEN_HEAD}, task_id"
 ENOUGH = 32
@@ -955,7 +956,8 @@ rows that name no branch and no ID of the head's repository is asked without its
 _KNOWN = (
     "SELECT o.type, o.task_id::text, o.created_at, o.result->>'number', o.params->>'head', NULL,"
     " o.result->>'head_repo_id', o.result->>'id', lower(COALESCE(o.result->>'fork', o.params->>'repo')),"
-    " o.result->>'existing' = 'true' OR o.result->>'found_again' = 'true', p.outcome, p.outcome_at, o.id::text"
+    " o.result->>'existing' = 'true' OR o.result->>'found_again' = 'true', p.outcome, p.outcome_at, o.id::text,"
+    " o.result->>'found_again' = 'true' AND o.result->>'existing' IS DISTINCT FROM 'true', o.result->>'opened_at'"
     " FROM runner.operation o LEFT JOIN runner.pr_outcome p ON p.operation_id = o.id"
     " AND p.outcome IN ('merged', 'closed')"
     " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
@@ -966,8 +968,9 @@ _KNOWN = (
 )
 """The rows of this device that name one of the candidate numbers, of any task: its creations (with the outcome
 `merged` or `closed` of `runner.pr_outcome`, by the index `operation_pull_created`; `existing` also for the session's
-own pull request found again after a lost answer, `found_again` of `github.pulls`: it was opened earlier, at a moment no
-row names, so the creation is no opening) and, up to one more than `ENOUGH`
+own pull request found again after a lost answer, `found_again` of `github.pulls`: it was opened earlier, so the
+creation is no opening; `again` and GitHub's `opened_at` place that opening, `_judged`) and, up to one more than
+`ENOUGH`
 of each number, the closings and reopenings it made (`github.update_issue`), its reads (`github.get_pull_request`,
 `github.get_issue` of a pull request) and merge preparations (`_SEEN`) - one statement for every candidate."""
 
@@ -991,6 +994,12 @@ class _Known:
     outcome: str | None
     outcome_at: datetime | None
     id: str
+    again: bool = False
+    """The session's own pull request found again after a lost answer (`found_again`): one of the `existing` rows,
+    opened earlier by the session, at GitHub's `opened_at`."""
+    opened_at: str | None = None
+    """GitHub's `created_at` of the pull request a creation names (`github.pulls.opened_at`), by GitHub's clock; None
+    where the row is no creation or was stored without it."""
 
 
 def _facts(row: _Known) -> tuple[str | None, str | None, str | None]:
@@ -1091,8 +1100,8 @@ def _state_only(row: _Known) -> _Known:
     state (`_observed`). It names no branch, so it neither makes that one a candidate of its task nor tells when the
     task last named it (`_judged`), no ID of the head's repository (`_fits`), no ID of a pull request, no name and no
     opening (finding A of the review of #4532: the read of another task, which two pull requests of a number may hold,
-    gave both of them that task and its time)."""
-    return replace(row, branch=None, head_id=None, pull_id=None, name=None, existing=True)
+    gave both of them that task and its time), and no time of an opening (`again`, `opened_at`)."""
+    return replace(row, branch=None, head_id=None, pull_id=None, name=None, existing=True, again=False, opened_at=None)
 
 
 def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, datetime | None]]:
@@ -1225,19 +1234,79 @@ def _fits(rows: list[_Known], head: str | None, head_id: str | None, kept: bool,
     return None if own else False
 
 
+GITHUB_SKEW_S = 30.0
+"""How far GitHub's clock and this device's may differ where a time GitHub names (`opened_at`) is compared with one of
+this device (the time of a row): `github.pulls.OWN_SKEW_S`, the same allowance for the same two clocks. Within it the
+order of the two is not known."""
+_SKEW = timedelta(seconds=GITHUB_SKEW_S)
+
+
+class _Doubt:
+    """A pull request whose opening may lie before or after the write (`_begun_after`): no link is better than a wrong
+    one."""
+
+
+_DOUBT = _Doubt()
+_Place = tuple[bool, bool, float, float]
+_Judged = tuple[_Place, bool]
+"""The place of a candidate (`_judged`) and whether its time of an opening after the write is GitHub's (`opened_at`),
+not this device's: two such times of different clocks are compared with `GITHUB_SKEW_S` (`proof_of_branch`)."""
+
+
+def _github_time(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+def _begun_after(rows: list[_Known], named: list[_Known], at: datetime) -> tuple[datetime, bool] | _Doubt | None:
+    """When the pull request was opened after the write made at `at`, and whether by GitHub's clock; None where it was
+    opened at or before it (or nothing tells an opening), `_DOUBT` where that is not known (follow-up of #4532, Review 2
+    of #4598). A creation that opened it (no `existing`): its row, by this device's clock, as before, or GitHub's
+    `opened_at` it names, which orders the openings of two pull requests on one clock (not where it lies more than
+    `GITHUB_SKEW_S` before the row, which no opening it made can). Without one, the session's own pull request found
+    again after a lost answer (`again`): the row that found it tells only that it was open by then, so a row of the pull
+    request at or before the write that names it with the branch proves it begun then; else GitHub's `opened_at` alone
+    places the opening, beyond `GITHUB_SKEW_S` from the write - missing, two different ones, one after a row that found
+    it open, or one within the allowance is `_DOUBT`."""
+    creations = [row for row in rows if row.kind == "github.create_pull_request"]
+    opened = sorted((row for row in creations if not row.existing), key=lambda row: row.at)
+    if opened:
+        first = opened[0]
+        if first.at <= at:
+            return None
+        github = _github_time(first.opened_at)
+        return (github, True) if github is not None and github >= first.at - _SKEW else (first.at, False)
+    regained = [row for row in creations if row.again]
+    if not regained or any(row.at <= at for row in named):
+        return None
+    times = {_github_time(row.opened_at) for row in regained}
+    github = times.pop() if len(times) == 1 else None
+    if github is None or any(github > row.at + _SKEW for row in regained):
+        return _DOUBT
+    if github > at + _SKEW:
+        return github, True
+    return None if github < at - _SKEW else _DOUBT
+
+
 def _judged(
     rows: list[_Known],
     span: tuple[datetime | None, datetime | None],
     branch: str,
     at: datetime,
     scope: Callable[[str], bool],
-) -> tuple[bool, bool, float, float] | None:
+) -> _Judged | _Doubt | None:
     """The place of one pull request among the candidates (`pull_of_branch`, its table), None where it is none: never
     a pull request no row of the scope names with the branch, over at or before the write (a newer one of its number
     began, `_pulls`), a newer one not known opened whose older one was still proven at or after the write (it did not
     exist then, and when it was opened is not known), merged then, or known closed then and not opened again by the
     device itself after it. One opened (or opened again) after the write is placed by that moment alone, after every
-    one that could be open at the write."""
+    one that could be open at the write (`_begun_after`); `_DOUBT` where it is not known whether its opening lies before
+    or after the write."""
     over, begun_after = span
     named = [row for row in rows if row.kind in _NAMING and row.branch == branch]
     mine = [row for row in named if scope(row.task_id)]
@@ -1252,18 +1321,21 @@ def _judged(
         reopened = [moment for moment, is_open, made in seen if moment > at and is_open and made]
         if not reopened:
             return None
-        return True, False, 0.0, min(reopened).timestamp()  # opened again after the write: by that time alone
-    opened = [row.at for row in rows if row.kind == "github.create_pull_request" and not row.existing]
-    if opened and min(opened) > at:
-        return True, False, 0.0, min(opened).timestamp()  # opened after the write: by its opening alone
+        return (True, False, 0.0, min(reopened).timestamp()), False  # opened again after the write: by that time alone
+    begun = _begun_after(rows, named, at)
+    if isinstance(begun, _Doubt):
+        return begun
+    if begun is not None:
+        return (True, False, 0.0, begun[0].timestamp()), begun[1]  # opened after the write: by its opening alone
     after = [row.at for row in named if row.at > at]
     last = max((row.at for row in mine if row.at <= at), default=None)
-    return (
+    place = (
         False,
         last is None,
         0.0 if last is None else -last.timestamp(),
         min(after).timestamp() if after else float("inf"),
     )
+    return place, False
 
 
 _EARLIEST = datetime(1, 1, 2, tzinfo=UTC)
@@ -1436,7 +1508,9 @@ async def pull_of_branch(
     | | without an ID that names no branch, or one both name, belongs to the one whose time it lies in |
     | outcome | a recorded merge or closing of a creation counts for every group of its part its facts allow |
     | found again | the session's own pull request found again after a lost answer opened nothing then, nor a |
-    | | creation that names the pull request ID of an earlier opening |
+    | | creation that names the pull request ID of an earlier opening; its opening is GitHub's `opened_at`, |
+    | | unless a row at or before `at` names it with the branch; without that time, or within |
+    | | `GITHUB_SKEW_S` of `at`: no link |
     | shared row | a row two pull requests may hold is a row of the one whose time it lies in; each other one |
     | | takes only its state: no candidate of its task, no time of it |
     | closing | a closing without an ID or a branch counts against every one that may be open then: each begun by |
@@ -1457,7 +1531,9 @@ async def pull_of_branch(
     | | while no candidate fits by an ID or a name |
     | order, open | first those that could be open at `at`: the newest row of the scope at or before `at`, then |
     | | the first row of the device after it that names it with the branch |
-    | order, later | then those opened (or opened again) after `at`, by that moment alone: the first one |
+    | order, later | then those opened (or opened again) after `at`, by that moment alone: the first one; GitHub's |
+    | | `opened_at` where the opening names it, and two moments of different clocks within `GITHUB_SKEW_S`: no |
+    | | link |
 
     "Opened it again": its own reopening (`github.update_issue` with `open`) after `at`; a read, which may come from the
     cache, a creation that found it open or a merge preparation proves it open, never since when. "Opened after": a
@@ -1520,8 +1596,9 @@ async def proof_of_branch(
 
     head_id = None if head_repo_id is None else str(head_repo_id)
     own = head_repo is not None and head_repo.lower() == repo.lower()
-    fitting: list[tuple[tuple[bool, bool, float, float], int, tuple[str, ...]]] = []
-    unknown: list[tuple[tuple[bool, bool, float, float], int, tuple[str, ...]]] = []
+    fitting: list[tuple[_Place, int, tuple[str, ...], bool]] = []
+    unknown: list[tuple[_Place, int, tuple[str, ...], bool]] = []
+    doubts: dict[bool | None, bool] = {True: False, None: False}
     for number, rows in by_number.items():
         try:
             value = int(number)
@@ -1530,19 +1607,29 @@ async def proof_of_branch(
         if value < 1:
             continue
         for pull, over, after in _pulls(rows):
-            place = _judged(pull, (over, after), branch, at, in_scope)
-            if place is None:
+            judged = _judged(pull, (over, after), branch, at, in_scope)
+            if judged is None:
                 continue
             fits = _fits(pull, head_repo, head_id, head_repo_kept, own)
+            if isinstance(judged, _Doubt):
+                if fits is not False:
+                    doubts[fits] = True
+                continue
             proof = tuple(sorted(row.id for row in pull))
             if fits is True:
-                fitting.append((place, value, proof))
+                fitting.append((judged[0], value, proof, judged[1]))
             elif fits is None:
-                unknown.append((place, value, proof))
+                unknown.append((judged[0], value, proof, judged[1]))
     chosen = fitting or unknown
-    if not chosen:
-        return None
-    place, value, proof = min(chosen)
+    if doubts[True] or (not fitting and doubts[None]) or not chosen:
+        return None  # a candidate that may have been opened before or after the write: no link (`_begun_after`)
+    place, value, proof, github = min(chosen)
+    if place[0] and any(
+        other[0][0] and other[3] != github and abs(other[0][3] - place[3]) <= GITHUB_SKEW_S
+        for other in chosen
+        if other[1:3] != (value, proof)
+    ):
+        return None  # two openings after the write by two clocks, closer than they may differ: their order is not known
     return value, proof, place
 
 

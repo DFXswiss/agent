@@ -1298,6 +1298,86 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
     run(rig, body)
 
 
+Timed = tuple[int, str, dict[str, Any], dict[str, Any] | None, str]
+"""A row of `test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it`: its second after the start, type,
+params, result (None: an operation that ended without one) and state."""
+
+
+@pytest.mark.parametrize(
+    "case", ["opened_after", "opened_before", "no_time", "within_skew", "two_clocks", "stored_by_develop"]
+)
+def test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it(rig: Rig, case: str) -> None:
+    """Review 2 of #4598 at 5984e923 (`opened_after` red there, green with the rule of develop): a task pushes `a` at
+    100, opens #1 at 200, closes it at 300, asks to open #2 at 400 (the answer is lost, the operation fails) and finds #2
+    again in another operation at 600 (`found_again`). Taken as possibly open at the push, #2 got the push; #1, the
+    first one opened after it, does - #2 was opened at 401 by GitHub's clock (`opened_at`). `opened_before`: #1 and the
+    lost creation of #2 come before the push, so #2 was open at it and takes it. `no_time`: GitHub's time of #2 is not
+    known, so whether it was open at the push is not either: no link rather than a wrong one. `within_skew`: GitHub
+    opened #2 closer to the push than the two clocks may differ (`store.GITHUB_SKEW_S`): no link. `two_clocks`: #1 was
+    stored without GitHub's time (by this device's clock, at 410) and #2 opened at 401 by GitHub's: closer than the
+    allowance, so their order is not known: no link. `stored_by_develop`: the rows as develop stores them, the creation
+    at 600 without `found_again` (an opening by this device's clock, GitHub's earlier time contradicting it): #1, as
+    develop links it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        repo = f"owner/case-{case.replace('_', '-')}"
+
+        def github(second: int) -> str:
+            return (start + timedelta(seconds=second)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        lost = 30 if case == "opened_before" else 400
+        first = {"opened_before": 10, "two_clocks": 410}.get(case, 200)
+        one = {"number": 1, "id": 101, "head_repo_id": 5}
+        if case != "two_clocks":
+            one["opened_at"] = github(first + 1)
+        again: dict[str, Any] = {"number": 2, "id": 102, "head_repo_id": 5}
+        if case != "stored_by_develop":
+            again["found_again"] = True
+        if case != "no_time":
+            again["opened_at"] = github(110 if case == "within_skew" else lost + 1)
+        steps: list[Timed] = [
+            (100, "github.push", {"branch": "a"}, {"sha": "d" * 40, "head_repo_id": 5}, "succeeded"),
+            (first, CREATE, {"head": "a", "base": "develop"}, one, "succeeded"),
+            (first + 10, "github.update_issue", {"number": 1, "state": "closed"}, {}, "succeeded"),
+            (lost, CREATE, {"head": "a", "base": "develop"}, None, "failed"),
+            (600, CREATE, {"head": "a", "base": "develop"}, again, "succeeded"),
+        ]
+        async with ck.contexts.sessions.transaction() as conn:
+            for second, op_type, params, result, state in steps:
+                await conn.execute(
+                    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+                    " created_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        session_id(1),
+                        TASK,
+                        WG,
+                        ORG,
+                        op_type,
+                        state,
+                        Jsonb({"repo": repo, **params}),
+                        None if result is None else Jsonb(result),
+                        start + timedelta(seconds=second),
+                    ),
+                )
+        async with ck.contexts.sessions.transaction() as conn:
+            found = await store.pull_of_branch(
+                conn, TASK, repo, "a", at=start + timedelta(seconds=100), others=False, head_repo=repo, head_repo_id=5
+            )
+        assert found == {"opened_after": 1, "opened_before": 2, "stored_by_develop": 1}.get(case), (case, found)
+
+    run(rig, body)
+
+
+def test_the_allowance_of_the_two_clocks_is_the_one_of_the_own_creation() -> None:
+    """`store.GITHUB_SKEW_S` compares GitHub's `opened_at` with this device's rows by the allowance
+    `github.pulls.OWN_SKEW_S` holds for the same two clocks."""
+    from agent_runner.github import pulls
+
+    assert store.GITHUB_SKEW_S == pulls.OWN_SKEW_S
+
+
 TaskStep = tuple[str, str, dict[str, Any], dict[str, Any], int | None]
 """A row of `test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_request`: task, type,
 params, result and the ID of the head's repository it names."""

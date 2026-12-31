@@ -231,10 +231,14 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   request; only the adoption's group knew its merge, and the reads' group took the pushes after it.
   The outcome reaches the other group as a creation that names no fact and opens nothing.
 - The session's own pull request found again after a lost answer (`github.create_pull_request` without `existing`) was
-  opened earlier, by an operation whose answer was lost, at a moment no row names; its result also names
-  `found_again`, kept in the device's plain column alone (`records.DEVICE_ONLY`), and the rule takes that creation for
-  no opening.
+  opened earlier, by an operation whose answer was lost, at a moment no row of the device names; its result also names
+  `found_again` and GitHub's `created_at` of the pull request (`opened_at`, which every creation names where GitHub's
+  answer does), both kept in the device's plain column alone (`records.DEVICE_ONLY`), and the rule takes that creation
+  for no opening.
   Taken for one, it split the pull request in two at its time: the rows before it were another pull request.
+  Its opening lies at `opened_at`, by GitHub's clock (Review 2 of #4598): unless a row at or before the push names the pull request with its branch, it was opened after the push where `opened_at` lies more than `store.GITHUB_SKEW_S` (30 s) after it, before the push where it lies that much before, and without `opened_at`, with two different ones or within the allowance there is no link.
+  The openings after a push are ordered by `opened_at` where the creation names it, and two of different clocks closer than the allowance give no link.
+  Before, the pull request found again counted as possibly open at the push, so a push made before it was opened went to it instead of the pull request opened first after the push.
 - The bound of the reads of a number with more than `store.ENOUGH` closings, reads and merge preparations (Review 2 of
   #4532: the statement "linear in the classes" was false).
   The steps of the index are at most two per class and stretch of time: for every class the stretches between the K

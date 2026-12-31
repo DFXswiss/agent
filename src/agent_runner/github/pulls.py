@@ -448,7 +448,16 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
     }
     if existing:
         found["existing"] = True
-    return {**found, **head_repo(pull)}
+    return {**found, **head_repo(pull), **opened_at(pull)}
+
+
+def opened_at(pull: Mapping[str, Any]) -> dict[str, str]:
+    """`{opened_at}`, GitHub's `created_at` of the pull request (UTC, as `YYYY-MM-DDTHH:MM:SSZ`), where the answer names
+    a valid one, else `{}`. Only this device's plain `result` column keeps it (`records.DEVICE_ONLY`): it tells when a
+    pull request the session found again after a lost answer (`found_again`) was opened, by GitHub's clock, which the
+    row of the operation that found it does not (`contexts.store.pull_of_branch`, follow-up of #4532)."""
+    created = _time(pull.get("created_at"))
+    return {} if created is None else {"opened_at": created.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
 def _time(value: object) -> datetime | None:
@@ -512,9 +521,10 @@ async def _open_pull(
     found again (an earlier attempt's answer was lost) gets the page line its creation would have written (`page_line`,
     PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - the hub's job
     `pulls.page_link` (#2319) writes its line. One an earlier operation of the session opened also names
-    `found_again` (`records.DEVICE_ONLY`, follow-up of #4532): it was opened before this operation's row, at a moment
-    no row names, so `contexts.store.pull_of_branch` takes the row for no opening of its number - else the rows of the
-    pull request from its opening up to this row would be another pull request than the rows after it."""
+    `found_again` (`records.DEVICE_ONLY`, follow-up of #4532): it was opened before this operation's row, so
+    `contexts.store.pull_of_branch` takes the row for no opening of its number - else the rows of the pull request from
+    its opening up to this row would be another pull request than the rows after it - and places its opening by GitHub's
+    `created_at` (`opened_at`, which every creation's result names where GitHub's answer does), never by this row."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)

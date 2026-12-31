@@ -17,9 +17,10 @@ The same three with every creation an opening (`OPENINGS`, follow-up of #4532), 
 (`UNNAMED`): N pull requests of one number one after the other, known by reads alone, and reads of it as an issue by N
 other tasks spread over all of them, for N = 10, 20 and 40.
 
-Measured, `ROUNDS` times each: the call of `pull_of_branch` of the task, which names its newest pull request, and the
-one with `others`, which names the newest one another task prepared, and both calls of each spread branch; every
-statement of each at most `BOUND_MS`. The
+Measured, `ROUNDS` + 1 times each, the first call after the seeding included: the call of `pull_of_branch` of the task,
+which names its newest pull request, and the one with `others`, which names the newest one another task prepared, and
+both calls of each spread branch; every statement of each at most `BOUND_MS`, the await of every whole call at most
+`CALL_MS`, and the openings of each spread number and the batches of every call as the shape makes them. The
 plan of every statement reads `runner.operation` by index alone (no `Seq Scan` of it): the candidates by the index
 `operation_pull_named` of runner migration `20261230131500_operation_pull_seen`, their rows by
 `operation_pull_created` (migration `20261224091000_operation_pull_state`) and `operation_pull_seen`, the concentrated
@@ -179,13 +180,16 @@ SPREAD_ADOPTIONS = (
     " (CASE WHEN mod(j, %(tasks)s) = 0 THEN %(task)s::uuid ELSE md5(%(branch)s || '/' || mod(j, %(tasks)s))::uuid END),"
     " %(wg)s::uuid, %(org)s::uuid, 'github.create_pull_request', 'succeeded',"
     " jsonb_build_object('repo', %(repo)s::text, 'head', %(branch)s::text, 'base', 'develop'),"
-    " jsonb_build_object('number', %(number)s::int, 'id', 80000 + %(number)s::int, 'head_repo_id', %(head)s::bigint,"
+    " jsonb_build_object('number', %(number)s::int, 'id', CASE WHEN %(existing)s THEN 80000 + %(number)s::int"
+    " ELSE 90000000 + %(number)s::int * 100 + j END, 'head_repo_id', %(head)s::bigint,"
     " 'existing', %(existing)s::boolean),"
     " %(start)s::timestamptz + make_interval(secs => j * %(reads)s * 0.005 / %(creations)s)"
     " FROM generate_series(1, %(creations)s - 1) AS j"
 )
 """Review 1 of #4532 at `ee9eb262`: the creations after the opening, spread evenly among the rows, adoption `j` by task
-`j mod tasks` (`existing`: they found the pull request open)."""
+`j mod tasks` (`existing`: they found the pull request open, and name its ID); without `existing` each an opening of a
+pull request of its own, with an ID of its own (finding 182 of the review of #4598: with the ID of the first one,
+`store._openings` took every one of them for the same pull request, so `OPENINGS` measured one opening)."""
 UNNAMED_HEADS = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
     " SELECT gen_random_uuid(), %(session)s::uuid,"
@@ -223,7 +227,10 @@ class Explaining:
         self.plans: list[str] = []
         self.took: list[float] = []
         self.calls: list[float] = []
-        """The ms of each whole call of `pull_of_branch` (`measure`), all its statements together."""
+        """The ms of each whole call of `pull_of_branch` (`measure`): the await of it, all its statements and the work
+        between them together."""
+        self.batches: list[int] = []
+        """The statements of each `store._picked` of the calls on this connection (`counting`)."""
 
     async def execute(self, query: str, params: Any = None) -> Any:
         if self.explain:
@@ -313,31 +320,73 @@ def unnamed_branch(heads: int) -> str:
     return f"unnamed/{heads}"
 
 
+OPENED: dict[str, int] = {}
+"""The most openings `store._openings` found of each number in any call (`counting`)."""
+
+
+def counting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count the openings of each number (`OPENED`) and the statements of every `store._picked` (one for each batch of
+    at most `store._BATCH` pairs, `Explaining.batches`) of every call of `pull_of_branch` from now on."""
+    openings, picked = store._openings, store._picked
+
+    def opened(rows: list[Any]) -> list[Any]:
+        found = openings(rows)
+        for number in {row.number for row in rows}:
+            mine = len([row for row in found if row.number == number])
+            OPENED[number] = max(OPENED.get(number, 0), mine)
+        return found
+
+    async def batched(conn: Any, values: Any, asked: Any, merged: Any) -> Any:
+        before = len(conn.took) if isinstance(conn, Explaining) else 0
+        found = await picked(conn, values, asked, merged)
+        if isinstance(conn, Explaining):
+            conn.batches.append(len(conn.took) - before)
+        return found
+
+    OPENED.clear()
+    monkeypatch.setattr(store, "_openings", opened)
+    monkeypatch.setattr(store, "_picked", batched)
+
+
+def _batches(timed: Explaining) -> None:
+    """Every call ran `_CANDIDATES` and `_KNOWN` and, for a number with more than `store.ENOUGH` rows, `_CLASSES` and
+    the batches of its two reads of the stretches (`counting`), each at least one and the same in every call; at
+    `PLANNED` exactly one each (five statements)."""
+    calls = len(timed.calls)
+    if not timed.batches:
+        assert len(timed.took) == 2 * calls, (len(timed.took), calls)
+        return
+    assert len(timed.batches) == 2 * calls and min(timed.batches) >= 1, timed.batches
+    assert timed.batches == timed.batches[:2] * calls, timed.batches
+    assert len(timed.took) == 3 * calls + sum(timed.batches), (len(timed.took), timed.batches)
+    assert STATEMENTS is None or timed.batches == [1] * (2 * calls), timed.batches
+
+
 async def measure(
     ck: Any, now: datetime, *, others: bool, explain: bool = False, branch: str = BRANCH
 ) -> tuple[set[int | None], Explaining]:
-    """`ROUNDS` calls of `pull_of_branch` (for the measured task, or with `others`), every statement timed, after one
-    call that is not timed: the first call of a case right after the seeding reads cold pages and plans (run 3 of
-    #4598: 158 ms on this branch and 105 ms on develop, each in the first call alone, every later call a few ms), which
-    the bound of a statement does not measure."""
+    """`ROUNDS` + 1 calls of `pull_of_branch` (for the measured task, or with `others`), every statement and the await
+    of every whole call timed, the first one included (finding 183 of the review of #4598: the first call of a case
+    right after the seeding, which reads cold pages and plans, was not timed, and a call was timed as the sum of its
+    statements, without the work between them)."""
     found: set[int | None] = set()
     explaining: Explaining | None = None
-    async with ck.contexts.sessions.transaction() as conn:
-        await store.pull_of_branch(conn, TASK, REPO, branch, at=now, others=others, head_repo=REPO, head_repo_id=UP)
-    for _round in range(ROUNDS):
+    for _round in range(ROUNDS + 1):
         async with ck.contexts.sessions.transaction() as conn:
             current = Explaining(conn, explain=explain)
+            began = time.perf_counter()
             found.add(
                 await store.pull_of_branch(
                     cast(Any, current), TASK, REPO, branch, at=now, others=others, head_repo=REPO, head_repo_id=UP
                 )
             )
-            current.calls.append(sum(current.took))
+            current.calls.append((time.perf_counter() - began) * 1000)
             if explaining is None:
                 explaining = current
             else:
                 explaining.took.extend(current.took)
                 explaining.calls.extend(current.calls)
+                explaining.batches.extend(current.batches)
     assert explaining is not None
     return found, explaining
 
@@ -362,11 +411,13 @@ def _by_index(plans: list[str], *, unnamed: bool = False) -> None:
         assert UNNAMED_INDEX in plan, plan
 
 
-def _found(rig: Rig) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
+def _found(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
     """The measured branch's pull request by the task's own operations and by those of other tasks, judged by the
-    answers and the plans; the ms of every statement of both, and of every whole call."""
+    answers, the plans, the statements of every call and the openings of each spread number; the ms of every statement
+    of both, and of every whole call."""
     times: dict[str, list[float]] = {}
     calls: dict[str, list[float]] = {}
+    counting(monkeypatch)
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -377,6 +428,7 @@ def _found(rig: Rig) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
             found, timed = await measure(ck, now, others=others)
             print(f"pull_of_branch others={others}: {len(timed.took)} statements, slowest {max(timed.took):.1f} ms")
             assert found == {expected}, found
+            _batches(timed)
             times["others" if others else "own"] = timed.took
             calls["others" if others else "own"] = timed.calls
             _found_plans, explained = await measure(ck, now, others=others, explain=True)
@@ -388,6 +440,9 @@ def _found(rig: Rig) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
                     found, timed = await measure(ck, now, others=others, branch=branch)
                     wanted = None if others and tasks == 1 else first + index
                     assert found == {wanted}, (branch, others, found)
+                    _batches(timed)
+                    # every creation of `OPENINGS` an opening of its own, of `SPREAD` the first one alone
+                    assert OPENED[str(first + index)] == (creations if opened else 1), (branch, OPENED)
                     times[f"{branch} {'others' if others else 'own'}"] = timed.took
                     calls[f"{branch} {'others' if others else 'own'}"] = timed.calls
                 _found_plans, explained = await measure(ck, now, others=False, explain=True, branch=branch)
@@ -398,6 +453,7 @@ def _found(rig: Rig) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
                 found, timed = await measure(ck, now, others=others, branch=branch)
                 # the last read, on `UP`, is the measured task's: other tasks' rows name only pull requests over by then
                 assert found == {None if others else UNNAMED_NUMBER + index}, (branch, others, found)
+                _batches(timed)
                 times[f"{branch} {'others' if others else 'own'}"] = timed.took
                 calls[f"{branch} {'others' if others else 'own'}"] = timed.calls
             _found_plans, explained = await measure(ck, now, others=False, explain=True, branch=branch)
@@ -410,20 +466,22 @@ def _found(rig: Rig) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
 def test_the_pull_request_of_a_reused_branch_is_read_by_its_indexes(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     for name, small in PLANNED.items():
         monkeypatch.setattr(sys.modules[__name__], name, small)
-    _found(rig)
+    _found(rig, monkeypatch)
 
 
 @pytest.mark.timing
-def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
-    times, calls = _found(rig)
+def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    times, calls = _found(rig, monkeypatch)
     print(f"pull_of_branch volume: {ROWS} rows, {CANDIDATES} candidates, {CONCENTRATED} reads of one pull request")
-    print(f"pull_of_branch: {ROUNDS} calls each, {len(times['own'])} statements, slowest {max(times['own']):.1f} ms")
+    print(f"pull_of_branch: {ROUNDS + 1} calls each, {len(times['own'])} statements, slowest {max(times['own']):.1f} ms")
     print(f"pull_of_branch others: {len(times['others'])} statements, slowest {max(times['others']):.1f} ms")
     for opened, shapes in ((False, SPREAD), (True, OPENINGS)):
         for tasks, reads, creations in shapes:
             branch = spread_branch(tasks, reads, creations, opened=opened)
             own, others = times[f"{branch} own"], times[f"{branch} others"]
-            each = [round(max(own[place :: len(own) // ROUNDS]), 1) for place in range(len(own) // ROUNDS)]
+            each = [round(max(own[place :: len(own) // (ROUNDS + 1)]), 1) for place in range(len(own) // (ROUNDS + 1))]
             print(
                 f"pull_of_branch {'openings' if opened else 'spread'}: {tasks} tasks x {CLASSES} classes, {reads}"
                 f" reads, {creations} creations: slowest own {max(own):.1f} ms (per statement {each}), others"
@@ -431,13 +489,16 @@ def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(r
             )
     for heads in UNNAMED:
         own, others = times[f"{unnamed_branch(heads)} own"], times[f"{unnamed_branch(heads)} others"]
-        each = [round(max(own[place :: len(own) // ROUNDS]), 1) for place in range(len(own) // ROUNDS)]
+        each = [round(max(own[place :: len(own) // (ROUNDS + 1)]), 1) for place in range(len(own) // (ROUNDS + 1))]
         print(
             f"pull_of_branch unnamed: {heads} heads, {heads} tasks, {UNNAMED_READS} reads as an issue: slowest own"
             f" {max(own):.1f} ms (per statement {each}), others {max(others):.1f} ms"
         )
     for name, took in calls.items():
-        print(f"pull_of_branch call {name}: {len(times[name]) // ROUNDS} statements, slowest call {max(took):.1f} ms")
+        print(
+            f"pull_of_branch call {name}: {len(times[name]) // (ROUNDS + 1)} statements, first call {took[0]:.1f} ms,"
+            f" slowest call {max(took):.1f} ms"
+        )
     for name, took in times.items():
         assert max(took) <= BOUND_MS, (name, took)
     for name, took in calls.items():
