@@ -69,7 +69,10 @@ the read began writes nothing and is read again before its reconciliation counts
 that is no reconciliation's is queued again as `pull_request`); so does a listed branch whose row holds a push or read
 that began later and another head (`store.BranchWritten.older`): the branch is queued again, the blob IDs of its lists
 the same answer named are not kept, and the reconciliation is not marked. A check of the branch's head moves the row's
-time as well, but an answer that names the stored head still writes, so continuous checks refuse no reconciliation.
+time as well, but an answer that names the stored head still writes, so continuous checks refuse no reconciliation
+while the stored head is the branch's. After a push whose delivery is late or lost, a check of the head stored before
+refuses each answer that names the new head and whose read it falls into, until the push arrives or a read passes
+without such a check.
 
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any

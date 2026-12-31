@@ -63,16 +63,16 @@ def creation_counts(row: LiteralString) -> LiteralString:
     ID when its `pull_id` is the ID of that mirror's row and the row names the reader's author (`hub.core_pull.author`,
     case-insensitively, as `owners.AUTHOR` compares it). A known `pull_id` beside a found mirror's row is proven only
     so: another ID is never proven, whatever login that row names, and neither is the same ID of another login. Only
-    where one of the two IDs is missing - a row of an older device
-    or from before the ID was kept, or no mirror's row of that time yet - is it proven by what the hub proves itself:
-    the hub received the end of the operation (`at`, the hub's receive time `hub.operation.finished_at`) no earlier
-    than GitHub created the present pull request (`CREATION_SKEW` for the clocks), as no operation creates a pull
-    request that does not exist yet, and the mirror holds no pull request of the row's `pull_id` that GitHub created at
-    another time or by another login (by its primary key). Without the pull request's row it is not proven. Every decision reads it again, so a rightful creation the hub cannot compare yet
-    counts once the mirror or the row arrives. Two gaps stay (ADR-695, addendum of 2026-12-31): a creation without an
-    ID or of a pull request the mirror never held is decided by the times, so an end the hub received late, or within
-    `CREATION_SKEW` before GitHub created the replacement, is taken for the creation of the replacement; and an old
-    pull request the same login opened in the same second as the replacement passes both comparisons while
+    where one of the two IDs is missing - a row of an older device or from before the ID was kept, or no mirror's row
+    of that time yet - is it proven by what the hub proves itself: the hub received the end of the operation (`at`, the
+    hub's receive time `hub.operation.finished_at`) no earlier than GitHub created the present pull request
+    (`CREATION_SKEW` for the clocks), as no operation creates a pull request that does not exist yet, and the mirror
+    holds no pull request of the row's `pull_id` that GitHub created at another time or by another login (by its
+    primary key). Without the pull request's row it is not proven. Every decision reads it again, so a rightful
+    creation the hub cannot compare yet counts once the mirror or the row arrives. Two gaps stay (ADR-695, addendum of
+    2026-12-31): a creation without an ID or of a pull request the mirror never held is decided by the times, so an end
+    the hub received late, or within `CREATION_SKEW` before GitHub created the replacement, is taken for the creation
+    of the replacement; and an old pull request the same login opened in the same second as the replacement passes both comparisons while
     `hub.core_repo.github_id` is stale, so its ID proves the old creation for the replacement (follow-up of #4777,
     to-do 206: the logins close it for pull requests of different authors). The reader keeps no immutable ID of the
     present pull request or of the repository at its read that the mirror's row could be compared with

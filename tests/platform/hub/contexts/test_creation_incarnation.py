@@ -316,6 +316,33 @@ def test_an_old_pull_request_opened_in_the_same_second_proves_no_creation_of_ano
     assert exempt(checkpoints, repo_id, owner) == expected
 
 
+@pytest.mark.parametrize(
+    ("author", "expected"),
+    [("another-login", NOBODY), ("SOMEONE", OWNERS)],
+    ids=["another-login", "the-same-login-the-gap"],
+)
+def test_the_times_prove_no_creation_of_an_old_pull_request_of_another_author(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg, author: str, expected: tuple[bool, ...]
+) -> None:
+    """The case above after the next read moved the repository's GitHub ID, while the mirror does not hold new #544
+    yet: no mirror's row of the number is found, so the times decide, and they fit, as GitHub created both in the same
+    second. The mirror still holds the row's ID as the old pull request of `someone`, so the times prove no creation of
+    new #544 by another login (red without the login beside the mirror's row of the row's ID in
+    `admins.creation_counts`). By the same login it is the gap ADR-695 names."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    opened = ops.hub.clock() - timedelta(seconds=10)
+    incarnation(ops, repo_id, OLD_REPO, OLD_PULL, opened)
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
+    incarnation(ops, repo_id, NEW_REPO, None, opened)
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET author = %s WHERE repo_id = %s AND number = %s", author, repo_id, NUMBER
+    )
+    assert ops.desk.rows("SELECT count(*) FROM hub.gh_pull WHERE repository_id = %s", NEW_REPO) == [(0,)]
+    assert exempt(checkpoints, repo_id, owner) == expected
+
+
 def test_a_known_id_the_mirror_contradicts_proves_nothing_also_by_another_login(
     checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
 ) -> None:
