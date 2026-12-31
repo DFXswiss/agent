@@ -156,8 +156,8 @@ def test_the_job_runs_the_pass_every_few_seconds(checkpoints: Checkpoints) -> No
 def test_a_decision_without_an_order_is_rolled_back_and_left_to_the_report(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The guard is pending in the hub's facts: the decision would wait, so the hub keeps nothing of it - no state, no
-    audit row, no notice marked told - and does not decide the same build again."""
+    """The guard is red in the hub's facts, and the link waits for it already: the decision would wait, so the hub keeps
+    nothing of it - no state, no audit row, no notice marked told - and does not decide the same build again."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts(guard="failure"))
@@ -245,9 +245,9 @@ def test_a_finished_draft_is_left_to_the_devices_report_for_its_ready(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The Ready of a draft is decided in the device's report, which tells the task: since WP-29b (#1939) the hub writes
-    it itself there (`readying.ordered`) and orders the device nothing. The hub's own pass keeps nothing of it - it
-    marks nothing readied, its Ready intent is rolled back with the decision -, and the device's next report records
-    it."""
+    it itself there (`readying.ordered`) and orders the device nothing. The hub's own pass keeps nothing of it but the
+    reason the link waits for - it marks nothing readied, its Ready intent is rolled back with the decision -, and the
+    device's next report records it."""
     recorded: list[str] = []
 
     def ordered(*_args: Any, **_kwargs: Any) -> str:
@@ -258,10 +258,8 @@ def test_a_finished_draft_is_left_to_the_devices_report_for_its_ready(
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts(draft=True, checks="pending"))
-    before = state_of(checkpoints)
     assert hub_pass(checkpoints) == 0
-    assert state_of(checkpoints) == before
-    assert before[4] is None  # nothing readied
+    assert state_of(checkpoints)[:7] == ("waiting", "draft", False, False, None, None, None)  # nothing readied or told
     recorded.clear()
     [found] = full(checkpoints, merge_item(facts(draft=True, checks="pending")))
     assert (found["ready"], found["tell"]["event"], recorded) == (None, "readied", ["ready"])
@@ -293,7 +291,8 @@ def test_every_rule_of_the_report_holds(checkpoints: Checkpoints, held: str) -> 
         policy.set_hand_over(False)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
-    assert hub_rows(checkpoints) == []
+    # the head in no class waits for another reason than the report before named: said once, and nothing ordered
+    assert hub_rows(checkpoints) == ([("waiting", "hub", None, None)] if held == "no_class" else [])
 
 
 def test_an_off_of_another_link_of_the_pull_request_holds_the_hubs_path(checkpoints: Checkpoints) -> None:

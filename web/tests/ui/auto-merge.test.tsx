@@ -9,6 +9,7 @@ import en from '../../src/core/i18n/lazy/pulls.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import {
   AUTO_MERGE_CLASS_REASONS,
+  AUTO_MERGE_NEXT,
   AUTO_MERGE_REASONS,
   AUTO_MERGE_SETTINGS,
   AUTO_MERGE_STATES,
@@ -64,10 +65,11 @@ const opened = () => {
   return screen;
 };
 
-async function tab(t: TaskWorld, links: unknown[], wg = t.wg) {
+async function tab(t: TaskWorld, links: unknown[], wg = t.wg, locale: 'en' | 'de' = 'en') {
   base(t, wg);
   t.client.on(`GET /v1/workgroups/${wg}/pr-links`, () => ({ items: links, next_cursor: null }));
-  mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+  const page = { path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> };
+  mount(t, [page], `/o/${t.org}/t/${TASK}`, locale);
   await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(links.length));
 }
 
@@ -90,7 +92,7 @@ describe('the auto-merge of a linked pull request', () => {
     // the settings stand in the row's dialog with the line
     details();
     expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveTextContent(
-      /^Auto-merge: waiting – the checks are not green, or the hub could not read them at GitHub$/,
+      /^Auto-merge: waiting – the checks are not green, or the hub could not read them at GitHub\. Next: the task waits for the running checks and repairs a red one$/,
     );
     expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveClass('sm:hidden');
     // "Details" stands with the pull request, before the responsible person of the column "Author"
@@ -263,6 +265,43 @@ describe('the auto-merge of a linked pull request', () => {
     );
   });
 
+  it.each([
+    [
+      'en',
+      'heavy test runs are open or red. Next: the task enters the results of the heavy test runs',
+      'the text lacks a required summary. Next: the task adds the summary to the text',
+      'Next: a person sets auto-merge again',
+    ],
+    [
+      'de',
+      'schwere Testläufe sind offen oder rot. Als Nächstes: der Task trägt die Ergebnisse der schweren Testläufe ein',
+      'im Text fehlt eine verlangte Zusammenfassung. Als Nächstes: der Task ergänzt die Zusammenfassung im Text',
+      'Als Nächstes: eine Person stellt Auto-Merge neu ein',
+    ],
+  ] as const)(
+    'names what holds a draft, and what comes next and who does it (%s)',
+    async (locale, rows, summary, again) => {
+      const t = await taskWorld();
+      const links = [
+        { ...MERGE, reason: 'heavy_rows' },
+        { ...MERGE, reason: 'summary_missing' },
+        { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 },
+        { ...MERGE, reason: 'refused', refusals: 1 },
+      ];
+      const served = [];
+      for (const [at, auto_merge] of links.entries()) {
+        served.push({ ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 + at } })), auto_merge });
+      }
+      await tab(t, served, t.wg, locale);
+      const [first, second, third, fourth] = opened().getAllByTestId('pulls.auto-merge.state');
+      expect(first!.textContent).toContain(rows);
+      expect(second!.textContent).toContain(summary);
+      expect(third!.textContent).toContain(again);
+      // the words of a refused attempt say themselves what the hub does next
+      expect(fourth!.textContent).not.toMatch(/Next:|Als Nächstes:/);
+    },
+  );
+
   it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {
     const t = await taskWorld();
     const throttled = await sealedRow(t, { task: TASK, ref: REF });
@@ -322,6 +361,7 @@ describe('the auto-merge of a linked pull request', () => {
     for (const catalog of catalogs) {
       for (const why of AUTO_MERGE_CLASS_REASONS) expect(catalog[`auto-merge.class-reason.${why}`], why).toBeTruthy();
       for (const reason of AUTO_MERGE_REASONS) expect(catalog[`auto-merge.reason.${reason}`], reason).toBeTruthy();
+      for (const reason of AUTO_MERGE_NEXT) expect(catalog[`auto-merge.next.${reason}`], reason).toBeTruthy();
       for (const code of [...READ_DETAIL_CODES, 'other']) {
         expect(catalog[`auto-merge.detail.code.${code}`], code).toBeTruthy();
       }

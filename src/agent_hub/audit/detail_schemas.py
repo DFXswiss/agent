@@ -3225,6 +3225,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "heavy_rows",
+                        "summary_missing",
                         "executor_unavailable",
                         "out_of_scope",
                         "constraints_unjudged",

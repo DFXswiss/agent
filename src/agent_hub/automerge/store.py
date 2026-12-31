@@ -216,6 +216,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_withi
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, owners, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
+    DRAFT_NAMED,
     HAND_OVER,
     NOT_ADMIN,
     Conditions,
@@ -228,6 +229,7 @@ from agent_hub.automerge.conditions import (
     method_of,
     ready_wanted,
     review2_holds,
+    shown_reason,
 )
 from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.automerge.rules import policy
@@ -414,6 +416,10 @@ class State:
     the task yet: the next report of a device that opens the link (`Report.unopened`) hands it over as its `tell` and
     clears it (`_handed_tell`), so it reaches
     the session exactly once (amendment of 2026-12-28 to ADR-695 section 10 point 9)."""
+    noted: list[str] | None = None
+    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes one audit row per
+    head and reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of `reads.READ_REASONS` in
+    it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -435,6 +441,7 @@ class State:
             self.class_reason,
             self.handed,
             self.untold,
+            self.noted,
         )
 
 
@@ -537,7 +544,7 @@ _LINKS = (
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
     " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed,"
-    " a.untold, "
+    " a.untold, a.noted, "
     + orders.COVERING.format(link="l", task="t")
     + ", "
     + PULL_OFF.format(link="l")
@@ -581,7 +588,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, handed, untold,
+     method, readied, told_key, ordered, head_sha, detail, why, handed, untold, noted,
      merge_order, pull_off) = row  # fmt: skip
     own = INHERIT if setting is None else cast(str, setting)
     return Link(
@@ -622,6 +629,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             why,
             handed,
             untold,
+            noted,
         ),
         handed=attempt is not None and handed == attempt,
     )
@@ -816,7 +824,7 @@ class Decision:
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold"
+        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted"
         " FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
@@ -910,6 +918,89 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
     return False
 
 
+REFUSED = "refused"
+RESUMED = frozenset({*READ_REASONS, REFUSED, "outdated"})
+"""The reasons after which a report names a wait once more, although the head named it before (`_repeats`): the hub
+could not read the head, or an attempt ended, in between."""
+
+
+def _wait_key(reason: str, why: str | None) -> str:
+    """A waiting reason in `State.noted`: the reason, for a head in no class with why (`State.class_reason`)."""
+    return reason if why is None else f"{reason}:{why}"
+
+
+def _noted(state: State | None, head_key: str | None) -> list[str]:
+    """The waits of the head audited so far, the shown one among them (`State.noted`; a row of a hub before the column
+    names only that one). A refused and an outdated attempt are audited as such and are no wait. Of another head only
+    the marks of `reads.READ_REASONS` stay, which speak of no head."""
+    if state is None:
+        return []
+    kept = list(state.noted or ())
+    if state.state == WAITING and state.reason not in (None, REFUSED, "outdated"):
+        kept = _with(kept, _wait_key(cast(str, state.reason), state.class_reason))
+    return kept if state.head_key == head_key else [key for key in kept if key in READ_REASONS]
+
+
+def _with(noted: list[str], key: str) -> list[str]:
+    """`noted` with `key` among them."""
+    return noted if key in noted else [*noted, key]
+
+
+def _unmarked(noted: list[str]) -> list[str]:
+    """`noted` without the marks of the hub's own pass (`State.noted`)."""
+    return [key for key in noted if key not in READ_REASONS]
+
+
+def _repeats(before: State | None, head_key: str | None, key: str) -> bool:
+    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and nothing of
+    `RESUMED` came in between."""
+    return before is not None and before.reason not in RESUMED and key in _noted(before, head_key)
+
+
+def _at_head(state: State, facts: Facts) -> State:
+    """The state moved to the head of the facts. For a new head no refusal of the old one counts, its waits are named
+    anew, and the placeholder of a refusal for the missing permission `workflows` (the same for every head) goes with
+    it, so the new head is never kept waiting by it."""
+    if facts.head_key != state.head_key:
+        kept = None if state.facts_key == LACKING_FACTS else state.facts_key
+        noted = _noted(state, facts.head_key) or None
+        state = replace(state, head_key=facts.head_key, refusals=0, facts_key=kept, noted=noted)
+    return replace(state, head_sha=facts.head_sha, class_reason=None)  # the head in the clear for orders and notices
+
+
+def _refused_on(state: State, facts: Facts) -> bool:
+    """Whether the head's last attempt was refused on these facts, so the hub orders nothing before new ones; `state` as
+    `_at_head` leaves it. Refused for the missing permission `workflows` it waits for a new head or the grant
+    (`LACKING_FACTS`), whatever facts of the head follow, but only while the hub watches the grant - a placeholder kept
+    before an upgrade or before the move to the organization's own installation waits for no watcher, so the facts of
+    the head order it again (Review 2 of #4332 at ac68ad7f, finding 4)."""
+    if state.facts_key == LACKING_FACTS:
+        return merging_policy.grant_watched()
+    return state.facts_key == facts.facts_key
+
+
+def _without_facts(decision: Decision, state: State, reason: str, detail: dict[str, Any]) -> None:
+    """The decision of a report without facts (`_facts`): `reason` and `detail` of `reads.reason_of`."""
+    same = state.state == WAITING and state.reason == reason
+    if reason not in READ_REASONS:
+        # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide and
+        # tell it; audited here once it changed, since the facts audit only what differs from the shown reason
+        noted = state.noted
+        if not same:
+            noted = _with(_unmarked(_noted(state, state.head_key)), reason)
+            if not _repeats(state, state.head_key, reason):
+                decision.events.append((WAITING_EVENT, None, reason, None))
+        decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None, noted=noted)
+        return
+    if same or reason not in (state.noted or ()):  # else the hub's pass named a hold in its place meanwhile
+        if not (same and state.detail == detail):
+            # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
+            decision.events.append((WAITING_EVENT, None, reason, None))
+        if not same:
+            decision.waiting = reason  # the task is told once per new reason (module docstring, "Without facts")
+    decision.state = replace(state, state=WAITING, reason=reason, detail=detail, class_reason=None)
+
+
 def _facts(
     decision: Decision,
     link: Link,
@@ -924,32 +1015,15 @@ def _facts(
     switch `records_decide`, a pull request in its scope) no start of the CI gate is ordered: the gate reads the
     Review 1 comment and starts nothing then; the hub's flow starts the light checks on the Review 1 record
     (`agent_hub.prflow.plan.record_dispatch`)."""
-    state = replace(decision.state or State(WAITING), classed=link.by_class)
+    before = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
-        reason, found = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
-        if reason not in READ_REASONS:
-            # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide
-            # and tell it; audited here once it changed, since the facts audit only what differs from the shown reason
-            if not (state.state == WAITING and state.reason == reason):
-                decision.events.append((WAITING_EVENT, None, reason, None))
-            decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None)
-            return
-        detail = found
-        if not (state.state == WAITING and state.reason == reason and state.detail == detail):
-            # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
-            decision.events.append((WAITING_EVENT, None, reason, None))
-        if not (state.state == WAITING and state.reason == reason):
-            decision.waiting = reason  # the task is told once per new reason (module docstring, "Without facts")
-        decision.state = replace(state, state=WAITING, reason=reason, detail=detail, class_reason=None)
+        # `decide` reads the reason of every report without facts
+        _without_facts(decision, before, *cast(tuple[str, dict[str, Any]], unread))
         return
-    waited = (state.head_key, state.reason, state.class_reason)
-    renewed = facts.head_key != state.head_key
-    if renewed:
-        # a new head: no refusal of the old one counts, and the placeholder of a refusal for the missing permission
-        # `workflows` (the same for every head) goes with it, so the new head is never kept waiting by it
-        kept = None if state.facts_key == LACKING_FACTS else state.facts_key
-        state = replace(state, head_key=facts.head_key, refusals=0, facts_key=kept)
-    state = replace(state, head_sha=facts.head_sha, class_reason=None)  # the head in the clear for orders and notices
+    waited = (before.head_key, before.reason, before.class_reason)
+    state = _at_head(before, facts)
+    if state.noted is not None:  # a report with facts moved the link on: the marks of the hub's pass are used up
+        state = replace(state, noted=_unmarked(state.noted) or None)
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None  # ADR-1276
@@ -966,27 +1040,26 @@ def _facts(
             state = replace(state, readied=facts.head_key)
             decision.ready = facts.head_key
             decision.events.append((READIED, None, missing, None))
-        decision.state = replace(state, state=WAITING, reason=missing, class_reason=why)
-        if (facts.head_key, missing, why) != waited:
+        # what holds a draft is stored and shown in place of `draft`; everything above and below is decided on `missing`
+        shown = shown_reason(facts, link.conditions, now, missing)
+        if (facts.head_key, shown, why) != waited:
             # a condition the head misses that was not audited yet (a new head, another first condition, or another
             # reason it is in no class): audited on the task with the facts, so nobody waits without knowing why (#1028)
-            decision.events.append((WAITING_EVENT, None, missing, None))
+            named_wait = _wait_key(shown, why)
+            state = replace(state, noted=_with(_unmarked(_noted(before, facts.head_key)), named_wait))
+            if not _repeats(before, facts.head_key, named_wait):
+                decision.events.append((WAITING_EVENT, None, shown, None))
+        decision.state = replace(state, state=WAITING, reason=shown, class_reason=why)
         named = _to_tell(missing, beside, facts, link.conditions, now)
         if named is not None and state.told_key != told_key_of(facts.head_key, named):
             # told once per head and reason, whenever the facts make the reason one to tell - also when the reason
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = named
         return
-    if state.facts_key == facts.facts_key or (
-        state.facts_key == LACKING_FACTS and not renewed and merging_policy.grant_watched()
-    ):
-        # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
-        # missed a condition (its reason would stay shown although every condition holds now); refused for the missing
-        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow,
-        # but only while the hub watches the grant - a placeholder kept before an upgrade or before the move to the
-        # organization's own installation waits for no watcher, so the facts of the head order it again (Review 2 of
-        # #4332 at ac68ad7f, finding 4)
-        decision.state = replace(state, state=WAITING, reason="refused")
+    if _refused_on(state, facts):
+        # wait for new facts, and say so - also after a report in between that was unread or missed a condition (its
+        # reason would stay shown although every condition holds now)
+        decision.state = replace(state, state=WAITING, reason=REFUSED)
         return
     attempt = UUID(uuid7(int(now.timestamp() * 1000)))
     # every condition holds, `merge_method` among them: GitHub allows the method on the base
@@ -1072,19 +1145,19 @@ def _write(
         after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
         return None if before is None else before.updated_at
-    *values, detail, why, handed, untold = after.values()
+    *values, detail, why, handed, untold, noted = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
         " restarted, classed, dispatched, method, readied, told_key, ordered, head_sha, reason_detail, class_reason,"
-        " handed, untold, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " %s, %s, %s, %s)"
+        " handed, untold, noted, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
         " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, head_sha = EXCLUDED.head_sha,"
         " reason_detail = EXCLUDED.reason_detail, class_reason = EXCLUDED.class_reason,"
-        " handed = EXCLUDED.handed, untold = EXCLUDED.untold, updated_at = EXCLUDED.updated_at",
+        " handed = EXCLUDED.handed, untold = EXCLUDED.untold, noted = EXCLUDED.noted, updated_at = EXCLUDED.updated_at",
         (
             *key,
             *values,
@@ -1092,6 +1165,7 @@ def _write(
             why,
             handed,
             None if untold is None else Jsonb(untold),
+            noted,
             now,
         ),
     )
@@ -1295,7 +1369,7 @@ def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]
 
 _STATE_COLUMNS = (
     "state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched, method,"
-    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold"
+    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold, noted"
 )
 """The columns of `State`, in its order (`_locked`, `_locked_many`)."""
 _LOCKED_MANY = (
@@ -1553,7 +1627,10 @@ def _not_handed(decision: Decision, before: State | None, ordered: State, reason
         ordered=None if before is None else before.ordered,
     )
     if before is None or (before.state, before.reason, before.head_key) != (WAITING, reason, ordered.head_key):
-        decision.events.append((WAITING_EVENT, None, reason, None))
+        noted = _with(_unmarked(_noted(before, ordered.head_key)), reason)
+        decision.state = replace(decision.state, noted=noted)
+        if not _repeats(before, ordered.head_key, reason):  # the hub's own pass may have named a hold in between
+            decision.events.append((WAITING_EVENT, None, reason, None))
 
 
 def _unhandable(connection: Connection, link: Link, found: hubfacts.Kept, memo: Prefetched) -> str | None:
@@ -1773,6 +1850,52 @@ def _settled(
     return _unhandable(connection, link, found, memo) == state.reason
 
 
+def _holds_draft(state: State | None, read: reads.Read) -> bool:
+    """Whether the state names what holds the draft (`conditions.DRAFT_NAMED`) of exactly the head the reader shows."""
+    if state is None or state.state != WAITING or state.reason not in DRAFT_NAMED:
+        return False
+    return state.head_sha is not None and state.head_sha == read.head_sha
+
+
+def name_wait(connection: Connection, key: Key, before: State | None, *, now: datetime, known: Prefetched) -> bool:
+    """Name why the link waits, without a device's report (ADR-695, addendum of 2026-12-31): the hub's own pass keeps no
+    decision that is only a wait (`hubdecide._decide_one`), so the reason it would show was lost with it. Stores the
+    reason, the head and nothing else of `before`, the state the caller locked: no mark that a task was told, no
+    Ready, no start of the checks and no attempt; the facts of a refused attempt stay. One audit row per head and
+    reason (`State.noted`); a refused attempt is audited as such already. Nothing without fresh facts, for a link that
+    is no candidate or awaits an outcome, for a head that misses nothing, and nothing is written while the reason
+    stays. `known`: what the hub keeps of the link (`prefetch`). Whether something was written."""
+    kept, found = known.kept.get(key), known.links.get(key)
+    if kept is None or found is None:
+        return False
+    link = _of_pull(replace(found, state=before), kept)
+    if not link.candidate or link.outcome_pending:
+        return False
+    facts = hubfacts.facts_of(kept, link.conditions, records=kept.in_scope and review_columns.records())
+    state = replace(before or State(WAITING), classed=link.by_class)
+    after = _at_head(state, facts)
+    missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
+    why = None
+    if missing is not None:
+        reason = shown_reason(facts, link.conditions, now, missing)
+        why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None
+    elif _refused_on(after, facts):
+        reason = REFUSED
+    else:
+        return False
+    if (state.head_key, state.reason, state.class_reason) == (facts.head_key, reason, why):
+        return False
+    noted = _noted(state, facts.head_key)
+    named = reason == REFUSED or _wait_key(reason, why) in noted
+    if not named:
+        noted = _with(noted, _wait_key(reason, why))
+    after = replace(after, state=WAITING, reason=reason, class_reason=why, detail=None, noted=noted or None)
+    _write(connection, key, before, after, now)
+    if not named:
+        _audit(connection, link, Scope(None, None), (WAITING_EVENT, None, reason, None), facts=facts, now=now)
+    return True
+
+
 def _decided(
     connection: Connection,
     key: Key,
@@ -1810,6 +1933,10 @@ def _decided(
     if facts is None:
         read = prefetched.reads.get(key, reads.NOT_TIED)
         unread = reads.reason_of(read, ordered=link.merge_order is not None)
+        if unread[0] == "draft" and _holds_draft(decision.state, read):
+            # the reader's row knows only that it is a draft: what held this head by its last facts stays shown until
+            # the facts are built again
+            return None
     _facts(decision, link, facts, now, unread, records=records)
     if decision.ordered is not None:
         # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on

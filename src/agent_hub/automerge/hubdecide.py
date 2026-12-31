@@ -41,7 +41,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
   head is never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695
   section 7).
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
-  alone delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
+  alone delivers is marked delivered. Only why the link waits is stored afterwards in the same transaction, with one
+  audit row per head and reason (`store.name_wait`, ADR-695 addendum of 2026-12-31): its page names what holds it
+  without a device's report. The links of a pull request no pass selects are named after a build that changed it
+  (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
   task, while this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch
   `hub_self_merge` is on (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts
@@ -1031,6 +1034,8 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
                 _dropped(key, answer, events)
                 raise _Undo
     except _Undo:
+        # nothing of the decision is kept, but why the link waits is shown at once (`store.name_wait`)
+        store.name_wait(connection, key, before, now=now, known=prefetched)
         return None
     return events
 
@@ -1045,16 +1050,83 @@ READY_JOB = "prflow.ready"
 def _decided(pool: Any, key: Key, now: datetime, tried: list[bool], *, patient: bool) -> list[str] | None:
     """`_decide_one` in a transaction of its own; `patient`: again after each wait of `PATIENCE` while another
     transaction holds the audit lock or the link's row."""
+    return _patiently(pool, lambda connection: _decide_one(connection, key, now, tried), patient=patient)
+
+
+def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) -> T:
+    """`work` in a transaction of its own (`_decided`, `name_waits`)."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
 
     for wait in PATIENCE if patient else ():
         try:
             with transaction(pool) as connection:
-                return _decide_one(connection, key, now, tried)
+                return work(connection)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             time.sleep(wait)  # outside the transaction: nothing is held meanwhile
     with transaction(pool) as connection:
-        return _decide_one(connection, key, now, tried)
+        return work(connection)
+
+
+_UNNAMED: dict[Pull, None] = {}
+"""The pull requests whose links `name_waits` could not name while another transaction held a lock, the oldest first:
+the next sweep names them (`_name_left`). Memory only, under `_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there
+or by a restart is named by its next changed build or a device's report."""
+
+
+def _name_one(connection: Connection, key: Key, now: datetime) -> bool:
+    """`store.name_wait` of one link with the locks of `_decide_one`, none of them waited for."""
+    if connection.execute(_KEY_SHARE, key).fetchone() is None:
+        return False
+    try_audit_lock(connection)
+    known = store.prefetch(connection, [key], now)
+    return store.name_wait(connection, key, known.locked.get(key), now=now, known=known)
+
+
+def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool = False, passed: bool = False) -> int:
+    """Name why the links of `pulls` wait after a build that changed them, for the pull requests no pass decides - one
+    with a red check or a merge blocker of Review 2 is not finished (`_FINISHED_PULLS`) -, so their pages show it
+    without a device's report (`store.name_wait`: it decides, orders and tells nothing). `passed`: a pass just read
+    them (`decide_finished` with `pulls`), so those in the waiting list are named or due already. The links that
+    changed."""
+    if not merging_policy.hands_over():
+        return 0
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
+
+    with _WAITING_LOCK:
+        wanted = [pull for pull in dict.fromkeys(pulls) if not (passed and pull in WAITING)]
+    if not wanted:
+        return 0
+    now = clock()
+    of = {"repos": [pull[0] for pull in wanted], "numbers": [pull[1] for pull in wanted], "limit": SCAN_LIMIT}
+    with transaction(pool) as connection:
+        connection.execute(NO_JIT)
+        rows = connection.execute(_LINKS_OF, of).fetchall()
+    named = 0
+    for wg, epoch, tag, _turn, repo, number in rows:
+        key = (str(wg), int(epoch), str(tag))
+        try:
+            named += _patiently(pool, lambda connection, key=key: _name_one(connection, key, now), patient=patient)
+        except (AuditHeld, psycopg.errors.LockNotAvailable):
+            _unnamed((repo, int(number)))
+    return named
+
+
+def _unnamed(pull: Pull) -> None:
+    """Keep `pull` for the next sweep (`_UNNAMED`)."""
+    with _WAITING_LOCK:
+        _UNNAMED[pull] = None
+        while len(_UNNAMED) > WAITING_MAX:
+            del _UNNAMED[next(iter(_UNNAMED))]
+
+
+def _name_left(pool: Any, clock: Any) -> int:
+    """Name the links an earlier call met a lock at (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; no statement
+    without any."""
+    with _WAITING_LOCK:
+        left = list(itertools.islice(_UNNAMED, SCAN_LIMIT))
+        for pull in left:
+            del _UNNAMED[pull]
+    return name_waits(pool, clock, left) if left else 0
 
 
 def wake_writers(events: Collection[str]) -> None:
@@ -1275,4 +1347,6 @@ def _decide_unlinked(transaction: Opener, pool: Any, now: datetime, pulls: Colle
 
 def sweep(context: Any) -> int:
     """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
-    return decide_finished(context.pool, context.clock)
+    handed = decide_finished(context.pool, context.clock)
+    _name_left(context.pool, context.clock)
+    return handed

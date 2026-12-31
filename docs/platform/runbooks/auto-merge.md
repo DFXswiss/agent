@@ -387,6 +387,15 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Shown: `no_change_yet`
   - Meaning: the head changes no file against its base, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-29)
   - Remedy: the task's session pushes the change, and the new head is reviewed; a pull request that needs none is closed
+- Shown: `heavy_rows`
+  - Meaning: the draft is held only by the rows of its heavy runs: one is open or red, or the check `heavy test rows` has no result yet (ADR-3478)
+  - Remedy: the task runs the heavy runs its change needs and enters their results; the hub then marks the draft ready
+- Shown: `summary_missing`
+  - Meaning: the text of the draft lacks a summary block its repository requires
+  - Remedy: the task adds it with `github.update_pull_request`
+- Shown: `draft`
+  - Meaning: nothing the hub knows holds the draft any more (ADR-695, addendum of 2026-12-31)
+  - Remedy: nothing to do, the hub marks it ready; when it stays, read the log line `ready not recorded` or `ready dropped` above
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")

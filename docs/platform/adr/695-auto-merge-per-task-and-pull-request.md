@@ -1162,6 +1162,31 @@ It now counts a link only while the hub can act on it (contracts/changes/PULLS-L
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.
 
+## Addendum of 2026-12-31: a draft names what holds it
+
+On 2026-12-31 eight finished pull requests showed only the reason `draft`, and all of them still owed the rows of the heavy runs.
+The hub was right to hold them, but `draft` comes before most conditions, so nobody saw why.
+
+A draft now shows the one thing that keeps the hub from marking it ready (`agent_hub.automerge.conditions.draft_reason`); `draft` itself stays only while nothing does.
+Of several the first in this order is named, always the same:
+
+1. what no work on the head lifts: `fork`, `release_base`, `base_not_allowed`;
+2. a person's hold: `draft_hold`;
+3. the steps in the order they are done: `review1`, `review2` with a merge blocker, `checks`, `heavy_rows`, `review2` that is still missing;
+4. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`.
+
+`heavy_rows` and `summary_missing` are new words for two holds that had none; they are no condition of a merge.
+What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`, `earlier_open`, `no_change_yet`) is shown as before.
+
+- Only what is stored and shown changes: Ready, the start of the light checks, the notices to the task and the merge are still decided on the first missing condition.
+- The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
+  It writes nothing while the reason stays, marks no notice as told and orders nothing.
+- Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
+- The page and the agent tool add what comes next and who does it: the hub, the task or a person.
+  A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again.
+
+Data: hub migration `20261231064218_auto_merge_draft_holds` adds the two reasons and the column `noted`; no row changes.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →
