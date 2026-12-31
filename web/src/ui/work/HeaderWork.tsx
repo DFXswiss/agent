@@ -505,7 +505,8 @@ function CreateButton({ org }: { readonly org: string }) {
 
 export default function HeaderWork({ org }: { readonly org: string }) {
   return (
-    <div className="flex min-w-0 items-center gap-2" data-testid="work.header">
+    // its controls have fixed widths, so it never shrinks: a narrower box would let them lie over their neighbours
+    <div className="flex shrink-0 items-center gap-2" data-testid="work.header">
       <div className="max-sm:hidden">
         <SearchBox org={org} />
       </div>

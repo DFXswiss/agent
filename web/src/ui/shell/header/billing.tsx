@@ -41,7 +41,8 @@ export function CreditBadge() {
   return (
     <Link
       to={`/o/${encodeURIComponent(org)}/billing`}
-      className={`flex h-11 w-11 min-w-0 items-center justify-center px-2 py-2 sm:w-auto sm:max-w-40 ${
+      // from `sm` as wide as its words; the grid column lets a bar without room cut them, down to a touch target
+      className={`flex h-11 w-11 min-w-11 items-center justify-center px-2 py-2 sm:grid sm:w-auto sm:max-w-40 sm:grid-cols-[minmax(0,max-content)] ${
         billing.exhausted ? 'font-semibold text-red-700' : ''
       }`}
       aria-label={label}

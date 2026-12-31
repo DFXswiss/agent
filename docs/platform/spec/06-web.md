@@ -1105,15 +1105,19 @@ A tile is a count of the hub and as a whole the link to the page that lists what
 It shows, in this order, and nothing else:
 
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
-2. the filter line (`home.filters`, `PeriodFilter.tsx`): the one period of the page, "Time range" with 1 h, 5 h, 24 h, 7 d, 30 d and 90 d (`home.period.<range>`), in the address as `?range=`, 24 hours without it;
-3. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
-4. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
-5. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
-6. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
-7. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
-8. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
+2. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
+3. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
+4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
+5. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
+6. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
+7. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
-The period of the filter line holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
+The one period of the page (`home.filters`, `PeriodFilter.tsx`) stands in the header directly after the organization switcher ([ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md), §12.3a), on both forms of the start page and on no other page.
+It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Time range", and the choice is in the address as `?range=`, 24 hours without it.
+Where the header leaves 27rem it is the segmented control (`home.period.<range>`).
+With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
+There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
+It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
 On other pages the charts keep a range switch of their own.
 "My subscriptions" holds its choice in the page alone: it is not in the address, and the page starts with 24 hours again when it is opened anew.
@@ -1836,17 +1840,17 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
-  2. the filter line with the one period of the page (`home.filters`, `?range=`), as on Home;
-  3. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
-  4. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
-  5. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
-  6. the card "Model availability" (`home.availability`), as on Home:
+  2. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
+  3. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  4. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
+  5. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
      - the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
      - the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
-  7. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
-  8. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
+  6. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
+  7. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
 
+  The one period of the page (`home.filters`, `?range=`) stands in the header after the organization switcher, as on Home.
   The page opens with six figures (C14): the first tile and the five tiles of the organization card; "Model availability" is a card of its own, not part of the summary.
   The situations of the open tasks stand only on their sub-page, which "Situations" opens.
 
@@ -7648,6 +7652,9 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   It holds the brand (the 22 px logo and "Agent" in 18 px bold), the entries as rows of 36 px with a 16 px icon (18 px on the rail) and the current entry on `blue-50`, the workgroups below their sentence-case group label (the default workgroup first, then by name), and at its foot the person with the initials, the own name and the organization, leading to `/settings`.
   A count of an entry is a quiet monospace count, left out on the rail; Home's own badge keeps its look.
   The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name, on the token `ghost-surface`: the surface, one step lighter in the dark theme) and the credit, the bell (from `md`) and the account entry at its right.
+  Directly after the switch stands the place of the open page (`ui/shell/PageTools.tsx`, `shell.header.page`, [ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md)): the one control that sets the whole page, today the period of the start page (§4.0), and nothing on a page without one.
+  The place takes the width the other parts leave, at least 68 px, and is a size container, so its control picks its form by the available width.
+  Where the bar is too narrow, the name in the switch is cut, and from `sm` the words of the credit too, each down to 44 px; the bar never wraps, and its parts never overlap.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
   Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
   The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).
@@ -8031,7 +8038,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - #: C14
   - Criterion: A landing page opens with its summary: at most six figures that answer the page's main question, then the overview list.
     Exception by the owner's order of 2026-12-19: the open pull request overview opens with its chart "Open pull requests over time", and its summary follows directly (ADR-796 §10, ADR-1516 §8).
-    The start page `/o/:org` is an overview only and has no overview list: its filter line stands above its summary, and its own numbers follow as tiles (§4.0, ADR-3861).
+    The start page `/o/:org` is an overview only and has no overview list: its period stands in the header, its summary follows its head directly, and its own numbers follow as tiles (§4.0, ADR-3861, ADR-4707).
 - #: C15
   - Criterion: A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`).
     It holds on every page of the web client, on landing pages, sub-pages and in dialogs.

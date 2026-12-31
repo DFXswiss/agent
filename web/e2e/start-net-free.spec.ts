@@ -7,7 +7,9 @@
 // measured subscription are in `e2e/devices/start-net-free.spec.ts` (the device double logs it in and measures it).
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
-import { axeViolations } from './helpers/layout-checks.ts';
+import type { Page } from '@playwright/test';
+import { choosePeriod } from './helpers/home.ts';
+import { axeViolations, horizontalOverflow, settled } from './helpers/layout-checks.ts';
 import { onboard } from './helpers/onboard.ts';
 
 test.describe('with the switch on', () => {
@@ -43,8 +45,59 @@ test.describe('with the switch on', () => {
     await page.getByTestId('home.situations').click();
     await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation$`));
     await expect(page.getByTestId('overview')).toBeVisible();
+    // the period belongs to the start page and went with it (ADR-4707)
+    await expect(page.getByTestId('home.filters')).toHaveCount(0);
+  });
+
+  test('the period stands in the header beside a long organization name at every width', async ({ page, baseURL }) => {
+    await addAuthenticator(page);
+    await onboard(page, { origin: baseURL!, name: 'Maximiliana Alexandra von Hohenzollern', code: false });
+    await expect(page.getByTestId('home.netfree')).toBeVisible();
+    for (const width of [1600, 1440, 1280, 1000, 820, 640, 390, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      await settled(page);
+      expect(await headerProblems(page), `${width} px`).toEqual([]);
+      expect(await horizontalOverflow(page), `${width} px`).toBeNull();
+      // all ranges side by side where the header has the room beside the name, else the button with the chosen one
+      await expect(page.getByTestId('home.period.open')).toBeVisible({ visible: width < 1600 });
+      await expect(page.getByTestId('home.period.wide')).toBeVisible({ visible: width === 1600 });
+    }
+    // with the keyboard: directly after the switcher, the arrow keys choose, Escape closes with the focus back
+    const button = page.getByTestId('home.period.open');
+    await page.getByTestId('org-switcher.current').focus();
+    await page.keyboard.press('Tab');
+    await expect(button).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('home.period.menu.24h')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page).toHaveURL(/[?&]range=7d(&|$)/);
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+    await expect(button).toHaveText('7 days');
+    await choosePeriod(page, '90d');
+    await expect(page).toHaveURL(/[?&]range=90d(&|$)/);
+    await expect(page.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '90d');
   });
 });
+
+/** What is wrong with the header: its height, a control outside of it, or one that starts before the last one ends. */
+function headerProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>('[data-testid="shell.header"]')!;
+    const bar = header.getBoundingClientRect();
+    const problems = bar.height === 64 ? [] : [`the bar is ${bar.height} px high`];
+    let end = bar.left;
+    for (const control of header.querySelectorAll<HTMLElement>('button, a[href], input')) {
+      const box = control.getBoundingClientRect();
+      if (box.width <= 1 || !control.checkVisibility()) continue;
+      const name = control.dataset.testid ?? control.textContent;
+      if (box.left < end - 0.5) problems.push(`${name} starts at ${box.left}, before ${end}`);
+      if (box.right > bar.right + 0.5 || box.top < bar.top || box.bottom > bar.bottom) problems.push(`${name} is outside`);
+      end = box.right;
+    }
+    return problems;
+  });
+}
 
 test.describe('with the switch off', () => {
   test.use({ startNetFree: false });

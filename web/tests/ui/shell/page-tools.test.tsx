@@ -1,0 +1,208 @@
+// The place of the open page in the header (ADR-4707, 06-web.md sections 4.0 and 12.3a): the period of the start page
+// stands directly after the organization switcher, in both forms of that page and on no other one; the choice, its
+// address and its reload are those of before; the compact form is one button with the chosen range and a menu of the
+// same ranges. The real app over the simulated hub; the widths that pick a form are measured in the browser
+// (`e2e/start-net-free.spec.ts`), as jsdom lays nothing out.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { preparePrivateOrg } from '../../../src/core/account/genesis';
+import { signIn } from '../../../src/core/account/login';
+import { register } from '../../../src/core/account/register';
+import { START_NET_FREE } from '../../../src/core/work/features';
+import { preloadScreens } from '../../../src/ui/lazy/screen';
+import { appRoutes, createAppRouter } from '../../../src/ui/router';
+import { PeriodFilter, usePeriod } from '../../../src/ui/screens/home/PeriodFilter';
+import { App } from '../../../src/ui/shell/App';
+import { PageTools, PageToolsSlot } from '../../../src/ui/shell/PageTools';
+import { ORIGIN } from '../../core/account/hub';
+import { address, mount } from '../calm/harness';
+import { makeApp } from '../harness';
+
+type Made = Awaited<ReturnType<typeof makeApp>>;
+
+const routers: { dispose: () => void }[] = [];
+function closeAll() {
+  cleanup();
+  for (const router of routers.splice(0)) router.dispose();
+  window.history.replaceState(null, '', '/');
+}
+beforeEach(() => preloadScreens());
+afterEach(closeAll);
+
+/** A signed-in user with an organization, on a hub with the start page of net free on or off. */
+async function signedIn(netFree: boolean): Promise<{ made: Made; org: string }> {
+  const made = await makeApp();
+  made.auth.prf = true;
+  const invite = made.hub.addInvite();
+  const registration = await register(made.app.anon, made.auth, invite);
+  const login = await signIn({ anon: made.app.anon, credentials: made.auth, origin: ORIGIN });
+  await made.app.begin(login);
+  await made.app.unlock(registration.identity);
+  await made.app.uploadPasskeySlot(login, registration.identity);
+  const prepared = await preparePrivateOrg({
+    userId: registration.userId,
+    identity: registration.identity,
+    displayName: 'Ada',
+    locale: 'en',
+    platformInviteId: await made.hub.idOf(invite),
+  });
+  await made.app.client.request('POST', '/v1/orgs', { body: prepared.body });
+  await made.app.installOrg(prepared);
+  made.app.store.update('config', (config) => ({
+    ...config,
+    config: { ...config.config, features: { [START_NET_FREE]: netFree } } as never,
+  }));
+  return { made, org: prepared.org };
+}
+
+/** Opens `path` in the browser with the router the app makes for itself. */
+function open(made: Made, path: string) {
+  window.history.replaceState(null, '', path);
+  const router = createAppRouter(appRoutes(), () => made.app.store.getState().me.profile);
+  routers.push(router);
+  render(<App env={{ app: made.app, credentials: made.auth, origin: ORIGIN }} languages={['en']} router={router} />);
+  return router;
+}
+
+const FORMS = [
+  { form: 'Home', netFree: false, page: 'home.screen' },
+  { form: 'the start page of net free', netFree: true, page: 'home.netfree' },
+];
+
+describe('the period of the start page in the header', () => {
+  it.each(FORMS)('stands after the organization switcher, and $form has no row for it', async ({ netFree, page }) => {
+    const { made, org } = await signedIn(netFree);
+    open(made, `/o/${org}`);
+    const main = await screen.findByTestId(page);
+    const filter = screen.getByTestId('home.filters');
+    const place = screen.getByTestId('shell.header.page');
+    expect(screen.getAllByTestId('home.filters')).toHaveLength(1);
+    expect(place).toContainElement(filter);
+    expect(main).not.toContainElement(filter);
+    // the first tile follows the head of the page directly
+    expect(screen.getByTestId('home.head').nextElementSibling).toBe(screen.getByTestId('home.deploys.first'));
+    // directly after the switcher and before the other items, for the eye as for the Tab key
+    expect(screen.getByTestId('shell.header.start')).toContainElement(screen.getByTestId('org-switcher.current'));
+    expect(screen.getByTestId('shell.header.start').nextElementSibling).toBe(place);
+    expect(place.nextElementSibling).toBe(screen.getByTestId('shell.header.items'));
+    // the bar keeps its height, and the place its width of what is left
+    expect(screen.getByTestId('shell.header')).toHaveClass('h-16');
+    expect(place).toHaveClass('flex-1', '[container-type:inline-size]', 'empty:hidden');
+  });
+
+  it.each(FORMS)('sets the address and the charts of $form, and a reload keeps it', async ({ netFree, page }) => {
+    const { made, org } = await signedIn(netFree);
+    const router = open(made, `/o/${org}`);
+    await screen.findByTestId(page);
+    expect(screen.getByTestId('home.period.24h')).toHaveAttribute('aria-checked', 'true');
+    expect(await screen.findByTestId('subscriptions.hours')).toHaveAttribute('data-range', '24h');
+    fireEvent.click(screen.getByTestId('home.period.7d'));
+    expect(router.state.location.search).toBe('?range=7d');
+    await waitFor(() => expect(screen.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '7d'));
+    const link = window.location.pathname + window.location.search;
+    closeAll();
+    open(made, link);
+    await screen.findByTestId(page);
+    expect(screen.getByTestId('home.period.7d')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('home.period.open')).toHaveTextContent(/^7 days$/);
+  });
+
+  it('goes with the page and comes back with it', async () => {
+    const { made, org } = await signedIn(false);
+    const router = open(made, `/o/${org}?range=30d`);
+    await screen.findByTestId('home.screen');
+    await act(async () => router.navigate(`/o/${org}/workgroups`));
+    await screen.findByTestId('workgroups.screen');
+    // nothing is left in the bar, and an empty place takes no room (`empty:hidden`)
+    expect(screen.getByTestId('shell.header.page')).toBeEmptyDOMElement();
+    act(() => window.history.back());
+    await screen.findByTestId('home.screen');
+    expect(screen.getByTestId('shell.header.page')).toContainElement(screen.getByTestId('home.filters'));
+    expect(screen.getByTestId('home.period.30d')).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('the place of the page', () => {
+  it('shows nothing until the header has it, and leaves the control in the page without a shell', () => {
+    const view = mount(
+      <PageToolsSlot.Provider value={null}>
+        <PageTools>control</PageTools>
+      </PageToolsSlot.Provider>,
+    );
+    expect(view.container).not.toHaveTextContent('control');
+    view.update(<PageTools>control</PageTools>);
+    expect(view.container).toHaveTextContent('control');
+  });
+});
+
+function Period() {
+  const [period, setPeriod] = usePeriod();
+  return (
+    <>
+      <PeriodFilter period={period} onPeriod={setPeriod} />
+      <button type="button" data-testid="after">
+        after
+      </button>
+    </>
+  );
+}
+
+describe('the compact form of the period', () => {
+  const button = () => screen.getByTestId('home.period.open');
+  const menu = () => screen.queryByTestId('home.period.menu');
+
+  it('is a button with the chosen range, named like the segmented control, that opens the same ranges', () => {
+    mount(<Period />, 'de', '/page?range=30d');
+    expect(button()).toHaveTextContent(/^30 Tage$/);
+    expect(button()).toHaveAccessibleName('Zeitraum: 30 Tage');
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    // a touch target on a phone, the height of the switcher from `md`
+    expect(button()).toHaveClass('h-11', 'min-w-11', 'md:h-9');
+    expect(menu()).toBeNull();
+    fireEvent.click(button());
+    expect(button()).toHaveAttribute('aria-expanded', 'true');
+    expect(menu()).toHaveAttribute('id', button().getAttribute('aria-controls'));
+    const group = within(menu()!).getByRole('radiogroup', { name: 'Zeitraum' });
+    expect(group).toHaveClass('flex-col');
+    const words = (radios: HTMLElement[]) => radios.map((radio) => radio.textContent);
+    expect(words(within(group).getAllByRole('radio'))).toEqual(
+      words(within(screen.getByTestId('home.period.wide')).getAllByRole('radio')),
+    );
+    expect(screen.getByTestId('home.period.menu.30d')).toHaveFocus();
+    fireEvent.click(button());
+    expect(menu()).toBeNull();
+  });
+
+  it('chooses with the arrow keys, and Escape closes it with the focus back on the button', () => {
+    mount(<Period />);
+    fireEvent.keyDown(button(), { key: 'Escape' });
+    expect(menu()).toBeNull();
+    fireEvent.click(button());
+    expect(screen.getByTestId('home.period.menu.24h')).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(address()).toBe('/page?range=7d');
+    expect(screen.getByTestId('home.period.menu.7d')).toHaveFocus();
+    expect(button()).toHaveTextContent(/^7 days$/);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(menu()).toBeNull();
+    expect(button()).toHaveFocus();
+    expect(address()).toBe('/page?range=7d');
+  });
+
+  it('closes on a chosen range and when the focus leaves it, not on a press beside the ranges', () => {
+    mount(<Period />);
+    fireEvent.click(button());
+    // a press inside takes no focus away
+    expect(fireEvent.mouseDown(menu()!)).toBe(false);
+    fireEvent.click(menu()!);
+    expect(menu()).not.toBeNull();
+    fireEvent.click(screen.getByTestId('home.period.menu.90d'));
+    expect(address()).toBe('/page?range=90d');
+    expect(menu()).toBeNull();
+    expect(button()).toHaveFocus();
+    fireEvent.click(button());
+    act(() => screen.getByTestId('after').focus());
+    expect(menu()).toBeNull();
+    expect(screen.getByTestId('after')).toHaveFocus();
+  });
+});

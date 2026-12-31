@@ -19,6 +19,8 @@ export function RangeSwitch(props: {
   readonly label?: string;
   /** A range in words (default: the monitoring's words of its ranges). */
   readonly text?: (id: string) => string;
+  /** The ranges one below the other, for a menu (default: side by side). */
+  readonly stacked?: boolean;
 }) {
   const { t } = useI18n();
   const { ranges, value, onChange } = props;
@@ -42,7 +44,9 @@ export function RangeSwitch(props: {
     <div
       role="radiogroup"
       aria-label={props.label ?? t('monitoring.range.label')}
-      className="inline-flex w-max max-w-full shrink-0 grow-0 flex-wrap self-start rounded bg-gray-100 p-0.5"
+      className={`inline-flex w-max max-w-full shrink-0 grow-0 self-start rounded bg-gray-100 p-0.5 ${
+        props.stacked === true ? 'flex-col' : 'flex-wrap'
+      }`}
       onKeyDown={keys}
     >
       {ranges.map((item, index) => (
