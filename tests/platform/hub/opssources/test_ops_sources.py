@@ -409,7 +409,8 @@ def test_a_report_and_the_list_run_few_statements(watch: Watch, monkeypatch: pyt
     for token in tokens:
         assert send(watch, token, host(watch)).status_code == 200
     assert operator.browser.get(PATH).status_code == 200
-    made = [entry for entry in found.snapshot().statements if "hub.ops_" in entry.shape.text]
-    reports = sum(entry.count for entry in made if REPORTS in entry.owner)
-    lists = sum(entry.count for entry in made if PATH in entry.owner)
+    made = found.snapshot().statements
+    reports = sum(entry.count for entry in made if REPORTS in entry.owner and "hub.ops_" in entry.shape.text)
+    listed = timing.shape_of(store.LISTED).digest  # its shown text ends before its first table
+    lists = sum(entry.count for entry in made if PATH in entry.owner and entry.shape.digest == listed)
     assert (reports, lists) == (2 * len(tokens), 1)  # the token and the row; the list whatever its length

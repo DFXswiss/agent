@@ -5,7 +5,8 @@ backup.
 **Outbound rules** (`fetch`): `https` only; the name is resolved once and every address it has must be a public one
 (`public`), then the request goes to exactly that address with the name in `Host` and in the TLS check, so a second
 answer of the name server changes nothing; no redirect is followed, no proxy of the process is used, no secret is sent;
-the whole read ends after `TOTAL_SECONDS`, and an answer of more than `MAX_BODY` bytes is none.
+the whole read ends after `TOTAL_SECONDS`, and an answer of more than `MAX_BODY` bytes or a packed one is
+none.
 
 **What an answer says** (`health_results`, `backup_result`):
 
@@ -121,8 +122,10 @@ async def _read(client: httpx.AsyncClient, origin: str, path: str, resolver: Res
     url = httpx.URL(scheme="https", host=addresses[0], port=port, path=path)
     headers = {"Host": parts.netloc, "Accept": "application/json", "Accept-Encoding": "identity"}
     async with client.stream("GET", url, headers=headers, extensions={"sni_hostname": host}) as response:
+        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            return None  # `aiter_bytes` decodes: a small packed answer could grow far past `MAX_BODY`
         raw = b""
-        async for chunk in response.aiter_raw():
+        async for chunk in response.aiter_bytes():
             raw += chunk
             if len(raw) > MAX_BODY:
                 return None

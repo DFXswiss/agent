@@ -10,6 +10,7 @@
     ["stale_at", "timestamp with time zone"],
     ["changed_at", "timestamp with time zone"]
   ],
+  "primary_key": ["source_id", "kind"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "writer": [

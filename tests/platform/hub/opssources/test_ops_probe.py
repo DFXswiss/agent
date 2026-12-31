@@ -4,6 +4,7 @@ address, sends no secret and takes no long answer, and what each answer of an en
 from __future__ import annotations
 
 import asyncio
+import gzip
 import socket
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -167,6 +168,12 @@ def test_an_answer_that_is_not_the_hub_s_is_unreachable(network: Network, answer
     network(respond)
     assert read() == UNREACHABLE
     assert set(seen) == {"hub-a.example"}  # a redirect is not followed
+
+
+def test_a_packed_answer_is_none_and_is_not_unpacked(network: Network) -> None:
+    packed = gzip.compress(b'{"ok": true}')
+    network(lambda request: httpx.Response(200, headers={"content-encoding": "gzip"}, content=packed))
+    assert read() == UNREACHABLE
 
 
 @pytest.mark.parametrize("failure", [httpx.ConnectError("x"), httpx.ReadTimeout("x"), OSError("x")])

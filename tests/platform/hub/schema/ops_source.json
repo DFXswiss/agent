@@ -9,8 +9,12 @@
     ["created_at", "timestamp with time zone"],
     ["retired_at", "timestamp with time zone"]
   ],
+  "plaintext_allowed": ["token_sha256"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
+    "plaintext_allowed": [
+      "the hash of a reporter's token, never the token (ADR-4755)"
+    ],
     "writer": [
       "retired, never deleted (E-66, ADR-4755)"
     ]
