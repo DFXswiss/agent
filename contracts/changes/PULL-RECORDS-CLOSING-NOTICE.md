@@ -28,7 +28,7 @@ While `pull_records` or the switch of a kind is off the hub stores no record of 
 - `limits.api` of `GET /v1/device/state` is 13.
 - `GET /v1/config` names `features.pull_records_closing` and `features.pull_records_notice` (`api/config.response.json`).
 - Migration `20261223201000_pull_record_codes` adds `codes` and `login` to `hub.pull_record`, their checks and the partial unique index `pull_record_closing_once`.
-- The coordinator writes the `closing` record in the step that orders the closing job; the guard of open pull requests writes a `notice` record with each order and person-wait count.
+- The coordinator writes the `closing` record in the step that closes the head, with a closing job or, since #4711, without one; the guard of open pull requests writes a `notice` record with each order and person-wait count.
 - Check H3h (`agent_hub.operations.notice_records`) stores a session's `notice` record in the accepting transaction.
 - With `records_decide` on as well, nobody posts the closing comment, and the guard's notice asks for the `notice` parameter instead of comments.
 - No route is added; the record reads name the two new columns.

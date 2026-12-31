@@ -20,7 +20,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.capacity import starts
-from agent_hub.events import ordered, paging
+from agent_hub.events import ordered, paging, views
 from agent_hub.health import restarts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_store, routes
@@ -750,6 +750,14 @@ def test_a_parameter_of_another_part_is_refused(watch: Watch) -> None:
         ({"part": "overview", "q": "mini"}, "/q"),
         ({"part": "devices", "state": "online"}, "/state"),
         ({"part": "queue", "device": own, "kind": "org"}, "/kind"),
+        ({"part": "queue", "device": own, "sort": "newest"}, "/sort"),
+        ({"part": "devices", "sort": "newest"}, "/sort"),
+        ({"part": "vms", "sort": "name"}, "/sort"),
+        ({"part": "vms", "dir": "desc"}, "/dir"),
+        ({"part": "vms", "sort": "memory", "dir": "down"}, "/dir"),
+        ({"part": "vms", "sort": "kind", "dir": "asc"}, "/dir"),
+        ({"part": "orgs", "device": own, "sort": "memory"}, "/sort"),
+        ({"part": "orgs", "device": own, "sort": "newest", "dir": "asc"}, "/dir"),
     ]
     for params, pointer in wrong:
         assert refused(reader, PATH, **params) == [pointer], params
@@ -774,6 +782,62 @@ def test_the_vms_are_filtered_and_come_by_kind(watch: Watch) -> None:
         assert ([vm["vm_id"] for vm in found], totals) == ([vm["vm_id"] for vm in expected], {len(expected)})
     found, _ = walk(reader, PATH, "vms", limit=1, part="vms", q=WVM.upper())
     assert [vm["vm_id"] for vm in found] == [WVM]
+
+
+def test_the_vms_come_by_the_share_of_their_memory_in_use(watch: Watch) -> None:
+    """`sort=memory` over the pages of the VMs, a VM without the figure last in both directions; a cursor of one
+    direction, filter or search is none of another."""
+    user = admin(watch)
+    reader, ids = user.browser, scene(watch)
+    watch.sample("vm", ids["agent"], watch.own, age=3, memory=MEMORY, cpus=4)
+    built(reader)
+    order, _ = walk(reader, PATH, "vms", limit=200, part="vms")
+    assert walk(reader, PATH, "vms", limit=1, part="vms", sort="kind") == (order, {len(order)})
+    shares = {vm.get("memory_share") for vm in order}
+    assert None in shares
+    assert len(shares) > 1
+
+    def ranked(vms: list[dict[str, Any]], *, reverse: bool = False) -> list[dict[str, Any]]:
+        known = [vm for vm in vms if vm.get("memory_share") is not None]
+        unknown = [vm for vm in vms if vm.get("memory_share") is None]
+        return sorted(known, key=lambda vm: float(vm["memory_share"]), reverse=reverse) + unknown
+
+    for limit in (1, 2, 200):
+        for direction in ("asc", "desc"):
+            found, totals = walk(reader, PATH, "vms", limit=limit, part="vms", sort="memory", dir=direction)
+            assert (found, totals) == (ranked(order, reverse=direction == "desc"), {len(order)}), direction
+            assert found[0].get("memory_share") is not None
+            assert found[-1].get("memory_share") is None
+    own = [vm for vm in order if vm["device_id"] == watch.own.id]
+    found, totals = walk(reader, PATH, "vms", limit=1, part="vms", sort="memory", device=watch.own.id)
+    assert (found, totals) == (ranked(own), {len(own)})
+    asked = {"part": "vms", "sort": "memory", "dir": "desc", "limit": "1"}
+    cursor = reader.get(PATH, params=asked).json()["next_before"]
+    plain = reader.get(PATH, params={"part": "vms", "limit": "1"}).json()["next_before"]
+    assert None not in (cursor, plain)
+    for wrong in ({"dir": "asc"}, {"device": watch.own.id}, {"group": "work"}, {"state": "running"}, {"q": "vm"}):
+        assert refused(reader, PATH, **{**asked, **wrong, "before": cursor}) == ["/before"], wrong
+    assert refused(reader, PATH, **asked, before=plain) == ["/before"]
+    assert refused(reader, PATH, part="vms", before=cursor) == ["/before"]
+
+
+def test_an_index_of_a_release_before_orders_the_vms_as_well() -> None:
+    """An index stored without the section `vm_memory` gives the same order from the rows themselves."""
+    devices, vms = _estate()
+    for number, vm in enumerate(vms):
+        vm["memory_share"] = None if number % 4 == 0 else (number * 7 % 5) / 10
+    body: dict[str, Any] = {"devices": devices, "vms": vms, "orgs": [], "images": []}
+    answer, places = fleet.encoded(body)
+    stored = fleet_pages.prepared(body, places, [])
+    head, *texts = stored.split(b"\n")
+    names = json.loads(head)
+    place = names.index("vm_memory")
+    del names[place], texts[place]
+    before = fleet_pages.Index(answer, b"\n".join((json.dumps(names).encode(), *texts)))
+    index = fleet_pages.Index(answer, stored)
+    assert before.vm_memory == index.vm_memory == index["vm_memory"]
+    assert [rank < 0 for rank in index.vm_memory] == [vm["memory_share"] is None for vm in vms]
+    assert set(index.vm_memory) == {-1, 0, 1, 2, 3, 4}
 
 
 def test_the_summary_holds_the_figures_alone(watch: Watch) -> None:
@@ -852,6 +916,14 @@ def test_the_organizations_of_a_device_are_read_by_pages(watch: Watch) -> None:
     assert device["orgs_total"] == len(every) > fleet.ORG_IDS_MAX
     found, totals = walk(reader, PATH, "orgs", limit=50, **path)
     assert ([org["org_id"] for org in found], totals) == (every, {len(every)})
+    assert walk(reader, PATH, "orgs", limit=50, sort="oldest", **path) == (found, totals)
+    assert walk(reader, PATH, "orgs", limit=50, sort="newest", **path) == (found[::-1], totals)
+    asked = {**path, "limit": "1"}
+    own_order = reader.get(PATH, params=asked).json()["next_before"]
+    turned = reader.get(PATH, params={**asked, "sort": "newest"}).json()["next_before"]
+    assert refused(reader, PATH, **asked, before=turned) == ["/before"]
+    assert refused(reader, PATH, **asked, sort="newest", before=own_order) == ["/before"]
+    assert refused(reader, PATH, **{**asked, "device": watch.shared.id}, sort="newest", before=turned) == ["/before"]
     whole = {org["org_id"]: org for org in reader.get(PATH).json()["orgs"]}
     assert [org for org in found if org["org_id"] in whole] == [whole[org] for org in every if org in whole]
     for before in ("x", ordered.cursor(("x",)), ordered.cursor((1,))):
@@ -860,11 +932,22 @@ def test_the_organizations_of_a_device_are_read_by_pages(watch: Watch) -> None:
     assert refused(reader, PATH, kind="org", **path) == ["/kind"]
     for user in (watch.admin, watch.member):
         assert user.browser.get(PATH, params=path).status_code == 403
-    unknown = reader.get(PATH, params={**path, "device": watch.member.id}).json()
-    assert (unknown["orgs"], unknown["next_before"], unknown["total"]) == ([], None, 0)
+    absent = {**path, "device": watch.member.id}
+
+    def nothing_of(asked: dict[str, str], others: str) -> None:
+        """A device the answer does not list gives no organization, and refuses a wrong cursor as every device does."""
+        fitting = ordered.cursor((views.NEWEST, asked["device"], every[0]))
+        for given in ({}, {"before": own_order}, {"sort": "newest"}, {"sort": "newest", "before": fitting}):
+            empty = reader.get(PATH, params={**asked, **given}).json()
+            assert (empty["orgs"], empty["next_before"], empty["total"]) == ([], None, 0), given
+        for wrong in ("x", ordered.cursor(("x",)), others):
+            assert refused(reader, PATH, **asked, before=wrong) == ["/before"]
+            assert refused(reader, PATH, **asked, sort="newest", before=wrong) == ["/before"]
+
+    nothing_of(absent, turned)
     watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", own)
     laid(reader)
-    assert reader.get(PATH, params=path).json()["orgs"] == []
+    nothing_of(path, ordered.cursor((views.NEWEST, watch.member.id, every[0])))
 
 
 def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:

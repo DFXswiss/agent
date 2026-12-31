@@ -117,11 +117,17 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   for at most 15 minutes (ADR-1417, addendum of 2026-12-23).
   Only two heads wait so (ADR-1417, addendum "A review needs no fresh read"): one whose last answer was a conflict, for which the session then merges the base, and one without any answer, whose review the hub then orders.
   A finished pull request waits with `person_merge` when only a person can make it Ready or merge it, and with `earlier_open` while an earlier one of its line `Merge order` is open (ADR-3371).
-  It waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
+  The head of a fork waits in `checks` with `fork_head` for at most 15 minutes while the hub leads, then with `person_merge`: only a person may start its light checks (ADR-1417, addendum "A branch in a fork gets no light checks from the hub").
+  A finished pull request waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
   What a session can remove is a job `ask` at once, and `ready_pending` or `merge_pending` lasts at most one hour before that job comes, counted after the quiet time of a link where there is one.
+  A merge request of the head that waits or runs holds that hour, and its end starts it again, both at most six hours; a link whose merge the hub stopped at the head is a job at once (`merge_stopped`).
+  Of pull requests that name each other in a ring as earlier ones, the newest one the hub leads gets the job to correct its text (`merge_order_ring`); one that may never finish is passed over (ADR-3371 point 5).
+  A finished draft that the hub does not make Ready itself because only a person merges it, or because requested changes stand whose jobs were given, gets the job `closing` once, whose session requests Ready (ADR-3371 point 7).
+  While the facts of a finished head are only stale, it stays in `done` with their read reason, and that time does not count to the hour.
   The wait of a pull request for a person (`agent_hub.personwaits`) holds only Ready and the merge: every job before them comes as without it, and the finished head waits with `person_wait` (ADR-3398).
   While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
+  The reason `step_failed` names a decision of the hub that failed three times in a row, with the class of the error in `error`; it is written once, and the first decision that works ends it (ADR-1417, addendum "One failing pull request stops no other").
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
@@ -201,7 +207,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   link's reason (`hub.auto_merge_state`, 02-data-model.md §2.4) and, when none is missing, orders a merge (`attempt`)
   that the device carries out at exactly the head and facts the hub decided on.
   Three refusals of one head stop it
-  (`stopped`) until a person sets the link again.
+  (`stopped`) until a person sets the link again or a new head comes.
 
 ## 9. Open
 

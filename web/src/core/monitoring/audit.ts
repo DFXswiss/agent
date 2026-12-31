@@ -10,6 +10,7 @@
 // An actor `main_agent` / `subagent` is a session (ADR-095 section 4); the page's `actors` map names its task and the
 // handles the hub computed (`agentActor`), from which the view writes "Main agent <name> #42 on behalf of <person>".
 import { formatTime } from '../encoding/time';
+import type { HubView } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 
@@ -788,11 +789,18 @@ export function filterQuery(filters: AuditFilters): string {
 }
 
 /** `GET /v1/orgs/{org}/audit` for a page with every filter (`before`: the cursor of the previous page), at most
- *  `limit` rows. */
-export function auditTarget(org: string, filters: AuditFilters, before: string | null, limit = AUDIT_PAGE): string {
+ *  `limit` rows; `sort`: the newest or the oldest first (LISTS-VIEWS-DEVICES), absent for a hub that knows no order. */
+export function auditTarget(
+  org: string,
+  filters: AuditFilters,
+  before: string | null,
+  limit = AUDIT_PAGE,
+  sort?: HubView['sort'],
+): string {
   const query = new URLSearchParams(filterQuery(filters));
   query.set('limit', String(limit));
   if (before !== null) query.set('before', before);
+  if (sort !== undefined) query.set('sort', sort);
   return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
 }
 

@@ -12,13 +12,17 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    False), a refused step raises `TransitionRefused` with the hub's and the reported state (`400 request_invalid`: the
    outbox acknowledges such an item as `rejected` and names the hub's state in its result);
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
-   (`state`, `state_reason`, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
-   time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
-   `model_id`, each kept while the report leaves it out and `agent_version` and `model_id` cleared by one that names
-   null (`resets`); the first transition that reports a model access binds the session to that access's provider family
-   (`FAMILIES`) and to the model it reports, `bound_family`/`bound_model_id`, which never change afterwards, ADR-791 -
-   also not when the session's model is cleared: they say what its conversation began on, and the device state names
-   the model the hub decides now, `agent_hub.sessions.device_state`;
+   (`state`, `state_reason` - the reported reason, except that an `idle`, a `suspended` or a `resuming` reported
+   without one keeps the stop by the model provider that still holds the session, `_STOP_HELD`, ADR-4581: through a
+   pause and a resume without a turn the row names the refusal of its last turn however long its history is, until
+   the session works again or ends -, `ready_at` = receive time of the first
+   `prompt_delivering`, `first_working_at` = receive time of the first `working`, `ended_at` for `stopped`/`failed`,
+   reported `agent_version`/`model_access`/`model_id`, each kept while the report leaves it out and `agent_version`
+   and `model_id` cleared by one that names null (`resets`); the first transition that reports a model access binds
+   the session to that access's provider family (`FAMILIES`) and to the model it reports,
+   `bound_family`/`bound_model_id`, which never change afterwards, ADR-791 - also not when the session's model is
+   cleared: they say what its conversation began on, and the device state names the model the hub decides now,
+   `agent_hub.sessions.device_state`;
    a session that ends lists its children on other devices `stopping`, ADR-631 section 7,
    `agent_hub.operations.remote.stopping_children`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended`
    transition with
@@ -85,11 +89,14 @@ from agent_hub.sessions.derive import (
     FAILED,
     FINAL,
     IDLE,
+    MODEL_STOP_REASONS,
     REFUSED,
+    RESUMING,
     SAME,
     STATES,
     STOPPED,
     SUSPENDED,
+    WORKING,
     resync_step,
     step,
 )
@@ -137,6 +144,9 @@ SESSION_FAILURE_REASONS = frozenset(
 MODEL_ACCESS = frozenset({"subscription", "api_key", "platform"})
 MODEL_QUOTA = "model_quota_exhausted"
 """The reason of a session paused because no allowed model access is left (ADR-081 section 4)."""
+RESTED_SIGNAL = "session.rested"
+"""The signal (`agent_hub.signals`, after the commit) that the turn of a session of the task `task_id` ended, or the
+session did; once per task of a call (`record_all`)."""
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
 Details = dict[str, str | None]
 """What a transition reports of the program, access and model of its session: a name left out is unchanged, None clears
@@ -159,8 +169,29 @@ _STORE_ALL = (
 )
 """The transitions of several sessions (each once) in one statement, each after the session's newest. Before the session
 rows change (`_UPDATE_ALL`): `{ready}` reads them (`agent_hub.scheduler.delivery.READY_SINCE_SQL`)."""
+_STOP_HELD = (
+    "(SELECT x.reason FROM (SELECT n.state, n.reason FROM hub.session_transition n WHERE n.session_id = s.id"
+    f" AND (n.state = '{WORKING}' OR (n.state = '{IDLE}' AND n.reason IN"
+    f" ({', '.join(repr(reason) for reason in sorted(MODEL_STOP_REASONS))}))) ORDER BY n.seq DESC LIMIT 1) x"
+    f" WHERE x.state = '{IDLE}')"
+)
+"""SQL over the session `s` of a transition: the stop by the model provider that still holds it, NULL without one - the
+rule of `agent_hub.sessions.derive.model_stop_sql` for one session, read from the newest entries of its own
+transitions (`session_transition_pkey`) and only for a state of `_STOP_KEPT` reported without a reason
+(`_UPDATE_ALL`)."""
+_STOP_KEPT = (IDLE, SUSPENDED, RESUMING)
+"""The states in which a session rests or comes back between a turn the model provider refused and its next turn: a
+row in one of them keeps the stop when the state is reported without a reason. `working` is the next turn and ends
+the stop; a start-up state is reached from them only by a resync and begins a start; `stopping`, `stopped` and
+`failed` end the session and name the reason of the end, or none."""
 _UPDATE_ALL = (
-    "UPDATE hub.session s SET state = k.state, state_reason = k.reason, active_at = k.received_at,"
+    "UPDATE hub.session s SET state = k.state,"
+    # a rest, a pause or a resume without a reason after a turn the model provider refused: the stop of the last turn
+    # still holds, and the row keeps naming it (ADR-4581); a state reported with a reason of its own (a quota or credit
+    # pause, the wake of a resume) names that reason, and the transition itself stays as it was reported
+    f" state_reason = CASE WHEN k.state IN ({', '.join(repr(state) for state in _STOP_KEPT)}) AND k.reason IS NULL"
+    f" THEN {_STOP_HELD} ELSE k.reason END,"
+    " active_at = k.received_at,"
     " ready_at = CASE WHEN k.state = 'prompt_delivering' THEN COALESCE(s.ready_at, k.received_at) ELSE s.ready_at END,"
     " first_working_at = CASE WHEN k.state = 'working' THEN COALESCE(s.first_working_at, k.received_at)"
     " ELSE s.first_working_at END,"
@@ -378,6 +409,7 @@ def record_all(
 
     ended = [each.session.id for each, ending in zip(steps, ends, strict=True) if ending]
     mac_store.end_holds(connection, sessions=ended, reason=mac_store.SESSION_ENDED, at=steps[-1].received_at)
+    _rested(steps, effects)
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
@@ -386,6 +418,12 @@ def record_all(
                 refresh_task(connection, found.task, found.received_at, actor, effects)
         if closed:
             attention.refresh_all(connection, closed, steps[-1].received_at, effects)
+
+
+def _rested(steps: Sequence[Step], effects: Effects) -> None:
+    """Signal each task once of whose sessions a turn or the session itself ended (`RESTED_SIGNAL`)."""
+    for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
+        effects.signal(RESTED_SIGNAL, task_id=task_id)
 
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:
@@ -511,7 +549,7 @@ def apply(
     if found is None:
         raise HubError("not_found")
     if state == FAILED and checked in model_kinds.REASONS:
-        model_retry.lock_owner(connection, found[1])  # before the task lock, as the credential write (ADR-079)
+        model_retry.lock_owner(connection, found[1])  # audit lock, owner, then the task, as the login's write
     task = cast(TaskRow, lock_task(connection, found[0]))
     session = cast(SessionRow, lock_session(connection, session_id))
     if reported_by is not None and str(session.device_id) != str(reported_by):

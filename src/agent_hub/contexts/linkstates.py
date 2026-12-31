@@ -36,6 +36,10 @@ beside one that goes on, whatever the hub read since: it has ended for its own t
 while the pull request stays open by the other link. The counted link therefore always has the state of the pull
 request.
 
+Outside the core repositories the row the hub keeps of the pull request (`hub.covered_pull`, ADR-4518 and ADR-4675) is a
+further source: the own read is made only for the links of closed tasks, so without it an open task's link of such a
+repository would be `unknown` and in no list of open ones.
+
 A state only a device reports, `clean` or `conflict`, never makes a link open: the hub does not know its pull request.
 
 A link is tied to its pull request by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
@@ -107,6 +111,14 @@ The keys are kept in the process
 until a pass of it took them; those of a failed pass of a workgroup are asked again. What a process that ends takes
 with it, the walk of the next one works out.
 
+**What the pages are told** (`TELL`, ADR-695, addendum of 2026-12-31): the lists show the auto-merge reason of these
+rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one without a request
+(`agent_hub.automerge.hubdecide`) wakes the pass with each organization and the workgroup of the link (`wake_to_tell`),
+and the pass that begins after it sends the frame `pulls` of the organization once, after the rows of the workgroup are
+stored. A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link
+is left to the next pass, leaves its own: they wait for the next pass without waking one, so a lasting error sends no
+frame, and the first pass that stores the rows sends one.
+
 **What a rename left** (`pulls.linked.LEFT`): an end the old name put on another link's watch row that another
 transaction held at that moment. A pass takes it back first (`_retake`), without waiting for a row either, works those
 links out like the asked ones and keeps the ends whose rows are still held for the next pass. A row its holder wrote is
@@ -168,6 +180,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import wake as wake_job
 from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import age
+from agent_hub.pulls import frames as pull_frames
 from agent_hub.pulls.held import MEMBERS, READER_HOLDS, TIE
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
@@ -264,6 +277,10 @@ class Fact:
     """Whether the hub's reader holds the pull request current (`pulls.held.READER_HOLDS`)."""
     outdated: bool = False
     """Whether GitHub changed the pull request after the state of the own read: the reader's row has a newer one."""
+    covered: str | None = None
+    """The state of the row the hub keeps of a pull request outside the core repositories (`hub.covered_pull`)."""
+    covered_at: datetime | None = None
+    """The hub's time of that state, null for one it never read."""
     foreign: bool = False
     """Whether the link's own name says another pull request than its group is (`_as_of`)."""
 
@@ -277,7 +294,7 @@ class Fact:
         the outcome alone and an outcome `closed` leaves a kept `merged` of the watch as it is. The watch of a link
         whose name says another pull request may have its end from that name (`pulls.linked.settle`)."""
         kept = self.watch == "merged" and not self.foreign
-        return "merged" in (self.core, self.read, self.outcome) or kept
+        return "merged" in (self.core, self.read, self.covered, self.outcome) or kept
 
     @property
     def reported(self) -> str | None:
@@ -303,6 +320,8 @@ class Fact:
         # a failed read takes nothing from an end read before, while an open pull request may have ended since
         if self.read is not None and not self.outdated and (self.read != OPEN or self.read_error is None):
             found.append((self.read, self.read_at))
+        if self.covered is not None:
+            found.append((self.covered, self.covered_at))
         return found
 
 
@@ -386,7 +405,7 @@ def _facts_sql() -> str:
         " || '#' || x.number ELSE p.org_id || '/' || p.repo || '#' || p.number END,"
         # `pulls.held.READER_HOLDS` of the joined rows, for a tied link without a name as well
         " c.id IS NOT NULL AND r.unlisted_at IS NULL AND r.read_error IS NULL AND r.read_failure IS NULL"
-        " AND r.reader = 'ok', coalesce(d.github_at < c.updated_at, false)"
+        " AND r.reader = 'ok', coalesce(d.github_at < c.updated_at, false), o.state, o.at"
         f" FROM {_LINKS} l"
         " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
@@ -404,6 +423,13 @@ def _facts_sql() -> str:
         " OR (p.org_id = r.org_id AND p.repo = r.full_name AND p.number = x.number)) d ON true"
         " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at, z.updated_at FROM hub.core_pull z"
         " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
+        # outside the core repositories: an end counts from its write, an open state only from a read of GitHub; without
+        # a webhook nobody reads a pull request the platform did not create, so its row says nothing
+        " LEFT JOIN LATERAL (SELECT z.state, CASE WHEN z.state = 'open' THEN z.read_at"
+        " ELSE greatest(z.read_at, z.changed_at) END AS at FROM hub.covered_repo y JOIN hub.covered_pull z"
+        " ON z.repo_id = y.id AND z.number = p.number WHERE d.repo IS NOT NULL"
+        " AND (r.id IS NULL OR r.unlisted_at IS NOT NULL) AND y.org_id = p.org_id AND y.full_name = p.repo"
+        " AND (y.state <> 'retired' OR z.state <> 'open') AND (z.platform OR NOT y.only_created) LIMIT 1) o ON true"
     ).format(link="l", alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
 
 
@@ -451,6 +477,8 @@ def _as_of(link: Fact, pull: str | None) -> Fact:
         read=None,
         read_at=None,
         read_error=None,
+        covered=None,
+        covered_at=None,
     )
 
 
@@ -1099,8 +1127,35 @@ class Asked:
             found, self._links = self._links, {}
         return {wg: list(keys) for wg, keys in found.items()}
 
+    def waiting(self) -> set[UUID]:
+        """The workgroups with a link the next pass works out."""
+        with self._lock:
+            return {wg for wg, keys in self._links.items() if keys}
+
 
 ASKED = Asked()
+
+
+class Tell:
+    """The organizations whose pages the next pass of this process tells to read again (module docstring, "What the
+    pages are told"), each with a workgroup whose rows it stores first, once each."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._told: set[tuple[UUID, UUID]] = set()
+
+    def add(self, told: Iterable[tuple[UUID, UUID]]) -> None:
+        with self._lock:
+            self._told.update(told)
+
+    def take(self) -> set[tuple[UUID, UUID]]:
+        """The pairs added since the last call, which are the caller's from now on."""
+        with self._lock:
+            found, self._told = self._told, set()
+        return found
+
+
+TELL = Tell()
 
 
 def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], set[Key]], wait_ms: int) -> None:
@@ -1269,6 +1324,7 @@ class LinkStates:
             connection.commit()
             if not locked[0]:
                 return 0
+            tell = TELL.take()  # before the reads: a reason stored after them is the next pass's to tell
             try:
                 back = self._retake(connection)
                 walked = self._ended(connection)
@@ -1277,17 +1333,23 @@ class LinkStates:
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 asked = ASKED.take()  # after the statements above: what they fail with leaves the links asked for
+                failed: set[UUID] = set()
                 for wg in dict.fromkeys([*asked, *(row[0] for row in found), *walked]):
                     besides = asked.get(wg, []) + walked.get(wg, [])
                     try:
                         changed += self._workgroup(context, connection, wg, besides, now)
                     except Exception:
                         connection.rollback()
+                        failed.add(wg)
                         ASKED.add(wg, asked.get(wg, []))
                         LOG.exception("%s workgroup %s failed", JOB, wg)
                 if back:
                     self._taken_back(context, back, now)
+                failed |= ASKED.waiting()  # also those with a link this pass left to the next one
+                pull_frames.send({org for org, wg in tell if wg not in failed})
+                tell = {(org, wg) for org, wg in tell if wg in failed}
             finally:
+                TELL.add(tell)  # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
                 connection.rollback()
                 advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
         return changed
@@ -1427,3 +1489,10 @@ def fill(context: Any) -> int:
 def wake() -> None:
     """Begin the next pass now, after the commit of a change of a link."""
     wake_job(JOB)
+
+
+def wake_to_tell(told: Iterable[tuple[UUID, UUID]]) -> None:
+    """`wake` after a change the hub made without a request: the pass sends the frame `pulls` of the organizations of
+    `told` once the rows of the workgroup named with each are stored (module docstring, "What the pages are told")."""
+    TELL.add(told)
+    wake()
