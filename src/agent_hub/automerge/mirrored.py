@@ -50,7 +50,7 @@ Beyond that each fact has its own condition:
   leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
   the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
   no count holds (`derive.counts_as_check`) and a rule reads (`Mirrored._entered`). The reader is no
-  witness of these: for a head just pushed the hub fills its row from deliveries (`pulls.handoff.head_ci`). So only the
+  witness of these: for a head just pushed the hub fills its row from deliveries (`pulls.sync.head_ci`). So only the
   ledger shows a lost one, and it proves them from `BEFORE_S` before the opening, since a branch can be pushed and
   checked before its pull request, up to the newest change as for the lists, and up to the newest delivery of a check,
   a status or a workflow run of the commit. A build right after one of these therefore asks GitHub for them.

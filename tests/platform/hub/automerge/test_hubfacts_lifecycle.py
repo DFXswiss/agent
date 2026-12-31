@@ -199,7 +199,17 @@ def _run(ident: int, conclusion: str | None, *, apart: bool = False) -> dict[str
             [_run(41, "failure"), _run(42, "success")],
             [(42, "", "success")],
         ),
-        ([_run(41, None, apart=True)], [_run(42, "success", apart=True)], [(42, "apart", "success")]),
+        (
+            [_run(41, None, apart=True)],
+            [_run(42, "success", apart=True)],
+            [(41, "apart", None), (42, "apart", "success")],
+        ),
+        # GitHub lists the latest run of a name alone, so a pass that displaces an unproven failure hides none
+        (
+            [_run(41, "failure", apart=True)],
+            [_run(42, "success")],
+            [(41, "apart", "failure"), (42, "", "success")],
+        ),
         # GitHub's list and the hub's own row beside it name one run, only one of them the contradiction
         ([], [_run(41, "success"), _run(41, "success", apart=True)], [(41, "apart", "success")]),
     ],
@@ -219,7 +229,9 @@ def _kept_runs(scene: Scene) -> list[tuple[int, str, str]]:
     return [
         (ident, "apart" if workflow == derive.apart(ident) else workflow, conclusion)
         for ident, workflow, conclusion in scene.desk.rows(
-            "SELECT github_id, workflow, conclusion FROM hub.core_check WHERE head_sha = %s ORDER BY github_id", MERGE
+            "SELECT github_id, workflow, conclusion FROM hub.core_check WHERE head_sha = %s"
+            " ORDER BY github_id, workflow",
+            MERGE,
         )
     ]
 
@@ -236,8 +248,25 @@ def test_a_build_takes_back_no_row_written_after_it_began(scene: Scene, seconds:
         FIXED_NOW + timedelta(seconds=seconds),
         str(scene.repo.id),
     )
-    scene.run(built(merge=(MERGE, [_run(40, "success")], [])))
-    assert _kept_runs(scene) == [(40, "", "success"), *([(41, "apart", None)] if stays else [])]
+    scene.run(built(merge=(MERGE, [_run(41, "success")], [])))
+    assert _kept_runs(scene) == [(41, "", "success"), *([(41, "apart", None)] if stays else [])]
+
+
+def test_a_build_ends_a_run_that_is_listed_no_more_from_the_mirror(scene: Scene) -> None:
+    """Review 2 of #4628: another run of the name displaced the unfinished run 41 from GitHub's list, and it failed."""
+    scene.run(built(merge=(MERGE, [_run(41, None, apart=True)], [])))
+    scene.desk.execute("UPDATE hub.core_repo SET github_id = COALESCE(github_id, 7) WHERE id = %s", str(scene.repo.id))
+    scene.desk.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) SELECT 41, github_id, %s, 'build', 777, 'dfx-agent',"
+        " 'completed', 'failure', sha256('f'), 1, now(), now(), 'delivery', split_part(full_name, '/', 1)"
+        " FROM hub.core_repo WHERE id = %s",
+        MERGE,
+        str(scene.repo.id),
+    )
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, [_run(42, "success")], [])))
+    assert _kept_runs(scene) == [(41, "apart", "failure"), (42, "", "success")]
 
 
 def test_a_build_writes_no_older_run_over_a_row_written_after_it_began(scene: Scene) -> None:

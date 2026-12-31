@@ -82,7 +82,8 @@ def lock_head(connection: Any, repo_id: UUID, head_sha: str) -> None:
     """Take the transaction-level advisory lock of the checks of a commit, before any row of its pull requests,
     branches or checks. A delivery writes a check and then the pull requests of its head (`handoff.write_check`); the
     reader locks the pull request and then writes the checks (`store.write_pull`, `store.write_branch`). Without this
-    lock each could wait for a row the other one holds."""
+    lock each could wait for a row the other one holds. The build of the merge facts takes it for the checks of GitHub's
+    merge commit (`agent_hub.automerge.hubfacts`)."""
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock("
         "pg_catalog.hashtextextended('core_check_head:' || %s::uuid || ':' || %s::text, 0))",

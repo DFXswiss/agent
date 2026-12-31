@@ -268,7 +268,7 @@ from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
-from agent_hub.pulls.sync import new_id
+from agent_hub.pulls.sync import lock_head, new_id
 from agent_hub.pulls.told import TOLD, again
 from agent_hub.records import store as record_store
 from agent_hub.release import text as release_text
@@ -3450,24 +3450,40 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
     return Waiting(len(ages), ages[0][2] if ages else 0.0, late, failing)
 
 
+_ENDED = (
+    "UPDATE hub.core_check k SET status = g.status, conclusion = g.conclusion, read_at = %(now)s"
+    " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id"
+    " AND g.owner = split_part(r.full_name, '/', 1) WHERE k.id = ANY(%(rows)s) AND r.id = k.repo_id"
+    " AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
+)
+"""End the rows of runs the mirror of the deliveries holds as ended (`hub.gh_check_run`, by its key)."""
+
+
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
     """The check runs and statuses of GitHub's merge commit as `hub.core_check` rows of its SHA (E-67: kept once, where
     the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name, and one of its own
     for each run that does not prove who posted it (`derive.apart`). A row nothing changed on stays as it is, so its
     `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
     decision (`agent_hub.merging.conditions`). A row an earlier build left goes where its run proves now what it did not
-    before or the other way round, or where a run with a row of its own is listed no more: nothing would ever end it.
-    One written after this build began (`now`) stays as it is, since GitHub's list may be older than it."""
+    before or the other way round. A run with a row of its own that is not listed keeps it, since GitHub lists the
+    latest run of a name alone; where it had not ended, the mirror says whether it has (`_ENDED`). A row written after
+    this build began (`now`) stays as it is, since GitHub's list may be older than it."""
     sha, runs, statuses = merged
+    lock_head(connection, pull.repo_id, sha)
+    listed = {run["id"] for run in runs if run.get("id") is not None}
     doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
     held = connection.execute(
-        "SELECT id, workflow, github_id FROM hub.core_check"
+        "SELECT id, workflow, github_id, status FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' AND read_at <= %s ORDER BY id FOR UPDATE",
         (pull.repo_id, sha, now),
     ).fetchall()
-    gone = [row_id for row_id, workflow, ident in held if workflow.startswith(derive.APART) is not (ident in doubted)]
+    apart = {row_id for row_id, workflow, _, _ in held if workflow.startswith(derive.APART)}
+    gone = [row_id for row_id, _, ident, _ in held if ident in listed and (row_id in apart) is not (ident in doubted)]
     if gone:
         connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
+    open_ = [row_id for row_id, _, ident, status in held if row_id in apart - {*gone} and status != "completed"]
+    if open_:
+        connection.execute(_ENDED, {"rows": open_, "now": now})
     rows: dict[tuple[str, str, str], tuple[str, str | None, int]] = {}
     for run in sorted(runs, key=lambda item: item.get("id") or 0):
         if run.get("id") is not None:

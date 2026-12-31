@@ -217,26 +217,46 @@ def _write_checks(
     """The checks of a head (one row per kind, workflow and name): whether one is new or changed, and the head's CI with
     its counts. The column `heavy` is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its
     default, false. A check run stands in one row: one a delivery kept apart (`derive.apart`) stays there, since this
-    read does not see its App, and a row without its workflow gives way to the one that names it. The time of its newest
-    state goes with it (`updated_at`, as a delivery names it), so an older delivery that comes late still loses.
+    read does not see its App, and a row without its workflow gives way to the one that names it. Its newest state goes
+    with it, and the time of that state (`updated_at`, as a delivery names it): GitHub answered before the lock was
+    taken, so a delivery may have written a newer state (`_newest`) or a newer run of the name, whose row then stays.
 
-    The CI is that of `checks` (`_ci`). Beside a run that stands apart it is that of the rows (`head_ci`), as the
-    webhook hand-off counts it: GitHub's list holds one run of a name, so it may leave out a failure."""
+    The CI is that of `checks` (`_ci`). Beside a run that stands apart, and where a row holds a newer run than the
+    answer names, it is that of the rows (`head_ci`), as the webhook hand-off counts it: GitHub's list holds one run of
+    a name, so it may leave out a failure."""
     rows = connection.execute(
-        "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at FROM hub.core_check"
-        " WHERE repo_id = %s AND head_sha = %s",
+        "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
+        " read_at FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
         (repo.id, head_sha),
     ).fetchall()
     stored = {(row[1], row[2], row[3]): (row[4], row[5]) for row in rows}
-    apart = {row[6] for row in rows if row[1] == "check_run" and row[2].startswith(derive.APART)}
-    checks = [
-        replace(check, workflow=derive.apart(check.github_id))
-        if check.kind == "check_run" and check.github_id in apart
-        else check
-        for check in checks
-    ]
-    keys = {check.github_id: check.workflow for check in checks if check.kind == "check_run"}
-    gone = [(row[0], row[6]) for row in rows if row[1] == "check_run" and keys.get(row[6], row[2]) != row[2]]
+    ran = [row for row in rows if row[1] == "check_run"]
+    apart = {row[6] for row in ran if row[2].startswith(derive.APART)}
+    times: dict[int, datetime | None] = {}
+    found: list[Check] = []
+    for check in checks:
+        if check.kind != "check_run":
+            found.append(check)
+            continue
+        ident = check.github_id
+        newest, times[ident] = _newest(check, [row for row in ran if row[6] == ident])
+        found.append(replace(newest, workflow=derive.apart(ident)) if ident in apart else newest)
+    checks = found
+    runs = [check for check in checks if check.kind == "check_run"]
+    keys = {check.github_id: check.workflow for check in runs}
+    gone = [(row[0], row[6]) for row in ran if keys.get(row[6], row[2]) != row[2]]
+    listed: dict[str, int] = {}
+    for check in runs:
+        listed[check.name] = max(check.github_id, listed.get(check.name, 0))
+    # the runs newer than the answer (`now`: before GitHub was asked): no older run takes their row
+    later = {
+        (row[2], row[3])
+        for row in ran
+        if row[6] not in keys
+        and row[6] not in apart
+        and row[6] > listed.get(row[3], 0)
+        and (row[3] in listed or row[10] > now)
+    }
     if gone:
         connection.execute(
             "DELETE FROM hub.core_check c USING unnest(%s::uuid[], %s::bigint[]) g(id, run)"
@@ -245,9 +265,8 @@ def _write_checks(
         )
     changed = bool(gone)
     for check in checks:
-        known = [check.completed_at or check.started_at]
-        known += [row[7] for row in rows if (row[1], row[6]) == ("check_run", check.github_id)]
-        updated_at = max((at for at in known if at is not None), default=None) if check.kind == "check_run" else None
+        if check.kind == "check_run" and (check.workflow, check.name) in later:
+            continue
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, started_at, completed_at, updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
@@ -268,13 +287,28 @@ def _write_checks(
                 check.github_id,
                 check.started_at,
                 check.completed_at,
-                updated_at,
+                times.get(check.github_id) if check.kind == "check_run" else None,
                 now,
             ),
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
-    ci, counts = head_ci(connection, repo.id, head_sha) if apart else _ci(checks)
+    ci, counts = head_ci(connection, repo.id, head_sha) if apart or later else _ci(checks)
     return changed, ci, counts
+
+
+def _newest(check: Check, rows: Sequence[Any]) -> tuple[Check, datetime | None]:
+    """The run `check` of GitHub's answer in its newest state - of the answer, or of its `rows` as `_write_checks` reads
+    them - and the time of that state: its end, else its start. Of two states of one time the ended one is newer."""
+    at, ended = check.completed_at or check.started_at, check.status == "completed"
+    for _, _, _, _, status, conclusion, _, updated, started, completed, _ in rows:
+        kept = updated or completed or started
+        if kept is None:
+            continue
+        if (at is None and not ended) or (at is not None and (kept, status == "completed") > (at, ended)):
+            check = replace(check, status=status, conclusion=conclusion, started_at=started, completed_at=completed)
+            ended = status == "completed"
+        at = kept if at is None else max(at, kept)
+    return check, at
 
 
 def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:

@@ -642,6 +642,24 @@ def retire_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bo
     return True
 
 
+SETTLED = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_run_check d WHERE d.repo_id = %(repo)s AND d.head_sha = %(sha)s"
+    " AND d.check_run_id = %(run)s) OR EXISTS (SELECT 1 FROM hub.core_head_light l WHERE l.repo_id = %(repo)s"
+    " AND l.head_sha = %(sha)s AND l.check_run_id = %(run)s) OR (%(open)s AND EXISTS (SELECT 1 FROM hub.core_repo r"
+    " JOIN hub.gh_check_run g ON g.repository_id = r.github_id AND g.owner = split_part(r.full_name, '/', 1)"
+    " WHERE r.id = %(repo)s AND g.head_sha = %(sha)s AND g.id = %(run)s AND g.status = 'completed'))"
+)
+"""Whether a run is a display the hub posted itself, or - for an unfinished one (`open`) - the mirror holds its end."""
+
+
+def _settled(connection: Any, repo: Repo, check: Check) -> bool:
+    """Whether a run that does not prove its App and has no row gets none: it is a display of the hub or has ended, and
+    this delivery comes after the one that said so. Its row would stay unfinished for ever, since the reader leaves the
+    displays out."""
+    asked = {"repo": repo.id, "sha": check.head_sha, "run": check.github_id, "open": check.status != "completed"}
+    return bool(connection.execute(SETTLED, asked).fetchone()[0])
+
+
 def _release(
     connection: Any, repo: Repo, check: Check, rows: Sequence[tuple[UUID, str]], now: datetime, *, back: bool
 ) -> None:
@@ -686,6 +704,8 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
                 (check.status, check.conclusion, check.started_at, check.completed_at, check.updated_at, now, stay[0]),
             )
             return True
+        if check.apart and not held and _settled(connection, repo, check):
+            return False
     return _store(connection, repo, check, _suite_workflow(connection, repo, check), now) or moved
 
 
