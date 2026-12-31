@@ -8095,7 +8095,8 @@ re-opened an order to fix a merge conflict for a session of the device: read `GE
 placement's calls stream; join the target's end of the phase `calls` now).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
-`sessions` is null, in every frame of the heartbeat, when the device could not read its sessions; an empty list says that it has none.
+`sessions` is null, in every frame of the heartbeat, when the device could not read its sessions.
+Only a complete heartbeat (§4.6.3) whose frames name no session says that it has none; an empty list in one frame of a split heartbeat says nothing by itself.
 A failed read of the VMs leaves `vms` empty, which the hub does not use.
 The hub keeps what the frames name of each session until complete heartbeats left it out, for its watchdog alone (`device_presence.reported_states`, §4.6.3), with the time it last named each one `working` (`worked_at`); the states it shows come from the transitions.
 A hint carries no content; the runner always fetches the data by signed HTTP.
