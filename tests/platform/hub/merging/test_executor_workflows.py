@@ -553,7 +553,7 @@ def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoi
         raise WriterError(SCOPE_REFUSED)
 
     outside.merged_at = refused_scope  # type: ignore[method-assign]
-    later(checkpoints, DUE_AGAIN)
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, outside)
     assert state(checkpoints, scoped_out) == ("queued", executor.MERGE_UNCONFIRMED, 1)
     later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
