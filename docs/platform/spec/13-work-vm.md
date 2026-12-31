@@ -1900,6 +1900,7 @@ it runs on the device whose controller holds its head archive.
   An entry that is left out (a link, a special file, a name the format cannot hold) counts as a file, and the names of one run take at most 2 MiB.
   The run's state never depends on its files.
 - The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
+  Each of the two lists also ends at 16 KiB of its items as JSON, when that comes before the 100; `count`, `bytes` and `missing_count` are of all.
   A named path with nothing there is always in `missing`, and so is every entry that was left out.
   A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes, and `%`, as `%XX`, an entry whose path is too long as its folder.
   Of the result the hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
@@ -1925,7 +1926,7 @@ it runs on the device whose controller holds its head archive.
   - As with `from_vm`, the import replaces the whole folder with the merged one, and the merge knows only what the guest exported.
     What the export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty folders.
     A change the session makes in the folder between the export and the import is lost as well.
-  - The answer names as `missing` (the first 100, with `missing_count`) what the run did not keep at, below or above the folder.
+  - The answer names as `missing` what the run did not keep at, below or above the folder: the first 100 paths and at most 16 KiB of them as JSON, whichever ends the list first, with `missing_count` of all.
     A call that takes longer than the session waits for it is answered `timeout` by the guest and goes on: its answer, and `missing` with it, does not arrive; the same call again, while the run is kept, names it.
   - `not_found` when this device keeps no files of the run for the task (the cases of `present` false above) or none below the folder, with the reason; `params_invalid` without `run_id` or `path`, and for `run_id` with another direction.
   - `target` has no meaning here, and no work VM is needed or started.

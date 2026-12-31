@@ -59,6 +59,17 @@ The watchdog of the `metrics` task asks for its restarts here as well (`ask`, re
 round that does not end after its cancel, or three stalled rounds in a row, 2026-12-11): they are logged, stored,
 counted and bound by `RESTARTS_PER_HOUR` like the check's own, so a hang that comes back in the new process never
 restarts the daemon in a loop either.
+
+A planned restart (`PLANNED_REASONS`) can wait, so it does not cut off work that a new daemon cannot take up again: a
+session that starts or resumes (`SESSION_START`: the next daemon fails a start cut off before its agent was starting,
+`device_shutdown`) and an image build beside the daemon (`IMAGE_BUILD`: it uses the daemon's store until its last step,
+`vm.building`). While one of them runs, `ask` answers False and logs `runner.selfcheck restart_waits reason=<reason>
+for=<work>` once per wait; the asking task asks again and gets its restart in the first moment without such work. Each
+kind of work holds the restart back for at most `PLANNED_WAIT_S`, then it comes all the same (`runner.selfcheck
+restart_wait_over reason=<reason> for=<work>`), so a busy device still takes the hub's decision. On 2026-12-31 such
+restarts ended starting sessions and broke an image build in its last step. Once a restart is decided or the daemon
+stops (`ending`), no session of the device state is started any more: it stays `requested` and the next daemon starts
+it. A restart for a fault of the process waits for nothing.
 """
 
 from __future__ import annotations
@@ -68,7 +79,7 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from agent_runner import files, procmem, spawner, threads
@@ -101,6 +112,12 @@ PLANNED_REASONS = ("vm_class", "decisions")
 """The asked restarts an operator's decision at the hub causes (a new class, new decisions), not a fault of the daemon:
 the alert `agent-runner-self-check-failed` leaves a single one out and counts them only once `RESTARTS_PER_HOUR` came
 within an hour, so a decision that flaps still shows as a loop. `metrics_stalled` and `metrics_stuck` are faults."""
+SESSION_START, IMAGE_BUILD = "session_start", "image_build"
+"""The work a planned restart waits for (module docstring, `selfcheck.tasks.work`)."""
+PLANNED_WAIT_S = {SESSION_START: 1200.0, IMAGE_BUILD: 7200.0}
+"""How long each kind of work holds a planned restart back at most: starts that follow one another without a gap as long
+as a release's drain holds a device (`operations.drain.MAX_DRAIN_S`), an image build longer than its longest step may
+take (an hour, `workvm.image.PROVISION_TIMEOUT_S`)."""
 COUNTED_REASONS = (*REASONS, *ASKED_REASONS)
 """Every reason of `agent_runner_device_self_restarts_total`."""
 RESTART_MEMORY_BYTES = 4 * 1024**3
@@ -243,6 +260,8 @@ class SelfCheck:
         """The restart of the current series was held back by the bound (logged once)."""
         self.asked_held: set[str] = set()
         """The asked reasons (`ask`) whose restart the bound held back, each logged once."""
+        self.waits: dict[str, float] = {}
+        """The work a planned restart waits for now and since when (`_waits`)."""
         self.due: str | None = None
         self.due_at = 0.0
         """The wall time of the restart in `due`; it counts (`restarts`, `recent`) once it is stored (`recorded`)."""
@@ -287,9 +306,23 @@ class SelfCheck:
                 self.own_since, self.held = None, False
         return reason
 
-    def ask(self, reason: str, failed: float) -> bool:
+    def _waits(self, reason: str, work: Collection[str]) -> bool:
+        """Whether the planned restart waits for `work`, which runs now (module docstring)."""
+        now = self.clock()
+        for kind in work:
+            if kind not in self.waits:
+                self._line(f"runner.selfcheck restart_waits reason={reason} for={kind}")
+        self.waits = {kind: self.waits.get(kind, now) for kind in work}
+        if any(now - since < PLANNED_WAIT_S[kind] for kind, since in self.waits.items()):
+            return True
+        for kind in self.waits:
+            self._line(f"runner.selfcheck restart_wait_over reason={reason} for={kind}")
+        return False
+
+    def ask(self, reason: str, failed: float, work: Collection[str] = ()) -> bool:
         """A restart another task asks for (`ASKED_REASONS`), `failed` seconds after its trouble began: decided under
         the same bound as the check's own; True when the daemon restarts (also when a restart was decided before). A
+        planned one waits for `work`, which runs now (`_waits`); that wait begins only once the bound allows it. A
         restart the bound holds back logs `self_restart_held` once per reason: the asking task asks again every interval
         until the restart comes (`metrics.tasks` pauses meanwhile and never asks for a second episode in the same
         daemon), and the held state of the probes (`held`) ends with their clean rounds, not with its."""
@@ -299,6 +332,8 @@ class SelfCheck:
                 if reason not in self.asked_held:
                     self.asked_held.add(reason)
                     self._line(f"runner.alert self_restart_held reason={reason} restarts_1h={len(self.recent)}")
+                return False
+            if reason in PLANNED_REASONS and self._waits(reason, work):
                 return False
             self._decide(reason, failed)
         return self.due is not None
@@ -334,6 +369,15 @@ class SelfCheck:
 def _found(context: Any) -> SelfCheck | None:
     found: SelfCheck | None = vars(context).get(ATTRIBUTE)
     return found
+
+
+def ending(context: Any) -> bool:
+    """Whether the daemon stops or has decided its restart: a session start begun now would be cut off."""
+    stopping = getattr(context, "stopping", None)
+    if stopping is not None and stopping.is_set():
+        return True
+    found: SelfCheck | None = getattr(context, ATTRIBUTE, None)
+    return found is not None and found.due is not None
 
 
 def failures(context: Any, reason: str) -> int:

@@ -22,7 +22,10 @@ from agent_runner.registry import TaskSpec
 from agent_runner.selfcheck.check import (
     ATTRIBUTE,
     COUNTED_REASONS,
+    IMAGE_BUILD,
+    PLANNED_REASONS,
     PROBE_S,
+    SESSION_START,
     STATE_KEY,
     SelfCheck,
     probe,
@@ -103,13 +106,30 @@ async def check_for(
     return check
 
 
+def work(context: Any) -> list[str]:
+    """What runs now that a planned restart waits for (`check.PLANNED_WAIT_S`): a start or resume in the daemon's queue
+    (`sessions.gate`), an image build beside the daemon (`vm.building`)."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the areas ask this module for a restart
+    from agent_runner.vm import building  # noqa: PLC0415 - as above
+
+    found = []
+    service = running_service(context)
+    if service is not None and service.env.gate.running + service.env.gate.waiting > 0:
+        found.append(SESSION_START)
+    home = getattr(getattr(context, "config", None), "home", None)
+    if home is not None and building.running(home):
+        found.append(IMAGE_BUILD)
+    return found
+
+
 async def ask(context: Any, reason: str, failed: float) -> bool:
     """A restart another task of the daemon asks for (`SelfCheck.ask`, `ASKED_REASONS`): bounded by the restarts of
     the last hour, stored and counted like the check's own, then the supervisor ends the daemon. True when the daemon
-    restarts; False when the bound holds the restart back (`runner.alert self_restart_held`)."""
+    restarts; False when the bound holds the restart back (`runner.alert self_restart_held`) or a planned one waits
+    for `work` (`runner.selfcheck restart_waits`): the asking task asks again."""
     check = await check_for(context)
     decided = check.due is not None
-    if not check.ask(reason, failed):
+    if not check.ask(reason, failed, work(context) if reason in PLANNED_REASONS else ()):
         return False
     if not decided:  # a restart decided before is already on its way
         await _restart(context, check, reason)

@@ -376,11 +376,14 @@ _WAITS = (
     " AND (s.parent_session_id IS NULL OR s.retry_of IS NOT NULL) AND t.state <> 'closed'"
     " AND CASE WHEN s.parent_session_id IS NULL THEN t.state_reason ELSE s.state_reason END = 'capacity_exhausted')"
     # a child that waits since its registration (`session_waiting_first`)
-    f" OR EXISTS (SELECT 1 FROM hub.session s WHERE{_WAITING} AND s.parent_session_id IS NOT NULL"
-    " AND s.retry_of IS NULL AND s.state_reason = 'capacity_exhausted' AND EXISTS (SELECT 1 FROM hub.wg_device a"
+    " OR EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    f" WHERE{_WAITING} AND s.parent_session_id IS NOT NULL"
+    " AND s.retry_of IS NULL AND s.state_reason = 'capacity_exhausted' AND t.state <> 'closed'"
+    " AND EXISTS (SELECT 1 FROM hub.wg_device a"
     " WHERE a.wg_id = s.wg_id AND a.device_id = d.id AND a.unassigned_seq IS NULL)))"
 )
-"""SQL over `hub.device d`: a session waits for want of capacity in a workgroup the device serves (module docstring)."""
+"""SQL over `hub.device d`: a session of an open task waits for want of capacity in a workgroup the device serves
+(module docstring)."""
 STORED_SQL = (
     f"SELECT d.kind, {vm_size.class_sql('d')}, COALESCE((SELECT jsonb_agg(jsonb_build_array(c.field, c.value, c.rank))"
     " FROM (SELECT o.field, o.value, 2 AS rank FROM hub.device_decision o WHERE o.device_id = d.id"

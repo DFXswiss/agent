@@ -11,10 +11,12 @@
   row of `hub.row_history`), in the chain at once while the global audit lock is free, else committed to wait for its
   place (`agent_hub.audit.readwait.record`, ADR-1191 V51). The caller sends the frame `pulls` after the commit; the
   job `pulls.sync_overview` writes the reader's list within a second (`agent_hub.pulls.sync.sync_overview`), so the
-  save waits neither for the audit lock nor for the lock of that list. It waits for one lock only: another save of the
-  same organization that holds the setting's row (`_LOCKED`) or inserts the first one (`_FIRST`), until that save
-  commits; such a save takes no lock that waits, so the wait is its few statements (Review 2 of #1889). The first
-  save also stores the setting as the reads below answer it before the first pass (`shown.first`); their rows and
+  save waits neither for the audit lock (it only tries it) nor for the lock of that list (it never takes it). It can
+  wait for a row another transaction changed and has not committed: another save of the same organization that holds
+  the setting's row (`_LOCKED`) or inserts the first one (`_FIRST`); and, on the first setting, a pass of
+  `coordinator.next_steps` that inserts or updates the organization's row of `hub.core_pull_counted`
+  (`shown.settle`), which the save's insert of that row waits for (Reviews 2 of #1889 and #4622). The first save
+  also stores the setting as the reads below answer it before the first pass (`shown.first`); their rows and
   figures follow with the next pass of `coordinator.next_steps`, which sends the frame `pulls` again.
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
@@ -158,11 +160,13 @@ def check(repos: Sequence[str]) -> list[str]:
 
 def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], *, now: datetime) -> bool:
     """`PUT /v1/orgs/{org}/pull-overview` in the caller's transaction, after the caller checked the admin right
-    (module docstring); True when the list changed. It takes neither the audit lock nor the lock of the reader's list
-    (ADR-1191 V51): the audit row goes through `agent_hub.audit.readwait.record`. It does wait for another save of the
-    same organization, which holds the setting's row or inserts the first one until its commit; that save takes no
-    lock that waits, so the wait lasts its few statements, measured in
-    `tests/platform/hub/pulls/routes/test_pull_overview_lock_timing.py` (Review 2 of #1889)."""
+    (module docstring); True when the list changed. It never waits for the audit lock and never takes the lock of the
+    reader's list (ADR-1191 V51): the audit row goes through `agent_hub.audit.readwait.record`, which only tries the
+    audit lock and, when it got it, holds it until the commit. It can wait for a row another transaction changed:
+    another save of the same organization (the setting's row or its first insert), and on the first setting a pass of
+    `coordinator.next_steps` that inserts or updates the organization's row of `hub.core_pull_counted`
+    (`shown.first`, module docstring). The first kind is run in
+    `tests/platform/hub/pulls/routes/test_pull_overview_lock_timing.py` (Reviews 2 of #1889 and #4622)."""
     wanted = check(repos)
     row = connection.execute(_LOCKED, (org_id,)).fetchone()
     if row is None and connection.execute(_FIRST, (org_id, wanted, user, now)).fetchone() is not None:

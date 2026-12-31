@@ -42,7 +42,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.store.cluster import start_store, stop_if_unused, store_exists, store_user
 from agent_runner.store.migrate import migrate
-from agent_runner.vm import cli_cordon, cli_pool, cli_replace, golden, lima
+from agent_runner.vm import building, cli_cordon, cli_pool, cli_replace, golden, lima
 
 EXIT_OK = 0
 IMAGE_LOG = "image.log"
@@ -148,7 +148,11 @@ def cmd_build(args: argparse.Namespace, ctx: Any) -> int:
     # daemon keeps the decisions in the home once the hub named them (runner-installation.md section 3)
     cpus, memory_mib = config.vm_pool_cpus, config.vm_pool_memory_mib
     _prepare(config)
-    with store(config, ctx) as dsn, tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="image-") as scratch:
+    with (
+        building.building(config.home),
+        store(config, ctx) as dsn,
+        tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="image-") as scratch,
+    ):
         builder = _builder(config, ctx, dsn, Path(scratch))
         result = builder.build(
             source,

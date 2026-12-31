@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.attention import derive
 from agent_hub.attention.derive import Attention, Inputs, Operation
+from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS
 from tests.platform.contracts.harness import CONTRACTS
 
@@ -570,6 +571,37 @@ def test_a_continuation_after_a_model_error_is_in_progress_with_its_time() -> No
     assert derive.derive(_inputs("scheduling", main_id=None, retry_until=until)).reason != "model_retry"
     assert derive.MODEL_RETRY[1] in derive.CATEGORIES[derive.MODEL_RETRY[0]][1]
     assert derive.overview_of(*derive.MODEL_RETRY) == derive.OVERVIEW_WORKING
+
+
+def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle() -> None:
+    """ADR-4581: an idle task whose reason is a stop by the model provider is `blocked/model_refused`, state word
+    `failed`, before what its pull requests lack; while the platform's continuation is due the record names that time
+    (rule 3d), and a task that works shows its work."""
+    stopped = Attention("blocked", "model_refused", "session", MAIN)
+    for reason in sorted(MODEL_STOP_REASONS):
+        assert derive.derive(_inputs("idle", main_state="idle", task_reason=reason)) == stopped
+    limited = _inputs("idle", main_state="idle", task_reason="model_rate_limit", pull="pull_review_missing")
+    assert derive.derive(limited) == stopped
+    assert derive.agent_state(*derive.MODEL_REFUSED) == "failed"
+    assert derive.situation_of(*derive.MODEL_REFUSED) == derive.SITUATION_STUCK
+    assert derive.MODEL_REFUSED[1] in derive.CATEGORIES[derive.MODEL_REFUSED[0]][1]
+    until = datetime(2026, 12, 30, 21, 0, tzinfo=UTC)
+    due = _inputs("idle", main_state="idle", task_reason="model_rate_limit", retry_until=until)
+    assert derive.derive(due) == Attention("working", "model_retry", None, None, until)
+    # an open question of the task stays the record, as before every record that is not `BEFORE_ANSWER`
+    asked = _inputs("idle", main_state="idle", task_reason="model_overloaded", asked=_op("human.question", "succeeded"))
+    assert derive.derive(asked) == Attention("needs_decision", "question", "operation", OP)
+    assert derive.derive(_inputs("idle", main_state="idle")) == Attention("done", "idle")
+
+
+def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> None:
+    """ADR-4581, rule 5: a task whose main session ended its turn works while a subagent of it works or starts
+    (`subagent_working` counts both) or an operation of it runs."""
+    waiting = _inputs("working", main_state="idle", subagent_working=True)
+    assert derive.derive(waiting) == Attention("working", "subagents")
+    running = _inputs("working", main_state="idle", operation_running=True)
+    assert derive.derive(running) == Attention("working", "operation")
+    assert derive.agent_state("working", "subagents") == "working"
 
 
 def test_a_session_that_stands_still_until_its_continuation_is_paused_not_working() -> None:

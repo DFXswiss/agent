@@ -5,9 +5,10 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 (ADR-1191), and judges nothing itself:
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
-  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks, the organization's freeze and the job or
-  wait of the coordinator that leads it for a task of the workgroup; no row,
-  `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
+  (`hub.core_pull_decision.rules`) and the outcomes on the newest facts of the head with their time (`shown_rules`),
+  the draft flag and the reviews by the hub's own rows (`review_columns.COLUMNS`), the hub's newest start of its light
+  checks, the organization's freeze and the job or wait of the coordinator that leads it for a task of the workgroup;
+  no row, `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
 - `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
   takes;
 - `REVIEWS`: the review records of the head and the harm of each merge blocker, never a text of a finding,
@@ -22,7 +23,7 @@ The extra conditions of several links of one pull request are taken together, ea
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -80,8 +81,12 @@ PULL = (
     " SELECT tm.driver_state -> 'others' -> (r.full_name || '#' || p.number)) k"
     " WHERE dt.repo_id = p.repo_id AND dt.number = p.number AND k.state ->> 'repo' = r.full_name"
     " AND k.state ->> 'number' = p.number::text AND k.state ->> 'head' = p.head_sha"
-    " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1)"
-    " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
+    " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1),"
+    # the outcomes on the newest facts of the head whatever their age, with the time and the base of these facts, and
+    # what the hub's own rows say now where the decision judged no fresh facts (`tree.Tree.aged`)
+    " d.shown_rules, d.shown_facts_built_at, f.base_ref, p.draft, "
+    + review_columns.COLUMNS
+    + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -198,6 +203,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     (repo_id, org, state, base, head, mergeable, read_at, created) = pull[:8]
     (built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure) = pull[8:17]
     (checks_read, merge_sha, decided_head, blockers, version, assessed_at, facts_at, rules, frozen, start) = pull[17:27]
+    shown_rules, shown_at, facts_base, draft = pull[29:33]
     heads = [head] if merge_sha is None or built_head != head else [head, merge_sha]
     rows = connection.execute(CHECKS, (repo_id, heads)).fetchall()
     found = tuple(tree.Check(*row[:9]) for row in rows)
@@ -228,6 +234,11 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         decision_blockers=tuple(blockers or ()),
         policy_current=version == engine.VERSION,
         outdated=bool(pull[27]) or _merge_check_changed(rows, head, facts_at),
+        expired=facts_at is not None and facts_at < now - timedelta(seconds=hubfacts.MAX_AGE_S),
+        shown_rules=shown_rules if facts_base == base else None,
+        shown_at=shown_at,
+        draft=draft is True,
+        reviewed=review_columns.words(pull[33:]) if recorded else None,
         executor_ready=_executor_ready(org),
         facts_at=facts_at,
         assessed_at=assessed_at,
@@ -244,6 +255,8 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         green_asked=green or not known,
         approvals_asked=approvals if known else None,
         approvals=counted if type(counted) is int else None,
+        approvals_at=built_at if failure is None else None,  # the time of a failed build is not that of its facts
+        approvals_fresh=bool(current) and hubfacts.fresh(fresh_row, now, repo=repo),
         head_at=None if head_at is None else parse_time(str(head_at)),
         named_state=_named_state(wanted.checks, checks_read is True and built_head == head, found),
         conditions=wanted,

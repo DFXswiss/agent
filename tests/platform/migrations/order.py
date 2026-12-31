@@ -155,6 +155,8 @@ RUN_TIME_COLUMNS: dict[tuple[str, str], tuple[str, ...]] = {
     ("hub", "prompt_steps_by_time"): ("since",),
     # `20261219174512_automation_rules` writes the one row of the job's place in the audit chain with `now()`
     ("hub", "automation_cursor"): ("at",),
+    # `20261230133000_hub_ci_controller` writes the one row of the CI controller, which begins with its `now()`
+    ("hub", "ci_controller"): ("heard_at", "seen_at"),
 }
 """Columns of migration-written rows that hold the time the migration ran, by `(schema, table)`; `snapshot` leaves
 them out of the rows."""

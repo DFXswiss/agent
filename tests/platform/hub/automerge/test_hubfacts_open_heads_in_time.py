@@ -298,9 +298,86 @@ def test_neither_side_starves_while_a_moved_head_takes_every_other_build(
     assert set(renewed) <= set(reviewed), started
 
 
-def test_while_the_guard_is_slow_no_facts_are_renewed_also_on_their_turn(replay: Replay) -> None:
+def test_the_facts_of_drafts_stay_within_the_bound_while_the_changes_never_end(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The merge conditions of 2026-12-30: 58 of 80 open pull requests were drafts, and the facts of 51 were older than
+    ten minutes. One build at a time, 15 seconds each, ten pull requests that change again before every pass, two
+    finished ones and eight drafts whose facts are an hour old: after a first round the facts of every one of them are
+    never older than `BOUND_S`, and those of the finished ones never older than `MAX_AGE_S`. Red on the old order: aged
+    drafts were the last rank and never built."""
+    hubfacts.reset()
+    _many(scene, 19)
+    clock = scene.desk.hub.clock
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 60)
+    start = clock()
+    finished = [support.NUMBER + n for n in range(2)]
+    drafts = [support.NUMBER + n for n in range(2, 10)]
+    changing = [support.NUMBER + n for n in range(10, 20)]
+    for number in (*finished, *drafts):
+        _row(scene, number, **(FINISHED if number in finished else {"draft": True, "ci": "success"}))
+        _kept(scene, number, built=start - timedelta(minutes=60), changed=False)
+    for number in changing:
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+        _kept(scene, number, built=start - timedelta(minutes=1), changed=True)
+    started: list[int] = []
+
+    async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
+        started.append(number)
+        clock.advance(15.0)
+        return hubfacts.Built(HEAD, "develop", {checks.ROWS: "success"}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
+    setattr(cast(Any, scene.reader.app), "concurrent_reads", False)  # noqa: B010 - the stand-in's client
+    oldest = {"finished": 0.0, "drafts": 0.0}
+    while (clock() - start).total_seconds() < 3000:
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+        with seeding(scene.desk.hub.pool) as connection:  # the changes before the next pass, off the hub's timed pool
+            connection.execute(
+                "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = ANY(%s)",
+                (clock(), str(scene.repo.id), changing),
+            )
+        if (clock() - start).total_seconds() > hubfacts.MAX_AGE_S:
+            for name, numbers in (("finished", finished), ("drafts", drafts)):
+                [(age,)] = scene.desk.rows(
+                    "SELECT EXTRACT(EPOCH FROM %s - min(built_at)) FROM hub.core_pull_facts WHERE number = ANY(%s)",
+                    clock(),
+                    numbers,
+                )
+                oldest[name] = max(oldest[name], float(age))
+    assert set(drafts) <= set(started)
+    assert 0 < oldest["drafts"] <= hubfacts.BOUND_S, oldest
+    assert 0 < oldest["finished"] <= hubfacts.MAX_AGE_S, oldest
+    assert sum(number in changing for number in started) * 2 >= len(started), started
+
+
+def test_the_turn_of_overdue_facts_never_comes_before_a_finished_pull_request(scene: Scene) -> None:
+    """On a renewal's turn: the finished one whose facts expire, then the overdue draft although its facts are older,
+    then the change; on the other turn the draft is no change and comes last."""
+    _many(scene, 2)
+    now = scene.desk.hub.clock()
+    finished, draft, changed = (support.NUMBER + n for n in range(3))
+    _row(scene, finished, **FINISHED)
+    _kept(scene, finished, built=now - timedelta(minutes=8), changed=False)
+    _row(scene, draft, draft=True)
+    _kept(scene, draft, built=now - timedelta(minutes=60), changed=False)
+    _row(scene, changed, draft=False, ci="success", mergeable="clean")
+    _kept(scene, changed, built=now - timedelta(minutes=5), changed=True)
+    with scene.desk.hub.pool.connection() as connection:
+        renewed = [pull.number for pull in hubfacts.due(connection, now, 9, renew=True, urgent=True)]
+        others = [pull.number for pull in hubfacts.due(connection, now, 9)]
+        overdue = [pull.number for pull in hubfacts.due(connection, now, 9, renew=True, overdue=True)]
+    assert renewed == [finished, draft, changed]
+    assert others == [changed, finished, draft]
+    assert overdue == [draft]
+
+
+def test_while_the_guard_is_slow_one_build_a_minute_renews_facts(replay: Replay) -> None:
     """The finished pull requests' facts are ten minutes old and it is their turn: while the guard is slow the pass
-    builds the changes alone; once it is not, the next pass renews."""
+    builds the changes and one renewal every `SLOW_RENEW_S`, whoever's turn it is; once it is not, the next pass
+    renews."""
     now = replay.scene.desk.hub.clock()
     replay.scene.desk.execute(
         "UPDATE hub.core_pull_facts SET built_at = %s WHERE number < %s",
@@ -313,7 +390,11 @@ def test_while_the_guard_is_slow_no_facts_are_renewed_also_on_their_turn(replay:
     setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
     changed = set(replay.changes)
     replay.run()
-    assert (set(replay.started["urgent"]), replay.started["after"]) == (changed, [])
+    assert changed < set(replay.started["urgent"])
+    assert (len(replay.started["urgent"]), replay.started["after"]) == (len(changed) + 1, [])
+    hubfacts._SLOW_RENEWED["at"] = replay.scene.desk.hub.clock()  # the minute is not over
+    replay.run()
+    assert replay.started == {"urgent": [], "after": []}
     setattr(guard, "reconcile_seconds", usual)  # noqa: B010 - the stand-in's guard
     replay.run()
     renewed = replay.started["urgent"] + replay.started["after"]
@@ -501,9 +582,66 @@ def test_a_late_head_is_measured_and_named_as_an_error(replay: Replay, caplog: p
     assert _value(metrics.FACTS.lines(), metrics.FACTS_WAITING) == 0
 
 
-def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_only_changes_are_built(replay: Replay) -> None:
+def test_facts_older_than_the_bound_are_measured_and_named_as_late(
+    scene: Scene, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nothing changed since the build, so no change waits: the facts of an open draft older than `BOUND_S` are late all
+    the same, by the same gauge and error; younger than `AGED_WAIT_S` they do not count at all."""
+    hubfacts.reset()
+    now = scene.desk.hub.clock()
+    _row(scene, support.NUMBER, draft=True)
+    _kept(scene, support.NUMBER, built=now, changed=False)
+    for age, count, late in (
+        (hubfacts.AGED_WAIT_S - 1, 0, False),
+        (hubfacts.BOUND_S - 1, 1, False),
+        (hubfacts.BOUND_S + 1, 1, True),
+    ):
+        caplog.clear()
+        hubfacts._LOOKED.clear()  # the ages lie closer together than `WAITING_EVERY_S`
+        with scene.desk.hub.pool.connection() as connection, caplog.at_level(logging.ERROR, "agent_hub.automerge"):
+            found = hubfacts.look(connection, now + timedelta(seconds=age), [scene.repo.id])
+        assert found is not None
+        assert (found.count, bool(found.late)) == (count, late), age
+        assert (f"#{support.NUMBER} 121 s" in caplog.text) is late, caplog.text
+
+
+def test_a_head_with_old_facts_waits_only_since_it_became_due_again(scene: Scene) -> None:
+    """Review 1 of #4580: red before, a repository that could be read again after an hour made each of its pull requests
+    late at once, so the alert fired for one measurement. It still is late once the reader leaves it unbuilt for longer
+    than `LATE_S`; after a start of the process the wait counts from the start."""
+    now = scene.desk.hub.clock()
+    _row(scene, support.NUMBER, draft=True)
+    _kept(scene, support.NUMBER, built=now - timedelta(hours=1), changed=False)
+
+    def look(seconds: float) -> tuple[int, float, bool]:
+        with scene.desk.hub.pool.connection() as connection:
+            found = hubfacts.look(connection, now + timedelta(seconds=seconds), [scene.repo.id])
+        assert found is not None
+        return found.count, found.oldest_s, bool(found.late)
+
+    def readable(error: str | None) -> None:
+        scene.desk.execute("UPDATE hub.core_repo SET read_error = %s WHERE id = %s", error, str(scene.repo.id))
+
+    hubfacts.reset()
+    readable("forbidden")
+    assert look(0) == (0, 0.0, False)
+    readable(None)
+    assert look(30) == (1, 30.0, False)
+    assert look(120) == (1, 120.0, False)
+    assert look(150) == (1, 150.0, True)
+    readable("forbidden")
+    assert look(180) == (0, 0.0, False)
+    readable(None)
+    assert look(210) == (1, 30.0, False)
+    hubfacts.reset()
+    assert look(240) == (1, 0.0, False)
+    assert look(361) == (1, 121.0, True)
+
+
+def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_the_changes_come_first(replay: Replay) -> None:
     """Fewer than `SLOW_BELOW` points remain (the guard's reconciliation stretches to 300 seconds): the builds of a pass
-    are the changes alone, one after another; the rebuilds of facts that merely aged wait for the budget."""
+    are the changes, one after another; the rebuilds of facts that are neither about to expire nor overdue wait for the
+    budget."""
     guard = cast(Any, replay.scene.reader.app).guard
     setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
     changed = set(replay.changes)

@@ -13,14 +13,18 @@ import textwrap
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_runner import procmem, spawner, threads
 from agent_runner.selfcheck import check, tasks
+from agent_runner.sessions.gate import StartGate
+from agent_runner.sessions.service import ATTRIBUTE as SERVICE_ATTRIBUTE
+from agent_runner.sessions.service import SessionService
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
+from agent_runner.vm import building
 
 SRC = str(Path(check.__file__).parents[2])
 
@@ -512,6 +516,90 @@ def test_a_held_asked_restart_is_logged_once_per_reason_and_comes_when_the_hour_
     assert found.ask("metrics_stalled", 240.0) is True
     assert found.due == "metrics_stalled"
     assert log.getvalue().splitlines()[-1] == "runner.alert self_restart reason=metrics_stalled failed_s=240"
+
+
+@pytest.mark.parametrize("reason", check.PLANNED_REASONS)
+def test_a_planned_restart_waits_for_work_a_new_daemon_cannot_take_up(reason: str) -> None:
+    """2026-12-31: restarts for new decisions ended starting sessions and broke an image build in its last step."""
+    log, clock = io.StringIO(), Clock()
+    found = check.SelfCheck(log, clock, lambda: 0.0)
+    assert found.ask(reason, 0.0, [check.SESSION_START, check.IMAGE_BUILD]) is False
+    clock.now += 600
+    assert found.ask(reason, 0.0, [check.IMAGE_BUILD]) is False  # the start ended, the build goes on
+    assert found.due is None
+    assert found.ask(reason, 0.0, []) is True
+    assert log.getvalue().splitlines() == [
+        f"runner.selfcheck restart_waits reason={reason} for=session_start",
+        f"runner.selfcheck restart_waits reason={reason} for=image_build",
+        f"runner.alert self_restart reason={reason} failed_s=0",
+    ]
+
+
+@pytest.mark.parametrize("work", sorted(check.PLANNED_WAIT_S))
+def test_a_planned_restart_comes_all_the_same_once_the_wait_is_over(work: str) -> None:
+    log, clock = io.StringIO(), Clock()
+    found = check.SelfCheck(log, clock, lambda: 0.0)
+    assert found.ask("decisions", 0.0, [work]) is False
+    clock.now += check.PLANNED_WAIT_S[work] - 1
+    assert found.ask("decisions", 0.0, [work]) is False
+    clock.now += 1
+    assert found.ask("decisions", 0.0, [work]) is True
+    assert f"runner.selfcheck restart_wait_over reason=decisions for={work}" in log.getvalue()
+
+
+def test_the_wait_of_a_planned_restart_begins_once_the_bound_allows_it() -> None:
+    """A restart held back for the hour is not given a wait that ran out meanwhile."""
+    wall, clock = [500.0], Clock()
+    found = check.SelfCheck(io.StringIO(), clock, lambda: wall[0], recent=[1.0, 2.0, 3.0])
+    assert found.ask("decisions", 0.0, [check.SESSION_START]) is False
+    wall[0], clock.now = 3601.5, clock.now + 3101.5
+    assert found.ask("decisions", 0.0, [check.SESSION_START]) is False
+    assert found.ask("decisions", 0.0) is True
+
+
+def test_a_restart_for_a_fault_waits_for_nothing() -> None:
+    found = check.SelfCheck(io.StringIO(), Clock(), lambda: 0.0)
+    assert found.ask("metrics_stuck", 70.0, [check.SESSION_START, check.IMAGE_BUILD]) is True
+
+
+def test_the_daemon_asks_what_a_planned_restart_waits_for(tmp_path: Path) -> None:
+    """A start in the daemon's queue and an image build beside the daemon hold the restart back; without them it comes.
+    From then on the daemon ends, and no session is started any more."""
+
+    async def body() -> tuple[list[bool], list[str], list[bool]]:
+        context = Context()
+        restarts: list[str] = []
+        asked: list[bool] = []
+        context.restart = restarts.append
+        assert tasks.work(context) == []  # no session service and no home yet
+        gate = StartGate()
+        service = object.__new__(SessionService)
+        service.env = cast(Any, SimpleNamespace(gate=gate))
+        setattr(context, SERVICE_ATTRIBUTE, service)
+        cast(Any, context).config = SimpleNamespace(home=tmp_path)
+        async with gate.turn("start", "s1"):
+            assert tasks.work(context) == [check.SESSION_START]
+            asked.append(await tasks.ask(context, "decisions", 0.0))
+        with building.building(tmp_path):
+            assert tasks.work(context) == [check.IMAGE_BUILD]
+            asked.append(await tasks.ask(context, "vm_class", 0.0))
+        ends = [check.ending(context)]
+        asked.append(await tasks.ask(context, "decisions", 0.0))
+        ends.append(check.ending(context))
+        return asked, restarts, ends
+
+    asked, restarts, ends = asyncio.run(body())
+    assert asked == [False, False, True]
+    assert restarts == ["decisions"]
+    assert ends == [False, True]
+
+
+def test_a_stopping_daemon_ends() -> None:
+    context = Context()
+    assert check.ending(context) is False
+    assert check.ending(None) is False
+    context.stopping.set()
+    assert check.ending(context) is True
 
 
 def test_the_check_is_built_once_also_when_another_task_built_it_meanwhile(monkeypatch: pytest.MonkeyPatch) -> None:

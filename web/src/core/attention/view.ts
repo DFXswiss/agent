@@ -59,6 +59,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
+    // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
+    // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
+    'model_refused',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);

@@ -36,7 +36,7 @@ with the wait `{until, dfx_choice: false}` and the reason `REASON`.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -112,24 +112,37 @@ the predicate of the partial index `session_live` (migration `20261215134311_ses
 only the live sessions of the hub, never the ended history of the organization (rule E-87)."""
 
 
-def org_figures(
+def org_rows(
     connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
-) -> OrgFigures:
-    """The figures of an organization in every variant (`VARIANTS`) over its rows read once, as
-    `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
-    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). Only the subscriptions its sessions can run
-    on count (ADR-1148 amendment of 2026-12-21): with a live main session on a device, the further subscriptions whose
-    owner's records one of these devices opens (`DEVICES`, `summary.org_rows` with `devices`) - a subscription none of
-    them opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could use raised the
-    figure to 100 %); without one, every subscription as before, since no session is decided then. `admin`: the switch
+) -> list[summary.Row]:
+    """The subscriptions the figures of an organization count (ADR-1148 section 1). Only those its sessions can run on
+    count (amendment of 2026-12-21): with a live main session on a device, the further subscriptions whose owner's
+    records one of these devices opens (`DEVICES`, `summary.org_rows` with `devices`) - a subscription none of them
+    opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could use raised the figure to
+    100 %); without one, every subscription as before, since no session is decided then. `admin`: the switch
     `admin_private_accesses` (`summary.org_rows`, ADR-1907)."""
     devices = [UUID(str(row[0])) for row in connection.execute(DEVICES, {"org": org}).fetchall()]
     # the admin organizations are asked only while the switch is on; off, the call is the former one
-    rows = (
-        summary.org_rows(connection, org, now, platform, devices or None, admin=True)
-        if admin
-        else summary.org_rows(connection, org, now, platform, devices or None)
-    )
+    if admin:
+        return summary.org_rows(connection, org, now, platform, devices or None, admin=True)
+    return summary.org_rows(connection, org, now, platform, devices or None)
+
+
+def variant_rows(rows: Sequence[summary.Row], variant: str) -> list[summary.Row]:
+    """The rows of `org_rows` the figure of `variant` is the mean of, as `summary.org_figure` counts them: a row counts
+    in the variant named like its provider, else in `GENERAL` and `FABLE`."""
+    quota = GENERAL if variant == FABLE else variant
+    own = [row for row in rows if quota == (row.provider if row.provider in VARIANTS else GENERAL)]
+    return [row for row in summary.for_fable(own, variant == FABLE) if row.category == summary.WORKSPACE]
+
+
+def org_figures(
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
+) -> OrgFigures:
+    """The figures of an organization in every variant (`VARIANTS`) over its rows read once (`org_rows`), as
+    `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
+    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`)."""
+    rows = org_rows(connection, org, now, platform, admin=admin)
     return {
         GENERAL: summary.org_figure(rows, now, fable=False),
         FABLE: summary.org_figure(rows, now, fable=True),

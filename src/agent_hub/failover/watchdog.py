@@ -28,13 +28,15 @@ every hub process) ends a session that stays longer:
   session ends `failed`/`stalled` and its attempt starts at once (`recovery.planned` with `placing`: never the end of
   the task, however often).
 - **A start that only waits for room** (2026-12-30: starts sat on full devices and ended `stalled` although nothing had
-  failed, which counted against the device and against the row of start failures): the device of such a session has no
-  room for its VM now, by the placement's own judgment (`_full`, read before any lock). The hub then ends the start as
-  the device's own refusal would, `failed`/`capacity_exhausted`, and the attempt of a refusal follows
-  (`agent_hub.sessions.retry`, `agent_hub.sessions.child_retry`): it goes to a device with room or waits in the queue
-  of the scheduler, bound to no device. One still `requested` goes back after `PLACE_SECONDS` also while no other device
-  has room: its device did not take it up. One in `vm_assigning` keeps the times above, since the room its device lacks
-  may be what its own VM is taking.
+  failed, which counted against the device and against the row of start failures): the session is still `requested`
+  after `PLACE_SECONDS`, so its device did not take it up, and the device has no room for its VM now, by the placement's
+  own judgment (`_full`, read before any lock). The hub then ends the start as the device's own refusal would,
+  `failed`/`capacity_exhausted`, also while no other device has room, and the attempt of a refusal follows
+  (`agent_hub.sessions.retry`, `agent_hub.sessions.child_retry`; for a main session without a prompt, which such an
+  attempt needs, `agent_hub.sessions.recovery` with the same reason): it goes to a device with room or waits in the
+  queue of the scheduler, bound to no device. One in `vm_assigning` is judged as any start that gets no VM: its device
+  took it up and would have refused it for want of room, so what hangs there is the device, and the room it lacks may be
+  what the session's own VM takes.
 - **A subagent whose start does not end** - in any state of the start chain, before it ever worked - ends
   `failed`/`stalled` too, and `agent_hub.sessions.child_retry` creates its next attempt with the request it was
   created for, as after a refusal. Every attempt leaves the device out while another one is eligible
@@ -112,7 +114,8 @@ every hub process) ends a session that stays longer:
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
   judged as above. A waiting session the device names waiting again may have taken its prompt and ended the turn
   meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
-  prompt came holds its limit back as long (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
+  prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its limit back as long
+  (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. A session the
   newest heartbeat frame does not name (a heartbeat split into several frames keeps the last one's share) still works
   while a frame named it `working` within `HEARD_SECONDS`, and a device that connected within that time and sent no
@@ -421,6 +424,11 @@ def heard(connection: Connection, device_id: UUID, session_id: UUID) -> Heard:
     return Heard.of(None if found is None else found[0])
 
 
+ENDED_SQL = "SELECT t.at FROM hub.session_transition t WHERE t.session_id = %s ORDER BY t.seq DESC LIMIT 1"
+"""The device's time of the newest transition of a session, by the primary key: when a waiting session began to wait in
+fact, however late its report came."""
+
+
 def moved_on(state: str, named: str | None) -> bool:
     """The device names the session (`named`) in a state that shows that what the watchdog waits for in `state` went
     on, while the report of it is still on its way: for a state of the start chain and `resuming` any other state, for
@@ -437,7 +445,8 @@ class Judged:
     """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
     from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the
     session at work, which ends the judgment (`Heard.works`), when it last named a waiting session so, how much later
-    the limit of a session that moved on runs out (`held`), and the state the heartbeat named (`named`)."""
+    the limit of a session that moved on runs out (`held`), the state the heartbeat named (`named`), and when the last
+    turn of a waiting session ended by its device's clock (`ended`, `ENDED_SQL`)."""
 
     since: datetime
     behind: timedelta = timedelta(0)
@@ -445,6 +454,7 @@ class Judged:
     worked: datetime | None = None
     held: timedelta = timedelta(0)
     named: str | None = None
+    ended: datetime | None = None
 
     def delivering(self, since: datetime, waited: datetime | None) -> datetime:
         """`delivering_since` as far as the reports reach: `since` holds `held` already, and a prompt that came later
@@ -453,12 +463,14 @@ class Judged:
 
     def prompt_behind(self, waited: datetime | None) -> timedelta:
         """How far the hub's knowledge of the prompt a waiting session holds since `waited` runs behind: `HELD_SECONDS`
-        when the device named the session `working` after the prompt came and after the hub read it waiting - a turn
-        the hub holds no report of took the prompt -, else `behind`. A heartbeat sent while the last known turn ended
-        may reach the hub just after the report of that end, so the first `ON_TIME_SECONDS` prove nothing."""
+        when the device named the session `working` after the prompt came and after the last turn the hub knows ended -
+        a turn the hub holds no report of took the prompt -, else `behind`. That end counts by the device's clock, since
+        its report may be late itself and arrive after the next turn (`ended`; at `since` at the latest). A heartbeat
+        sent while that turn ended may cross the report of it, so the first `ON_TIME_SECONDS` prove nothing."""
         if waited is None or self.worked is None:
             return self.behind
-        taken = self.worked > max(waited, self.since) + timedelta(seconds=ON_TIME_SECONDS)
+        ended = self.since if self.ended is None else min(self.ended, self.since)
+        taken = self.worked > max(waited, ended) + timedelta(seconds=ON_TIME_SECONDS)
         return timedelta(seconds=HELD_SECONDS) if taken else self.behind
 
 
@@ -485,7 +497,10 @@ def judged(
     lag = lags[device_id]
     held = timedelta(seconds=HELD_SECONDS) if moved_on(state, said.named) else timedelta(0)
     if state in WAITING:
-        return Judged(since, behind=held or lag, worked=said.worked, named=said.named)
+        # read only where a heartbeat named the session at work: without one the end of its last turn decides nothing
+        found = None if said.worked is None else connection.execute(ENDED_SQL, (session_id,)).fetchone()
+        ended = None if found is None else cast(datetime, found[0])
+        return Judged(since, behind=held or lag, worked=said.worked, named=said.named, ended=ended)
     counted = judged_since(state, since, worked_since(connection, session_id, state, since, now), lag)
     return Judged(max(counted, since + held), held=held, named=said.named)
 
@@ -629,12 +644,13 @@ WAITS_SQL = f"SELECT s.device_id, s.state, {SINCE_SQL}, s.wg_id, s.join_vm_id FR
 
 
 def _full(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> UUID | None:
-    """The device of a session that got no VM there within `PLACE_SECONDS` because the device has no room for it now
-    (module docstring, "A start that only waits for room"); None otherwise, also for a session that joins a running VM,
-    which needs no room, and for an older runner, which may still start what the hub ended. The session itself reserves
-    nothing there any more (`agent_hub.scheduler.diskroom.PENDING`). Read before the locks, as `_elsewhere`."""
+    """The device that did not take a session up within `PLACE_SECONDS` and has no room for it now (module docstring,
+    "A start that only waits for room"); None otherwise, also for a session in `vm_assigning`, for one that joins a
+    running VM, which needs no room, and for an older runner, which may still start what the hub ended. The session
+    itself reserves nothing there any more (`agent_hub.scheduler.diskroom.PENDING`). Read before the locks, as
+    `_elsewhere`."""
     row = connection.execute(WAITS_SQL, (session_id,)).fetchone()
-    if row is None or row[0] is None or not unplaced(row[1], row[2], now) or row[4] is not None:
+    if row is None or row[0] is None or row[1] != REQUESTED or not unplaced(row[1], row[2], now) or row[4] is not None:
         return None
     device = cast(UUID, row[0])
     if not announced(connection, device, START_CONFIRMED):
@@ -662,9 +678,8 @@ def _again(
     that only waits for room" and "A subagent whose start does not end"); False when it is not that long, or when no
     attempt would follow: then `handle` ends it as any other. `room_beside`: the device another one has room beside
     (`_elsewhere`); `full`: the device that has no room for it (`_full`)."""
-    waits = full == found.device_id and found.state in PLACE_SECONDS
-    leaves = room_beside == found.device_id or (waits and found.state == REQUESTED)
-    early = leaves and unplaced(found.state, found.since, now)
+    waits = full == found.device_id and found.state == REQUESTED
+    early = (waits or room_beside == found.device_id) and unplaced(found.state, found.since, now)
     late = overdue(found.state, found.since, now)
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.depth > 0 and (early or late) and found.state != STOPPING:
@@ -675,14 +690,16 @@ def _again(
         record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
         child_retry.start(connection, task, attempt, now, effects)
     elif found.depth == 0 and (early or late) and found.state in PLACE_SECONDS:
-        # a session without a prompt to carry over (started for a terminal) gets no attempt of a refusal
+        reason = retry.REASON if waits else STALLED
         refused = retry.planned(connection, task, found.id, now) if waits else None
         plan = None
         if refused is None:
+            # also a session that waits for room without a prompt to carry over (started for a terminal), which gets no
+            # attempt of a refusal: its end and its attempt name the room all the same
             plan = recovery.planned(connection, task, found.id, STALLED, was=found.state, now=now, placing=True)
             if plan is None:
                 return False
-        reason = STALLED if refused is None else retry.REASON
+            plan = replace(plan, cause=reason)
         record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
         if refused is not None:
             retry.start(connection, task, refused, effects)

@@ -7,8 +7,8 @@ their own clock, mirror of the pull requests, page and minute job. The courses a
 red one is red again. The world judges by its own truth and never by what the controller noticed or noted: GitHub's
 answers say which head was open when, and a start whose head one of them did not show after the hub took it is over
 (`saw`), whether or not anybody read the start, and also where that answer reached a controller that died without a
-write. A pull request that left and came back between two answers was never shown away. After every step the world
-asserts:
+write. A pull request that left and came back between two answers was never shown away. The clock of the device may be
+behind or ahead of the world's, or be set in between, and the world never asks it. After every step the world asserts:
 
 - a check of an unreviewed head began only by a start past the review rule that the hub recorded `taken`, that no check
   spent before and whose head every answer of GitHub showed since the hub took it;
@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import random
 import tempfile
 from collections import Counter
@@ -107,7 +108,10 @@ class Rows(Hub):
         added = [row for row in rows if row["id"] in self.world.link.past | self.world.link.beyond]
         added.sort(key=lambda row: (row["id"] in told, self.created[row["id"]]))
         members = [row for row in rows if row not in added]
-        return [*members, *added[: max(PAGE - self.crowd - len(members), 0)]]
+        page = [*members, *added[: max(PAGE - self.crowd - len(members), 0)]]
+        # by the hub's own clock alone, as `store.age_ms`: never too low
+        ages = {ident: math.ceil((self.world.now - at) * 1000) for ident, at in self.created.items()}
+        return [row | ({"age_ms": ages[row["id"]]} if row["id"] in self.world.link.past else {}) for row in page]
 
     def end(self, device: str, ident: str, outcome: str, reason: str | None) -> str:
         outdated = self.expired(ident) or (
@@ -147,6 +151,8 @@ class WorldLink(AreaLink):
         if way == "unreached":
             raise LinkUnreached("ConnectionRefusedError")
         answer = await super().call(op, **body)
+        if op == "starts":
+            world.now, world.lag = world.now + world.lag, 0.0
         world.dies(op, "after")
         if way == "deaf":
             raise LinkDown("ConnectionResetError")
@@ -203,7 +209,9 @@ class World:
         self.over: set[str] = set()
         """The starts whose head an answer of GitHub did not show after the hub took them."""
         self.skew = 0.0
-        """How far the controller's wall clock is off."""
+        """How far the controller's wall clock is off the hub's."""
+        self.lag = 0.0
+        """How long the hub's next answer to `starts` takes to arrive."""
         self.jumped = self.adopted = self.follows = False
         self.link = WorldLink(self, tmp_path / "spool")
         self.link.schedule = {"attempts": 3, "backoff_s": [30], "reasons": ["runner_restarted"]}
@@ -461,8 +469,25 @@ class World:
     def do_jump(self, share: float) -> None:
         self.skew, self.jumped = CLOCK_JUMP_S if share < 0.7 else -CLOCK_JUMP_S, True
 
+    def do_behind(self, share: float) -> None:
+        """The device's clock is behind the hub's by less than the hub refuses a device for (120 s)."""
+        self.skew = -(5.0 + 114.0 * share)
+
+    def do_nearly(self, share: float) -> None:
+        self.skew = -(1.0 + 4.0 * share)
+
+    def do_ahead(self, share: float) -> None:
+        self.skew = 1.0 + 118.0 * share
+
+    def do_set(self, share: float) -> None:
+        """The clock jumps a little, either way."""
+        self.skew = 238.0 * share - 119.0
+
     def do_clock(self, _share: float) -> None:
         self.skew = 0.0
+
+    def do_lag(self, share: float) -> None:
+        self.lag = 1.0 + 59.0 * share
 
     def do_runner(self, _share: float) -> None:
         self.link.restart()
@@ -544,6 +569,8 @@ class Theme:
 
 EVERYTHING = tuple(sorted(name.removeprefix("do_") for name in vars(World) if name.startswith("do_")))
 QUIET = ("tick", "member", "finish", "rerun")
+MISSED = ("late", "tick", "open", "tick", "finish", "unread", "past", "unread", "close", "open", "tick", "finish")
+"""A start no poll reads before its pull request closes and opens again: only its age tells it from a new one."""
 THEMES = {
     "displaced from the page": Theme(
         ("unlabel", "past", "crowd", "close", "open", "uncrowd", "label", "finish"), QUIET
@@ -561,6 +588,11 @@ THEMES = {
         (*QUIET, "restart"),
     ),
     "the clock jumps": Theme(("mute", "past", "close", "jump", "open", "hear", "clock", "finish"), QUIET),
+    "the clock is behind": Theme(("behind", *MISSED), QUIET),
+    "the clock is a little behind": Theme(("nearly", *MISSED), QUIET),
+    "the clock is ahead": Theme(("ahead", *MISSED), QUIET),
+    "the clock is set": Theme(("set", *MISSED[:4], "set", *MISSED[4:]), (*QUIET, "set")),
+    "the answer is slow": Theme(("unread", "past", "unread", "close", "open", "lag", "tick", "finish"), QUIET),
     "another workgroup bears the checks": Theme(
         ("noroom", "member", "bearer", "elsewhere", "tick", "room", "finish"), ("tick", "admin"), True, True, True
     ),
@@ -578,21 +610,19 @@ SEEDS = {True: range(6), False: range(25)}
 """The seeds of a theme with a script, and of one without."""
 
 
-@pytest.mark.parametrize(
-    ("theme", "seed"), [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script)]]
-)
-def test_no_course_of_events_runs_a_check_nobody_released(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, seed: int
-) -> None:
+def _run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: Theme, course: list[tuple[str, float]]
+) -> dict[bool, list[Counter[str]]]:
+    """The course without and with the starts ADR-4463 admitted, judged after every step; the facts each read so far."""
     make = tempfile.mkstemp
     reads: dict[bool, list[Counter[str]]] = {}
     for admitted in (False, True):
         (tmp_path / str(admitted)).mkdir()
-        world = World(tmp_path / str(admitted), THEMES[theme], admitted=admitted)
+        world = World(tmp_path / str(admitted), theme, admitted=admitted)
         broken = SimpleNamespace(mkstemp=lambda world=world, **where: world.mkstemp(make, **where))
         monkeypatch.setattr(controller_module, "tempfile", broken)
         reads[admitted] = []
-        for place, (name, share) in enumerate(THEMES[theme].course(random.Random(f"{theme} {seed}"))):
+        for place, (name, share) in enumerate(course):
             world.step(name, share)
             world.check()
             facts = Counter({call: n for call, n in world.counted.reads.items() if call not in TRANSFERS})
@@ -602,3 +632,44 @@ def test_no_course_of_events_runs_a_check_nobody_released(
                 assert facts - reads[False][place] == Counter(), world.course
         if admitted:
             world.settle()
+    return reads
+
+
+@pytest.mark.parametrize(
+    ("theme", "seed"), [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script)]]
+)
+def test_no_course_of_events_runs_a_check_nobody_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, seed: int
+) -> None:
+    _run(tmp_path, monkeypatch, THEMES[theme], THEMES[theme].course(random.Random(f"{theme} {seed}")))
+
+
+BOTH = ("past", 0.82)
+"""An admin's start of both checks, and three polls: no check of the head is held any more."""
+
+
+def test_the_gate_begins_no_poll_earlier_for_a_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Course 14 of `everything`: no check was held, so the gate counted the Review 1 itself and read GitHub in the same
+    poll, one before the course without the start. A pull request that left in between was read for the start alone. The
+    five polls in between let the interval of the gate's own reads pass."""
+    course = [BOTH, ("tick", 0.2), ("tick", 0.1), ("review", 0.0), ("tick", 0.0)]
+    reads = _run(tmp_path, monkeypatch, THEMES["everything"], course)
+    gates = [[facts["dispatch_gate"] for facts in reads[admitted]] for admitted in (False, True)]
+    assert gates == [[0, 0, 0, 0, 1]] * 2
+
+
+@pytest.mark.parametrize(
+    ("theme", "course"),
+    [
+        ("everything, outside", [("tick", 0.0), ("rerun", 0.0), ("unlabel", 0.0)]),
+        ("everything", [BOTH, ("garble", 0.05), ("finish", 0.0), ("unlabel", 0.0)]),
+    ],
+    ids=["queued by the label", "its retry is not decided"],
+)
+def test_no_draft_is_followed_after_a_restart_for_what_a_start_ordered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, course: list[tuple[str, float]]
+) -> None:
+    """Course 11 of `everything, outside`: the label queued the check and the start ordered it. The label went, the
+    controller started again, and it followed the draft for that order alone, which read the definition."""
+    reads = _run(tmp_path, monkeypatch, THEMES[theme], [*course, ("restart", 0.0), ("tick", 0.0)])
+    assert reads[True][-1]["definition"] == reads[True][-2]["definition"]

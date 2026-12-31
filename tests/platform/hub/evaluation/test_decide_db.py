@@ -180,7 +180,8 @@ def _write(
     head, assessed, verdict, blockers, built, changed = computed
     params = (repo, OPEN_WITH_FACTS, ORG, head, assessed, verdict, blockers, engine.VERSION, at, built, changed)
     ready = decide.Decision(verdict, assessed, tuple(blockers)).ready()
-    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision, None, ready)).rowcount)
+    kept = (None, ready, None, None)  # no outcomes of the rules, none to show
+    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision, *kept)).rowcount)
 
 
 def _ready_sha(owner: psycopg.Connection[Any], repo: UUID) -> Any:
@@ -217,6 +218,49 @@ def test_the_ready_head_stays_only_while_the_same_head_waits_for_github(owner: p
     owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (NOW, repo))
     owner.execute(decide._END, (NOW, decide.ENDED_BATCH))
     assert _ready_sha(owner, repo) is None
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], records: bool
+) -> None:
+    """`decide.SHOWN_KEPT`: outcomes on facts that grew too old are shown with the time of these facts, those of the
+    decision before stay over a failed build, a new head without facts has none, and neither the verdict nor the
+    history follows them."""
+    repo = _seed(owner)
+    switches = Switches("dev", frozenset((*ALL_ON, *((RECORDS_DECIDE,) if records else ()))))
+    built = NOW - timedelta(minutes=1)
+
+    def decided(at: Any) -> tuple[Any, ...]:
+        with hub_pool.connection() as connection, connection.transaction():
+            assert decide.decided(connection, repo, OPEN_WITH_FACTS, at, switches) is not None
+        found = owner.execute(
+            "SELECT verdict, blockers, shown_rules ->> 'head', jsonb_array_length(shown_rules -> 'rules') > 1,"
+            " shown_facts_built_at FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s",
+            (repo, OPEN_WITH_FACTS),
+        ).fetchone()
+        assert found is not None
+        return tuple(found)
+
+    fresh = decided(NOW)
+    assert fresh[0] != "unknown"
+    assert fresh[2:] == (HEAD, True, built)
+    late = NOW + timedelta(hours=1)
+    assert decided(late) == ("unknown", ["facts"], HEAD, True, built)
+    facts = "UPDATE hub.core_pull_facts SET failure = %s, built_at = %s WHERE repo_id = %s"
+    owner.execute(facts, ("timeout", late, repo))
+    later = late + timedelta(minutes=1)
+    assert decided(later) == ("unknown", ["facts"], HEAD, True, built), "the outcomes keep the time of their facts"
+    versions = _versions(owner, OPEN_WITH_FACTS)
+    owner.execute("UPDATE hub.core_pull_decision SET shown_rules = NULL, shown_facts_built_at = NULL")
+    assert _versions(owner, OPEN_WITH_FACTS) == versions, "what is only shown is no decision"
+    owner.execute(facts, (None, late, repo))
+    assert decided(later + timedelta(hours=1))[2:] == (HEAD, True, late), "facts no decision saw while they were fresh"
+    owner.execute(
+        "UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE repo_id = %s AND number = %s",
+        ("b" * 40, later + timedelta(hours=1), repo, OPEN_WITH_FACTS),
+    )
+    assert decided(later + timedelta(hours=2)) == ("unknown", ["facts"], None, None, None)
 
 
 def test_the_number_of_blockers_is_kept_with_every_write_of_a_decision(owner: psycopg.Connection[Any]) -> None:
