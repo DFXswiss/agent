@@ -203,7 +203,7 @@ def test_an_open_stream_ends_with_its_placement(
     checks: list[str] = []
     admitted = workstream.admitted
 
-    def counted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> UUID:
+    def counted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> tuple[UUID, UUID]:
         checks.append(role)
         return admitted(connection, device, placement, phase=phase, role=role, now=now)
 
