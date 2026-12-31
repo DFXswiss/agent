@@ -89,9 +89,14 @@ class GitHub:
 
     def recover(self, commit: str, number: int) -> None:
         """As `provider.ScopedClient.recover`, with the record of the test (`pending`)."""
-        if not self.pending(self.org, CORE, commit, number):
+        self.seen.taken()
+        recovery = results.Recovery(commit, number)
+        self._check_pending(recovery)
+        self.seen.recovers(recovery)
+
+    def _check_pending(self, recovery: results.Recovery) -> None:
+        if not self.pending(self.org, CORE, recovery.commit, recovery.number):
             raise DfxAppError("recovery_refused")
-        self.seen.recovers(commit, number)
 
     def branch(self) -> Commit:
         return self.commits[self.refs[results.BRANCH]]
@@ -115,18 +120,26 @@ class GitHub:
     ) -> Any:
         rest = path.removeprefix(f"/repos/{CORE}/")
         step = f"{method} {rest}"
+        recovery = None if method == "GET" else self.seen.taken()
+        if recovery is not None:  # as `provider.ScopedClient.request`, before anything is sent
+            assert recovery.fits(method, rest, json), (step, json)
+            self._check_pending(recovery)
         self.asked.append(step)
         if step in self.refused:
             return SimpleNamespace(status=self.refused.pop(step), data={"message": "refused"})
-        answer = self._answer(method, rest, step, json, dict(params or {}))
+        answer = self._answer(method, rest, step, json, dict(params or {}), recovery)
         self.seen.took(method, rest, answer.status, answer.data)
+        if recovery is not None:
+            self.seen.recovers(recovery.after(answer.status, answer.data))
         return answer
 
-    def _answer(self, method: str, rest: str, step: str, json: Any, params: dict[str, Any]) -> Any:
+    def _answer(
+        self, method: str, rest: str, step: str, json: Any, params: dict[str, Any], recovery: results.Recovery | None
+    ) -> Any:
         if method == "GET":
             return self._read(rest, params)
         assert any(verb == method and pattern.fullmatch(rest) for verb, pattern in results.WRITES), step
-        assert self.seen.allowed(method, rest, json), (step, json)
+        assert recovery is not None or self.seen.allowed(method, rest, json), (step, json)
         self.writes.append(step)
         return self._write(method, rest, json)
 
