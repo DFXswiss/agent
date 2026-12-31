@@ -19,13 +19,31 @@
     ["merge_request_id", "uuid"],
     ["created_by", "uuid"],
     ["created_at", "timestamp with time zone"],
-    ["updated_at", "timestamp with time zone"]
+    ["updated_at", "timestamp with time zone"],
+    ["merge_owner", "boolean"]
+  ],
+  "indexes": [
+    "(merge_request_id) WHERE ((merge_request_id IS NOT NULL) AND merge_owner)",
+    "(merge_request_id) WHERE ((merge_request_id IS NOT NULL) AND (NOT merge_owner))"
+  ],
+  "triggers": [
+    ["release_request_one_rollout", "O", ["row", "before", "update"], "release_request_one_rollout"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the release gate of ADR-1821 (migration 20261219170459_release_approvals): release texts, their approvals and",
-      "the facts of the release pull request"
+      "the facts of the release pull request;",
+      "merge_owner (migration 20261230120000_release_request_refers): false for a later text that refers to the merge",
+      "an expired text ordered, without owning its record"
+    ],
+    "indexes": [
+      "one owner per merge request (migration 20261230120000_release_request_refers), and the texts that refer to it",
+      "(migration 20261230215000_release_request_one_rollout)"
+    ],
+    "triggers": [
+      "a text refers to a merge request only while no other text ordered with it is valid, also when the previous hub",
+      "code writes it (follow-up of #4464, migration 20261230215000_release_request_one_rollout)"
     ],
     "writer": [
       "ordered or void, never deleted (E-66, migration 20261219170459_release_approvals)"

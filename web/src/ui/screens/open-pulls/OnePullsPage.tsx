@@ -14,7 +14,9 @@
 // 5. how many are open, in all and older than each age (`Ages`), the chosen age marked: the same four figures with
 //    every age, so the page compares them;
 // 6. for the chosen age, which each card names: what holds them (`states`), who acts next (`next`), and their kind with
-//    those without a responsible task (`CountCard`); below them the repositories of the setting, which follow no age;
+//    those without a responsible task (`CountCard`); below them the repositories the hub counts (the setting's, the
+//    core ones and every other of a GitHub owner with an active webhook), which follow no age, and how many it cannot
+//    read or has not read completely yet (`Unreadable`);
 // 7. the pull requests linked to tasks of the chosen workgroup (`Linked`): a different set, the only one with auto-merge,
 //    notices and obligations, and the ones whose state the hub does not know, with the reasons; its figures are read
 //    again whenever those of the setting are (`linkFigures.ts`);
@@ -66,7 +68,7 @@ import { LINK_FILTER_KEYS } from './LinkedPulls';
 import { useLinkFigures } from './linkFigures';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
 import { OpenPullHistory } from './OpenPullHistory';
-import { allReposPath, Empty, type OrgRead, PersonBar, useOrgRead, withPerson } from './OpenPullsScreen';
+import { allReposPath, Empty, type OrgRead, PersonBar, Unreadable, useOrgRead, withPerson } from './OpenPullsScreen';
 
 /** The keys of the two filters of the whole page. */
 const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
@@ -553,7 +555,7 @@ function Figures({
           ]}
         />
       </div>
-      {/* the repositories are those of the setting whatever age is chosen, so their number stands in no card of the age */}
+      {/* the counted repositories are the same whatever age is chosen, so their number stands in no card of the age */}
       <div id="repos" className="flex min-w-0 scroll-mt-4 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         <Link
           className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
@@ -569,6 +571,7 @@ function Figures({
             {t('pulls.one.uncounted', { count: formatNumber(chosen.uncounted, locale) })}
           </p>
         )}
+        {chosen !== null && <Unreadable counts={chosen} to={addressWith(allReposPath(org), choices)} />}
       </div>
     </section>
   );

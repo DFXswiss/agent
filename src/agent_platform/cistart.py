@@ -8,10 +8,10 @@ calls GitHub and decides nothing (KONZEPT E-58).
 
 - **The switch.** Every command asks the hub first (`features.ci_start_action` of the signed `GET /v1/config`, as
   `agent_platform.todos` asks for its feature): while it is not true the command ends as `hub_refused` with `reason`
-  `ci_start_action_off`, before any other request, and the comment `/agent-ci run <head sha> [<check> ...]` is the only
+  `ci_start_action_off`, before any other request, and the comment `/agent-ci run <head sha> <check> ...` is the only
   way.
-- **The start.** `pr ci-start <owner>/<name>#<n> --head <sha> [--check <check> ...]` asks the hub to start the named
-  checks of exactly that head, light or heavy (without `--check`: every heavy check of the base's `.agent/ci.json`), as
+- **The start.** `pr ci-start <owner>/<name>#<n> --head <sha> --check <check> ...` asks the hub to start the named
+  light checks of exactly that head, at least one (no heavy check runs in the CI, whoever orders it, ADR-4552), as
   the comment does (`POST /v1/workgroups/{wg}/ci-starts`). The hub stores it `open`; the CI controller takes it on its
   next poll. `pr ci-starts <owner>/<name>#<n> [--before <start>]` shows one page of the starts, newest first, with their
   state (`open`, `taken`, `refused`, and as the hub reads them `not_the_head`, `not_open`, `expired`) and the reason of
@@ -82,15 +82,16 @@ GITHUB = (
     " workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account"
 )
 TOLD = {
-    "unknown_check": "a name is no check of .agent/ci.json on the base branch, or --rerun named a heavy check that"
-    " never ran on this head: take the names from `checks` of that file, and start a heavy check for the first time"
-    " without --rerun: pr ci-start {pull} --head <sha> --check <check>",
+    "unknown_check": "a name is no light check of .agent/ci.json on the base branch; a heavy check never runs in the"
+    " CI, its result comes from a row of the recorded heavy runs: take the names of kind light from `checks` of that"
+    " file: pr ci-start {pull} --head <sha> --check <check>",
     ELSEWHERE: "the checks are borne by the workgroup whose session created the pull request: pr ci-start {pull}"
-    " --head <sha> --wg <wg_id>",
+    " --head <sha> --check <check> --wg <wg_id>",
     "not_from_session": f"no session of the platform created the pull request, so nobody bears its checks: {GITHUB}",
     "pull_request_left": "the pull request closed or got another head, or the CI controller restarted, before the start"
     " was confirmed, which ends what it passed over also when that head is back: start it again with"
-    " pr ci-start {pull} --head <sha> --past-review, or without it once the head has its Review 1",
+    " pr ci-start {pull} --head <sha> --check <check> --past-review, or without --past-review once the head has its"
+    " Review 1",
     "head_not_synced": "the CI controller does not follow this draft, and a start does not make it: the label ci, Ready"
     " for review or a clean Review 1 record of the head does, and the start then goes on by itself; without one of them"
     " it expires within an hour",
@@ -100,7 +101,7 @@ TOLD = {
 """What to do about a start of the list that starts nothing, by the controller's reason, what it waits for (`waiting`)
 or `unserved`."""
 RERUN_WORDS = "ci rerun re-run retry again restart failed aborted jobs check wiederholen erneut neu starten"
-WORDS = "ci checks heavy schwer start starten prüfungen run agent-ci suite"
+WORDS = "ci checks light leicht start starten prüfungen run agent-ci suite"
 
 
 def enabled(account: Account) -> bool:
@@ -191,9 +192,7 @@ def ci_start(
     if SHA_RE.fullmatch(head) is None:
         raise PlatformError("invalid_argument", reason="head")
     names = sorted(set(checks))
-    if len(names) > CHECKS_MAX or any(CHECK_RE.fullmatch(name) is None for name in names):
-        raise PlatformError("invalid_argument", reason="check")
-    if rerun and not names:
+    if not 0 < len(names) <= CHECKS_MAX or any(CHECK_RE.fullmatch(name) is None for name in names):
         raise PlatformError("invalid_argument", reason="check")
     if rerun and past_review:  # a rerun needs no Review 1
         raise PlatformError("invalid_argument", reason="past_review")
@@ -213,7 +212,7 @@ def ci_start(
         start = _send(account, place, body)
     shown = f"{repo}#{number}"
     lines = [
-        f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names) or 'every heavy check'}"
+        f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names)}"
         + (" rerun" if rerun else "")
         + (" past the missing Review 1" if start.get("past_review") is True else ""),
         # the workgroup it was sent to, which need not be the one of the pull request's task
@@ -247,7 +246,8 @@ def ci_rerun(account: Account, task: str, *, run: str, checks: list[str], every:
 
 
 def _line(item: dict[str, Any]) -> str:
-    """One start of `pr ci-starts`: its state, head, check names (none: every heavy one) and a refusal's reason."""
+    """One start of `pr ci-starts`: its state, head, check names (none, of a start from before ADR-4552: every heavy
+    one) and a refusal's reason."""
     checks = item.get("checks")
     names = ",".join(str(name) for name in checks) if isinstance(checks, list) else ""
     reason = item.get("reason")
@@ -306,7 +306,7 @@ def register(tree: Tree) -> None:
         group,
         "ci-start",
         _start,
-        "start the checks of exactly this head (every heavy one, or each --check) as the comment /agent-ci run does;"
+        "start each --check, a light check, of exactly this head as the comment /agent-ci run does;"
         " the hub checks write rights in the workgroup or the admin role of the organization, the open pull request,"
         " its head and the head's Review 1, which an admin passes over with --past-review (only while ci_start_action"
         " is on)",
@@ -318,7 +318,7 @@ def register(tree: Tree) -> None:
     start.add_argument("pull", help=pulls.PULL_HELP)
     start.add_argument("--head", required=True, help="the head SHA the checks run on (the current head)")
     start.add_argument(
-        "--check", action="append", help="a check of .agent/ci.json, light or heavy (repeatable; none: every heavy one)"
+        "--check", action="append", help="a light check of .agent/ci.json (at least one, repeatable; no heavy one runs)"
     )
     start.add_argument("--wg", help="the workgroup (default: the workgroup of the pull request's task)")
     start.add_argument(

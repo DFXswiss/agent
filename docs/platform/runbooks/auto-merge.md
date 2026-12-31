@@ -153,7 +153,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   Every other repository keeps `src/agent_hub/features.json`.
 - The hub builds the facts of every candidate again at least every 5 minutes and after each new review comment, so a waiting pull request is decided without a new push once its text declares the class and both reviews of its head confirm it.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
-- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once both reviews name its head (ADR-1905).
+- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once the reviews Ready needs (`docs/a38.md`, "Which reviews Ready and a merge need") name its head (ADR-1905).
   Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
 - The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the organization created (the owner's decision of 2026-12-26, ADR-695, addendum of that day); every other one waits `not_admin` for a person.
 - A merge owner's pull request (ADR-695, addendum of 2026-12-28) waits for neither `not_admin`, `not_eligible` nor `protected_path`; in a core repository also without a link to a task: the hub's sweep decides a link-less one in the organization's default workgroup (merge request origin `owner`); why it waits is the audit row `pr.merge_held` with `target_kind` `pull`.
@@ -169,7 +169,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   `SELECT hub.core_head_chain(<repo_id>, <branch>, <head_sha>)` names the tasks of the proof, null for a break.
   `SELECT task_id, head_sha, boundaries, base_sha, at FROM hub.core_head_write WHERE repo_id = <repo> AND head_sha = <sha>` shows a head's rows.
   `SELECT github_id, default_branch, ancestry_read_at, ancestry_github_id, ancestry_branch, ancestry_tip, ancestry_doubt_at, ancestry_void_at, hub.core_default_since(id) FROM hub.core_repo WHERE id = <repo>` shows the newest kept read, the newest sign, the newest break and from when an answer counts (infinity: none counts).
-  `SELECT base, wanted_at, number, asked_at, contained_at, due_at FROM hub.core_default_answer WHERE repo_id = <repo> AND base = <sha>` shows the answer of one base; it counts while `contained_at` is later than `hub.core_default_since`, and a base without a valid answer is asked again from `due_at` on.
+  `SELECT base, wanted_at, named_at, number, asked_at, contained_at, due_at FROM hub.core_default_answer WHERE repo_id = <repo> AND base = <sha>` shows the answer of one base; it counts while `contained_at` is later than `hub.core_default_since`, and a base without a valid answer is asked again from `due_at` on (never asked: by `named_at`, the turn of the longest wait).
   Nothing counts while `ancestry_github_id` and `ancestry_branch` are not the repository's `github_id` and `default_branch`.
   A sign suspends the answers and deletes none: a forced, deleted or created push of the default branch, a push of another GitHub ID, a row in doubt of the hub of before during the rollout, a read that broke the chain.
   The reader's pass and every pass of the hub's decision set a sign too once the newest kept read is older than ten minutes (`heads.MAX_AGE_S`, reads that cannot tell or a reader that stands still).
@@ -189,7 +189,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   To hold one of their pull requests, set it `off` or use the draft hold or the freeze; a fork and a release base stay with a person.
 - While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes an admin's finished draft out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
   An admin's finished draft that stays a draft then has `off`, a person's draft hold or another reason its page names; a session still at work holds nothing.
-  Where the organization's setting names Review 1 for the repository and base, a clean Review 1 and green checks are enough while no review has recorded a merge blocker at the head: Review 2 follows the merge (ADR-1153, amendments of 2026-12-24, 2026-12-26 and 2026-12-27).
+  Which reviews Ready and the merge need is in `docs/a38.md`, "Which reviews Ready and a merge need", alone.
   A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
   An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins] [--repair-ignores on|off] [--verified-rows on|off] [--database-notice on|off]`.
   It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.
@@ -197,6 +197,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   With `--verified-rows on` no head of the repository, whatever its base, is Ready or merged until its light workflow named a green verdict on its heavy test rows ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); that value counts with the next build too.
   Set it only for a repository whose light workflow names that verdict in an annotation, as `platform-pr-check.yml` of DFXswiss/agent does; elsewhere every head would wait for it without an end.
   Where a head stays unjudged after several re-runs, only one new run of that workflow ends it: a person with write access starts it on GitHub (Actions, the workflow, "Run workflow" at the branch).
+  In DFXswiss/agent that person enters the full SHA of the head in the input `head`, which the form requires.
   A session cannot; it brings the moved base in with a clean merge instead, and the hub starts the workflow at the new head.
   With `--database-notice on` the hub judges the database change notice of a pull request into that base itself and holds a head whose text lacks the line; a pull request into another base of that repository passes it ([ADR-3826](../adr/3826-the-hub-judges-the-database-change-notice.md), amendment of 2026-12-28); it counts with the next build of the facts as well.
   For `main` the setting only adds a condition: with `--base main --merge-after release_gate` the hub merges a release only once the status `release gate` passed on its head, from the next build of its facts on, and `both` takes that back (ADR-1153, amendment of 2026-12-27).
@@ -218,7 +219,7 @@ agent-platform wg merge-orders --wg <workgroup>                # every open orde
 agent-platform wg merge-orders --wg <workgroup> --end <order>  # end one; it stays listed
 ```
 
-- The hub merges every covered pull request without a class, once every mechanical condition holds: Review 1 and Review 2 of the head without a defect, every check green, no conflict, no draft, no fork, no release, no protected path, a merge method GitHub allows.
+- The hub merges every covered pull request without a class, once every mechanical condition holds: the reviews a merge needs (`docs/a38.md`, "Which reviews Ready and a merge need"), every check green, no conflict, no draft, no fork, no release, no protected path, a merge method GitHub allows.
 - The hub judges no kind of change for an order; a covered pull request shows the order on its link (`merge_order`), and every `pr.auto_merge` row of it names the order in place of the class.
 - A pull request set `off` is never merged, and the workgroup switch stays the emergency stop.
 - `staging` and `main` are never the base of an order.
@@ -232,7 +233,7 @@ The hub's answer tells the device what to tell the task's live session, and the 
 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head (a refusal for the missing permission `workflows` counts none: the head is ordered again once a newer verification shows the grant);
-- the reason that holds a head whose Review 1 and Review 2 are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
+- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
   it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
   (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and
@@ -266,7 +267,7 @@ A second Review 1 comment of the same head and result is refused as `review_dupl
 ## Drafts
 
 A finished pull request in a class (ADR-1276) that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
-The hub orders it once per head, when the draft is the only thing that holds the merge: no person's draft hold, Review 1 and Review 2 clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method.
+The hub orders it once per head, when the draft is the only thing that holds the merge: no person's draft hold, the reviews Ready needs (`docs/a38.md`, "Which reviews Ready and a merge need") clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method.
 The device marks it with the merge account (audit event `readied`), and the task is told once the mutation went through.
 When the call fails, the task is told instead that the pull request is still a draft, with the code (for example `GitHub 403`).
 The next report then starts the light checks as under "Missing light checks", and the hub merges once they pass.
@@ -314,7 +315,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: as `unread`, for a pull request set `on` or of a task with the mode `auto_merge`
   - Remedy: wait for the hub's next build of the head's facts (it rebuilds kept facts older than 5 minutes); otherwise a person merges it
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
-  - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
+  - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks the reviews the merge needs itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
   - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx`, `agent-core` and another private repository (addendum of 2026-12-24); no `A38 / report` status is waited for there any more
   - Since 2026-12-26 it also names `21gifts/app` and `21gifts/api` (addendum of 2026-12-26), with the same effect
@@ -354,7 +355,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Told: the hub set a newer head back to draft (`not_ready` with `ready_reverted`)
   - Meaning: a push reached the pull request while the hub wrote the Ready of the older head, so GitHub marked the
     unreviewed newer head ready; the hub converted it back to draft through the same writer (ADR-1939 section 2)
-  - Remedy: the task's session posts Review 1 and Review 2 of the new head; the hub then writes its Ready
+  - Remedy: the task's session orders Review 1 and Review 2 of the new head; the hub writes its Ready once those Ready needs (`docs/a38.md`, "Which reviews Ready and a merge need") hold
 - Told: the start of the light checks failed (`dispatch_failed`) with GitHub's code, or - only on a runner before WP-29b
   (a runner without the raise file `ADR-1939.json`, which does not announce `ready.hub`), which still carries out an older hub's Ready order - the draft is still a draft (`not_ready` with
   GitHub's code)

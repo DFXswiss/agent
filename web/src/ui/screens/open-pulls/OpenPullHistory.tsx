@@ -17,6 +17,9 @@
 //   snapshot is a sentence; every other window with a complete slot is the chart, a count between gaps as a dot. How
 //   many slots there are, are complete, are gaps or are from before the figures by age, and whether the newest snapshot
 //   is out of date, is the hub's answer: the page counts no point and compares no time with a clock of its own.
+// - Where the points begin to count another number of repositories (`coverage` of the answer), the slot is marked
+//   "{n} repositories from here" in the tooltip and the data table, and the newest such slot is named beside the chart:
+//   a step of the line there comes from the repositories. Earlier points stay as the hub took them.
 //
 // The chart reads again when its window, person or org changes, on "Reload", every five minutes while the page is
 // visible and when it becomes visible again (the shared `useFreshReload`); an answer of an older read is dropped.
@@ -27,6 +30,7 @@ import { logTime } from '../../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
 import type { Range } from '../../../core/monitoring/series';
 import {
+  coverageChanges,
   DEFAULT_HISTORY_DAYS,
   HISTORY_DAYS,
   type HistoryDays,
@@ -171,6 +175,14 @@ export function OpenPullHistory({ org, ready = true }: { readonly org: string; r
   // the history is one snapshot only when the window has one slot with a count: the hub starts the slots at the later of
   // the window's start and the first snapshot and ends them at the newest one
   const single = answer !== null && answer.slots === 1 && answer.complete === 1 ? answer.points[0] : undefined;
+  // where the points begin to count another number of repositories: the slot says so in the tooltip and the data table,
+  // the newest one also stands beside the chart
+  const changes = answer === null ? [] : coverageChanges(answer);
+  const newest = changes.at(-1);
+  const mark = (at: number) => {
+    const found = changes.find((item) => item.at === at);
+    return found === undefined ? '' : ` · ${t('repos.open.history.coverage', { count: count(found.repos) })}`;
+  };
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -230,6 +242,11 @@ export function OpenPullHistory({ org, ready = true }: { readonly org: string; r
             : t('repos.open.history.age.since', { at: time(answer.ageSince) })}
         </p>
       )}
+      {newest !== undefined && answer !== null && answer.complete > 0 && (
+        <p className="text-sm text-gray-700" data-testid="open-pulls.history.coverage" data-repos={newest.repos}>
+          {t('repos.open.history.coverage.newest', { count: count(newest.repos), at: time(newest.at) })}
+        </p>
+      )}
       {answer !== null && answer.stale && (
         <p className="text-sm text-amber-900" role="status" data-testid="open-pulls.history.stale">
           {t('repos.open.history.stale')}
@@ -253,7 +270,7 @@ export function OpenPullHistory({ org, ready = true }: { readonly org: string; r
           labels={[[t('repos.open.history.series'), ...words].join(' · ')]}
           format={count}
           formatAxis={wholeCounts(count)}
-          formatTime={(seconds) => units.time(seconds * 1000)}
+          formatTime={(seconds) => `${units.time(seconds * 1000)}${mark(seconds * 1000)}`}
           formatTick={units.tick}
           // a count between two gaps is a dot, never invisible
           isolated

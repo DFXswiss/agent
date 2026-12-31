@@ -304,6 +304,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        covered_repo = new_id()
         measuring_run, measuring_job = new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
         outside_pull, outside_record = new_id(), new_id()
@@ -626,6 +627,18 @@ class Estate:
                 " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
                 " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
                 (core_pull, org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                # a covered repository beside the core ones with its open pull request (ADR-4518)
+                "INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, default_branch, state,"
+                " due_at, first_seen_at) VALUES (%s, %s, 'example-org/covered', 77, true, 'main', 'covered', %s, %s)",
+                (covered_repo, org, now, now),
+            ),
+            (
+                "INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
+                " head, head_sha, created_at, updated_at, changed_at) VALUES (%s, %s, %s, 9, 'Add a page', 'someone',"
+                " false, '{bug}', 'open', 'main', 'add-page', %s, %s, %s, %s)",
+                (new_id(), org, covered_repo, "c" * 40, now, now, now),
             ),
             (
                 # the wait of that pull request for a person (`agent_hub.personwaits`)
@@ -1050,6 +1063,24 @@ class Estate:
                 (new_id(), device.id, "0" * 31 + "1", self.session, wg, device.id, now, now, now, now),
             ),
             (
+                # a head the hub checked and its one check, every column filled but the reason of an unfit definition
+                # (migration 20261230133000_hub_ci_controller)
+                "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id,"
+                " session_id, priority, state, reason, posted, post_after, settled_at, created_at, ended_at)"
+                " SELECT %s, r.org_id, r.id, 7, %s, 'develop', '0123456789ab', %s, %s, %s, 2, 'ended', 'closed',"
+                " 'success [0123456789ab] 1 of 1 passed', %s, %s, %s, %s FROM hub.core_repo r WHERE r.org_id = %s"
+                " ORDER BY r.id LIMIT 1",
+                (new_id(), "c" * 40, wg, self.task, self.session, now, now, now, now, org),
+            ),
+            (
+                "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus,"
+                " timeout_seconds, n, attempt, held, state, not_before, counts, exit_code, duration_ms, posted,"
+                " created_at, started_at, ended_at) SELECT %s, h.id, h.org_id, 'light', 0, 'make light', '.', 2,"
+                " 600, 1, 1, false, 'passed', %s, '{}', 0, 1000, 'success [0123456789ab] passed in 0m01s', %s, %s, %s"
+                " FROM hub.ci_head h WHERE h.session_id = %s",
+                (new_id(), now, now, now, now, self.session),
+            ),
+            (
                 # the work VM of that start placed on the device and ended when the device deleted it, kept as its
                 # record (ML-18, migration 20261222222426_work_placement)
                 "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
@@ -1357,6 +1388,12 @@ class Estate:
                 " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
                 " 'SHA256:' || repeat('A', 43), 'again', %s)",
                 (new_id(), release_id, org, wg, writer.id, now),
+            ),
+            (
+                # the gesture of one approval: its key and its ECDSA value `r` (20261230080000_release_gesture)
+                "INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at) VALUES"
+                " ('SHA256:' || repeat('A', 43), decode(repeat('01', 32), 'hex'), %s, %s, %s, %s)",
+                (new_id(), org, wg, now),
             ),
             (
                 "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"

@@ -4,6 +4,7 @@ Status: Accepted (2026-12-27), on the owner's order of that day.
 It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) point 7, [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) points 3, 4 and 7, [ADR-2852](2852-the-hub-measures-develop-every-night.md) point 8 and [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
 [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) stays for the lists of other repositories and for branches from before this decision.
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the first field of a line may name a task or an overrun beside the mark, an entry with tasks whose times have all come is tidied although its lines are long, and a time given for an overrun counts for its run alone (points 4 and 5).
+Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a row that came back holds the run of the CSV file again when that is its value of production (points 3 and 6).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -42,6 +43,9 @@ Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) 
    The row then stays gone, also when a branch that still had it renews it later or the measuring run writes it into the CSV file.
    Only an entry with `new` brings it back, and the scripts write one before the first run of such a row.
    A line with `gone` has the time of the row in the CSV file, so that a row that came back does not take that old run up again.
+   One old run counts all the same (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)): the one that is the row's value in the `production-values.csv` beside the list, as long as no entry brings the row a newer run.
+   The nightly measuring run writes such a value into the CSV file with its old time ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 18), and without this the row would hold no run for good, although its value is known.
+   The value is the same when the duration is and both times name one moment; an ignored time in the line does not matter.
 4. **The mark of the file stands first in a line and the name last.**
    git takes a removed and an added file for one renamed file when half of it is the same, compared in pieces of 64 bytes, and two branches that rename one file differently do conflict.
    With the mark in front no two entries start a line alike, also when the same values come again, such as an ignored time taken back and set once more.
@@ -62,6 +66,7 @@ Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) 
    A reader holds no lock: a call writes each entry under another name first, and a reader starts again when the folder changed meanwhile.
    A file in place of the folder holds no entries, for the scripts and for the hub.
    The hub asks for the ID of the folder in the query it sends anyway, and reads the entries in the one query that reads the file.
+   It asks for `production-values.csv` in the same two queries (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)), so a change of these values alone is read like a changed list, and it keeps none of them.
    Its tables, routes and pages stay as they are.
 7. **The measuring run of develop alone writes the CSV files** ([ADR-2852](2852-the-hub-measures-develop-every-night.md)).
    Its VM writes the rows it entered itself into the file, and the hub takes over their lines, as before.

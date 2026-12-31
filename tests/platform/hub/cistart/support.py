@@ -1,4 +1,4 @@
-"""Helpers of the starts of heavy checks: a pull request the hub's reader keeps, linked to a task of the scene's
+"""Helpers of the starts of checks: a pull request the hub's reader keeps, linked to a task of the scene's
 workgroup, with a defect-free Review 1 of its head; the routes."""
 
 from __future__ import annotations
@@ -116,12 +116,13 @@ def unled(checkpoints: Checkpoints, number: int, *, like: int) -> None:
     )
 
 
-def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tuple[int, Any]:
-    """`POST .../ci-starts` by `actor` (an actor of the scene or an agent client) for the head `HEAD`."""
+def ask(checkpoints: Checkpoints, actor: Any, number: int, *, checked: bool = True, **extra: Any) -> tuple[int, Any]:
+    """`POST .../ci-starts` by `actor` (an actor of the scene or an agent client) for the check `unit` of the head
+    `HEAD`; `checked` false: a body out of form, whose refusal is the hub's to give (no check against the contract)."""
     checkpoints.outbox.hub.clock.advance(1)  # no two signed requests carry the same time
-    body = {"repo": REPO, "number": number, "head_sha": HEAD, "checks": [], **extra}
+    body = {"repo": REPO, "number": number, "head_sha": HEAD, "checks": ["unit"], **extra}
     client = getattr(actor, "browser", actor)
-    return error(client.post(starts_path(checkpoints), json=body))
+    return error(client.post(starts_path(checkpoints), json=body, extensions={"contract": checked}))
 
 
 def listed(checkpoints: Checkpoints, actor: Any, number: int, *, checked: bool = True, **query: str) -> tuple[int, Any]:

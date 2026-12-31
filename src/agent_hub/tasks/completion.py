@@ -244,7 +244,9 @@ _LINKS = (
     " (SELECT true FROM hub.pr_link_outcome_booking b WHERE b.wg_id = l.wg_id AND b.epoch = l.epoch AND b.tag = l.tag)"
     " IS NOT NULL AND ((SELECT c.covered FROM hub.pr_link_outcome_compare c"
     " WHERE c.wg_id = l.wg_id AND c.epoch = l.epoch AND c.tag = l.tag) IS NOT FALSE OR l.outcome = 'merged'),"
-    " (SELECT d.kind = 'platform' FROM hub.device d WHERE d.id = s.device_id)"
+    " (SELECT d.kind = 'platform' FROM hub.device d WHERE d.id = s.device_id),"
+    " (SELECT f.seq = 1 AND f.review1 IS NULL FROM hub.merge_review f WHERE f.wg_id = l.wg_id AND f.epoch = l.epoch"
+    " AND f.tag = l.tag ORDER BY f.seq DESC LIMIT 1)"
     " FROM unnest(%b::uuid[], %b::int[], %b::text[])"
     " WITH ORDINALITY AS k(session_id, epoch, tag, n) JOIN hub.session s ON s.id = k.session_id"
     " LEFT JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = k.epoch AND l.tag = k.tag AND l.session_id = s.id"
@@ -252,14 +254,17 @@ _LINKS = (
 """The session of each item with the task of its link (none without one), in one statement for the whole page; with
 what `_quiet` decides by, read without a lock in the same statement, so that decision costs no wait of its own: whether
 the link's task is closed, the link's kept outcome and its time, and whether the hub holds the link's outcome (the
-expression of `_HELD`); and whether the session ran on a platform device. The task, the booking, the comparison and
-the device are scalar subqueries by their primary keys, one index probe per item each: a scalar subquery is never
-hashed or pulled up into a join, so no plan reads a whole table for them. As joins of the page they let the first
-report of a hub take 257.7 ms for a page of 50 tasks at production's volume, with one wait of 160.1 ms on this
-statement (`test_merge_obligations_timing`, ADR-1191)."""
-Quiet = tuple[bool, str | None, datetime | None, bool]
+expression of `_HELD`); whether the session ran on a platform device; and whether the newest row of the link's review
+facts is still the first one without words, so that a merge a device reports now is kept as such
+(`obligations.confirmed`). The task, the booking, the comparison, the device and the facts are scalar subqueries by
+their primary keys, one index probe per item each: a scalar subquery is never hashed or pulled up into a join, so no
+plan reads a whole table for them. As joins of the page they let the first report of a hub take 257.7 ms for a page of
+50 tasks at production's volume, with one wait of 160.1 ms on this statement (`test_merge_obligations_timing`,
+ADR-1191)."""
+Quiet = tuple[bool, str | None, datetime | None, bool, bool]
 """What `_LINKS` read of an item's link without a lock (`_quiet`): its task is closed, its kept outcome and that
-outcome's time, and whether the hub holds the outcome (`_HELD`)."""
+outcome's time, whether the hub holds the outcome (`_HELD`), and whether a report of its merge is still to be kept
+(`obligations.confirmed`)."""
 
 
 def _links(
@@ -282,7 +287,7 @@ def _links(
         served = row is not None and (row[3] == device or (executor and row[9]))
         scopes.append((row[1], row[2], row[4]) if row is not None and served and row[4] is not None else None)
         if row is not None and row[3] == device and row[4] is not None:
-            facts[index] = (bool(row[5]), row[6], row[7], bool(row[8]))
+            facts[index] = (bool(row[5]), row[6], row[7], bool(row[8]), bool(row[10]))
     return scopes, facts
 
 
@@ -386,7 +391,8 @@ def _quiet(
 ) -> set[UUID]:
     """The tasks of a report that it answers without a lock (`_report`): closed, and every item of them changes nothing
     - its link keeps the same outcome at the same time (`_record`), it carries no review facts and no instruction, it
-    names no core pull request of a merge (`_oblige`), and the hub does not count it for the day (`booked`, a write).
+    names no core pull request of a merge (`_oblige`), it is no merge whose report the hub has still to keep
+    (`obligations.confirmed`), and the hub does not count it for the day (`booked`, a write).
     Such a task is `closed` in the answer (`ALREADY_CLOSED`), as `complete_all` answers it, and nothing of it is
     written, so it takes neither its row nor the global audit lock (Review 1 of #2562, ADR-1191). Decided from what the
     page's first statement read without a lock (`_LINKS`, `facts`), so it costs no wait; a task closed or reopened
@@ -404,7 +410,7 @@ def _quiet(
             or (booking and fact[3])
             or item.reviews is not None
             or item.instructed is not None
-            or (item.outcome == "merged" and item.pull is not None)
+            or (item.outcome == "merged" and (item.pull is not None or fact[4]))
             or fact[1] != (item.outcome if final else None)
             or (final and fact[2] != item.at)
         ):
@@ -900,6 +906,9 @@ def _report(
     changed = _record(connection, device, ordered, now, stored, booked=booked)
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
+        # booked before this report, by the hub or by a device, whatever its time says: the hub's may equal GitHub's
+        if item.outcome == stored[(scope[1], item.epoch, item.tag)][0] == "merged":
+            obligations.confirmed(obligations.Link(*scope, item.epoch, item.tag), item.reviews, now, kept)
         if _oblige(connection, item, scope, now, kept=kept):
             moved.add(scope[2])
     # the obligations, steps and facts of every item in one statement each, and a fix pull request that merged closes

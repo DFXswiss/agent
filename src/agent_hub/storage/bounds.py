@@ -769,6 +769,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_pull_shown": ("entity", "at most one per core pull request, what a list shows of it (ADR-1516)"),
+        "covered_repo": ("entity", "one per repository of a covered GitHub owner and organization, never removed"),
+        "covered_pull": ("entity", "one per pull request seen open in a covered repository (ADR-4518)"),
+        "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
+        "covered_cursor": (
+            "latest",
+            "one row per organization: the last delivery whose repository name was taken over",
+        ),
         "core_pull_counted": ("entity", "at most one per organization with an overview setting (ADR-1516 section 13)"),
         "core_pull_figure": (
             "entity",
@@ -894,8 +901,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "merge_review": (
             "record",
-            "one per change of the review facts a device reported for a merged pull-request link: a few per merged"
-            " link, kept by decision (E-66, ADR-1153), append-only",
+            "one per change of the review facts a device reported for a merged pull-request link, and at most one that"
+            " a device reported its merge: a few per merged link, kept by decision (E-66, ADR-1153), append-only",
         ),
         "task_supervision": (
             "record",
@@ -1106,6 +1113,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "release_approval_again": (
             "record",
             "one per approval given again after its merge was refused, append-only (ADR-1821 section 7)",
+        ),
+        "release_gesture": (
+            "record",
+            "one per release approval and approval given again: its key and ECDSA value r, append-only (ADR-1821)",
         ),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "entry_repair": (
@@ -1575,6 +1586,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per CI check the hub placed on a device with room (ML-20, 20261222190103_ci_placement): metadata and"
             " two sealed parts of at most 16 and 32 KiB, never code; ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_controller": (
+            "latest",
+            "one row: when a device's CI controller last asked for its starts (20261230133000_hub_ci_controller)",
+        ),
+        "ci_head": (
+            "record",
+            "one per pull request head the hub checks and definition (20261230133000_hub_ci_controller);"
+            " metadata only, ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_check": (
+            "record",
+            "one per run of a check of such a head (20261230133000_hub_ci_controller): the command of the"
+            " base branch and metadata, never code of the head; ended, never deleted (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

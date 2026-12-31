@@ -6,6 +6,8 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): the VM that enters the results writes the rows it entered into the file, and a row only an entry has gets its line then.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): from its package RA-07 on, a member reads only the runs of repositories they reach, and an admin of the organization all of them (point 11).
 Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a value of production stays only until its row would hold something back (point 18), the hub resolves a conflict of its open pull request itself (point 15), it builds the facts its light checks start on (point 17), and an entry can name the fewest cores of some test runs (point 10).
+Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): the pull request also carries a line that gives a row nobody measured its value of production back (points 8 and 18), and a refresh of the open pull request that broke off is finished later (point 15).
+Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a refresh that broke off is finished from what the hub kept, without a read of GitHub (points 15 and 19), and a duration the VM reported decides whether it was slower, not the verdict beside it (point 18).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -55,7 +57,7 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
 8. The hub keeps the names, results and times of the rows, and never a file or an output.
    They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
-   A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished.
+   A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished; the one exception is a value of production a row takes back (point 18).
    So does a line that sets or extends an ignore, or whose good result did not end one.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
    An ignore somebody sets or extends while the run measures takes no result away: the line comes with the ignore it had and lengthens none.
@@ -98,13 +100,21 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     The device stays open to the work of people, so the VM checks itself for a disturbance and reports a disturbed row as not finished.
 15. The hub writes the commit and the pull request itself, with DFX Agent's App and the operation `measuring.results` ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
     The operation can write only the two list files, only to the branch of point 7 and only a pull request from there into develop.
-    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`).
+    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`); only a refresh that broke off is finished with the commit and the pull request the hub kept of it.
     The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the branch.
     The hub keeps the ID of its commit before the branch moves there, so a repeated pass takes up only a commit the hub wrote and never one that looks like it.
     A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
     When GitHub reports the open pull request in conflict, because somebody renewed one of its rows on develop, the hub writes its commit anew on the newest develop, where develop's row stays (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): else nobody could merge it before the next night.
     It does so for 72 hours after the run, at most every ten minutes, and only while its own commit is the head, never onto a commit of somebody else.
-    It keeps the ID of that commit before the branch moves too: when a pass breaks off in between, the head is the commit the kept one follows, and a later pass takes it up.
+    It keeps the ID of that commit before the branch moves too, and with it the head that commit follows: when a pass breaks off in between, that head is still the branch's, and a later pass moves the branch to the kept commit.
+    So the conflict, the head and whose commit it is come from the hub's own rows, which the central synchronizer fills, and the hub asks GitHub for no commit for it (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
+    What it still reads there for a new commit is what the write needs at that moment: the two heads, the open pull request and the lists.
+    It also keeps the finished text of the new commit before the branch moves, until GitHub took that text: a pass that broke off in between is finished within the same limits, also when the conflict is gone by then.
+    That later pass reads nothing at GitHub ([E-93](../KONZEPT.md#e-93), amendment of 2026-12-31, [#4596](https://github.com/DFXswiss/agent/pull/4596)): the pull request and its head are those the central synchronizer read, the commit and the text those the hub kept.
+    It sends two writes: the branch to the kept commit, never by force, which changes nothing when it is there already, so the checks of that head stay, and then the text.
+    GitHub refuses the first when somebody added a commit the hub did not read yet or the branch is gone, and then no text is sent (`agent_hub.dfx_app.results.Seen.kept`).
+    The text is not made again, because a row renewed on develop since could take a line out of it that the commit holds.
+    A refresh that a version of the hub before this one left open has no kept text: its text comes with the next commit, at the latest that of the next night.
 16. A person merges the pull request.
     The hub orders no review and no fix for it, never takes it out of draft and never asks for its merge, because those need a model or a person's decision (`agent_hub.prflow.measured`).
     It knows the pull request by its own row of the finished run alone: repository, number and head.
@@ -115,14 +125,20 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     That holds for checks that are workflows on GitHub.
     The platform's own CI checks of a repository (`.agent/ci.json`) belong to pull requests of a session, so this pull request gets none of them.
     Such a repository needs no exemption: GitHub demands none of these checks for a merge, and the person who merges sees the results in the text.
-18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Production value kept" with both values.
+18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Slow value kept" with both values.
+    A value of the volume scenes stays the same way, and the hub does not know which of the two a row holds, so the text names neither (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
     It stays only while its row holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
     After that the script enters the VM's value (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): merging the pull request has to be enough, and no run and no person renewed a kept row, so it would have turned develop and the release red for good.
     The value of production is not lost: `production-values.csv` keeps it, and the check of the response times names it.
+    A script may also give a row nobody measured, such as one that left the list and came back, its value of production back before it enters a faster result, and the pull request carries that line (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)): left out, the row would hold no run and be due again every night.
+    Nobody measured a row whose line in the file holds no run, or whose row in develop's list with its entries holds none: after the row left the list and came back, its line may still hold the run from before ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3).
+    The hub reads no `production-values.csv` for it and knows the line by what no result of the run can be: nobody measured the row, its new value is over 100 ms and from before the run began, and the VM was not slower.
+    Whether it was says the duration it reported; its verdict says so only when it reported none (amendment of 2026-12-31, [#4596](https://github.com/DFXswiss/agent/pull/4596)).
+    Such a line only makes a row worse than its VM found it, so it hides nothing, and the text names it under "Slow value kept" as well.
 19. A VM downloads its source itself: the measured commit and, when it measures, the repositories its entry names in `beside`, each at the head of develop at the start of the run.
     Those stand in directories of their own at the root of the VM, `/<alias>` or `/<name>`, so a page can be measured with the backend it calls.
     The device asks for the links once the VM is there, and a job of the hub gets them from GitHub with the App's operation `measuring.source`, which only reads: no request waits for GitHub, and no link is old when the VM uses it.
-    This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish`: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
+    This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish` before it writes a commit: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
 

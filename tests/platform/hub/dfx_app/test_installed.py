@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.dfx_app.tokens import HubTokens
 from agent_hub.github_budgets import hub_meter
 from tests.platform.hub.dfx_app.support import Bindings, GitHub, iso, provider
@@ -130,3 +131,34 @@ def test_a_refused_or_missing_provider_reads_nothing(key: rsa.RSAPrivateKey) -> 
     assert unbound.installed_repositories() is None
     assert github.calls == []
     assert HubTokens(lambda: None).installed() is None
+
+
+def test_the_facts_of_the_reached_repositories_come_with_the_same_answer(key: rsa.RSAPrivateKey) -> None:
+    """ADR-4518: GitHub's ID, visibility, archive mark and default branch of each reached repository, beside a set that
+    is the same with and without them; a value of another form is none, and only a whole answer replaces them."""
+    path = ("GET", "/installation/repositories")
+    facts = {"id": 7, "private": True, "archived": True, "default_branch": "trunk"}
+    odd = {"id": "7", "private": "no", "archived": "yes", "default_branch": "x" * 256}
+    github = GitHub()
+    listed = [
+        {"full_name": "DFXswiss/Agent", **facts},
+        {"full_name": "DFXswiss/odd", **odd},
+        {"full_name": "DFXswiss/bare", "id": 0, "default_branch": ""},
+        {"full_name": "other-org/agent", **facts},
+    ]
+    github.answers[path] = (200, {"repositories": listed}, {})
+    made = provider(github, key)
+    assert made.repository_facts() == {}
+    assert made.installed_repositories() == frozenset({"dfxswiss/agent", "dfxswiss/odd", "dfxswiss/bare"})
+    known = {
+        "dfxswiss/agent": RepositoryFacts(7, True, True, "trunk"),
+        "dfxswiss/odd": RepositoryFacts(None, None, False, None),
+        "dfxswiss/bare": RepositoryFacts(None, None, False, None),
+    }
+    assert made.repository_facts() == known
+    github.answers[path] = (502, {"message": "no"}, {})
+    assert made.installed_repositories() is None
+    assert made.repository_facts() == known
+    github.answers[path] = (200, {"repositories": []}, {})
+    assert made.installed_repositories() == frozenset()
+    assert made.repository_facts() == {}

@@ -181,6 +181,8 @@ The App stays the organization's, and the provider goes on serving one organizat
     Amended on 2026-12-27 (#3152): `measuring.results` (coordinator), metadata at read, contents and pull requests at write, writes the commit and the pull request of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 15).
     Amended on 2026-12-27 (#3205): `measuring.source` (reader), metadata and contents at read, asks for GitHub's download link of the commits a measuring run needs (ADR-2852 point 19).
     Amended on 2026-12-27 (#3234): the job `pulls.skips` uses the same operation for the archive of a private core repository whose skipped tests it counts ([ADR-3234](3234-ignored-measurements-and-tests-per-repository.md)).
+    Amended on 2026-12-30 (#4534, [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a): `pull.release` (coordinator), metadata and contents at read, pull requests at write, opens the release pull request of a repository whose checks the platform runs; its bodies are fixed to the pairs and the titles of `agent_hub.dfx_app.release_pull`.
+    The hub's CI controller writes its commit statuses with `status.hub` and reads a definition and a download link with `measuring.source`.
     `provider.RELEASE_CONTEXTS` names the two statuses; the client refuses every other name, state or field (`body_refused`), and `status.hub` refuses these two names (`release_forgery`).
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
@@ -193,6 +195,8 @@ The App stays the organization's, and the provider goes on serving one organizat
   No other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
   The one exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
+  Amended on 2026-12-31 (#4596): to finish what an earlier client began without a read of GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)), a client may also name the commit and the pull request the hub kept of it.
+  It moves the branch only to this commit, changes the text only of this pull request and only after GitHub answered that the branch is at the commit, and sends nothing else for them.
 
 ### 4. Protected ref updates
 

@@ -31,15 +31,22 @@ DISPLAY = "display"
 """The key of a run that is a check run of the hub's App and only shows a run or the state of the light checks on the
 page of the pull request (`agent_hub.dfx_app.display`, ADR-3794): no check of the head and never a verdict, so it is
 left out wherever the checks of a head are judged (`judged`)."""
+APART = "apart"
+"""The key of a run that does not prove who posted it (`agent_hub.dfx_app.display.apart`): a check like every other, but
+where only the newest run of a name counts it neither replaces another one nor is replaced."""
 HEAVY_ROWS = "heavy test rows"
 """The check that says whether every heavy test run the change touches has a renewed row that passed or is ignored
 (`scripts/list_checks.py --rows`, ADR-3478). It holds Ready and every merge like any other check, but it is no light
 check: a heavy run starts only after fully green light checks (`light_alone`). The commit status of this name only shows
 the result, and only a final one: while a run is open there is none, which is never green. Where the head owes the
 result, the hub reads it from the run itself (`agent_hub.automerge.heavyrows`)."""
-ROWS = "heavy_rows"
+ROWS = "heavy_rows_v2"
 """The kept fact with the state of `HEAVY_ROWS`, written by every build: `success`, `failure`, `OPEN`, or `pending`
-while nobody judged the rows or their verdict did not read (`rows_state`)."""
+while nobody judged the rows or their verdict did not read (`rows_state`). The name carries the version of that
+judgement: facts of an older build, which could take the job of an earlier attempt for the last one, or of one before
+the check lack this name, so no decision takes them (`hubfacts.fresh`) and they are built anew at once
+(`hubfacts._UNNAMED`). A change of what the judgement accepts takes a new name. The facts of a build before this name
+hold the same states under `heavy_rows`, which nobody reads any more."""
 OPEN = "open"
 """The state of `HEAVY_ROWS` while a heavy run the change owes has no row yet: it is due or still runs, so the check has
 no result (ADR-3478, amendment of 2026-12-28 on open runs). Neither red nor green: it holds the head like `pending`, and
@@ -52,8 +59,26 @@ Run = Mapping[str, Any]
 
 
 def marked(run: Run) -> dict[str, Any]:
-    """`DISPLAY` for a check run of GitHub's REST API that is a display; nothing for a check of the head."""
-    return {DISPLAY: True} if display.is_display(run) else {}
+    """`DISPLAY` for a check run of GitHub's REST API that is a display, `APART` for one that does not prove who posted
+    it; nothing for every other check of the head."""
+    if display.is_display(run):
+        return {DISPLAY: True}
+    return {APART: True} if display.apart(run) else {}
+
+
+ACTIONS_SLUG = "github-actions"
+"""The slug of the App that posts the check runs of GitHub Actions."""
+FOREIGN = "foreign"
+"""The key of a listed check run that names another app than GitHub Actions: no workflow run posted it. Absent for one
+of GitHub Actions and for one that names no app, which proves nothing (`agent_hub.automerge.heavyrows`, ADR-3478)."""
+
+
+def foreign(run: Run) -> dict[str, Any]:
+    """`FOREIGN` for a check run of GitHub's REST API that another app than GitHub Actions posted; nothing for any other
+    one."""
+    app = run.get("app")
+    slug = app.get("slug") if isinstance(app, Mapping) else None
+    return {FOREIGN: True} if isinstance(slug, str) and slug and slug != ACTIONS_SLUG else {}
 
 
 def judged(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -246,7 +271,8 @@ def light_unseen() -> dict[str, Any]:
 
 def rows_state(facts: Mapping[str, Any]) -> str:
     """The state of `HEAVY_ROWS` in the kept facts (`ROWS`). Facts of a build before that fact say nothing of the rows,
-    also not that they were found complete, so they are `pending`; no decision takes them (`hubfacts.fresh`)."""
+    also not that they were found complete, so they are `pending`; no decision takes them (`hubfacts.fresh`). The same
+    holds for facts whose verdict an older version of the judgement gave (`ROWS`)."""
     found = facts.get(ROWS)
     return found if found in ("success", "failure", OPEN) else "pending"
 
@@ -373,14 +399,22 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
     return "pending" if waiting else "success"
 
 
-def only_hub_statuses_open(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> bool:
-    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays alone (ADR-2915, ADR-3794;
-    no copy): the head carries one, and every other check run and status passed or there is none. GitHub counts each
-    status and check run that is not green, so a waiting or red entry of the light checks and a shown run that goes or
-    failed make the word `unstable`, whatever the checks say. One that is green by now counts too: GitHub gave its word
-    before the lists were read."""
-    own = any(status["context"] in HUB_STATUSES for status in statuses) or len(judged(runs)) < len(runs)
-    return own and checks_state(runs, statuses) in ("none", "success")
+def without_heavy(statuses: list[dict[str, Any]], heavy: frozenset[str]) -> list[dict[str, Any]]:
+    """The statuses but those of the contexts `heavy`, the heavy checks of the base's definition: none runs in the CI,
+    so what an earlier controller left there neither passes nor fails a head (ADR-4552)."""
+    return [status for status in statuses if status["context"] not in heavy]
+
+
+def only_hub_statuses_open(
+    runs: list[dict[str, Any]], statuses: list[dict[str, Any]], heavy: frozenset[str] = frozenset()
+) -> bool:
+    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays, or a status of a check that
+    never runs (`heavy`, `without_heavy`), alone (ADR-2915, ADR-3794; no copy): the head carries one, and every other
+    check run and status passed or there is none. GitHub counts each status and check run that is not green, so a
+    waiting or red entry of the light checks and a shown run that goes or failed make the word `unstable`, whatever the
+    checks say. One that is green by now counts too: GitHub gave its word before the lists were read."""
+    own = any(status["context"] in HUB_STATUSES | heavy for status in statuses) or len(judged(runs)) < len(runs)
+    return own and checks_state(runs, without_heavy(statuses, heavy)) in ("none", "success")
 
 
 def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:

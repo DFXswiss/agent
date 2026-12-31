@@ -40,10 +40,9 @@ def test_the_schedule_fits_the_contract_and_names_infrastructure_faults_only() -
         ],
         # a run the platform's own restart cut gave no result and uses up none of the runs
         "uncounted": ["runner_restarted"],
-        # a heavy check runs again by itself only after such a restart
-        "heavy": {"attempts": 2, "reasons": ["runner_restarted"]},
     }
-    assert set(found["uncounted"]) <= {*found["reasons"], *found["heavy"]["reasons"]}
+    assert "heavy" not in found  # no heavy check runs in the CI, so none has a schedule (ADR-4552)
+    assert set(found["uncounted"]) <= set(found["reasons"])
     # the end of a check's own command, and a check a person or a newer head stopped, never run again by themselves
     assert not {"failed", "timed_out", "passed", "cancelled", "superseded", "stopped", "closed"} & set(found["reasons"])
 

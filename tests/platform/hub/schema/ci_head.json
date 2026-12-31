@@ -1,0 +1,38 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["base", "text"],
+    ["digest", "text"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["priority", "smallint"],
+    ["invalid", "text"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["posted", "text"],
+    ["post_after", "timestamp with time zone"],
+    ["settled_at", "timestamp with time zone"],
+    ["created_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "base",
+    "invalid",
+    "posted",
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "hub migration 20261230133000_hub_ci_controller: a pull request head the hub checks (ADR-1316 P11a); posted is what GitHub took of agent/ci"
+    ],
+    "writer": [
+      "never deleted (E-66, migration 20261230133000_hub_ci_controller)"
+    ]
+  }
+}

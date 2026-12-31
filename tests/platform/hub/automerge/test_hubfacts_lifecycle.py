@@ -12,8 +12,10 @@ decision."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -151,6 +153,20 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
     scene.run()
     assert len(scene.built) == 1  # fresh: nothing due
+
+
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_merge_commit_s_run_whose_app_contradicts_itself_replaces_no_other(scene: Scene, doubted: int) -> None:
+    """Review 2 of #4535: of two runs of one name the build kept the newer alone, so the failure of 40 was in no row."""
+    runs: list[dict[str, Any]] = [
+        {"name": "build", "status": "completed", "conclusion": conclusion, "id": ident}
+        | ({checks.APART: True} if ident == doubted else {})
+        for ident, conclusion in ((40, "failure"), (41, "success"))
+    ]
+    scene.run(built(merge=(MERGE, runs, [])))
+    assert scene.desk.rows(
+        "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s ORDER BY github_id", MERGE
+    ) == [(40, "failure"), (41, "success")]
 
 
 REVIEWED = (
@@ -604,6 +620,17 @@ def test_what_the_lifecycle_waits_for_is_no_part_of_auto_merge() -> None:
     assert hubfacts.facts_of(with_names, conditions) == hubfacts.facts_of(plain, conditions)
 
 
+def test_the_release_fixture_of_the_browser_tests_names_facts_the_hub_decides_on() -> None:
+    """Review 1 of #4539: the fixture of the release specs kept the name of the fact before its new version, so its
+    facts were not fresh and decided nothing, which only the heavy browser run would have shown."""
+    path = Path(__file__).resolve().parents[4] / "web" / "e2e" / "helpers" / "release-gate.ts"
+    [green] = re.findall(r"^const GREEN = \{$(.*?)^\}", path.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    facts = dict(re.findall(r"^  (\w+): '([^'\n]*)',", green, re.MULTILINE))
+    row: tuple[Any, ...] = (HEAD, HEAD, facts, None, FIXED_NOW, FIXED_NOW, FIXED_NOW, "ok", None, None)
+    assert facts[checks.ROWS] == "success"
+    assert hubfacts.fresh(row, FIXED_NOW)
+
+
 def test_freshness_reads_every_condition() -> None:
     """`hubfacts.fresh` row by row (module docstring, "Decided on")."""
     now = FIXED_NOW
@@ -620,6 +647,7 @@ def test_freshness_reads_every_condition() -> None:
         (*row[:9], "unavailable"),
         (*row[:2], None, *row[3:]),  # no facts
         (*row[:2], {"checks": "success"}, *row[3:]),  # an earlier build: it says nothing of the rows (ADR-3478)
+        (*row[:2], {"heavy_rows": "success"}, *row[3:]),  # it judged them without the proof of the latest attempt
     ]
     for found in stale:
         assert not hubfacts.fresh(found, now), found

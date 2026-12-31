@@ -19,6 +19,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, Pull, Repo
 from agent_hub.pulls import handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.pulls.covered import delivery
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.webhooks import deliveries, relay
 from tests.platform.hub.monitoring.support import Watch
@@ -49,7 +50,7 @@ def queue(monkeypatch: pytest.MonkeyPatch) -> DirtyQueue:
 
 def core(watch: Watch) -> UUID:
     with watch.hub.pool.connection() as connection, connection.transaction():
-        entry = CoreRepo("Invented-Org/Core", None, ("develop", "main"), ())
+        entry = CoreRepo("Invented-Org/Core", None, ("develop", "main"))
         sync.write_list(connection, ORG, (entry,), MappingProxyType({}), watch.now())
     return UUID(str(watch.desk.rows("SELECT id FROM hub.core_repo WHERE full_name = 'invented-org/core'")[0][0]))
 
@@ -222,3 +223,28 @@ def test_a_repository_that_is_no_core_repository_changes_nothing(watch: Watch, q
     assert send(watch, other).json()["status"] == "stored"
     assert state(watch) == []
     assert queue.stats()["waiting"] == 0
+
+
+def test_the_relay_hands_a_delivery_of_an_owner_s_hook_to_the_covered_repositories(
+    watch: Watch, queue: DirtyQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4518: after the core repositories took theirs, the relay hands every delivery it feeds to the covered ones,
+    with the payload and the feed's `seq`; one that came through an `app` hook is handed to neither."""
+    handed: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        delivery,
+        "from_delivery_safely",
+        lambda connection, event, payload, seq, now: handed.append((payload["repository"]["full_name"], seq)),
+    )
+    operator = admin(watch)
+    hook = create(operator, owner="Invented-Org", watch=watch)
+    opened = gh.pull_request(repo("Tool"), pull(), "opened", 1000)
+    assert send(watch, gh.deliver("pull_request", opened, secret_of(hook))).status_code == 200
+    seq = int(watch.desk.rows("SELECT max(seq) FROM hub.github_delivery")[0][0])
+    assert handed == [("Invented-Org/Tool", seq)]
+    assert state(watch) == []
+    assert waiting(queue) == []
+    bind(watch, BOUND)
+    through_app = of_installation(gh.pull_request(repo("Tool"), pull(), "edited", 1100), BOUND)
+    assert send(watch, gh.deliver("pull_request", through_app, secret_of(create_app(operator)))).status_code == 200
+    assert len(handed) == 1

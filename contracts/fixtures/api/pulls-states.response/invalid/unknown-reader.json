@@ -1,0 +1,18 @@
+{
+  "pulls": [],
+  "repos": [
+    {
+      "repo": "example-org/app",
+      "display_only": true,
+      "reader": "asleep",
+      "read_error": null,
+      "read_at": null
+    }
+  ],
+  "unreadable_total": 0,
+  "unreadable": null,
+  "pending_total": 0,
+  "pending": null,
+  "next": null,
+  "more": false
+}

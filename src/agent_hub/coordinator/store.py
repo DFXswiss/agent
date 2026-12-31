@@ -33,9 +33,9 @@
   job for `machine.TAKE_WAIT` (`untaken.replaced`) - starts a main session with ADR-1517's start
   (`agent_hub.openpulls.store.start_main`), audited `session_ended`; the next one for the same job waits longer
   (`machine.start_wait`). This closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
-- A step that waits without a job names why (`machine.State.wait_reason`; in `checks` from `wait_of`, auto-merge's read
-  reasons of facts the hub may not decide on), audited once per new reason or code as the reason of `start` is (item
-  6b of the second live test, 2026-12-21).
+- A step that waits without a job, or whose job stale facts hide, names why (`machine.State.wait_reason`; in `checks`
+  from `wait_of`, auto-merge's read reasons of facts the hub may not decide on), audited once per new reason or code as
+  the reason of `start` is (item 6b of the second live test, 2026-12-21).
 - Every other open pull request of the task (`others`) is decided in the same pass with its own state, kept in the
   driver state's `others` by `key_of`; its audit rows name its `number`. When a newer pull request becomes the task's,
   the state of the one before moves there, a closed one too, so it never starts over (the addendum "Every open pull
@@ -321,6 +321,44 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
         words = {"success": "success", "failure": machine.ROWS_OPEN, checks.OPEN: machine.ROWS_OPEN}
         return words.get(checks.rows_state(found), "pending")
     return "pending"
+
+
+_ROWS_NOW = (
+    "SELECT j.task, r.full_name, p.number, p.head_sha, coalesce(f.checks_read, false), f.head_sha, "
+    + mergerules.with_notice("f.facts", "f.repo_id")
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure"
+    " FROM unnest(%s::uuid[], %s::text[], %s::int[]) AS j(task, repo, number)"
+    " JOIN hub.core_pull_task ct ON ct.task_id = j.task AND ct.number = j.number"
+    " JOIN hub.core_repo r ON r.id = ct.repo_id AND r.full_name = j.repo"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+)
+"""What `_facts_of` judges the checks of a head by, of the pull requests of the given tasks."""
+
+
+def rows_waited(
+    connection: Connection, jobs: Collection[tuple[UUID, machine.State]], now: datetime, *, triage: bool
+) -> set[UUID]:
+    """The IDs of those jobs for the rows of the heavy runs (`machine.rows_job`) of the tasks' states whose head waits
+    for these rows alone by the facts the hub keeps at `now` (`checks_of`). The others are not listed. The next pass of
+    the coordinator withdraws one whose head waits for anything else by fresh facts (`machine._rows_over`): a light
+    check runs again or went red since, the verdict did not read, or the head moved. While the facts are only stale,
+    the job stays as it is and is listed again with fresh ones (`machine.hidden`). One statement, and none without such
+    a job; `triage` is the switch `coordinator_check_triage`."""
+    asked = [(task, state) for task, state in jobs if state.order is not None and machine.rows_job(state.order)]
+    if not asked:
+        return set()
+    params = ([task for task, _ in asked], [state.repo for _, state in asked], [state.number for _, state in asked])
+    waits: set[tuple[UUID, str, int, str]] = set()
+    for task, repo, number, head, read, *built in connection.execute(_ROWS_NOW, params).fetchall():
+        usable = read and hubfacts.fresh((head, *built), now, repo=str(repo))
+        if checks_of(built[1] if usable else None, triage) == machine.ROWS_OPEN:
+            waits.add((task, str(repo), int(number), str(head)))
+    return {
+        cast(machine.Order, state.order).id
+        for task, state in asked
+        if (task, state.repo, state.number, cast(machine.Order, state.order).head) in waits
+    }
 
 
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
@@ -1182,6 +1220,7 @@ def _facts_of(
         mergeable=merge,
         ci=ci,
         rows_open=kept is not None and checks.rows_state(kept) != "success",
+        checks_stale=kept is None,
         refused=ignores.refused(((kept or {}).get(check_details.KEY) or {}).get(ignores.KEY)),
         notice=check_details.held((kept or {}).get(check_details.KEY), check_details.NOTICE_MISSING),
         review1=reviews.get(1),
@@ -1843,7 +1882,7 @@ def step(
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
-    decisions: list[Decision] = [Decision(None, {}, before, after)]
+    decisions = [Decision(None, {}, before, after, hidden=read is not None and machine.hidden(read[0], after))]
     # every other open pull request of the task: decided with its own state, its rows naming its number
     for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
         key = key_of(found.repo, found.number)
@@ -1852,7 +1891,9 @@ def step(
         if key not in kept:
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
-            decisions.append(Decision(key, {"number": found.number}, was, decided))
+            decisions.append(
+                Decision(key, {"number": found.number}, was, decided, hidden=machine.hidden(found, decided))
+            )
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
     decisions += hand_backs(connection, task_id, handed, now, main, leads=leads)
@@ -2085,7 +2126,8 @@ def _behind(item: Decision) -> machine.State:
 class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
-    that hand-back (`hand_backs`, `_followed`), and whether the pass started a session for its job (`_one_wake`)."""
+    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`), and
+    whether stale facts hide its job from the device (`machine.hidden`)."""
 
     key: str | None
     extra: dict[str, int]
@@ -2093,6 +2135,7 @@ class Decision:
     after: machine.State
     follows: str | None = None
     started: bool = False
+    hidden: bool = False
 
 
 def _started(before: machine.State, after: machine.State) -> bool:
@@ -2112,7 +2155,10 @@ def _one_wake(
     session gets every job of the task, so each of them keeps the start (`_shared`), and its end counts for all, also
     once the pull request it was started for is closed: the next start waits the longest
     `machine.start_wait` of the jobs no session took, whichever job it is for; a job ordered after that end waits only
-    its own (`wake`), so a new conflict never waits for the failed starts of another job. `wakes` holds `step`'s
+    its own (`wake`), so a new conflict never waits for the failed starts of another job. A job stale facts hide
+    (`Decision.hidden`) wakes nothing: no session could take it now. Its time goes on, and so does the time a resting
+    session has to take it (`Order.able_since`), unless the job was hidden for longer than `DELIVERY_BOUND` after the
+    newest contact it keeps (`untaken._watched`). `wakes` holds `step`'s
     `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
     found: list[Decision] = []
     session: UUID | None = None
@@ -2120,7 +2166,8 @@ def _one_wake(
     waits = [machine.start_wait(order) for order in orders if order is not None]
     wakes = {**wakes, "wait": max(waits, default=timedelta())}
     for item in decisions:
-        woken = item.after if session is not None else _woken(connection, task, item.after, now, wakes)
+        idle = session is not None or item.hidden
+        woken = item.after if idle else _woken(connection, task, item.after, now, wakes)
         started = _started(item.after, woken)
         if started:
             session = cast(machine.Order, woken.order).woken

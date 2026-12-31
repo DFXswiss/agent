@@ -1,16 +1,17 @@
-"""The starts of heavy checks (docs/platform/pull-request-records.md, "The comments end"; migration
+"""The starts of checks (docs/platform/pull-request-records.md, "The comments end"; migration
 `20261223180000_ci_start`).
 
-A member with write rights in the workgroup asks the hub to start the checks `checks` of exactly `head_sha` of pull
-request `number` of `repo` (no names: every heavy check of the base's definition), as the comment
-`/agent-ci run <head sha> [<check> ...]` of a person with write access starts them (ADR-889). The rules of the comment
+A member with write rights in the workgroup asks the hub to start the light checks `checks`, at least one, of exactly
+`head_sha` of pull request `number` of `repo`, as the comment `/agent-ci run <head sha> <check> ...` of a person with
+write access starts them (ADR-889). No start runs a heavy check (ADR-4552): a request without names is `400
+request_invalid` (`models.StartRequest`), and the controller, which alone knows the definition, ends one that names a
+heavy check `unknown_check`. The rules of the comment
 hold: write rights, the current head of the open pull request, never before the head's Review 1, and a newer commit
 cancels (the controller ends the checks of a head that is pushed over, `_end_head`). The hub judges what its own
 records show (ADR-1137, no GitHub read) and answers at once:
 
 - write rights, or an admin of the organization ("An admin" below; else `403 forbidden` with the right that is missing),
-  never an agent acting as a session (`403 mode_needs_instruction`, as for the merge requests: a session starts heavy
-  checks only on a person's explicit order, by the person's own action);
+  never an agent acting as a session (`403 mode_needs_instruction`, as for the merge requests);
 - the hub keeps the pull request: in a repository listed and coordinated (`PULL`), or in one the organization does not
   list ("A pull request outside the core repositories" below). `404 not_found` answers only a pull request the hub does
   not keep. One it keeps is refused `409 conflict` with what is wrong: `not_coordinated` (the hub reads the repository
@@ -62,11 +63,10 @@ reads `wg_id` with the start and refuses one of another workgroup. And it is a `
 head by the same workgroup that names one of its checks. The device reads the reruns in a list of their own (`reruns`),
 never in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
 
-A session's rerun (`BySession`) starts no check for the first time, because a session never starts a heavy suite itself
-(ADR-889): it is refused `not_ended` when the hub keeps no end of a named check on the head (`ENDED`). The hub
-answers so at once from the results it keeps. Such a result only shows that something reported under the check's name;
-whether a heavy check itself ran on the head only the controller knows, and it refuses every rerun, a member's too, of
-one that did not (`unknown_check`, `agent_runner.ci.controller`). A controller from before that rule would start the
+A session's rerun (`BySession`) starts no check for the first time: it is refused `not_ended` when the hub keeps no end
+of a named check on the head (`ENDED`). The hub answers so at once from the results it keeps. Such a result only shows
+that something reported under the check's name; the controller refuses every rerun, a member's too, that names a heavy
+check (`unknown_check`, `agent_runner.ci.controller`). A controller from before that rule would start the
 check, so the device reads the sessions' reruns in a list of their own (`session_reruns`) and never in `reruns`: such a
 controller, or the runner before it, takes none, and they expire.
 
@@ -368,6 +368,10 @@ its order and stops at the limit; the pull request is a scalar subquery, asked o
 `OPEN_FOR_S`, so the planner reads no table whole (ADR-1191)."""
 LOCKED = f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
 END_OUTDATED = "UPDATE hub.ci_start SET state = %s, ended_at = %s WHERE id = %s AND state = 'open'"
+END_BY_HUB = (
+    "UPDATE hub.ci_start SET state = %s, reason = %s, ended_at = %s, by_hub = true, waiting = NULL WHERE id = %s"
+)
+"""The end of a start by the hub's own CI controller (`end_by_hub`); no device is named."""
 
 
 @dataclass(frozen=True)
@@ -915,6 +919,32 @@ def end(
         unchanged()
         return {"state": state, "automatic": known[7] is None}
     raise HubError("conflict", detail={"reason": "ended"})
+
+
+def end_by_hub(connection: Connection, start: UUID, reason: str | None, now: datetime) -> bool:
+    """End one open start of a current head by the hub's own CI controller (`agent_hub.cicontrol`), as `end` does for a
+    device's: `taken`, or `refused` with one of `CONTROLLER_REASONS`. False when it is open no longer."""
+    row = connection.execute(LOCKED, (start,)).fetchone()
+    if row is None or state_of(row, now) != "open":
+        return False
+    state = "taken" if reason is None else "refused"
+    connection.execute(END_BY_HUB, (state, reason, now, start))
+    append_audit(
+        connection,
+        _row(
+            now=now,
+            kind="hub",
+            actor=None,
+            org=cast(UUID, row[1]),
+            wg=cast(UUID, row[2]),
+            target=str(start),
+            event=state,
+            state=state,
+            reason=reason,
+            checks=len(row[6]),
+        ),
+    )
+    return True
 
 
 def outdated(connection: Connection, now: datetime, limit: int) -> list[UUID]:

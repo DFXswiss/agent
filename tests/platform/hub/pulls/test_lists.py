@@ -56,6 +56,9 @@ def test_the_files_of_a_repository_follow_its_listed_branches() -> None:
         ("staging", TIMES, TIME_PATH),
     ]
     assert found[0].expression == "refs/heads/develop:docs/test-results.csv"
+    assert [spec.production for spec in found[:2]] == [None, "refs/heads/develop:docs/production-values.csv"]
+    [own] = [spec for spec in lists.specs("DFXswiss/agent", ("develop",)) if spec.list == TIMES]
+    assert own.production == "refs/heads/develop:docs/platform/measurements/production-values.csv"
     assert lists.specs("dfxswiss/invented", ("main",)) == ()
     assert lists.specs(None, ("develop",))[0].path == TEST_PATH
 
@@ -185,6 +188,11 @@ def test_the_queries_ask_the_blob_ids_and_the_contents() -> None:
     assert "entries1: object(expression: $entries1) @include(if: $first) { oid }" in query
     assert "list1: object(expression: $list1) @include(if: $first) { oid }" in query
     assert "list0" not in graphql.reconcile_query(1)
+    assert "production" not in query
+    query = graphql.reconcile_query(1, 2, production=[1])
+    assert "$entries1: String!, $production1: String!" in query
+    assert "production1: object(expression: $production1) @include(if: $first) { oid }" in query
+    assert "production0" not in query
     content = graphql.lists_query(2)
     assert "rateLimit { remaining resetAt }" in content
     assert "$list0: GitObjectID!, $list1: GitObjectID!" in content
@@ -194,6 +202,10 @@ def test_the_queries_ask_the_blob_ids_and_the_contents() -> None:
     assert "$list1: GitObjectID!, $entries1: GitObjectID!" in content
     tree = "{ ... on Tree { entries { name object { ... on Blob { isTruncated text } } } } }"
     assert f"entries1: object(oid: $entries1) {tree}" in content
+    assert "production" not in content
+    content = graphql.lists_query(2, [1], [1])
+    assert "$production1: GitObjectID!, $entries1: GitObjectID!" in content
+    assert "production1: object(oid: $production1) { ... on Blob { isTruncated text } }" in content
 
 
 def test_the_contents_of_an_answer() -> None:
@@ -231,6 +243,20 @@ def test_the_entries_of_an_answer() -> None:
         graphql.parse_lists(answer({"name": "a.csv", "object": {"isTruncated": False, "text": 5}}), 1, [0])
 
 
+def test_the_values_of_production_of_an_answer() -> None:
+    whole = {"isTruncated": False, "text": "x"}
+
+    def found(beside: Any, *issues: GraphQLIssue) -> tuple[graphql.ListText | None, ...]:
+        data = {"repository": {"list0": whole, "entries0": {"entries": []}, "production0": beside}}
+        return graphql.parse_lists(GraphQLAnswer(data, issues), 1, [0], [0])
+
+    assert found({"isTruncated": False, "text": "y"}) == (graphql.ListText("x", production="y"),)
+    assert found({"isTruncated": True, "text": "y"}) == (graphql.ListText("x", True, production="y"),)
+    assert found(None) == (None,)  # another one is there by now: the list is asked for again
+    assert found({}) == found({"isTruncated": False, "text": None}) == (graphql.ListText(None),)
+    assert found(whole, GraphQLIssue("INTERNAL", ("repository", "production0", "text"))) == (None,)
+
+
 @pytest.mark.parametrize("none", [None, {"isTruncated": False, "text": None}], ids=["no object", "no text"])
 def test_a_part_of_a_list_github_failed_to_read_is_no_unreadable_one(none: Any) -> None:
     whole = {"isTruncated": False, "text": "x"}
@@ -257,12 +283,17 @@ def test_a_file_and_its_folder_have_one_id() -> None:
     assert both is not None
     assert re.fullmatch(r"[0-9a-f]{40}", both)
     assert both not in (SHA, lists.identity(SHA, "c" * 40), lists.identity("c" * 40, "b" * 40))
+    # the values of production say something only of a list with entries
+    assert lists.identity(SHA, None, "d" * 40) == SHA
+    assert lists.identity(SHA, "b" * 40, "d" * 40) not in (both, lists.identity(SHA, "b" * 40, "e" * 40))
 
 
 def test_entries_out_of_form_refuse_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
     for folder in ({"other.csv": ""}, {ENTRY: "a,b\n"}, {ENTRY: '"'}):
         with pytest.raises(ListUnreadable, match="unreadable"):
             lists.texts(TIMES, TIME_HEADER, folder)
+    with pytest.raises(ListUnreadable, match="unreadable"):
+        lists.texts(TIMES, TIME_HEADER, {ENTRY: ""}, '"')
     monkeypatch.setattr(lists, "MAX_FILES", 0)
     with pytest.raises(ListUnreadable, match="too_large"):
         lists.texts(TIMES, TIME_HEADER, {ENTRY: ""})
@@ -383,6 +414,36 @@ def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) 
     assert held.operations().count("lists") == 2
     assert _rows(held, "develop", TESTS) == [failed, ("b", "run", AT + timedelta(hours=3), 4.0, 1, "pass", None)]
     assert _files(held)["develop", TESTS][0] != seen
+
+
+def test_a_row_that_came_back_holds_its_value_of_production(held: Scene) -> None:
+    """The repository's scripts read the row so (ADR-3245 point 3), and a changed file of these values alone is read
+    like a changed list. It costs no query of its own."""
+    files = held.github.repos[NAME].files
+    folder, beside = TIME_PATH.removesuffix(".csv"), ("develop", "docs/production-values.csv")
+    files["develop", TIME_PATH] = TIME_HEADER + "GET /a,353.4,2026-11-20T10:00:00.000Z,\n"
+    files["develop", f"{folder}/{ENTRY}"] = "0011aabb,2026-11-20T10:00:00.000Z,0,gone,GET /a\n"
+    files["develop", f"{folder}/{ENTRY.replace('T12', 'T13')}"] = "0011aabb,0,0,new,GET /a\n"
+    held.run()
+    never = [("GET /a", "never", None, None, None, None, None)]
+    assert _rows(held, "develop", TIMES) == never
+    files[beside] = "endpoint,duration_ms,measured_at\nGET /a,353.4,2026-11-20T10:00:00.000Z\n"
+    held.run(600)
+    assert _rows(held, "develop", TIMES) == [("GET /a", "run", AT, 353.4, None, None, None)]
+    assert held.operations().count("lists") == 2
+    assert set(held.operations()) == {"reconcile", "pull", "lists"}
+    # GitHub fails to name the file: the list stays as it is and says so
+    held.github.part_errors = [{"type": "INTERNAL", "message": "no", "path": ["repository", "production1"]}]
+    text = files.pop(beside)
+    held.run(600)
+    assert _failed(held)["develop", TIMES] is not None
+    assert _rows(held, "develop", TIMES)[0][1] == "run"
+    held.github.part_errors = []
+    held.run(600)
+    assert _rows(held, "develop", TIMES) == never
+    files[beside] = text.replace("353.4", "353.5")  # another value than the line holds
+    held.run(600)
+    assert _rows(held, "develop", TIMES) == never
 
 
 @pytest.mark.parametrize("text", ["no folder\n", ""], ids=["a text", "empty"])

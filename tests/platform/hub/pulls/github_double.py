@@ -324,12 +324,10 @@ class GitHub:
                 oid = tree_id(held) if held else None if file is None else blob_id(file)
                 data[f"entries{index}"] = None if oid is None else {"oid": oid}
                 index += 1
-            index = 0
-            while f"list{index}" in variables:
-                branch, _, path = variables[f"list{index}"].removeprefix("refs/heads/").partition(":")
+            for name in (name for name in variables if name.startswith(("list", "production"))):
+                branch, _, path = variables[name].removeprefix("refs/heads/").partition(":")
                 text = repo.files.get((branch, path))
-                data[f"list{index}"] = None if text is None else {"oid": blob_id(text)}
-                index += 1
+                data[name] = None if text is None else {"oid": blob_id(text)}
         if variables["guard"]:
             assert variables["guardPath"] == "HEAD:.github/pr-guard.json"
             data["guardFile"] = None if repo.guard is None else {"text": repo.guard}
@@ -389,7 +387,7 @@ class GitHub:
             if sha in held and sha not in repo.lost
             else None
             for name, sha in variables.items()
-            if name.startswith("list")
+            if name.startswith(("list", "production"))
         }
 
     @staticmethod

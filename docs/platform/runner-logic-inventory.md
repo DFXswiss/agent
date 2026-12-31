@@ -122,6 +122,7 @@ On 2026-12-29 #4343 added the module line of `src/agent_runner/github/account_ch
 On 2026-12-30 #4487 added the module line of `src/agent_runner/operations/child_refusal.py` (ADR-4487), which names no item: 605 items, 1068 module lines, of which 548 name no item.
 On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1070 module lines, of which 550 name no item.
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
+On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -560,10 +561,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, fallback
-  - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
-  - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
-  - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
-  - ADR-2559: the entry of `DFXswiss/agent` never names that release rule, so it acts only for other repositories.
+  - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `Controller._accept`, `Controller._end_heavy`, `Controller._grow` (1711), `Controller._grow_runs` (1734)
+  - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself, that a heavy check never runs and an earlier controller's ends (ADR-4552), and that a check with a run is not queued again.
   - Package: WP-20
 - ID: EE-03
   - Risk: high
@@ -577,8 +576,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check
-  - Where: `src/agent_runner/github/merge.py` `ran_of` (383), `failed_earlier` (513), `_decide` (318-322)
-  - Decides: that the merge gate requires a heavy check only when the app posted a status of it for the head under the current digest, or when its newest result under an earlier digest is `failure`.
+  - Where: `src/agent_runner/github/merge.py` `_decide` (318-322)
+  - Decides: that the merge gate neither requires nor counts a heavy check of the base's definition (ADR-4552).
   - Package: WP-29
 - ID: RG-01
   - Risk: high
@@ -592,7 +591,7 @@ covers that.
     names the target (`src/agent_runner/github/ready_target.py`), and `ready_shapes` stays as the backstop that no
     runner path writes Ready (no permit for it is ever set, and `markPullRequestReadyForReview` left the allowlist of
     mutations).
-  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
+  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), [the reviews Ready needs](../a38.md#which-reviews-ready-and-a-merge-need) of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
     Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
   - Package: WP-29
 - ID: RG-02
@@ -2481,7 +2480,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, retry-policy
   - Where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
-  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by its part `heavy` (after a runner restart) or by a person's new command.
+  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command (the hub sends no `heavy` part any more, ADR-1929).
   - Package: WP-20
 - ID: MQ-12
   - Risk: medium
@@ -4227,7 +4226,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, measure-decide, threshold
   - Where: `src/agent_runner/sync/push.py` `Pusher._rate_limit` (328), `hedge_after` (460), `_may_hedge` (468), `_post` (473), `run` (614)
-  - Decides: batch size, one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
+  - Decides: batch size (after a push the hub stored in part, four times what it stored), one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
   - Package: -
 - ID: CT-28
   - Risk: low
@@ -5350,6 +5349,8 @@ covers that.
   - Items: EE-02, MQ-06
 - Module: `src/agent_runner/ci/github.py`
   - Items: DW-01, EE-03, MQ-01, MQ-07, MQ-13
+- Module: `src/agent_runner/ci/hub_checks.py`
+  - Items: none - runs a check of the hub's own queue the hub placed here and reports its end (ADR-1316 P11b); what, where and whether it runs again are the hub's; `WATCH_S` is transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/install.py`
   - Items: MQ-19, MQ-20
 - Module: `src/agent_runner/ci/keep.py`
@@ -6229,6 +6230,8 @@ covers that.
   - Items: none - format: names the clear facts of a release record for the hub (check H3f) and carries out its answer (`post`); the hub checks and stores the record
 - Module: `src/agent_runner/operations/results.py`
   - Items: SE-48
+- Module: `src/agent_runner/operations/review_pull.py`
+  - Items: none - format: names the pull request of a Review 1 to the hub by its opaque tags; the hub chooses the reviewer
 - Module: `src/agent_runner/operations/review_record.py`
   - Items: none - format: names the clear facts of a review or visual review record for the hub (check H3f) and passes on its answer; `decides` reads the hub's answer `{accepted, decides}` and decides nothing
 - Module: `src/agent_runner/operations/rules.py`
@@ -6269,6 +6272,8 @@ covers that.
   - Items: none - store session helper
 - Module: `src/agent_runner/orgs/keys.py`
   - Items: CR-50
+- Module: `src/agent_runner/orgs/pull_tags.py`
+  - Items: none - computes the opaque tags of a pull request
 - Module: `src/agent_runner/pings/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/pings/hints.py`
@@ -6421,6 +6426,8 @@ covers that.
   - Items: MQ-28
 - Module: `src/agent_runner/quota/after_login.py`
   - Items: none - runs the round of `quota` after a login
+- Module: `src/agent_runner/quota/ahead.py`
+  - Items: none - orders the reads of one round of `quota` after a login: the new login first, then what waited longest
 - Module: `src/agent_runner/quota/claims.py`
   - Items: MQ-56
 - Module: `src/agent_runner/quota/further.py`
@@ -6969,6 +6976,12 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/pieces.py`
+  - Items: none - carries the push of a workspace into a placed work VM (ML-18) as the contents its device lacks and a recipe of the same tar; it decides nothing: the source decides what is pushed, and without kept contents the push goes whole (transport, format)
+  - `PIECE`, `INLINE`, `BATCH`, `LEVEL`, `DIGEST` (format): how a tar is cut into contents and how they are packed for one call
+  - `MIN_BYTES`, `MAX_TAR` (format): a smaller push goes as it is, and the target builds no larger tar from a recipe, however small it came (zero trust, ADR-820 section 3)
+  - `TASK_BYTES`, `DEVICE_BYTES`, `KEEP_SECONDS` (physics): what the copies may take of the device's own disk; a copy that went is sent again, so no decision depends on them
+  - `STEP_SECONDS` (transport): how long one batch may take to be stored on the target
 - Module: `src/agent_runner/workvm/placed_source.py`
   - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
@@ -6996,6 +7009,8 @@ covers that.
   - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
   - `ENTRY_BYTES`, `LIST_BYTES`, `ROW_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
   - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
+- Module: `src/agent_runner/workvm/runfiles.py`
+  - Items: none - brings the kept result files of a test run of the session's task into its workspace (`workvm_sync` `from_run`, ADR-4574); which files are kept and until when are the hub's limits (`resultfiles.py`)
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`

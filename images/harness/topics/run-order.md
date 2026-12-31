@@ -49,8 +49,9 @@ for that act alone and is no order to you to leave this order.
 
 ## Heavy runs
 
-- A heavy run is every test that is no light check: a run of the list of test runs, a workflow that starts such runs, a
-  heavy suite and a heavy check of the platform.
+- A heavy run is every test that is no light check: a run of the list of test runs, a workflow that starts such runs and
+  a heavy suite.
+  It runs outside the CI: no check of a pull request or of a branch is a heavy run (topic `ci`).
   Not counted are the light checks and the measurement of a single endpoint or page.
 - At most one heavy run at a time per pull request, whoever starts it: the next one starts when the last has ended.
   It takes at most one test VM or GitHub runner, also for several suites of one start, for the shards of one suite and

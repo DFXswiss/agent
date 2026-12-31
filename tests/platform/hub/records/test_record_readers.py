@@ -76,7 +76,11 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       nothing and changes nothing (`tests/platform/hub/merging/test_merge_blockers.py`).
     - The operator's evidence report `agent-hub evaluation self-merge` reads the stored decisions and the review
       records in one read-only snapshot (`evaluation/cli.py`, `evaluation/replay.py`, `RECORDS`): a command a person
-      runs by hand, under no switch, that writes nothing (`tests/platform/hub/evaluation/test_replay.py`)."""
+      runs by hand, under no switch, that writes nothing (`tests/platform/hub/evaluation/test_replay.py`).
+    - The rows of the pull requests of the covered repositories (ADR-4518, `pulls/covered/store.py`, `RECORDED`) take
+      over the review records of a pull request outside the core, for display and only reading, only while
+      `pull_records` and `pull_records_all_repositories` are on (`outside.kept`;
+      `tests/platform/hub/pulls/covered/test_covered_reader.py`)."""
     root = Path(agent_hub.__file__).parent
     found = sorted(
         str(path.relative_to(root))
@@ -98,6 +102,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "operations/local_ci_records.py",
         "prflow/parity_store.py",
         "prflow/start.py",
+        "pulls/covered/store.py",
         "pulls/review_carry.py",
         "pulls/store.py",
         "records/contained.py",

@@ -12,7 +12,10 @@ by the task and the check's ID, so the task's wipe removes it. `record` writes i
 - a check on another device (`agent_runner.ci.placed`) keeps its placement at the hub, which the next runner follows.
 
 The short-lived download link of a head is never kept: `check_of` marks a check that was handed to the hub with an empty
-one (`HANDED`), and one whose placement was not known yet ends `runner_restarted`."""
+one (`HANDED`), and the area asks the hub for a placement that was not known yet (`Area._asked_again`).
+
+The areas of the runner share the files. Of several records of one run, one VM or one placement (`holds`), also of
+different queues, only one is taken up (`rank`, `Area.take_up`)."""
 
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from agent_runner.crypto.encoding import format_time
 from agent_runner.workvm import lifetime
+from agent_runner.workvm.checkkeep import moment
 from agent_runner.workvm.testrun import LOST_SECONDS
 
 if TYPE_CHECKING:
@@ -32,6 +36,9 @@ if TYPE_CHECKING:
 
 HANDED = ""
 """The link of a check taken up again that the area had handed to the hub (`Check.url`)."""
+QUEUED = "hub:"
+"""What the `order` of a check of the hub's own queue begins with (`agent_runner.ci.hub_checks`), before the placement:
+its area takes up these alone, and the area of the checks other controllers placed here none of them."""
 SCALARS = ("placement", "order", "nonce", "cancel", "ready_ms", "started", "workvm_id")
 """The fields of a check that its record holds as they are."""
 END = ("state", "reason", "exit_code", "duration_ms", "output_bytes", "summary", "log", "tail", "job_id")
@@ -92,6 +99,31 @@ def record(found: Check, now: datetime, *, ended: bool) -> dict[str, Any]:
     }
 
 
+def holds(found: Check) -> set[str]:
+    """What at most one kept check may hold, whatever queue it is of: its ID, its run (the key and the run nonce), the
+    VM it was left in, the placement it follows and the placement it was started for. The VM an ended check on another
+    device names is that device's, which may be this one; and the source and the target of a placement may be the same
+    device, so both may name it."""
+    held = {f"check {found.check_id}", f"run {found.nonce} {found.key}"}
+    if found.placement is not None:
+        held.add(f"placement {found.placement}")
+    elif found.workvm_id is not None:
+        held.add(f"vm {found.workvm_id}")
+    if found.order is not None:
+        held.add(f"order {str(found.order).removeprefix(QUEUED)}")
+    return held
+
+
+def rank(found: Check) -> int:
+    """Which of several records that hold the same is taken, the lowest first: one that ended, one whose job began, one
+    on another device, one of which nothing ran. So no copy starts a run that another record goes on with."""
+    if found.finished is not None:
+        return 0
+    if found.begun is not None:
+        return 1
+    return 2 if found.placement is not None else 3
+
+
 def check_of(kept: Mapping[str, Any], spool: Path | None, now: datetime, clock: float) -> Check:
     """The check of a record on this process's clock (`clock` at the moment `now`), its archive in `spool`; `KeyError`,
     `TypeError`, `ValueError` or `LinkRefused` for a record of another form."""
@@ -113,9 +145,11 @@ def check_of(kept: Mapping[str, Any], spool: Path | None, now: datetime, clock: 
         **{name: kept[name] for name in SCALARS},
     )
     if begun is not None:
+        if not isinstance(begun["workvm_id"], str) or begun["workvm_id"] != kept["workvm_id"]:
+            raise ValueError("workvm_id")
         found.begun = Begun(
             str(begun["job_id"]),
-            datetime.fromisoformat(begun["at"]),
+            moment(begun["at"]),
             int(begun["seconds"]),
             bool(begun["by_life"]),
             lifetime.taken_up(begun["life"], now, clock),

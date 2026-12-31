@@ -1,0 +1,18 @@
+{
+  "pulls": [],
+  "repos": [
+    {
+      "repo": "example-org/tool",
+      "display_only": true,
+      "reader": "failing",
+      "read_error": null,
+      "read_at": "2026-12-30T12:00:00.000Z"
+    }
+  ],
+  "unreadable_total": 2,
+  "unreadable": null,
+  "pending_total": 0,
+  "pending": null,
+  "next": null,
+  "more": false
+}

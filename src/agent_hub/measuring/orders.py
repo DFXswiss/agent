@@ -13,19 +13,24 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from agent_hub.db import kept
 from agent_hub.measuring import rules, store
 
 SECONDS = 5280
 """The time limit of the VM's work, the largest of a test VM (ADR-1849)."""
 
 
-def listed(connection: store.Connection, device: UUID) -> list[dict[str, Any]]:
-    rows = connection.execute(
+def listed_read(device: UUID) -> kept.Read:
+    """The read of `listed`."""
+    return kept.Read(
         "SELECT id::text, attempts FROM hub.measuring_job WHERE device_id = %s AND state = 'placed'"
         " ORDER BY placed_at, id",
         (device,),
-    ).fetchall()
-    return [{"job_id": row[0], "placement": row[1]} for row in rows]
+    )
+
+
+def listed(connection: store.Connection, device: UUID) -> list[dict[str, Any]]:
+    return [{"job_id": row[0], "placement": row[1]} for row in kept.rows(connection, listed_read(device))]
 
 
 def order(connection: store.Connection, job_id: UUID, *, first: bool) -> dict[str, Any] | None:

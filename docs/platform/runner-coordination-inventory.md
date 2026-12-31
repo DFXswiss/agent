@@ -106,6 +106,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `central_device_builds` | `central/reconcile.py` (a runner device's builds the hub placed on it, ADR-538 section 4c) | execution:CI |
 | `central_images` | `central/reconcile.py` (the central executor takes, reports and serves the images of the VMs, ML-05 part 2 step 2) | credential |
 | `ci_placed_checks` | `ci/reconcile.py` (a runner device's CI checks the hub placed on it from another device's controller, ML-20) | execution:CI |
+| `ci_hub_checks` | `ci/reconcile.py` (the checks of the hub's own CI queue placed on a runner device, ADR-1316 P11b) | execution:CI |
 | `ci_measuring` | `ci/reconcile.py` (the VMs of the measuring runs the hub placed on a runner device, ADR-2852) | execution:CI |
 | `central_minted` | `central/reconcile.py` (the minted GitHub tokens handed to the central executor, ADR-538 step P4) | credential |
 | `central_operations` | `central/reconcile.py` (a central executor's operation protocol and execution, ADR-538 step P4 part 6) | credential |
@@ -215,6 +216,7 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.
 - **Pull request state through a device** (P2, moved): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py` and the web client.
   - Moved to: the hub's state (ADR-1137); `pr show`, `pr list` (also `--fresh`) and `pr fix-conflicts` read `GET /v1/orgs/{org}/pulls/summary`, `/pulls` and `/pulls/{owner}/{name}/{number}` (`src/agent_platform/pullstate.py`), the web client `web/src/core/pulls/hubState.ts`.
+  - For a repository outside the core ones `pr show` and `pr list` read `GET /v1/orgs/{org}/pulls/states` as well (`ShownStates` in the same file); `pr fix-conflicts` does not.
   - The request kind, its handler `github/pull_status.py`, the purpose `pull_status` and `P2.json` are gone; rows stored before stay readable (`stored_request_kind`, contracts/changes/ADR-1316-P2.md).
 - **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
   - Moves to: the hub's state of merged pull requests.

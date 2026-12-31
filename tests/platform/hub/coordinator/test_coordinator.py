@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, reads
 from agent_hub.coordinator import carry, jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -166,7 +166,7 @@ def _checks(
     later build's `failure` beside them when one is given, `more` facts (the list of ADR-1469) and the fact `triage` of
     ADR-1467 when given; `source_read_at` is the row's newest read or change, as the build records it
     (`hubfacts._DUE`)."""
-    named = {"checks": checks, "light_missing": light_missing, "red_checks": red, "heavy_rows": "success"}
+    named = {"checks": checks, "light_missing": light_missing, "red_checks": red, "heavy_rows_v2": "success"}
     kept: dict[str, Any] = {**named, **(more or {})}
     facts = Jsonb(kept if triage is None else {**kept, "triage": triage})
     ops.desk.execute(
@@ -1696,6 +1696,154 @@ def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) 
     assert [item["session_id"] for item in both] == [early_session, late_session]
 
 
+@pytest.mark.parametrize("ci", ["pending", "failure", "unread"])
+def test_a_job_for_the_rows_is_listed_only_while_its_head_waits_for_them(ops: Ops, ci: str) -> None:
+    """Review 2 of #4351: a light check may start again or go red after the pass that ordered the job. The device gets
+    it no more from then on, although no pass ran yet; the next pass withdraws it, and it comes again with the rows."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    green = {"red": False, "checks": "success"}
+    alone = {
+        "pending": {"red": False, "checks": "pending"},
+        "failure": {"red": True, "checks": "failure"},
+        "unread": green,
+    }
+
+    def built(light: dict[str, Any], rows: str = "open") -> None:
+        more = {"heavy_rows_v2": rows, "light_alone": light}
+        _checks(ops, repo, "pending", built=_now(ops), red=light["red"], more=more)
+
+    built(green)
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("fix_checks", machine.ROWS_OPEN)
+    [job] = _jobs(ops)
+    assert (job["id"], texts.ROWS_READ in job["text"]) == (str(order.id), True)
+    built(alone[ci], "pending" if ci == "unread" else "open")
+    assert _jobs(ops) == []
+    assert _state(ops, task).order == order  # no pass ran yet
+    built(green)
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    built(alone[ci], "pending" if ci == "unread" else "open")
+    _sweep(ops, _now(ops))
+    after = _state(ops, task).order
+    if ci == "failure":
+        assert after is not None
+        assert (after.kind, after.reason) == ("fix_checks", None)
+        assert [item["id"] for item in _jobs(ops)] == [str(after.id)]
+        return
+    assert (after, _jobs(ops)) == (None, [])
+    built(green)
+    _sweep(ops, _now(ops))
+    again = _state(ops, task).order
+    assert again is not None
+    assert (again.id != order.id, again.reason, _state(ops, task).rounds) == (True, machine.ROWS_OPEN, 1)
+    assert [item["id"] for item in _jobs(ops)] == [str(again.id)]
+
+
+@pytest.mark.parametrize("cause", ["push", "age", "failure"])
+def test_stale_facts_only_hide_a_job_for_the_rows(ops: Ops, cause: str) -> None:
+    """Review 1 of #4539: any change of the pull request makes the kept facts stale until the next build. The passes
+    meanwhile keep the job no session got yet, and the device gets the same one again with fresh facts."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+
+    def built(failure: str | None = None) -> None:
+        more = {"heavy_rows_v2": "open", "light_alone": {"red": False, "checks": "success"}}
+        _checks(ops, repo, "pending", built=_now(ops), failure=failure, more=more)
+
+    built()
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert machine.rows_job(order)
+    rows = len(audit_rows(ops.desk, "task.mode_driver"))
+    if cause == "push":
+        _set(ops, repo, mergeable_current=False)
+        ops.desk.execute("UPDATE hub.core_pull SET changed_at = clock_timestamp() WHERE repo_id = %s", repo)
+    elif cause == "age":
+        ops.desk.execute(
+            "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s", repo
+        )
+    else:
+        built("github_unreachable")
+    for _ in range(2):
+        _sweep(ops, _now(ops))
+        assert (_state(ops, task).order, _jobs(ops)) == (order, [])
+    built()
+    _sweep(ops, _now(ops))
+    assert _state(ops, task).order == order
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    # one row names why the job waited, however many passes saw it, and none says that the job ended or came anew
+    [row] = audit_rows(ops.desk, "task.mode_driver")[rows:]
+    assert (row[3]["step"], "job" in row[3]) == ("fixing", False)
+    assert row[3]["reason"] in reads.READ_REASONS
+
+
+@pytest.mark.parametrize("newest", [False, True], ids=["the older one", "the newest one"])
+def test_stale_facts_hide_the_job_of_any_pull_request_of_the_task(ops: Ops, newest: bool) -> None:
+    """Review 1 of #4577: the hidden job was tested only on the task's newest pull request. No session is started for
+    one of another pull request either, and the job of the pull request beside it is still listed."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    other = "d" * 40
+    _another(ops, task, repo, NUMBER + 1, other)
+    for number, head in ((NUMBER, HEAD), (NUMBER + 1, other)):
+        _review(ops, repo, 1, "no_defect", comment=None, at=now, head=head, number=number, record=(task, session))
+    _session(ops, session, "idle")
+    _rows_facts(ops, repo, now)
+    _sweep(ops, now)
+    listed = {str(key) for item in _jobs(ops) for key in item["covers"]}
+    before = _driver(ops, task)
+    [older] = before["others"].values()
+    assert listed == {before["order"]["id"], older["order"]["id"]}
+    assert (older["number"], older["order"]["reason"]) == (NUMBER, machine.ROWS_OPEN)
+    ids = {NUMBER + 1: before["order"]["id"], NUMBER: older["order"]["id"]}
+    hides = NUMBER + 1 if newest else NUMBER
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _rows_facts(ops, repo, at, stale=(NUMBER, NUMBER + 1))
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 1  # both are hidden: nothing to start a session for
+    _rows_facts(ops, repo, at, stale=(hides,))
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 2  # the job beside it is
+    after = _driver(ops, task)
+    states = {NUMBER + 1: after, NUMBER: next(iter(after["others"].values()))}
+    assert {number: state["order"]["id"] for number, state in states.items()} == ids
+    assert [number for number, state in states.items() if state.get("hidden_since")] == [hides]
+    assert states[hides]["wait_reason"] in reads.READ_REASONS
+    with transaction(ops.hub.pool) as connection:
+        jobs = [
+            (UUID(task), machine.State.of({k: v for k, v in state.items() if k != "others"}))
+            for state in states.values()
+        ]
+        standing = store.rows_waited(connection, jobs, at, triage=False)
+    assert standing == {UUID(value) for number, value in ids.items() if number != hides}
+
+
+def _rows_facts(ops: Ops, repo: str, at: datetime, *, stale: tuple[int, ...] = ()) -> None:
+    """The facts of every pull request of `repo` built at `at`, one of `stale` an hour before: every light check of its
+    head passed, and its rows are open."""
+    kept = {"checks": "pending", "light_missing": False, "red_checks": False, "heavy_rows_v2": "open"}
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', %s, true,"
+        " %s::timestamptz - CASE WHEN p.number = ANY(%s) THEN interval '1 hour' ELSE interval '0' END,"
+        " GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.repo_id = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET built_at = EXCLUDED.built_at",
+        Jsonb({**kept, "light_alone": {"red": False, "checks": "success"}}),
+        at,
+        list(stale),
+        repo,
+    )
+
+
 def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
     re-run still goes is pending, one without is held (Review 2 of #1944)."""
@@ -2001,7 +2149,7 @@ def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_
     assert (unread[0].overlap, unread[0].overlap_pending) == (None, False)
 
 
-RUNNING = {"checks": "pending", "heavy_rows": "pending"}
+RUNNING = {"checks": "pending", "heavy_rows_v2": "pending"}
 """What a build says of a head whose light checks run."""
 
 
@@ -2363,10 +2511,10 @@ def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
     assert store.checks_of(None) == "pending"
     assert store.checks_of({"checks": "failure", "red_checks": True, "light_missing": False}) == "failure"
     assert store.checks_of({"checks": "failure", "red_checks": False, "light_missing": False}) == "pending"
-    green = {"checks": "success", "red_checks": False, "light_missing": False, "heavy_rows": "success"}
+    green = {"checks": "success", "red_checks": False, "light_missing": False, "heavy_rows_v2": "success"}
     assert store.checks_of(green) == "success"
     assert store.checks_of({**green, "light_missing": True}) == "pending"
-    del green["heavy_rows"]  # an earlier build: it says nothing of the rows
+    del green["heavy_rows_v2"]  # an earlier build: it says nothing of the rows
     assert store.checks_of(green) == "pending"
     assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
 
@@ -2375,7 +2523,13 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     """ADR-1467 section 4: with the switch, `red` and `checks` of the fact `triage` decide where the build wrote it;
     the runs to re-run and the left-out failures reach the machine only then."""
     stale = {"stale": 2, "red": False, "checks": "success", "rerun": []}
-    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale, "heavy_rows": "success"}
+    found = {
+        "checks": "failure",
+        "red_checks": True,
+        "light_missing": False,
+        "triage": stale,
+        "heavy_rows_v2": "success",
+    }
     assert store.checks_of(found) == "failure"  # off: as ADR-1417
     assert store.checks_of(found, True) == "success"
     assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
@@ -2402,7 +2556,7 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
             "red_checks": True,
             "light_missing": False,
             "light_alone": alone,
-            "heavy_rows": "failure",
+            "heavy_rows_v2": "failure",
             "triage": {**alone, "stale": 0, "rerun": [], "going": False},
         }
 
@@ -2415,9 +2569,9 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
         (False, "pending", "pending"),
         (True, "failure", "failure"),
     ):
-        unrun = {**found(red, state), "checks": "pending", "red_checks": False, "heavy_rows": "open"}
+        unrun = {**found(red, state), "checks": "pending", "red_checks": False, "heavy_rows_v2": "open"}
         assert store.checks_of(unrun, triage) == ci
-    unjudged = {**found(False, "success"), "heavy_rows": "pending"}
+    unjudged = {**found(False, "success"), "heavy_rows_v2": "pending"}
     assert store.checks_of(unjudged, triage) == "pending"  # nobody judged the rows: no job for them
     nothing, pending = cast(Any, None), (machine.CHECKS_PENDING, None, ())
     assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == pending

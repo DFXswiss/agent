@@ -2,8 +2,8 @@
 
 For a decorated ``PostToolUse`` of a file tool (``Write``, ``Edit``, ``MultiEdit``: ``file_path``; ``NotebookEdit``:
 ``notebook_path``) the addon hands the written path to the control process (api.sock op ``draft_pr.observe``), and for
-``mcp__platform__workvm_sync`` with ``direction`` ``from_vm`` a file below the directory it brought back into the
-workspace (code made in the work VM is a write as well; a directory above a checkout names no repository); for one
+``mcp__platform__workvm_sync`` with ``direction`` ``from_vm`` or ``from_run`` a file below the directory it brought back
+into the workspace (code made in a VM is a write as well; a directory above a checkout names no repository); for one
 of ``mcp__platform__request_operation`` with the type ``github.commit`` it asks with ``path`` null for the notice the
 tool left (an accepted commit with a change that was a first change; the tool knows the answer, the hook body does
 not). Every other ``request_operation`` asks nothing, so a research task costs the control process nothing. The
@@ -24,6 +24,8 @@ FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path
 REQUEST_TOOL = "mcp__platform__request_operation"
 COMMIT_TYPE = "github.commit"
 SYNC_TOOL = "mcp__platform__workvm_sync"
+SYNC_BACK = ("from_vm", "from_run")
+"""The directions of ``workvm_sync`` that write into the workspace: from the work VM, from a test run (ADR-4574)."""
 SYNCED = "*"
 """The file name ``written`` puts below a directory a ``workvm_sync`` brought back: it stands for its files, so a
 directory at or below ``repos/<owner>/<name>`` names that repository (``draftpr.checkout_repo`` wants a file)."""
@@ -48,7 +50,7 @@ def written(body: Any) -> object:
         return None if arguments.get("type") == COMMIT_TYPE else NOTHING
     if tool == SYNC_TOOL:
         path = arguments.get("path")
-        if arguments.get("direction") != "from_vm" or not _path(path, len(SYNCED) + 1):
+        if arguments.get("direction") not in SYNC_BACK or not _path(path, len(SYNCED) + 1):
             return NOTHING
         return f"{str(path).rstrip('/')}/{SYNCED}"
     if tool not in FILE_TOOLS:

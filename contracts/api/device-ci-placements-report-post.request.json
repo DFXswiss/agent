@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-report-post.request.json",
   "title": "POST /v1/device/ci-placements/report request",
-  "description": "ML-20: the device a check is placed on reports running, ended with the result sealed under the workgroup key (at most 32 KiB), refused (its VM was refused before it existed, ADR-1774 section 1.4, or it holds no workgroup key of the order's epoch: the hub places it on the next eligible device), or gone (its result cannot be sealed: the check ends gone with the reason unsealed). result_sealed comes with ended and only with it; 404 not_found for a check never placed on the caller.",
+  "description": "ML-20: the device a check is placed on reports running, ended with the result sealed under the workgroup key (at most 32 KiB), refused (its VM was refused before it existed, ADR-1774 section 1.4, or it holds no workgroup key of the order's epoch: the hub places it on the next eligible device), or gone (its result cannot be sealed: the check ends gone with the reason unsealed). result_sealed comes with ended and only with it; a check of the hub's own queue (ci_checks of the device state, ADR-1316 P11b) ends with result, its plain facts, instead; 404 not_found for a check never placed on the caller.",
   "type": "object",
   "properties": {
     "id": {
@@ -24,6 +24,154 @@
           "minLength": 1,
           "maxLength": 32768,
           "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "result": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "passed",
+                "failed",
+                "timed_out",
+                "cancelled",
+                "error"
+              ]
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "exit_code": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "counts": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "passed": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "failed": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "skipped": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "errors": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "check_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^ck-[0-9a-f]{12}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "job_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^j-[0-9a-f]{12}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workvm_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^wvm-[0-9a-f]{8}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "reason",
+            "exit_code",
+            "duration_ms",
+            "counts",
+            "check_id",
+            "job_id",
+            "workvm_id"
+          ],
+          "additionalProperties": false
         },
         {
           "type": "null"

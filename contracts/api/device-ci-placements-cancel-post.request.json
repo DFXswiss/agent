@@ -2,24 +2,62 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-cancel-post.request.json",
   "title": "POST /v1/device/ci-placements/cancel request",
-  "description": "ML-20: the controller cancels its check with its reason; the device keeps no deadline of its own (a request the hub could not place ends gone with unplaced by the hub's job); served whatever the switch ci_check_anywhere; 404 not_found for a placement that is not the caller's.",
-  "type": "object",
-  "properties": {
-    "id": {
-      "$ref": "../common.json#/$defs/uuid"
+  "description": "ML-20: the controller cancels its check with its reason, or settles one whose placement it does not know; the device keeps no deadline of its own (a request the hub could not place ends gone with unplaced by the hub's job); served whatever the switch ci_check_anywhere.",
+  "oneOf": [
+    {
+      "description": "The placement by its id; 404 not_found for a placement that is not the caller's.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "superseded",
+            "closed",
+            "stopped"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "reason"
+      ],
+      "additionalProperties": false
     },
-    "reason": {
-      "type": "string",
-      "enum": [
-        "superseded",
-        "closed",
-        "stopped"
-      ]
+    {
+      "description": "The placement by the ticket of its request, whose answer was lost, with the session and cores of that request (contracts/changes/PR-4544.md). A requested or placed check ends; a running, ended or gone one is answered as it stands, without a cancel. A ticket the hub does not know is stored as ended, so its request never places a check any more. The answer ended without result_sealed says that nothing ran and nothing will. 403 forbidden for an unknown ticket of a session the caller may not ask for.",
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "superseded",
+            "closed",
+            "stopped"
+          ]
+        }
+      },
+      "required": [
+        "ticket",
+        "session_id",
+        "cpus",
+        "reason"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "id",
-    "reason"
-  ],
-  "additionalProperties": false
+  ]
 }

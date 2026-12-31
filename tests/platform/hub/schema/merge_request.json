@@ -36,12 +36,17 @@
     "(wg_id, created_at DESC, id DESC) WHERE (state = ANY (ARRAY['merged'::text, 'refused'::text, 'cancelled'::text, 'failed'::text]))",
     "(person_act) WHERE ((person_act IS NOT NULL) AND (state = 'queued'::text))",
     "(wg_id, idempotency_key) WHERE ((actor_kind = 'hub'::text) AND (state = 'refused'::text) AND (reason = 'workflows_permission_missing'::text))",
-    "(org_id, repo, base, created_at, id) WHERE ((state = 'queued'::text) AND (enqueued_at IS NULL) AND (person_act IS NULL) AND (reason = ANY (ARRAY['merge_unconfirmed'::text, 'merge_unconfirmed_workflows'::text])))"
+    "(org_id, repo, base, created_at, id) WHERE ((state = 'queued'::text) AND (enqueued_at IS NULL) AND (person_act IS NULL) AND (reason = ANY (ARRAY['merge_unconfirmed'::text, 'merge_unconfirmed_workflows'::text])))",
+    "(created_at, id) WHERE ((state = 'queued'::text) AND (attempts > 0) AND (enqueued_at IS NULL) AND (person_act IS NULL))",
+    "(org_id, repo, number, head_sha) WHERE (state = 'merged'::text)"
   ],
   "plaintext_allowed": [
     "repo"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["merge_request_one_rollout_record", "O", ["row", "before", "insert"], "merge_request_one_rollout_record"]
+  ],
   "notes": {
     "columns": [
       "hub migration 20261219171500_merge_request_blockers (ADR-1822)",
@@ -54,7 +59,13 @@
       "the ended requests of a workgroup in the order of the list (migration 20261227134100_merge_list_ended)",
       "the waiting merges of persons' own accounts (migration 20261228123000_person_acts)",
       "the hub's refusals for the missing permission workflows (migration 20261228225500_auto_merge_state_refused)",
-      "the requests that wait for the hub's facts after a refusal that may hide a merge (migration 20261230013000_merge_request_waiting)"
+      "the requests that wait for the hub's facts after a refusal that may hide a merge (migration 20261230013000_merge_request_waiting)",
+      "the queued requests an earlier write of which may have merged, in the order of the executor's window (migration 20261230093000_merge_request_tried)",
+      "the records of a merge of a pull request at a head, not unique: older rows may hold two (migration 20261230121000_merge_request_merged_head, ADR-1660 note 15)"
+    ],
+    "triggers": [
+      "a rollout writes no second record of a merge, also when the previous hub code writes it (follow-up of #4464,",
+      "migration 20261230215100_merge_request_one_rollout_record)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261218170000_merge_requests);",

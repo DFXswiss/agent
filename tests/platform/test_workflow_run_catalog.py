@@ -1,7 +1,7 @@
 """The reviewed list of the workflows the hub starts and re-runs for a user (`agent_hub.workflowruns.catalog`) against
-the files it speaks of: the heavy suites of `heavy-suites.json`, the workflows a session may start
-(`contracts/workflow-dispatch.json`), the light checks the hub dispatches, and the committed workflows with their
-inputs. The hard deny holds beside the list. No test here needs a service or the network."""
+the files it speaks of: the workflows a session may start (`contracts/workflow-dispatch.json`), the light checks the
+hub dispatches, and the committed workflows with their inputs. No heavy suite is on it (ADR-4554). The hard deny holds
+beside the list. No test here needs a service or the network."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import yaml
 from agent_hub.coordinator import light
 from agent_hub.prflow import live
 from agent_hub.workflowruns import catalog
+from tests.platform import test_ci_start_rule as rule
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENT = "dfxswiss/agent"
@@ -45,39 +46,44 @@ def dispatch_inputs(file: str) -> dict[str, Any]:
     return dict((started or {}).get("inputs") or {})
 
 
-def test_the_heavy_suites_are_those_of_the_suite_list() -> None:
-    """A new suite of `heavy-suites.json` belongs on the list; `heavy-results.yml` runs them all, from develop only."""
-    listed = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))["suites"]
-    suites = {(AGENT, suite["workflow"]) for suite in listed}
-    assert pairs(catalog.HEAVY) == suites | {(AGENT, "heavy-results.yml")}
-    for entry in catalog.of_repo(AGENT):
-        if entry.kind == catalog.HEAVY:
-            places = ("develop",) if entry.file == "heavy-results.yml" else catalog.LEADS
-            assert (entry.start, entry.rerun) == (places, places), entry.file
+def heavy(repo: str, entry: catalog.Workflow) -> bool:
+    """Whether the list lets the hub start or repeat a heavy suite with this entry: a workflow of one that was removed,
+    or a workflow of this repository a heavy command runs in (`test_ci_start_rule.py`)."""
+    if repo != AGENT:
+        return False
+    path = ROOT / ".github" / "workflows" / entry.file
+    if entry.file in rule.HEAVY_REMOVED or not path.is_file():
+        return True
+    return any(rule._heavy_breaches(name, job) for name, job in rule.load(path)["jobs"].items())
 
 
-def test_every_workflow_on_the_heavy_runner_of_a_branch_holds_its_slot() -> None:
-    """Whatever shares the group `heavy-runner-<branch>` is an entry or one only a person starts, never both."""
-    folder = ROOT / ".github" / "workflows"
-    grouped = {path.name for path in folder.iterdir() if "group: heavy-runner-" in path.read_text(encoding="utf-8")}
-    by_hand = set(catalog.BY_HAND[AGENT])
-    assert grouped == {file for repo, file in pairs(catalog.HEAVY) if repo == AGENT} | by_hand
-    assert not any(catalog.find(repo, file) for repo, files in catalog.BY_HAND.items() for file in files)
+def test_no_entry_starts_or_repeats_a_heavy_suite() -> None:
+    """A heavy suite never runs in the CI, not on an order either (ADR-4554), so the hub starts none for a person."""
+    assert not [entry.file for repo, found in catalog.WORKFLOWS.items() for entry in found if heavy(repo, entry)]
+    assert {entry.file for entry in catalog.of_repo(AGENT)} == set(rule.LIGHT_FILES)
 
 
-def test_the_other_workflows_are_those_a_session_may_start() -> None:
+@pytest.mark.parametrize("file", sorted(rule.HEAVY_REMOVED))
+def test_a_removed_heavy_workflow_on_the_list_again_is_found(file: str) -> None:
+    assert heavy(AGENT, catalog.Workflow(file, catalog.ARTEFACT, catalog.LEADS, catalog.LEADS))
+    assert catalog.find(AGENT, file) is None
+
+
+def test_the_workflows_are_those_a_session_may_start() -> None:
     assert pairs(catalog.ARTEFACT) == contract("allowed")
     assert pairs(catalog.LIGHT) == contract("light")
     assert pairs(catalog.LIGHT) == {(repo, file) for repo, files in light.LIGHT.items() for file in files}
 
 
-def test_only_a_light_check_or_an_artefact_runs_on_a_pull_request_and_no_light_check_starts_elsewhere() -> None:
+def test_every_workflow_starts_on_a_pull_request_alone() -> None:
+    """No start on develop, staging or main: the hub started the heavy suites there (ADR-4554)."""
     for found in catalog.WORKFLOWS.values():
         for entry in found:
-            assert (catalog.PULL in entry.start) == (entry.kind != catalog.HEAVY), entry
-            if entry.kind != catalog.HEAVY:
-                assert entry.start == (catalog.PULL,), entry
+            assert entry.kind in (catalog.ARTEFACT, catalog.LIGHT), entry
+            assert entry.start == (catalog.PULL,), entry
             assert entry.heavy == (entry.kind != catalog.LIGHT), entry
+            if entry.kind == catalog.ARTEFACT:
+                assert entry.rerun == (catalog.PULL,), entry
 
 
 @pytest.mark.parametrize(("repo", "file"), sorted(pairs(catalog.LIGHT)))
@@ -109,17 +115,6 @@ def test_no_workflow_of_another_repository_is_plain() -> None:
     assert not any(entry.plain for repo, found in catalog.WORKFLOWS.items() if repo != AGENT for entry in found)
 
 
-def test_the_hub_measures_the_branch_it_names() -> None:
-    """`platform-hub-volume.yml` measures the branch it is started on and refuses an input that names another one
-    (ADR-3794), so the hub, which starts it on the branch it names, is never refused."""
-    assert dispatch_inputs("platform-hub-volume.yml")["ref"]["default"] == ""
-    text = (ROOT / ".github/workflows/platform-hub-volume.yml").read_text(encoding="utf-8")
-    assert "        if: inputs.ref != '' && inputs.ref != github.ref_name\n" in text
-    entry = catalog.find(AGENT, "platform-hub-volume.yml")
-    assert entry is not None
-    assert dict(entry.inputs) == {"ref": "{branch}"}
-
-
 DENIED = ("deploy", "release", "prd", "prod", "production", "publish")
 
 
@@ -135,7 +130,7 @@ def test_the_hard_deny_is_the_contracts() -> None:
 def test_no_entry_lifts_the_hard_deny(word: str) -> None:
     """A denied name on the list is found nowhere, in any case and at any place of the name."""
     for file in (f"{word}.yml", f"platform-{word.upper()}-x.yaml", f"x{word.capitalize()}.yml"):
-        listed = {AGENT: (catalog.Workflow(file, catalog.HEAVY, catalog.LEADS, catalog.LEADS),)}
+        listed = {AGENT: (catalog.Workflow(file, catalog.ARTEFACT, catalog.LEADS, catalog.LEADS),)}
         assert catalog.denied(file)
         assert catalog.of_repo(AGENT, listed) == ()
         assert catalog.find(AGENT, file, listed) is None

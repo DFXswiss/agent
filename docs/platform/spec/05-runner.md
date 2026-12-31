@@ -13,6 +13,8 @@ Measured basis: Spike A (VM start), Spike B (sandbox), Spike C (model access).
 Where a spike prototype and this
 document differ, this document wins; §4.6 lists the spike defects that MUST NOT be carried over.
 
+Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
+
 ## 1. Host daemon `agent-runner`
 
 **Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): this section describes the runner as it runs on the macOS of a runner device today.
@@ -592,6 +594,7 @@ Steps (each idempotent):
 - Outbox per `03-api.md` §6.1: items written in the same local transaction as the state change they describe;
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048);
   a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`).
+  After a push the hub stored only in part (`acked_through` below its last item, no `reseal`), the next batch holds four times the stored items, at least 32; once the hub stored such a full batch completely, the next one holds up to 500 again (ADR-048, amendment).
   Outbox content is kept as plaintext encrypted with
   the storage key; events are sealed at the first push attempt and the sealed bytes are reused for every retry,
   re-sealed only after `status:"reseal"` (`04-crypto.md` §5.12).
@@ -1389,6 +1392,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 ### 3.5 Lifecycle rules
 
 - Idle stop: no session in `working|idle|prompt_delivering|…` for `decisions.idle.vm_s` → `limactl stop`.
+  The hub names a shorter `idle.session_s` and `idle.vm_s` while other sessions wait for room (ADR-4588); the runner reads both at each use.
 - Workgroup unassigned (also by `device_unassign_org`), workgroup archived, org removed this device, device
   decertified: stop sessions (`stopping` reason `unassigned`), `limactl delete -f` of every VM of the workgroup, delete scope keys of that workgroup after rotation is
   observed or immediately when removed from the org.
@@ -2285,7 +2289,7 @@ A row without it gets no line.
   answer is the earliest point.
 - Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
   `agent_guest.draftpr`): a `PostToolUse` of `Write`, `Edit`, `MultiEdit` or `NotebookEdit` below
-  `repos/<owner>/<name>/` of the workspace or of `workvm_sync` `from_vm` of a directory at or below it, or a
+  `repos/<owner>/<name>/` of the workspace or of `workvm_sync` `from_vm` or `from_run` of a directory at or below it, or a
   `github.commit` with a change the tool `request_operation` saw
   accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
   repository; the empty initial commit, a refused, denied or failed commit and a push are not.
@@ -2950,7 +2954,13 @@ A hub that went back to a version from before them gets none: what waits is writ
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
   find it open, are never one pull request, and they follow each other: from the first row that proves the newer one
   the older one is over (unless a row proves it after that), a newer one not known opened takes no push before the older one's last proof, a row without an ID that names no branch (or one both name) belongs to the one whose time it
-  lies in, and a closing before a newer one not known opened counts against both; the head's repository only
+  lies in, and a closing without an ID or a branch counts against every one of its number that may be open then
+  (begun by then and not ended by a newer one before it, or a newer one not known opened; Review 2 of #4461), and a
+  reopening or a read that says open without them counts for the same ones (Review 1 of #4532); a number
+  with more than `store.ENOUGH` closings, reads and merge preparations is read as the first and the last row of each
+  class in each stretch of time the rule compares with (index `operation_pull_seen`; the rows placed by time are cut
+  only at the openings (never at an adoption), the push and when each pull request begins and is last proven, so the
+  steps grow with the classes, not with their square or with the classes times the creations); the head's repository only
   excludes, and one of which nothing is known counts only while none fits by an ID or a name.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
@@ -3259,7 +3269,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
   - The process of a pull request stands in nine topics: `pull-requests`, `run-order`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
-    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
+    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`.
+    The topic `merge` names no repository for the reviews: which ones Ready and a merge need is in `docs/a38.md`, "Which reviews Ready and a merge need".
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
     `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry tells a session to hand work to a person.
   - Size of the reference: an entry has at most 2 500 bytes and all entries together 540 bytes per type (`tests/platform/images/test_harness_reference.py`); an answer of `get_reference` has at most 10 000 bytes (`tests/platform/guest/mcp_tools/test_get_reference.py`).
