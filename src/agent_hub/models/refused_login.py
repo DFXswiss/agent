@@ -18,9 +18,9 @@ it: it goes on once the session has an access that works.
   for an access without a subscription record: the caller then notifies the task's owner once per workgroup
   (`agent_hub.notifications.rules.attention_rule`).
 - `close(connection, now)`: the unread notices of a login that became usable after them and that no `blocked` limit
-  holds are marked read, because nobody has to do anything any more. `agent_hub.sessions.model_wake.logins` does it after
-  every change of an access and every 300 seconds. No frame of its own tells an open page: it shows the count of the
-  next `notification` frame or of its next read of the profile.
+  holds are marked read, because nobody has to do anything any more. `agent_hub.sessions.model_wake.logins` does it
+  after every change of an access and every 300 seconds. No frame of its own tells an open page: it shows the count of
+  the next `notification` frame or of its next read of the profile.
 """
 
 from __future__ import annotations

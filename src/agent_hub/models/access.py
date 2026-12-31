@@ -182,13 +182,14 @@ child keeps its gateway and its continuation waits until that time (`agent_runne
 `model_quota_exhausted`, like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main
 session waits on a used-up one; and a new main session whose only access is blocked or refused by the runner gets an
 order without a kind that waits, and fails at its start with `model_access_unavailable` - a running one is
-suspended until that time. Every wait is moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one after the
-other; the release an order names for the access it leaves stays the true one. When a wait comes while every
-subscription of the organization, of any agent program, is used up as a whole or exhausted or blocked by a limit the
-hub keeps (`org_outage`, decided from the organization's state alone, never from one session's model, family or device),
-its admins are told once per outage that none of them is usable until the earliest true release, or for an unknown time
-(`_outage`, `agent_hub.notifications.rules.no_access_rule`); the periodic job asks the same for every organization with
-a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
+suspended until that time. Every wait is moved by the session's own offset of at most `SPREAD` (`spread`), so the
+sessions of one account resume one after the other; the release an order names for the access it leaves stays the
+true one. When a wait comes while every subscription of the organization, of any agent program, is used up as a
+whole or exhausted or blocked by a limit the hub keeps (`org_outage`, decided from the organization's state alone,
+never from one session's model, family or device), its admins are told once per outage that none of them is usable
+until the earliest true release, or for an unknown time (`_outage`, `agent_hub.notifications.rules.no_access_rule`);
+the periodic job asks the same for every organization with a waiting session, whose order may stay as it is
+(`agent_hub.models.occasions.outage`).
 
 **Among the subscriptions the highest selection figure wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization

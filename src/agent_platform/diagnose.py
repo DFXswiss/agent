@@ -252,8 +252,9 @@ REFUSED: dict[str, str] = {
         " access, then write to the task to continue it."
     ),
     "model_access_unavailable": (
-        "No model access serves a subagent of the task. Whoever owns the task signs in to a subscription or stores a key"
-        " (`agent-platform claude connect` or `agent-platform program login`); the subagent then continues by itself."
+        "No model access serves a subagent of the task. Whoever owns the task signs in to a subscription or stores a"
+        " key (`agent-platform claude connect` or `agent-platform program login`); the subagent then continues by"
+        " itself."
     ),
 }
 TAKING = frozenset({"idle", "suspended", "resuming"})
