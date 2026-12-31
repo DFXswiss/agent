@@ -222,7 +222,7 @@ Every review checks:
   The review compares the changed files with these patterns at the base revision and judges the change against every file that matches.
   A requirement the change breaks is a defect like a contradiction of `CONTRIBUTING.md`.
 - **No mixed pull request.**
-  A pull request that changes a rules document together with any other path has a `merge_blocker` with the harm `rule`.
+  A pull request that changes a rules document together with a file that is no rules document has a `merge_blocker` with the harm `rule`.
   Adding, renaming and deleting a rules document are changes of it.
   The release pull requests of the release automation are exempt.
 - **No class of auto-merge.**
@@ -491,8 +491,8 @@ Each of these is a defect:
   in a specification, ADR, guide or concept document.
   The change searches those for the old statement first (#486
   and its follow-up #501, #261 and its follow-up #267).
-  An old statement in a rules document changes in a rules pull request of its own ([Rules documents](#rules-documents)); it is no defect here when the pull request names that one.
-  The same holds the other way round for a rules pull request and an old statement in any other file.
+  Where the change is no rules pull request, an old statement in a rules document changes in a rules pull request of its own ([Rules documents](#rules-documents)); it is no defect here when the pull request names that one.
+  The same holds the other way round for a rules pull request and an old statement in a file that is no rules document.
 - **A continuation without its acting user.**
   A continuation the runner writes itself for a turn it interrupted (a
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,

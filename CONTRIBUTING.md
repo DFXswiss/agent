@@ -518,7 +518,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
   - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
     Such an act needs no merge grant.
-  - A missing release of a rules pull request is such a condition too, and so is a mix of rules documents with other files ([Rules documents](#rules-documents)).
+  - A missing release of a rules pull request is such a condition too, and so is a mix of rules documents with files that are no rules documents ([Rules documents](#rules-documents)).
     An admin who merges exactly that pull request has released it by that act.
   - What GitHub's own rules hold, a head that is blocked or behind its base, is named in the same way, and GitHub refuses the write of an account that may not pass them.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
@@ -532,7 +532,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and the reviews of [docs/a38.md, "Which reviews Ready and a merge need"](docs/a38.md#which-reviews-ready-and-a-merge-need).
   That section alone says which reviews these are and what decides it; no other text repeats either.
-  A rules pull request also needs an admin's release of exactly its head, and a pull request that mixes rules documents with other files is not merged ([Rules documents](#rules-documents)).
+  A rules pull request also needs an admin's release of exactly its head, and a pull request that mixes rules documents with files that are no rules documents is not merged ([Rules documents](#rules-documents)).
   Only **A person's own act** above passes over what this rule and the rules below ask for.
   A heavy suite that did not run is no missing check: none runs in the CI.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (never in the CI)").
@@ -711,6 +711,7 @@ This rule binds every pull request of this repository, whoever opens it.
 **One kind of change per pull request.**
 A pull request either changes rules documents and nothing else, which makes it a rules pull request, or it changes no rules document.
 
+- A rules pull request may change several rules documents at once.
 - A change that needs both is two pull requests, and each names the other in its text together with the order of their merges.
 - Where a test or a check requires the old sentence of a rules document, it changes first, in the other pull request, so that it passes with the old and with the new sentence.
 - The hub refuses the merge of a mixed pull request with the reason `rules_mixed`.
@@ -719,12 +720,14 @@ A pull request either changes rules documents and nothing else, which makes it a
 Every rules pull request needs the explicit release of an admin of the repository, for exactly that pull request and exactly its head.
 
 - Every later push ends the release, also one that only takes the base branch in; the new head needs its own.
+- A release counts only while the person who gave it is an admin of the repository.
 - Until the head is released, the hub refuses the merge with the reason `rules_release`.
 - An admin may give the release through their own AI agent, which passes it on to the hub in the admin's name.
   A locally connected agent and the hosted orchestrator do so with `agent-platform pr release-rules --repo DFXswiss/agent --pr <n> --head <sha>`, and the hosted orchestrator also with the operation `github.release_rules`.
 - An agent passes on only a release the admin gave for that one pull request; it never infers one from another order.
 - With the release the hub merges the pull request as soon as every other condition of **Merge** above holds; it needs no auto-merge class for that and declares none.
   The release lifts `not_admin` and `not_eligible` for that pull request and head, as a merge order does, and nothing else.
+- The hub does not take up by itself a pull request that no open task links and that is no merge owner's, also not after its release: there a person asks for the merge after the release, or an admin merges it themselves.
 - The release is one more condition of the merge and replaces none: Review 1, Review 2 and the checks hold as for every pull request.
 
 **No general release.**
