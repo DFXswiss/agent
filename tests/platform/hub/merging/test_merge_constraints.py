@@ -29,7 +29,10 @@ from agent_hub.pulls import leftovers
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.credentials.support import Desk as CredentialDesk
+from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.merging.support import HEAD, local_client, pull, repo_id, session_client
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import audit_rows
 
 STALE = (409, {"error": "conflict", "detail": {"reason": "settings_stale"}})
@@ -259,6 +262,14 @@ def state(checkpoints: Checkpoints) -> str:
     return str(listed["state"])
 
 
+def connected_agent(checkpoints: Checkpoints) -> Actor:
+    """The scene admin's connected agent with an identity of its own, paired and confirmed through the hub's routes."""
+    scene = checkpoints.scene
+    desk = CredentialDesk(scene.world, Fleet(scene.world), scene)
+    desk.ck(scene.admin, 1)
+    return admin_agent(desk).actor
+
+
 def in_session(checkpoints: Checkpoints, agent: Any, *, profile: str | None = None) -> None:
     """The agent's pairing belongs to a new session, whose task has the built-in profile `profile`."""
     desk = checkpoints.outbox.desk
@@ -291,7 +302,7 @@ def test_a_save_by_the_persons_connected_agent_takes_effect_like_their_own(
     pull(checkpoints, 63)
     pinned = request(checkpoints, 63)
     assert publish(checkpoints, body(), person)[0] == 200  # the state before the save: the defaults
-    actor = person if saved_by == "person" else admin_agent(desk).actor
+    actor = person if saved_by == "person" else connected_agent(checkpoints)
     event = scene_.wg_event(actor)
     stored = scene_.post(actor, event)
     assert stored.status_code == 200, stored.text

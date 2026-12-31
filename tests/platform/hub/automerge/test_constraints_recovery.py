@@ -27,7 +27,6 @@ from agent_hub.merging import executor, policy
 from agent_hub.merging.requests import REASON_TEXTS
 from agent_hub.notifications import constraints as alarm
 from agent_hub.notifications import signals as notification_signals
-from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.automerge.test_decision import decided, events, facts, merge_item, ready, shown
 from tests.platform.hub.automerge.test_executor_handover import core_repo, merging_policy_configure
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
@@ -35,7 +34,7 @@ from tests.platform.hub.automerge.test_merge_owners import PROTECTED, creator, n
 from tests.platform.hub.automerge.test_selfmerge import switched
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import Engine, Writer
-from tests.platform.hub.merging.test_merge_constraints import MISMATCH, STALE, body, publish, state
+from tests.platform.hub.merging.test_merge_constraints import MISMATCH, STALE, body, connected_agent, publish, state
 from tests.platform.hub.tasks.support import audit_rows
 
 NOT_AUTHOR = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
@@ -104,11 +103,11 @@ def test_a_save_by_the_agent_ends_in_the_same_merge_as_one_by_the_person(
     agent: its publication was refused, and the hub never handed the merge to its executor."""
     engine, writer = Engine(), Writer()
     merging_policy_configure(engine)
-    desk, hub, person = checkpoints.outbox.desk, checkpoints.outbox.hub, checkpoints.scene.admin
+    hub, person = checkpoints.outbox.hub, checkpoints.scene.admin
     ready(checkpoints)
     core_repo(checkpoints, keep=False)
     assert publish(checkpoints, body(), person)[0] == 200  # kept with `scope_seq` 0
-    actor = person if saved_by == "person" else admin_agent(desk).actor
+    actor = person if saved_by == "person" else connected_agent(checkpoints)
     seq, event = saved(checkpoints, actor)
     assert state(checkpoints) == "stale"
     finished(checkpoints, facts())

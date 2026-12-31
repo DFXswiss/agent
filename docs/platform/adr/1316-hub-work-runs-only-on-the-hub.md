@@ -18,6 +18,7 @@ The hub tells no session of a migration finding today; the device names it only 
 The notice is dropped until a separate pull request builds it on the hub.
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the execution that stays on a runner device runs inside its VMs; on macOS only the launcher of ADR-2020 runs.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): D-2 - the hub's coordination covers every repository its Apps are installed on, but it acts for a workgroup only in repositories assigned to it; D-7 - the merge criteria, separate duties and protected branches are rules of the repository, which the hub holds itself, so nobody publishes them any more.
+Amended on 2026-12-31 (pull request #4743): D-7 - while a workgroup's constraints are still published, a save by a person's connected agent counts as the person's, and a missing or disputed publication is named, told and repaired (section "Amendment of D-7 (2026-12-31)").
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -273,23 +274,30 @@ A workgroup no person published waits `constraints_unjudged` instead of keeping 
 A connected agent signs the settings it saves under its own ID, so the settings event names the agent and the publication its person.
 The hub took such a publication for one of a stranger and refused it (`not_settings_author`); the kept constraints stayed old, and every merge of the workgroup waited or was refused without saying why (pull request #4743).
 
-- **Author.** The settings event of a connected agent counts as its person's.
+- **Author.**
+  The settings event of a connected agent counts as its person's.
   The hub reads whose agent it is from its own rows, never from the request: `hub.agent` by the event's `author_id` and the publishing `user_id`, and either no `session_id` (an agent paired from a computer) or a session whose task runs the profile `orchestrator` (the person's hosted orchestrator, ADR-1528).
   Another person's agent, another person and the agent of any other session set nothing, and a session still publishes nothing.
   Whether the agent is still connected is not asked: the hub verified the event when it took it, and the person must be able to repair the publication after the agent left.
-- **Repair.** The person or their connected agent publishes the newest event again at any later time, without a new settings event.
+- **Repair.**
+  The person or their connected agent publishes the newest event again at any later time, without a new settings event.
   Disputed constraints stay disputed until the next settings event.
-- **State.** `GET /v1/workgroups/{wg}/merge-constraints` answers `state`: `current`; `stale`, the newest settings event has no published constraints; `disputed`, two publications of that event differ; `unpublished`, there is neither a settings event nor a publication.
-- **Cause.** Every merge that waits or is refused for it names the cause and the step that repairs it (`agent_hub.mergepolicy.kept`):
+- **State.**
+  `GET /v1/workgroups/{wg}/merge-constraints` answers `state`: `current`; `stale`, the newest settings event has no published constraints; `disputed`, two publications of that event differ; `unpublished`, there is neither a settings event nor a publication.
+- **Cause.**
+  Every merge that waits or is refused for it names the cause and the step that repairs it (`agent_hub.mergepolicy.kept`):
   a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
   The reasons themselves keep their names.
-- **Alarm.** Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes, by an occurrence and never by a timer.
+- **Alarm.**
+  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes, by an occurrence and never by a timer.
   A publication refused for its author and a dispute tell them at once.
   An event whose publication never came tells them at the first merge that waits or is refused for it, but not within 60 seconds of the event: every save is `stale` between its event and its publication, and a waiting merge is decided again anyway.
   `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
-- **Resume.** A publication the hub accepts makes the merges that waited for it, or were refused only for it, due at once in the hub's own decision (`agent_hub.automerge.hubdecide.again`), as the workgroup's merge switch does.
+- **Resume.**
+  A publication the hub accepts makes the merges that waited for it, or were refused only for it, due at once in the hub's own decision (`agent_hub.automerge.hubdecide.again`), as the workgroup's merge switch does.
   A merge a person ordered through the API ends with its refusal and is asked again by that person.
-- **Not done.** The settings event and its publication stay two requests: one transaction for both would put the constraints in the clear into the route of sealed events, and the parts above repair and show every lost second request.
+- **Not done.**
+  The settings event and its publication stay two requests: one transaction for both would put the constraints in the clear into the route of sealed events, and the parts above repair and show every lost second request.
 
 ## Consequences
 
