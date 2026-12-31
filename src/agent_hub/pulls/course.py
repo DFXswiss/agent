@@ -22,9 +22,12 @@ such a repository changes no set.
 **The last point** is the page's stored total of the same filter, read in the same state of the database, so the line
 always ends at the number the page shows and follows an event as fast as that number.
 
-A pass looks every `PASS_SECONDS` whether the slot, the repositories, their reads or the reaches changed, and counts then,
-else every `COUNT_SECONDS`, so that a changed person or an end shows. Two hubs of a deployment never count one
-organization at once (`lock`): the second leaves it to its next pass."""
+**When it counts.** A pass counts when the slot, the repositories, their reads, the reaches or the owner of a counted pull
+request (`owners`) changed. An event begins one at once (KONZEPT E-105): each change of what the page counts and of who
+reads what (`frames.counted`), and each read of a repository's past (`lives`), which this job asks for in turn as soon as
+it lacks one. The pass every `PASS_SECONDS` and the count every `COUNT_SECONDS` are the safety net. A new or an ended
+pull request changes no slot that began before, so it needs no count: the last point has it. Two hubs of a deployment
+never count one organization at once (`lock`): the second leaves it to its next pass."""
 
 from __future__ import annotations
 
@@ -42,6 +45,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.jobs import wake
 from agent_hub.pulls import age, frames, lives, overview, persons, shown
 from agent_hub.pulls.history import DAYS, SLOT, SLOT_SECONDS, slot_of
 
@@ -207,23 +211,51 @@ def _stored(connection: Connection, org_id: UUID) -> dict[Line, str]:
     return kept
 
 
-def build(connection: Connection, org_id: UUID, now: datetime) -> bool:
-    """Count the course of the organization where a pass has to (module docstring), in the caller's transaction of
-    REPEATABLE READ; True when a page shows something else now."""
+Owners = Mapping[UUID, lives.Owner]
+"""The workgroup and the person of each counted pull request, by its ID."""
+
+
+def _owners_of(source: shown.Source) -> LiteralString:
+    return "SELECT s.pull_id, s.wg_id, s.person_id FROM " + source.shown + " s WHERE s.org_id = %s AND s.counted"
+
+
+def owners(connection: Connection, org_id: UUID) -> Owners:
+    """The owners as the page's bars count them now."""
+    rows = [row for one in shown.SOURCES for row in connection.execute(_owners_of(one), (org_id,)).fetchall()]
+    return {pull: None if wg is None else (wg, person) for pull, wg, person in rows}
+
+
+def moved(before: Owners | None, now: Owners) -> bool:
+    """Whether a pull request both name has another owner now; also when nobody noted them before."""
+    return before is None or any(pull in before and before[pull] != owner for pull, owner in now.items())
+
+
+class Built(NamedTuple):
+    """What a pass did for one organization."""
+
+    shows: bool
+    """A page shows something else now."""
+    lacks: bool = False
+    """The past of a repository is not known yet."""
+
+
+def build(connection: Connection, org_id: UUID, now: datetime, *, other: bool = False) -> Built:
+    """Count the course of the organization where a pass has to (module docstring; `other`: an owner changed, `moved`),
+    in the caller's transaction of REPEATABLE READ."""
     lock(connection, org_id)
     page = shown.counted(connection, org_id)
     if not page.known:
-        return False
+        return Built(False)
     repos = lives.whole(page)
     read = lives.note(connection, org_id, repos.keys(), now)
     if len(read) < len(repos):
-        return connection.execute(UNREADY, (org_id,)).fetchone() is not None
+        return Built(connection.execute(UNREADY, (org_id,)).fetchone() is not None, lacks=True)
     before, counts, ends = head(connection, org_id), persons.reach_of(repos), slot_of(now)
-    if before is not None and before.ready and before.repos == counts and before.ends_at == ends:
+    if before is not None and before.ready and before.repos == counts and before.ends_at == ends and not other:
         reaches = {persons.reach_of(wgs) for wgs in _reaches(connection, org_id, before.wgs)}
         young = now - before.built_at < timedelta(seconds=COUNT_SECONDS)
         if young and reaches == set(before.reaches) and all(at <= before.built_at for at in read.values()):
-            return False
+            return Built(False)
     begins = ends - (SLOTS - 1) * SLOT
     cells = steps(lives.follow(connection, org_id, repos, read, begins, now), begins)
     wgs = sorted({wg for wg, _person, _older in cells if wg is not None})
@@ -232,7 +264,12 @@ def build(connection: Connection, org_id: UUID, now: datetime) -> bool:
     known = sorted(persons.reach_of(one) for one in sets)
     connection.execute(KEEP, (org_id, counts, wgs, known, ends, now))
     says = (counts, wgs, known, ends, True)
-    return changed > 0 or before is None or says != (*before[:4], before.ready)
+    return Built(changed > 0 or before is None or says != (*before[:4], before.ready))
+
+
+_OWNERS: dict[UUID, Owners] = {}
+"""The owners the last pass of this process saw, by organization; only the job's one running pass uses it. A new process
+knows none and counts once."""
 
 
 def run_job(context: Any) -> int:
@@ -241,19 +278,25 @@ def run_job(context: Any) -> int:
     with transaction(context.pool) as connection:
         orgs = [row[0] for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
     changed: list[UUID] = []
+    lacks = False
     for org_id in orgs:
         try:
             with transaction(context.pool) as connection:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 connection.execute(overview.NO_JIT)
-                found = build(connection, org_id, context.clock())
+                present = owners(connection, org_id)
+                found = build(connection, org_id, context.clock(), other=moved(_OWNERS.get(org_id), present))
         except (shown.Contended, psycopg.errors.SerializationFailure):
             continue  # the other hub counts it
         except Exception:
             LOG.exception("pulls.course: the pass of organization %s failed", org_id)
             continue
-        if found:
+        _OWNERS[org_id] = present
+        lacks = lacks or found.lacks
+        if found.shows:
             changed.append(org_id)
+    if lacks:
+        wake(lives.JOB)
     frames.send(changed)
     return len(changed)
 

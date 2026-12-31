@@ -591,9 +591,9 @@ def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
     the row, the target's report commits (`running` for a placed check, `ended` for a running one). The step reads the
     row again under its lock and the report wins: the running check is not placed anew, the ended one not `vm_lost`.
     One the target refuses then is `requested` again and left to the next round, which places it elsewhere."""
+    third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
     answer = placed(scene, session)
     target = scene.room if answer["target_id"] == scene.room.id else third
     if state == "running":

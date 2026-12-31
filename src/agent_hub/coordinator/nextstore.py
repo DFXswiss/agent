@@ -89,11 +89,17 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
     """Work out and store the answers and the facts of `pulls` as they stand at `now`; one that is no longer open is not
     worked out. `records` is the switch `records_decide` (`review_source.params`). The caller holds the lock of their
     organizations and gives one snapshot (`_written`)."""
-    facts = shown.facts(connection, pulls, records=records)
+    facts = shown.facts(connection, pulls, records=records, now=now)
     found = nextstep.read(connection, facts, now)
     steps = {
         ident: shown.Step(
-            actor=nextstep.actor(found[ident].work, ready=item.ready, release=item.release, task=item.task is not None),
+            actor=nextstep.actor(
+                found[ident].work,
+                ready=item.ready,
+                release=item.release,
+                task=item.task is not None,
+                held=item.hold is not None,
+            ),
             work=found[ident].work,
             outside=found[ident].outside,
             wgs=found[ident].wgs,
@@ -149,6 +155,11 @@ def _written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection
     raise AssertionError  # every attempt returned or raised
 
 
+def written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection], T]) -> T:
+    """`_written` for the other writer of these figures (`agent_hub.coordinator.readers`)."""
+    return _written(context, orgs, work)
+
+
 def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE) -> Kept:
     """One page of `source` in a transaction of its own (module docstring): `pulls` are the organization of each of its
     pull requests, by their ID. What `keep` or `keep_covered` answers of those that could be worked out."""
@@ -193,7 +204,7 @@ def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
         LOG.exception("coordinator.next_steps could not settle the figures of organization %s", org)
         return
     if changed:
-        frames.send([org])
+        frames.counted([org])
 
 
 def run_job(context: Any) -> int:
@@ -209,7 +220,7 @@ def run_job(context: Any) -> int:
         for start in range(0, len(listed), PAGE):
             page = dict(listed[start : start + PAGE])
             found, done = _page(context, page, source)
-            frames.send(found.values())
+            frames.counted(found.values())
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
                 worked[page[pull]].add(pull)

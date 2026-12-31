@@ -120,7 +120,7 @@ A row in the local store is the intent; the script’s later write is the result
     This public client still uses GitHub Actions for its own PRs.
 - Topic: A38
   - Decision: The complete central process is [docs/a38.md](docs/a38.md) plus [docs/a38-guard.md](docs/a38-guard.md).
-    An adopter keeps only `.github/a38.json`, its integration, `docs/ci-runner-budget.md`, `docs/ci-workflows.md`, and a contributing pointer; plugins use short central pointers.
+    An adopter keeps only `.github/a38.json`, its integration, `docs/ci-runner-budget.md`, `docs/ci-workflows.md`, its rules documents with `rules/README.md`, and a contributing pointer; plugins use short central pointers.
     `agent a38` runs and validates the existing report format, while `agent pr-guard` checks live author evidence without executing PR code.
     Private trusted-base opt-in may provide local code-gate equivalence; public/default GitHub CI, independent required GitHub-only checks, review gates, technical merge restrictions, and human merge remain unchanged.
 - Topic: Merge

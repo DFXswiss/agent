@@ -17,15 +17,16 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.coordinator import nextstep, nextstore
+from agent_hub.coordinator import jobs, nextstep, nextstore, readers, signals
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import every, history, persons, shown, states
+from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.bars_support import CORE, bar, bars_world, check, people
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
-from tests.platform.hub.pulls.routes.test_pull_overview import count, counts_path, get, open_list, put
+from tests.platform.hub.pulls.routes.test_pull_overview import count, counts_path, frames, get, open_list, put
 
 Json = dict[str, Any]
 NOBODY = {"unreadable_total": 0, "pending_total": 0}
@@ -647,10 +648,23 @@ def test_a_figure_of_a_person_within_a_workgroup_stays_that_of_the_workgroup(
         assert bar(desk, route, status=400, person="nobody", **more) == refused, route
 
 
+def stored_reaches(desk: Desk) -> int:
+    [(number,)] = desk.fleet.rows("SELECT count(DISTINCT reach) FROM hub.core_pull_person_figure")
+    return int(number)
+
+
 def test_a_changed_access_is_in_effect_at_once_and_names_no_figure_of_before(
-    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
 ) -> None:
+    """The entry of the membership log wakes the job that counts them; no pass of `coordinator.next_steps` runs after
+    the change (KONZEPT E-105)."""
     world, reader = bars_world(desk, seed, monkeypatch), desk.scene.reader
+    context, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    woken: list[str] = []
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    monkeypatch.setattr(readers, "wake", lambda name, after=0.0: woken.append(name))
+    assert (readers.JOB in jobs.JOBS, readers.JOB.wakeable) == (True, True)
+    reaches = stored_reaches(desk)
     row = {"wg": world.wg, "user": str(reader.id)}
     assert people(bar(desk, "open-counts"))[world.admin] > 0
     seed.run("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
@@ -662,15 +676,45 @@ def test_a_changed_access_is_in_effect_at_once_and_names_no_figure_of_before(
     assert {entry["open"] for entry in one["repos"]} == {None}
     rows = bar(desk, "open-all", kind="all", person=world.admin)
     assert (rows["total"], rows["pulls"]) == (None, [])
-    count(desk)
+    sent = len(frames(published))
+    [appended] = signals.SUBSCRIBERS["log.appended"]
+    appended("log.appended", {"org_id": org, "seq": 1})
+    assert woken == [readers.NAME]
+    assert (readers.run_job(context), len(frames(published))) == (1, sent + 1)
     check(desk, reader, world.pulls, (world.default,), (world.writer, world.admin))
-    # given back: the figures of the members who read the same workgroups are there already
+    assert stored_reaches(desk) == reaches + 1
+    # given back: the figures of the members who read the same workgroups are there already, those of the set nobody
+    # reads any more go, and the page is told although it gains no figure
     seed.run("UPDATE hub.wg_access SET revoked_seq = NULL WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
     check(desk, reader, world.pulls, (world.default, world.wg), (world.writer, world.admin))
+    appended("log.appended", {"org_id": org, "seq": 2})
+    assert (readers.run_job(context), len(frames(published))) == (1, sent + 2)
+    assert stored_reaches(desk) == reaches
+    assert (readers.run_job(context), len(frames(published))) == (0, sent + 2)  # nothing is asked for any more
+
+
+def test_a_changed_access_is_counted_later_while_another_hub_holds_the_figures(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """It waits in no statement and forgets no organization; one without a page is not counted at all."""
+    bars_world(desk, seed, monkeypatch)
+    context, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    woken: list[float] = []
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    monkeypatch.setattr(readers, "wake", lambda _name, after=0.0: woken.append(after))
+    monkeypatch.setattr(nextstore, "_pause", lambda: None)
+    sent = len(frames(published))
+    readers.ask(org)
+    with desk.hub.pool.connection() as other, shown.held(other, [org]):
+        assert readers.run_job(context) == 0
+    assert (woken, len(frames(published))) == ([0.0, readers.AGAIN_SECONDS], sent)
+    assert (readers.run_job(context), len(frames(published))) == (1, sent + 1)
+    readers.ask(UUID(seed.id()))
+    assert (readers.run_job(context), len(frames(published))) == (0, sent + 1)
 
 
 def test_a_bar_goes_with_its_last_pull_request(desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The figure falls to 0 with the next pass, and the bar is gone rather than one of nothing."""
+    """Its figures are removed with the next pass, and the bar is gone rather than one of nothing."""
     world = bars_world(desk, seed, monkeypatch)
     for closed in (
         "UPDATE hub.core_pull SET state = 'closed', closed_at = %(now)s"

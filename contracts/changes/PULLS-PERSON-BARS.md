@@ -29,7 +29,7 @@ It asks for the answer of `form=2`, in which `person` has another meaning:
   - It is null with `wg`, with a person of `form=2`, while `total` is null, and while the hub has not counted the figures for the workgroups the caller reads.
 
 The figures are stored per set of workgroups that members read (`hub.core_pull_person_figure`).
-After a change of a member's access the hub counts the new set with its next pass, within about five seconds.
+A change of a member's access makes the hub count the new set at once, and the frame `pulls` follows its commit, well within a second.
 Until then every figure of a person is null, `people` is null and a list has no `total`, never a figure of the access before; the total of the whole setting stays.
 
 ## Clients

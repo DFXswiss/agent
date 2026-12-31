@@ -36,7 +36,8 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import shown
+from agent_hub.jobs import wake
+from agent_hub.pulls import frames, shown
 from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.covered.reader import Budget, Refused, failure_of
 from agent_hub.pulls.github_app import GitHubApp
@@ -45,6 +46,8 @@ from agent_hub.pulls.graphql import LIVES_QUERY, AnswerInvalid, Life, parse_live
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.pulls")
 
+JOB = "pulls.lives"
+"""Woken by the course when it lacks the past of a repository (`agent_hub.pulls.course.run_job`)."""
 PASS_SECONDS = 5.0
 PASS_LIMIT_SECONDS = 20.0
 """After this time a pass begins no further repository; the one it reads it reads to its end."""
@@ -355,6 +358,7 @@ class Reader:
         it and tried again after `RETRY`."""
         try:
             await self.read(context, repo, name, source)
+            wake(frames.COURSE)
             return 1
         except Refused as refusal:
             code: str | None = str(refusal)

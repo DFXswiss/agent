@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.http import limits
 from agent_hub.pulls import course, frames, history, lives, persons
+from agent_hub.pulls.jobs import JOBS
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.github_double import FakeRepo
 from tests.platform.hub.pulls.routes.bars_support import bar as ask
@@ -131,8 +132,9 @@ def test_the_past_of_a_pull_request_counts_for_the_person_responsible_today(stor
     writer, admin = str(story.desk.scene.writer.id), str(story.desk.scene.admin.id)
     for task in story.tasks.values():
         story.seed.run("UPDATE hub.task SET assignee_id = %(admin)s WHERE id = %(id)s", {"admin": admin, "id": task})
+    assert story.count() == 1  # with the figures, and not only once the count is `COUNT_SECONDS` old
     story.later(course.COUNT_SECONDS)
-    assert story.count() == 1
+    story.count()  # the covered ones, whose rows are worked out again after `shown.AGE_SECONDS`
     everyone, theirs = (points(read(story, story.desk.scene.admin, who)) for who in (None, admin))
     nobody = points(read(story, story.desk.scene.admin, persons.NOBODY))
     assert [value for _, value in everyone] == [
@@ -271,6 +273,28 @@ def test_a_pass_tells_the_pages_only_of_another_course(story: Story, sent: list[
     assert sent[-1] == [org]
 
 
+def test_an_event_begins_each_pass_and_not_only_the_interval(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-105: what the page counts, the past the course lacks and the read of it each wake the next job."""
+    woken: list[str] = []
+    for module in (course, frames, lives):
+        monkeypatch.setattr(module, "wake", woken.append)
+    count(story.desk)
+    assert set(woken) == {frames.COURSE}
+    woken.clear()
+    course.run_job(story.context)
+    assert woken == [lives.JOB]
+    woken.clear()
+    assert story.read() == 2
+    assert woken == [frames.COURSE] * 2
+    woken.clear()
+    course.run_job(story.context)
+    assert (read(story)["state"], woken) == ("ready", [])
+    # a pass that changed no figure wakes nothing
+    count(story.desk)
+    assert woken == []
+    assert {job.name for job in JOBS if job.wakeable} >= {lives.JOB, frames.COURSE}
+
+
 def test_a_pass_leaves_the_course_to_the_hub_that_counts_it(story: Story) -> None:
     story.complete()
     story.later(history.SLOT_SECONDS)
@@ -283,7 +307,7 @@ def test_a_pass_leaves_the_course_to_the_hub_that_counts_it(story: Story) -> Non
 def test_a_pass_that_fails_holds_back_nothing_else(
     story: Story, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def fail(*_args: Any) -> bool:
+    def fail(*_args: Any, **_asked: Any) -> course.Built:
         raise ValueError("invented")
 
     monkeypatch.setattr(course, "build", fail)

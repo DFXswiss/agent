@@ -245,7 +245,8 @@ Amended 2026-12-26: on the page each of the two lists has at most ten entries, a
 - The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
 - Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
   Since [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) it also names the next step, who has it, since when and until when, or that nothing works on it.
-- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), red (the CI of the head failed), review_defects, review_missing, waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet) and ready (the stored `merge_ready` of ADR-1137 section 5).
+- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), red (the CI of the head failed), review_defects, review_missing, waiting (both reviews hold, the checks of the head, GitHub's merge state or a condition of the hub's merge are not through yet) and ready (`merge_ready` of ADR-1137 section 5).
+  Since #4602 the row names the condition of the hub's merge in `merge_hold` ([ADR-1869](1869-e93-agent-db-authority-implementation.md) section 7).
   Section 13 brought this order and split the former state "review missing" in two; it replaces the order this section had, where ready stood before the reviews.
 - No author is waived Review 2 for waiting or ready, as no merge waives it (ADR-1153; the one-review waiver of `one_review_authors` held here until #2451).
 - What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects, "superseded" and, for a release pull request, the person's merge.
@@ -531,6 +532,7 @@ The page:
 
 - Below the filters stands one total, the open pull requests of the set filter, and below it a bar per responsible person, the largest first, each with its number.
   The bars add up to the total; each is a link to the list of its pull requests, on which the filter names that person.
+- The filter keeps its defaults, "Mine" and "> 24h" (section 9), and holds for the chart like for everything else: an address without a person opens it with the reader's own bar alone, and "All" shows everybody's.
 - Every person with at least one such pull request has a bar, so the bars are the one figure of the page without a limit of ten: they are one chart, not a list, and a cut would make their sum another number than the total.
 - A pull request without a responsible task has no responsible person: these are the bar "Without a responsible person".
   Those whose task lies in a workgroup the reader does not read are the bar "In a workgroup you cannot read", which names no person and no workgroup (section 6).
@@ -554,7 +556,10 @@ A person's figures:
   Members who read the same ones share one, and there are as many as different accesses to workgroups with open pull requests, not as many as members or sets of all workgroups.
 - The job counts them from the rows with the other figures in one transaction, so the bars, the total, the figures and the lists are one state of the database.
 - A request works out the caller's reach from their access at that moment and reads the stored figures of exactly that reach.
-  After a change of access its figures are missing for one pass, about five seconds, and the page shows "–"; it never shows those of the access before.
+  The commit of an entry of the membership log wakes the job `coordinator.readers` ([E-105](../KONZEPT.md#e-105)): it counts the figures for the present access from the stored rows and sends the frame `pulls`, so the page has them well within a second.
+  Until that commit the page shows "–" for a set of workgroups nobody read before, never the figures of the access before.
+  The pass of `coordinator.next_steps` every five seconds counts them too and is the safety net only.
+- A figure that fell to nothing and the figures of a set nobody reads any more are removed, so the table holds the present figures alone.
 - `form=2` keeps the meaning of section 13 for a page that was open during the deployment, and so does `open-history`.
 
 There is no feature switch.
@@ -597,7 +602,10 @@ The job `pulls.lives` asks GitHub, as part of the central synchronizer ([KONZEPT
 
 The job `pulls.course` counts the lines from these times:
 
-- It looks every five seconds whether the slot, the repositories, a read or a reach changed, and counts anew then, else every 60 seconds; it stores all lines with the set they count in one transaction.
+- It counts anew when the slot, the repositories, a read, a reach or the responsible person of a counted pull request changed, and stores all lines with the set they count in one transaction.
+- The event begins its pass ([E-105](../KONZEPT.md#e-105)): the commit of `coordinator.next_steps` or `coordinator.readers` that changed what the page counts, and each finished read of `pulls.lives`, which it wakes in turn as soon as it lacks the past of a repository.
+  A look every five seconds and a count every 60 seconds are the safety net only.
+- A new or an ended pull request needs no count: it changes no slot that began before, and the last point is the page's total.
 - **A changed set.**
   The answer compares the stored set with the one the total counts.
   While they differ, a repository's past is not read yet, the reader's reach is not counted yet or the job stands still, the answer is `building` without a point.
