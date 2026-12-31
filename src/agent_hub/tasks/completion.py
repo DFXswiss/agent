@@ -38,7 +38,8 @@ pull requests that ended, so a pull request reopened after the read would stay `
 **Reconciliation** (`pulls_ended`, the job `contexts.pulls_done`): the rule is applied when an outcome arrives; a task
 on which an agent still worked then (an agent the merge notice woke) was left `agent` until the device's next report,
 which never came when that device was gone. Every minute the job applies the rule again to each open task whose pull
-requests all ended, on which no session runs or starts, whose attention record is the overview's "No agent", which
+requests all ended, on which no session runs or starts and nothing waits (`agent_hub.tasks.pending`; an undelivered
+prompt is read under the task's lock), whose attention record is the overview's "No agent", which
 nobody reopened since its last outcome arrived, that has no open obligation of a merge and no merge that waits for its
 review facts - each in its own transaction, at most `RECONCILE_MAX` per pass. It complements `attention.recheck`
 (`pending_reports`), which re-checks only the tasks whose agent reported them done (`agent_done`).
@@ -54,7 +55,9 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
    (`pulls_open` otherwise);
 3. no agent works on it: its attention record is `done` or `blocked` - the overview's "No agent"
    (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, and no session of it is in a
-   running state (`RUNNING`); `agent` otherwise;
+   running state (`RUNNING`); and nothing of it waits (`waits_sent`, ADR-4681 section 6): no prompt waits for its
+   delivery, no operation is under way, no session waits for the model provider or for quota, and no device of a live
+   session is silent; `agent` otherwise;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -80,7 +83,7 @@ The hub books it at the end of that turn, when the task becomes `idle` (`agent_h
 never in the middle of it (closing stops every live session, also the one still writing its answer). It books when
 
 1. the task is `idle`, its newest `task.complete` of a main session was accepted (`accepted`, `executing` or
-   `succeeded`) after the newest prompt and no prompt waits for delivery (`agent_hub.sessions.prompts.routing`) -
+   `succeeded`) after the newest prompt and nothing of it waits (`waits_sent`), no undelivered prompt above all -
    somebody who wrote into the task, during the turn or after it, is answered first;
 2. no pull request the task opened is open, and none it created lacks its link (an open pull
    request keeps it open - its record names what the pull request lacks, attention rule 6 - and the rule above
@@ -167,6 +170,7 @@ from agent_hub.sessions.taskstate import (
     lock_tasks_sent,
 )
 from agent_hub.tasks import obligations
+from agent_hub.tasks.pending import REPORT, waits_sql
 
 Connection = psycopg.Connection[Any]
 MAX_ITEMS = 50
@@ -188,7 +192,7 @@ RUNNING = (
 )
 """Session states in which an agent runs or starts."""
 COMPLETED, ALREADY_CLOSED, OPEN = "completed", "closed", "open"
-COMPLETE_TYPE = "task.complete"
+COMPLETE_TYPE = REPORT
 """The operation with which a main session books its own task as done (`agent_done`)."""
 AGENT_REASON = "agent_done"
 REPORTED = ("accepted", "executing", "succeeded")
@@ -572,18 +576,50 @@ def _pulls_of(task_ids: Sequence[UUID], rows: Sequence[tuple[Any, ...]]) -> dict
     return found
 
 
+PROMPT = "prompt"
+"""The word of `waits_sent` for a prompt of the task that is not delivered yet: somebody wrote into the task while the
+agent worked or before it starts again, and no result answers that prompt."""
+_WAITS = f"SELECT k.id, {waits_sql('k.id')} FROM unnest(%b::uuid[]) AS k(id)"
+"""What each task waits for (`agent_hub.tasks.pending`), NULL for nothing."""
+
+
+def waits_sent(connection: Connection, task_ids: Sequence[UUID]) -> Callable[[], dict[UUID, str]]:
+    """What keeps each of the tasks from being closed although it is stored at rest: an undelivered prompt (`PROMPT`,
+    `prompts.undelivered_sent`), else a wait or a silent device (`agent_hub.tasks.pending`, ADR-4681 section 6); a task
+    nothing waits for is left out. The one check of every rule that closes a task from the hub's own facts - the rule
+    of the ended pull requests (`complete_all`), the agent's own report (`agent_done`) and the delivered result
+    (`agent_hub.tasks.delivered`). Four statements for one task and for many, sent now and read by the returned
+    function (ADR-1191)."""
+    ids = list(task_ids)
+    sent = connection.execute(_WAITS, (ids,))
+    undelivered = prompts.undelivered_sent(connection, ids)
+
+    def read() -> dict[UUID, str]:
+        found = {cast(UUID, row[0]): str(row[1]) for row in sent.fetchall() if row[1] is not None}
+        return found | dict.fromkeys(undelivered(), PROMPT)
+
+    return read
+
+
+def waits(connection: Connection, task_id: UUID) -> str | None:
+    """`waits_sent` of the one task: the word of what it waits for, None for nothing."""
+    return waits_sent(connection, [task_id])().get(task_id)
+
+
 def _before_close(
     connection: Connection, task_ids: Sequence[UUID]
 ) -> tuple[dict[UUID, list[tuple[Any, ...]]], set[UUID], set[UUID], dict[UUID, datetime], set[UUID]]:
     """What `complete_all` reads of its open tasks after their attention records are refreshed: their pull requests
-    (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`),
-    when each was reopened (`_REOPENED`) and which keep a to-do open (`_TODOS_OPEN`, only while the switch `task_todos`
+    (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`) or of
+    which something waits (`waits_sent`), when each was reopened (`_REOPENED`) and which keep a to-do open
+    (`_TODOS_OPEN`, only while the switch `task_todos`
     is on). The statements go out together and are read after the last one is sent: in the pipeline of a report
     (`report`) that is one wait instead of one each (ADR-1191). They read the open tasks;
     `complete_all` takes the verdicts of its candidates among them (`_busy_of`, `_reopened`)."""
     ids = list(task_ids)
     if not ids:
         return {}, set(), set(), {}, set()
+    waiting = waits_sent(connection, ids)
     sent = (
         connection.execute(_PULLS, (ids,)),
         connection.execute(_CALM, (ids, list(NO_AGENT))),
@@ -595,7 +631,7 @@ def _before_close(
     return (
         _pulls_of(ids, pulls),
         {cast(UUID, row[0]) for row in calm},
-        {cast(UUID, row[0]) for row in running},
+        {cast(UUID, row[0]) for row in running} | set(waiting()),
         _reopened(reopened),
         set() if todos_sent is None else {cast(UUID, row[0]) for row in todos_sent.fetchall()},
     )
@@ -665,6 +701,7 @@ def complete_all(
     # the record reads the outcomes too: a pull request still open is what the record names (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
     # the reads before the close go out together, after the refresh (`_CALM` reads the refreshed records)
+    # `running` also names the tasks of which something waits: a wait is no end (E-106)
     pulls, calm, running, reopened, todos = _before_close(connection, unclosed)
     verdicts = {task_id: Verdict(ALREADY_CLOSED) for task_id in ids if task_id not in pulls}
     candidates: list[UUID] = []
@@ -771,15 +808,6 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
     return None if found is None else (cast(UUID, found[0]), cast(UUID, found[1]), cast(UUID | None, found[2]))
 
 
-def _unanswered(connection: Connection, task_id: UUID) -> bool:
-    """A prompt of the task is not delivered yet (`agent_hub.sessions.prompts.routing`): somebody wrote into the task
-    while the agent worked; its report does not answer that prompt, so the task stays open for it (`agent_done` step
-    1)."""
-    routed = list(prompts.routing(connection, [task_id]).values())
-    # an ended session hands its undelivered prompts on: only the newest main session holds what is still open
-    return bool(routed) and bool(routed[-1].pending)
-
-
 def _link_pending(connection: Connection, task_id: UUID) -> bool:
     """A session of the task created a pull request whose link has not reached the hub yet: the runner registers links
     in the background (`agent_runner.contexts.prlinks`), so a link may arrive after the end of the turn. The task waits
@@ -792,11 +820,6 @@ def _link_pending(connection: Connection, task_id: UUID) -> bool:
         {"task": task_id},
     ).fetchone()
     return found is not None
-
-
-def unanswered(connection: Connection, task_id: UUID) -> bool:
-    """`_unanswered` for `agent_hub.tasks.delivered`."""
-    return _unanswered(connection, task_id)
 
 
 def link_pending(connection: Connection, task_id: UUID) -> bool:
@@ -822,7 +845,7 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     reported = _reported(connection, task.id)
     if reported is None:
         return None
-    if _unanswered(connection, task.id) or _link_pending(connection, task.id):
+    if waits(connection, task.id) is not None or _link_pending(connection, task.id):
         return None
     pulls = _pulls(connection, task.id)
     # ADR-1153: an open obligation of a merge, or a merge whose review facts were never read, is no done task either
@@ -1162,15 +1185,17 @@ _ENDED = (
     " AND p.seq = r.seq - 1 WHERE r.task_id = c.id AND p.state = 'closed' AND r.state <> 'closed'"
     " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = c.id"
     " AND m.session_id IS NOT NULL) LIMIT 1) IS NULL"
+    f" AND {waits_sql('c.id')} IS NULL"
     " ORDER BY c.id LIMIT %(limit)s"
 )
 """The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
 session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
 outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
-brings them applies the rule itself) - the steps `complete_all` decides again under the task's lock. So a task the rule
-cannot book now is no candidate, and no such task holds a place of the pass.
+brings them applies the rule itself), and nothing of them waits (`agent_hub.tasks.pending`) - the steps `complete_all`
+decides again under the task's lock. So a task the rule cannot book now is no candidate, and no such task holds a place
+of the pass; only an undelivered prompt, which its delivery soon ends, is read by `complete_all` alone.
 
-Whether somebody reopened a task is asked last, of the tasks `c` every other condition left (`OFFSET 0` keeps the
+Whether somebody reopened a task and whether something of it waits is asked last, of the tasks `c` every other condition left (`OFFSET 0` keeps the
 planner from merging the two), by the primary key of `hub.task_transition`: as one more anti join the statement read the
 transitions of every task the hub ever had, 100,000 rows and up to 1,400 pages of the disk per pass at 20,000 tasks, and
 once took 267 ms (ADR-1191; V9 of the hub call inventory)."""

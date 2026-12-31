@@ -387,7 +387,7 @@ def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
     found = {}
     for case in (
         *("early_stop_undecided", "no_answer", "turn_cut", "monitor", "coordinator", "subagent_works"),
-        *("operation_runs", "link_awaited"),
+        *("operation_runs", "link_awaited", "prompt_waits"),
     ):
         task, session = _asked(ops)
         KEPT[case](ops, task, session)
@@ -402,6 +402,7 @@ def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
         "subagent_works": "not_quiet",
         "operation_runs": pending.OPERATION,
         "link_awaited": completion.PULLS_OPEN,
+        "prompt_waits": completion.PROMPT,
     }
 
 
@@ -462,18 +463,70 @@ WAITS: dict[str, tuple[Callable[[Ops, str, str], None], str]] = {
 }
 
 
-@pytest.mark.parametrize("case", sorted(WAITS))
-def test_a_waiting_task_is_not_closed_although_it_is_stored_at_rest(ops: Ops, case: str) -> None:
-    """The rule reads what is pending: the stored state and record alone would call each of these tasks finished."""
-    wait, why = WAITS[case]
-    task, session = _asked(ops)
-    wait(ops, task, session)
+def _stored_at_rest(ops: Ops, task: str) -> None:
+    """The stored state and record call the task finished, whatever is pending."""
     ops.desk.execute("UPDATE hub.task SET state = 'idle', state_reason = NULL WHERE id = %s", task)
     ops.desk.execute(
         "UPDATE hub.task_attention SET category = 'done', reason = 'idle', ref_kind = NULL, ref_id = NULL,"
         " wait_until = NULL WHERE task_id = %s",
         task,
     )
+
+
+def _merged(ops: Ops, task: str, session: str) -> None:
+    """The one pull request the task opened is merged: the older rule (`completion.complete_all`) decides it."""
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, 'merged', %s, %s)",
+        *(ops.desk.wg, TAG, task, session, now, now, now),
+    )
+
+
+ENDED_WAITS: dict[str, Callable[[Ops, str, str], None]] = {
+    **{case: wait for case, (wait, _why_open) in WAITS.items() if case != "person"},
+    "person": _credit,  # nobody waits for the answer of a question any more (ADR-2911), but a person tops up a balance
+    "prompt_waits": _prompted,
+}
+
+
+@pytest.mark.parametrize("case", sorted(ENDED_WAITS))
+def test_a_waiting_task_whose_pull_requests_all_ended_is_not_closed(ops: Ops, case: str) -> None:
+    """The rule of the ended pull requests shares the check of the new one (`completion.waits_sent`). Red before: it
+    read the stored state and record alone, so it closed a task with an undelivered prompt, and one of a silent
+    device."""
+    task, session = _asked(ops)
+    ENDED_WAITS[case](ops, task, session)
+    _merged(ops, task, session)
+    _stored_at_rest(ops, task)
+    _wait(ops)
+    assert _pass(ops) == 0
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        verdict = completion.complete_if_done(connection, UUID(task), ops.hub.clock(), Effects())
+    assert verdict == completion.Verdict(completion.OPEN, completion.AGENT)
+    assert _state(ops, task)[0] != "closed"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_a_task_whose_pull_requests_ended_closes_once_its_prompt_is_answered(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _prompted(ops, task, session)
+    _merged(ops, task, session)
+    assert _pass(ops) == 0
+    _turn(ops, session)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    [close] = audit_rows(ops.desk, "task.close")
+    assert close[3]["reason"] == completion.REASON
+
+
+@pytest.mark.parametrize("case", sorted(WAITS))
+def test_a_waiting_task_is_not_closed_although_it_is_stored_at_rest(ops: Ops, case: str) -> None:
+    """The rule reads what is pending: the stored state and record alone would call each of these tasks finished."""
+    wait, why = WAITS[case]
+    task, session = _asked(ops)
+    wait(ops, task, session)
+    _stored_at_rest(ops, task)
     _wait(ops)
     with ops.hub.pool.connection() as connection:
         assert delivered.candidates(connection, ops.hub.clock()) == [UUID(task)]
@@ -599,21 +652,25 @@ def test_a_failing_task_does_not_stop_the_pass(
 # ------------------------------------------------------------------------------------------ the statements
 
 
-@pytest.mark.parametrize("statement", ["_TURN", "_OPEN_PULL"])
+@pytest.mark.parametrize("statement", ["_TURN", "_OPEN_PULL", "_WAITS"])
 def test_the_rule_reads_the_events_and_links_of_its_task_alone(
     ops: Ops, owner: psycopg.Connection[Any], statement: str
 ) -> None:
     """Every table that grows with the platform's use is read by an index (ADR-1191). `enable_seqscan` off makes the
     plan independent of the few rows of a test: a table without a usable index is scanned all the same."""
-    parameters = {
+    parameters: Any = {
         "task": str(uuid7()),
         "quiet": ops.hub.clock(),
         "roles": list(delivered.OWN_ROLES),
         "running": list(completion.RUNNING),
     }
+    if statement == "_WAITS":
+        text, parameters = completion._WAITS, ([UUID(uuid7())],)
+    else:
+        text = getattr(delivered, statement)
     with owner.transaction():
         owner.execute("SET LOCAL enable_seqscan = off")
-        [(plan,)] = owner.execute("EXPLAIN (FORMAT JSON) " + getattr(delivered, statement), parameters).fetchall()
+        [(plan,)] = owner.execute("EXPLAIN (FORMAT JSON) " + text, parameters).fetchall()
     nodes, scanned = [plan[0]["Plan"]], []
     while nodes:
         node = nodes.pop()

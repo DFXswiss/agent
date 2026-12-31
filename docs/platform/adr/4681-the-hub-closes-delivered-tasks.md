@@ -101,10 +101,12 @@ They switch neither on, make neither a default, and leave a task a person put in
 
 Under [E-106](../KONZEPT.md#e-106) a task that waits has not ended, so no path of this decision closes it.
 The stored state `idle` alone proves no rest today, because the hub still stores some waits so.
-The paths therefore read what is pending, in one place (`agent_hub.tasks.pending`):
+The paths therefore read what is pending, in one place (`agent_hub.tasks.pending`).
+Every rule that closes a task shares one check of it (`agent_hub.tasks.completion.waits_sent`): the rule of the ended pull requests (`pulls_done`), the agent's own report (`agent_done`) and the delivered result.
 
 | What waits | Read from |
 |---|---|
+| somebody who wrote into the task | a prompt that is not delivered yet |
 | a test run, a wait for checks, a subagent that was ordered, GitHub's quota | an operation of the task that is `accepted` or `executing` |
 | a subagent on its way | a session in a state of the start or `resuming` |
 | a retry after a refusal of the model provider, or a person once it gave up | the refused turn of a live session that no turn followed |
@@ -115,6 +117,8 @@ The paths therefore read what is pending, in one place (`agent_hub.tasks.pending
 - The reading does not depend on how a waiting task is stored: once it has a state of its own, that state is not `idle`, and the task stays open for this reason as well.
 - An operation of an ended session counts too, since nothing says that its machine stopped.
   Such a task stays open for a person.
+- The agent's own `task.complete` is no wait: it names the end, and no work follows it.
+- A report of a device gets the known answer `agent` for a task that waits, and the job closes the task within a minute after the wait ended.
 - This decision adds no state of a task, a session or an operation.
   The record `blocked/pulls_unfinished` of an escalated wake exists since ADR-1490: it names its cause, carries its beginning (`since`), is derived and stored in the one place of the attention record, and page, CLI and Agent API read that row.
 - A closed task is an end, and `result_delivered` is the reason of its audit row.

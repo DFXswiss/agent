@@ -299,6 +299,25 @@ def test_the_recheck_books_a_report_once_its_wait_ended(ops: Ops) -> None:
     assert _task(ops, task) == ("closed", "completed", "agent")
 
 
+def test_a_report_waits_while_its_device_is_silent(ops: Ops) -> None:
+    """ADR-4681 section 6: the agent's report shares the check of the hub's own rules (`completion.waits`). What still
+    runs on a silent device is unknown, so the task is booked once the device is back. Red before: the minute job
+    booked it."""
+    task, session = ops.session()
+    created = _link_awaited(ops, session)
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    _link_awaited_no_more(ops, created)
+    ops.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
 def test_the_recheck_leaves_a_task_that_changed_after_it_was_listed(ops: Ops) -> None:
     """`attention.recheck` lists the candidates in one transaction and books each in its own: a candidate that is no
     longer idle (a prompt started the next turn) or no longer there (deleted with its org) is left alone."""

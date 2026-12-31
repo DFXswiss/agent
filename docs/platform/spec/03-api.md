@@ -7252,6 +7252,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Since ADR-1153 a task with an open obligation, or with a merged link whose facts were never read, is not closed this way either: it stays `open` with `waiting` `obligation` or `reviews`.
     A merged link does not wait where the hub itself read the core pull request at or after its merge and holds both reviews of the merged head as clean, without a merge blocker recorded there ([ADR-4681](../adr/4681-the-hub-closes-delivered-tasks.md) section 1); a later report of the device is taken as before.
     It does wait while something of the task still waits or a device of it is silent (ADR-4681 section 6).
+    A task whose pull requests all ended is `open` with `waiting` `agent` as well while a prompt of it is not delivered, something of it waits or a device of it is silent (the same section).
     One request closes at most 5 of the tasks the completion books (`agent_hub.tasks.completion.CLOSE_IN_REQUEST`, the first by task ID; ADR-1191 section 4, accept and return).
     Every other one is `open` with `waiting` `completing`, its outcomes stored with the request; the job `contexts.pulls_done` below closes it within its next pass with the same close and audit, and the device's next report of it answers `closed` (contracts/changes/ADR-1191-pr-outcomes-completing.md).
     A prompt afterwards reopens the task as before.
@@ -9318,7 +9319,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): 1–280 chars, single line (the result in one sentence, sealed in `operation.params`); main sessions only (a subagent ⇒ `denied`, `rights_denied`) (HOT-53, ADR-387 §3)
   - Dedupe fields: – (idempotency key only)
   - Window: –
-  - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, its attention record is `done/idle`,
+  - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, nothing else of it waits and no device of it is silent (ADR-4681 section 6), its attention record is `done/idle`,
     no pull request it created lacks its link; a question or an open step from before ADR-2911 holds no booking (only a report of the turn that just ended counts; `attention.recheck` books a waiting report once nothing is open)
   - Changed by ADR-076 addendum 2026-12-14: the newest input of a person ends a question here as in the attention record, the newer of the newest prompt and the newest turn a person typed into the pane of a main session (`agent_hub.attention.store.person_input`).
 - Type: `task.mode`
