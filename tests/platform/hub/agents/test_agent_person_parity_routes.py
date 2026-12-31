@@ -45,8 +45,8 @@ from tests.platform.hub.milestones.support import tag
 NO_CONTRACT = {"contract": False}
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PARAM = re.compile(r"\{([^}:]+)[^}]*\}")
-LAST = ("DELETE /v1/me/agents", "POST /v1/session/end", "DELETE /v1/me/registration")
-"""The routes that end the caller's own access: compared after every other one."""
+LAST = ("DELETE /v1/me/agents", "DELETE /v1/me/registration", "POST /v1/session/end")
+"""The routes that can end the caller's own access: compared after every other one, the one that always does at last."""
 GATED = frozenset(f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS))
 """The routes at whose gate the agent of an ordinary session is refused before anything else is looked at."""
 FIXED = {
