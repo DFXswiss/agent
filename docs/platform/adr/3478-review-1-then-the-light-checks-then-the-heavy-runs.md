@@ -37,7 +37,8 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
 1. The order is Review 1, light checks, heavy runs, for every pull request of every repository that works by these rules.
    Its text stands in the topic `run-order` of the session rules alone; every other text links to it.
    It is a topic of its own because every session reads it, also one that runs no tests and so does not get the topic `tests`.
-2. A heavy run is what that topic calls one: a run of the list of test runs, however it is started, `due-tests.yml`, a heavy suite and a heavy check of `.agent/ci.json`.
+2. A heavy run is what that topic calls one: a run of the list of test runs, however it is started, a heavy suite and a heavy check of `.agent/ci.json`.
+   No workflow runs one any more ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md)).
 3. A red, cancelled, missing or still running light check holds every heavy run, without an exception.
    So no light check of a pull request asks for the row of a heavy run.
    The whole chain is: Review 1, light checks fully green, heavy runs, their rows, the check of the rows.
@@ -111,8 +112,11 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
      Stale facts prove none of this, and a push to the base branch alone makes them stale: until the next build the hub only hides such a job from the device and starts no session for it.
      It stays the same job, so the hour of [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) and the growing waits between two starts and two hints go on.
      A resting session gets 15 minutes again to take the job before it is replaced when the job was hidden for more than 15 minutes; about 10 minutes can already suffice, since the contact the job keeps may be five minutes old.
+     A shorter time hidden does not stop these minutes, so the job may have been listed for less than 15 minutes when the session is replaced.
      While the job is hidden, the state names the read reason of the facts, as in the step `checks`.
      Facts that stay stale for `CHECKS_WAIT` (6 hours) end the wait as in that step: the hub withdraws the job and gives the job `ask`.
+     That holds for the head of a fork too: its light checks ran before the job came, so its wait without a limit ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum on forks) is over.
+     A hidden job holds back no job `hand_back` of another pull request of the task.
      Once the light checks are green again and the rows still open, it comes again in the same round.
      The hub looks for no earlier heavy work when it offers the job again: the report names only the runs whose row is not in the branch yet, and the text of the job tells the session to start none of them that already runs.
      That job names the hub's own verdict as its reason and sends the session to the whole report of the script, whatever GitHub shows: nobody waits for a commit status, since there is none while a run is open.

@@ -79,6 +79,10 @@ Every figure comes twice: `general` and `fable` (the switch "Fable" of the page,
 left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is computed and the other one is null: the
 page shows one at a time (06-web.md section 12.2a). Times are those of the hub's clock (`at`).
 
+**One headline ahead** (`ahead_of`, `releases`, `reached`, `tenths`, ADR-4570): the figures of the field `overview`,
+over the rows of every provider together. No request computes them: the job `subscriptions.overview` keeps them
+(`agent_hub.subscriptions.overview`).
+
 With `limit` (1 to 200), `sort` (`least_free`, the default, or `usable_again`) or `before` each variant lists only the
 subscriptions of one page in that order (`_listed`), with `next_before`; every figure, `total` too, stays
 the one of all of them. A cursor holds the figures of one variant, so `before` goes only with `variant`.
@@ -99,6 +103,7 @@ subscription of a member counts: it serves only its owner's sessions. No other m
 
 from __future__ import annotations
 
+import math
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -965,6 +970,80 @@ def milestones(x: Sequence[int], values: Sequence[float | None]) -> list[dict[st
         }
         for mark in MARKS
     ]
+
+
+# --- one headline ahead (SUB-OVERVIEW, `agent_hub.subscriptions.overview`) ---
+
+
+RELEASES = 5
+"""The next releases a small view names at most (`releases`)."""
+
+
+def ahead_of(rows: Sequence[Row], now: int) -> list[tuple[int, float]]:
+    """The headline over all of `rows` - one mean over every provider, as `totals` counts them - now and at each moment
+    within the preview (`PREVIEW_MS`) at which it can change if nothing more is used (`outlook`); nothing without a
+    figure. Unlike a line of `preview`, a subscription that does not recover without an action stays in the mean with
+    its figure of now: the share after a release is the headline a reader sees then."""
+    counted: list[tuple[Outlook, float]] = []
+    for row in rows:
+        ahead, figure = outlook(row, now), _part(row, now)[1]
+        if ahead is not None and figure is not None:
+            counted.append((ahead, figure))
+    if not counted:
+        return []
+    figures = [figure for _ahead, figure in counted]
+    due: dict[int, list[int]] = {}
+    for position, (ahead, _figure) in enumerate(counted):
+        for at in outlook_moments(ahead, now) if ahead.held is None else ():
+            due.setdefault(at, []).append(position)
+    points = [(now, sum(figures) / len(figures))]
+    for at in sorted(due):
+        for position in due[at]:
+            later = outlook_figure(counted[position][0], at)
+            figures[position] = figures[position] if later is None else later
+        points.append((at, sum(figures) / len(figures)))
+    return points
+
+
+def shown_percent(value: float) -> float:
+    """A share with one decimal, half up (`round` rounds half to even); the first rounding takes away the noise of a
+    product and a mean of shares."""
+    return math.floor(round(value * 10, 6) + 0.5) / 10
+
+
+def releases(rows: Sequence[Row], now: int) -> list[dict[str, Any]] | None:
+    """The next `RELEASES` moments at which the headline of `ahead_of` rises: when, by how much and to which share, with
+    one decimal. A rise that rounds to zero is no release of its own and counts with the next one, so no entry says
+    "+0.0". None without a figure, an empty list when nothing comes within the preview."""
+    points = ahead_of(rows, now)
+    if not points:
+        return None
+    found: list[dict[str, Any]] = []
+    before = points[0][1]
+    for at, value in points[1:]:
+        gain = shown_percent(value - before)
+        if gain <= 0:
+            continue
+        found.append({"at": when(at), "gain_percent": gain, "free_percent": shown_percent(value)})
+        before = value
+    return found[:RELEASES]
+
+
+def reached(rows: Sequence[Row], now: int, mark: float) -> datetime | None:
+    """When the headline of `ahead_of` is at `mark` percent or above; None when not within the preview."""
+    at = next((at for at, value in ahead_of(rows, now) if value >= mark - REACHED), None)
+    return None if at is None else EPOCH + timedelta(milliseconds=at)
+
+
+def tenths(rows: Sequence[Row], now: int) -> list[int]:
+    """How many of `rows` stand in each tenth of the scale of net free, from 0 % on; 100 % counts in the last one, a
+    subscription without a figure in none."""
+    found = [0] * 10
+    for row in rows:
+        free = _part(row, now)[1]
+        if free is not None:
+            found[min(9, int(free / 10))] += 1
+    return found
 
 
 # --- course ---

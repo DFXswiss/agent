@@ -123,15 +123,14 @@ function inApp(
   t: TaskWorld,
   credentials: unknown,
   children: ReactNode,
-  hits = [{ org: t.org, link: { wg: t.wg } }],
+  granted: readonly GrantPlace[] = [{ org: t.org, wg: t.wg }],
   at = '/',
-  granted: readonly GrantPlace[] = [],
   own: readonly GrantPlace[] = [],
 ) {
   const app = appStandIn({ store: t.store, tasks: t.context, client: t.client, userId: t.me.id, config: {} });
   const section = (
     <>
-      <ReleaseSections pull={PULL} hits={hits as never} granted={granted} own={own} />
+      <ReleaseSections pull={PULL} granted={granted} own={own} />
       {children}
     </>
   );
@@ -1407,22 +1406,31 @@ describe('what the action offers instead', () => {
 });
 
 describe('where the action shows', () => {
-  it('shows once for a workgroup of a grant, whether a task links the pull request or not', async () => {
+  it('shows once for a workgroup of a grant, and nothing where the hub names none', async () => {
     const made = await setup();
     await made.propose();
     const place = { org: made.t.org, wg: made.t.wg };
-    for (const hits of [[], [{ org: place.org, link: { wg: place.wg } }]]) {
-      inApp(made.t, made.auth.credentials, null, hits, '/', [place]);
-      await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
-      expect(screen.getByTestId('release.approve')).toHaveAttribute('data-wg', place.wg);
-      // the way to the page of the approval, which asks for the grant alone
-      fireEvent.click(await screen.findByTestId('release.approve.open'));
-      expect(await screen.findByTestId('release.approve.give')).toBeEnabled();
-      cleanup();
-    }
-    // neither a link nor a grant: nothing to show it for
+    inApp(made.t, made.auth.credentials, null, [place]);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(screen.getByTestId('release.approve')).toHaveAttribute('data-wg', place.wg);
+    // the way to the page of the approval, which asks for the grant alone
+    fireEvent.click(await screen.findByTestId('release.approve.open'));
+    expect(await screen.findByTestId('release.approve.give')).toBeEnabled();
+    cleanup();
     inApp(made.t, made.auth.credentials, null, []);
-    expect(screen.queryByTestId('release.approve')).toBeNull();
+    expect(screen.queryByTestId('release.places')).toBeNull();
+  });
+
+  it('gives a row without its action no space', async () => {
+    const made = await setup();
+    const grants = `GET /v1/workgroups/${made.t.wg}/merge-grants`;
+    made.t.client.on(grants, () => ({ grants: [], cut: false, can_manage: false }));
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(made.t.client.of(grants)).not.toHaveLength(0));
+    await act(async () => undefined);
+    const row = screen.getByTestId('release.places.item');
+    expect(row).toBeEmptyDOMElement();
+    expect(row).toHaveClass('empty:hidden');
   });
 
   it('shows nothing without the switch, for another repository, without a grant or a release pull request', async () => {
@@ -1448,7 +1456,6 @@ describe('where the action shows', () => {
         <I18nProvider value={createI18n('en')}>
           <ReleaseSections
             pull={{ repo: 'DFXswiss/app', number: 2274 }}
-            hits={[{ org: made.t.org, link: { wg: made.t.wg } }] as never}
             granted={[{ org: made.t.org, wg: made.t.wg }]}
             own={[]}
           />
@@ -1481,8 +1488,9 @@ describe('where the action shows', () => {
 
   it('shows one action per workgroup and drops a pull request read after the action was left', async () => {
     const made = await setup();
-    const hit = { org: made.t.org, link: { wg: made.t.wg } };
-    inApp(made.t, made.auth.credentials, null, [hit, { ...hit }]);
+    const place = { org: made.t.org, wg: made.t.wg };
+    // named by the grant and by the person's own act
+    inApp(made.t, made.auth.credentials, null, [place], '/', [{ ...place }]);
     await waitFor(() => expect(screen.getAllByTestId('release.approve')).toHaveLength(1));
     cleanup();
     let release: ((value: unknown) => void) | null = null;
@@ -2404,7 +2412,7 @@ describe("the person's own act (ADR-3726)", () => {
   it('opens to a person without a merge grant of the platform, also with nothing open', async () => {
     const made = await ready({ own: own({ conditions: [] }) }, { grant: false });
     await withExecutor(made.t);
-    inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+    inApp(made.t, made.auth.credentials, null, [], '/', [place(made)]);
     fireEvent.click(await screen.findByTestId('release.approve.open'));
     expect(await give()).toHaveTextContent('Release with your GitHub account');
     expect(screen.queryByTestId('release.own.conditions')).toBeNull();
@@ -2415,7 +2423,7 @@ describe("the person's own act (ADR-3726)", () => {
 
   it('stays closed to a person GitHub would refuse too, and says a failed read', async () => {
     const made = await ready({ own: own({ refusal: 'right_missing' }) }, { grant: false });
-    inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+    inApp(made.t, made.auth.credentials, null, [], '/', [place(made)]);
     const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
     await waitFor(() => expect(made.t.client.of(route)).toHaveLength(1));
     await act(async () => undefined);
@@ -2532,7 +2540,7 @@ describe("the person's own act (ADR-3726)", () => {
   it('rolls out a release merged on GitHub: nothing is written there', async () => {
     const made = await ready({ lock: 'not_open', own: ROLLOUT }, { grant: false });
     made.pull({ state: 'merged' });
-    inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+    inApp(made.t, made.auth.credentials, null, [], '/', [place(made)]);
     expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('roll it out');
     expect(screen.getByTestId('release.approve.warning')).toHaveTextContent('what was merged on GitHub');
     fireEvent.click(screen.getByTestId('release.approve.open'));
@@ -2557,7 +2565,7 @@ describe("the person's own act (ADR-3726)", () => {
     const taken = withProof(made.t, device, true);
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+      inApp(made.t, made.auth.credentials, null, [], '/', [place(made)]);
       await waitFor(() => expect(taken).toEqual(['credential.check']));
       expect(screen.queryByTestId('release.approve.open')).toBeNull();
       made.hub.overview = () => releaseOverview({ lock: 'not_open', own: ROLLOUT });
@@ -2582,7 +2590,7 @@ describe("the person's own act (ADR-3726)", () => {
       expect(screen.getByTestId('acts.connect')).toHaveAttribute('href', SETTINGS_PAGES.connections);
     };
     try {
-      inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+      inApp(made.t, made.auth.credentials, null, [], '/', [place(made)]);
       await said(1);
       expect(screen.getByTestId('release.unproven')).toHaveTextContent('Release to production');
       expect(screen.queryByTestId('release.approve')).toBeNull();

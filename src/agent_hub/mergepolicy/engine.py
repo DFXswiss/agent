@@ -229,7 +229,13 @@ def _blockers(row: tuple[Any, ...]) -> int | None:
 
 
 def inputs_of(
-    row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool = False, records: bool = False
+    row: tuple[Any, ...],
+    request: Pinned,
+    now: datetime,
+    *,
+    classes: bool = False,
+    records: bool = False,
+    shown: bool = False,
 ) -> tuple[Inputs, str]:
     """The assessment's inputs of the read row and the request's origin; `classes` is the switch `finding_classes`
     (ADR-2294), which adds the open merge blockers of the head (`_blockers`) as a condition; with `records`
@@ -237,13 +243,17 @@ def inputs_of(
     `review_columns.COUNT` columns (from `reviews_at` on), not from the comments the kept facts were built from
     (`review_columns.reviews_of`), and kept facts of a build without the switch that may carry what only a comment
     decided are not fresh (`hubfacts.fresh` with `records`). The row is that of `row_statement` for the same
-    switches."""
+    switches. `shown` takes the kept facts of exactly the head whatever their age (`hubfacts.of_head`): only for what
+    a page shows with their time (`evaluation.decide.shown_of`), never for a verdict."""
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
     # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
     # and so do facts whose merge state GitHub had not computed: they say neither that the head may be merged nor not
     # and so do facts of a repository whose evidence the build judges without its current version (`hubfacts.evidenced`)
-    fresh = hubfacts.decidable(reads, now, records=records, repo=request.repo)
+    if shown:
+        fresh = hubfacts.of_head(reads, records=records)
+    else:
+        fresh = hubfacts.decidable(reads, now, records=records, repo=request.repo)
     conditions = Conditions(
         merge_order=origin == ORDER,
         self_merge=selfmerge.on(),

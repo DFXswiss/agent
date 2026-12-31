@@ -200,6 +200,13 @@ The App stays the organization's, and the provider goes on serving one organizat
   The one exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
   Amended on 2026-12-31 (#4596): to finish what an earlier client began without a read of GitHub ([KONZEPT E-93](../KONZEPT.md#e-93)), a client may also name the commit and the pull request the hub kept of it.
   It moves the branch only to this commit, changes the text only of this pull request and only after GitHub answered that the branch is at the commit, and sends nothing else for them.
+  Amended on 2026-12-31 (#4631): the caller's word is not enough for that.
+  The provider looks both up in the hub's own record of the pending run, for the organization and the repository of the client (`agent_hub.dfx_app.pending`), and refuses every other pair and every client without that record (`recovery_refused`).
+  The pull request must be open there and go from `measuring/results` into `develop`.
+  A commit gets into that record only when the client that keeps it made it of the two lists and GitHub verified it (`ScopedClient.record`), so a commit that is finished later is verified and holds nothing else.
+  Amended on 2026-12-31 (#4652): that look authorizes the two writes once each, the branch and then the text.
+  The provider asks the record again before each of them, and a refusal, a failure, any other write of the client or the finished text ends the authorization.
+  It asks for the repository of the token's key and refuses a client that names another one by then, and the record names no refresh of a run that ended 72 hours ago or more.
 
 ### 4. Protected ref updates
 

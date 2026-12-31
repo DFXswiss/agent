@@ -175,7 +175,7 @@ class Rules:
         async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
             return "success", "approval"
 
-        async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any) -> str:
+        async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any, *, proven: Any) -> str:
             rules.judged = files
             if isinstance(rules.migrations, Exception):
                 raise rules.migrations

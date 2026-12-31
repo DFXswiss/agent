@@ -405,7 +405,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518)
     - figures of the counted repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
     - below the cards the number of the counted repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure; that number is no link, because the hub has no list of exactly these repositories
-    - below it the sentence on the repositories the hub cannot read or has not read completely yet, with the link to the table that names them (`Unreadable`)
+    - below it the sentence on the repositories the hub cannot read and the one on those it has not read completely yet, each with the link to the table that names them (`Unreadable`)
+    - the link stands only for an admin of the organization, whom the hub names them (`unreadable`, `pending`); the table lists each after the counted ones with its reason: `archived`, `not_installed`, `forbidden`, and for one not read completely yet `not_read_yet`, `read_failing` or `budget_pause`
     - a setting without a repository shows its sentence in place of these figures, with the link to the list of the release pull requests
     - figures of the pull requests linked to tasks of the workgroup (`counts` of `GET /v1/workgroups/{wg}/pr-links?state=open`): open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen; with an unknown state one figure per reason
     - refresh: the figures of the setting's repositories and those of the linked ones are read again by the same means, each one read at a time with at most one follow-up: on every live frame `pulls`, every 20 s while the page is visible, when it becomes visible or its window gets the focus again, and after a reconnect (`useOrgRead`, `linkFigures.ts`)
@@ -1813,6 +1814,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
+  `model_refused` (category `blocked`, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
   Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
   Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 minutes." /
@@ -2887,6 +2889,7 @@ The tab exists for every agent program that runs in a terminal, so for the first
 `core/tasks/combination.ts`), and bears the name of the program the task runs; so do its header, its start line and the
 link of the orchestrator's page.
 Only a task of the third program has no such tab and opens the chat.
+The client reads the program from the task row (`agent_program`, which the hub sends for every task, 03-api.md §4.6.8; `programOf`) and assumes none: for a row of an older hub without it the program of the task's `combination` counts, and a task with neither has the tab under the neutral name "Agent program" and no program's logo.
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text").
@@ -4001,6 +4004,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
   One the states do not list in a repository whose newest read failed (the reader `failing`) is `no_row`.
+  A row of such a repository is that of the read before: it carries the reader `failing`, and the row says so in one
+  sentence, as it does for a reader that is `throttled` or `not_configured` (`pulls.reader.failing`).
   The states name a repository the hub cannot read to an admin of the organization alone, so any other member reads
   `not_kept` for its pull requests.
   Rows show open /
@@ -4390,12 +4395,20 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all`, `records.findings.all` and `records.decision.blockers.all` (`.back`, `.title`, `.rows`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
-  The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for each linked one the user holds a grant in.
-  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, those the hub names before the linked ones, and with more "Show all" to the sub-page `…/all?list=release`, without a number, because the hub names no total of them.
-  That view of the sub-page lists every one in the shared sub-page shell, those of a grant first or by name (`?sort=name`), with a search over the names of organization and workgroup.
-  An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
+  The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for the workgroup of the user's own release act.
+  A task link alone names no workgroup for it, because nobody approves a release where they hold no live grant.
+  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, and with more "Show all" to the sub-page `…/all?list=release`, without a number, because the hub names no total of them.
+  A row whose release action turns out not to be the user's takes no space.
+  That view of the sub-page reads the grants and the user's own acts (`GET /v1/orgs/{org}/person-acts`, `ui/personacts/useOwnPlaces.ts`) and no link.
+  It lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with a search over the names of organization and workgroup, and says that there is none only when both reads of every organization succeeded.
+  While a read of an organization failed it says "Not every organization could be searched right now.", without a number, because the page counts nothing itself ([E-101](../KONZEPT.md#e-101)).
+  An organization that answers `404` shows nothing.
+  The page reads all of them again at once on every live frame `pulls` of one of them, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page and of the section "With your GitHub account" (`ui/personacts/PersonActs.tsx`) follow the same frame, also after a `404`.
+  It also reads all of them after a reconnect and when it becomes visible again.
+  Every 30 seconds while visible it reads only the organizations that did not answer `404`, and of the own acts only those whose read failed: a new release comes by the frame alone, so no timer hides a lost one.
+  Several organizations that keep the release are told apart by their name.
   The page shows the first ten of them (`release.reviews.orgs`), and with more "Show all" to the sub-page `…/all?list=reviews` (`release.reviews.all`), without a number, because the hub names no total of them.
-  Only the drawing is limited: the page reads every organization that did not answer `404`, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
+  Only the drawing is limited: the page reads every organization, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
   That view of the sub-page lists every one in the shared sub-page shell, in the order of the person's organizations or by name (`?sort=name`), with a search over their names.
   It names no number of entries, because the hub holds none, and while the read of an organization failed it does not say that there is none.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.

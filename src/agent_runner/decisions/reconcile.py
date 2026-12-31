@@ -7,10 +7,13 @@ area reads the same values and a restart keeps them. The step changes nothing wh
 - New values while the daemon ran with others: the daemon restarts itself through its check of itself
   (`selfcheck.tasks.ask`, reason `REASON`, bounded like every self-restart), because the areas that read a value when
   they start (the VM manager, the work VM service, the dedicated Macs, the checkpoints) take it only then;
-  `runner.decisions changed leaves=<n>`. While the bound of the self-restarts holds the restart back (`ask` answers
-  False, `runner.alert self_restart_held`), the restart stays pending and the step asks again at every run until it
-  comes (`selfcheck.check.SelfCheck.ask`). The first values of a daemon that had none need no restart: those areas
-  could not start without them and start now.
+  `runner.decisions changed leaves=<n> names=<leaf>,...` names the leaves that changed. While the bound of the
+  self-restarts holds the restart back (`ask` answers False, `runner.alert self_restart_held`), the restart stays
+  pending and the step asks again at every run until it comes (`selfcheck.check.SelfCheck.ask`). The first values of a
+  daemon that had none need no restart: those areas could not start without them and start now.
+- New values of the leaves `decisions.READ_AT_USE` alone: they are held and kept, and the daemon goes on. The areas read
+  them at each use, and the hub changes them without a new decision, whenever sessions begin or cease to wait for room
+  (ADR-4588). On 2026-12-31 every such change restarted the runners, up to three times an hour each.
 - A device state without the field (an older hub): no value is held any more and the file is removed. One whose leaves
   are not all there: only those it names are held. Running work is left alone, and new work that needs a missing value
   is refused (`decision_missing <field>`). The step logs `runner.decisions decision_missing field=<field>` and reports
@@ -139,6 +142,12 @@ async def _restart(run: Run, ask: Any) -> None:
         setattr(run.context, PENDING, False)
 
 
+def changed(before: dict[str, object] | None, found: dict[str, object] | None) -> tuple[str, ...]:
+    """The leaves whose value differs between two readings, sorted; one that only one of them names counts."""
+    old, new = before or {}, found or {}
+    return tuple(name for name in sorted({*old, *new}) if name not in old or name not in new or old[name] != new[name])
+
+
 async def decisions_step(run: Run, ask: Any = None) -> None:
     """The step (module docstring)."""
     if run.desired is None:
@@ -158,11 +167,15 @@ async def decisions_step(run: Run, ask: Any = None) -> None:
     decisions.install(found)
     home = run.context.config.home
     await asyncio.to_thread(decisions.write, home, found)
+    names = changed(before, found)
     if not gaps:
         setattr(run.context, REPORTED, gaps)
-        _line(run.context, f"changed leaves={len(found or {})}")
+        named = "" if before is None else f" names={','.join(names)}"
+        _line(run.context, f"changed leaves={len(found or {})}{named}")
     if before is None or found is None:
         return  # first values: the areas start with them; none: running work is left alone, new work refused
+    if set(names) <= decisions.READ_AT_USE and not getattr(run.context, PENDING, False):
+        return  # read at each use: nothing to restart for
     await _restart(run, ask)
 
 

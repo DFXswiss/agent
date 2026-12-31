@@ -9,7 +9,8 @@ of `sessions.extensions`.
   them in background tasks (`schedule_start`, `schedule_stop`); the reconcile run never waits for a VM.
   * a desired main session in state `requested` that is not known locally, in a workgroup this device is assigned to
     by the verified log, is started when its owner has access to the workgroup in that log (otherwise it is refused
-    and audited once, `runner.inbound_rejected` with code `owner_not_member`);
+    and audited once, `runner.inbound_rejected` with code `owner_not_member`); while the daemon ends
+    (`selfcheck.check.ending`) it is left `requested` for the next daemon, which would fail a start cut off;
   * a desired session in state `stopping`, a local session the hub no longer lists, and a local session whose
     workgroup is no longer assigned (reason `unassigned`) are stopped;
   * a local session left in a start state before `agent_starting` without a start task (the daemon restarted during
@@ -52,6 +53,7 @@ from agent_runner.inbox.pull import inbox_for
 from agent_runner.model import dfxkey, selection
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import book_for
+from agent_runner.selfcheck.check import ending
 from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.desired import Desired
@@ -102,6 +104,9 @@ class SessionService:
         self.observers = list(observers)
         self.sleep = sleep
         self.tasks: dict[str, asyncio.Task[Any]] = {}
+        self.starting: set[str] = set()
+        """The sessions of `tasks` whose start is scheduled or runs: from the moment it is scheduled, before it takes
+        its turn in the queue of starts, a planned restart of the daemon waits for it (`selfcheck.tasks.starts`)."""
         self.readers: dict[str, asyncio.Task[None]] = {}
         self.reports: list[StartReport] = []
         self.wake = asyncio.Event()
@@ -120,6 +125,7 @@ class SessionService:
 
     def _done(self, session_id: str, task: asyncio.Task[Any]) -> None:
         self.tasks.pop(session_id, None)
+        self.starting.discard(session_id)
         if task.cancelled():
             return
         exc = task.exception()
@@ -129,12 +135,15 @@ class SessionService:
             self.reports.append(task.result())
 
     def schedule(self, session_id: str, work: Coroutine[Any, Any, Any]) -> bool:
-        """Run `work` for the session in the background unless a start or stop of it runs (HOT-42: a start set up
-        again elsewhere); False when one runs (`work` is closed)."""
-        return self._spawn(session_id, work)
+        """Run the start `work` of the session in the background unless a start or stop of it runs (HOT-42: a start
+        set up again elsewhere); False when one runs (`work` is closed)."""
+        if not self._spawn(session_id, work):
+            return False
+        self.starting.add(session_id)
+        return True
 
     def schedule_start(self, desired: Desired) -> bool:
-        return self._spawn(desired.session_id, self.starter.start(desired))
+        return self.schedule(desired.session_id, self.starter.start(desired))
 
     def schedule_stop(self, session_id: str, reason: str | None = None) -> bool:
         return self._spawn(session_id, stop_session(self.env, session_id, reason))
@@ -175,7 +184,9 @@ class SessionService:
     async def _desired(self, item: Desired, book: Any, known: set[str], local_ids: set[str]) -> None:
         """One assigned main session of the desired state against the store."""
         if item.state == "requested" and item.session_id not in known:
-            if self._owner_member(book, item):
+            if ending(self.env.context):  # the next daemon starts it
+                self.env.line(f"start_left session_id={item.session_id} reason=daemon_ends")
+            elif self._owner_member(book, item):
                 self.schedule_start(item)
             else:
                 await self._refuse_owner(book, item)

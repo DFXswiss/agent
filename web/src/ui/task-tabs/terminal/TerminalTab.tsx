@@ -30,7 +30,7 @@ import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline, type TimelineItem } from '../../../core/chat/timeline';
 import { isRecord } from '../../../core/registry';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { CLAUDE_CODE, programOf } from '../../../core/tasks/combination';
+import { programOf } from '../../../core/tasks/combination';
 import { settled } from '../../../core/tasks/countdown';
 import { retryPrompt } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
@@ -207,7 +207,8 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const starting = !settled(task, main) || failed;
   const working = composer.working;
   const code = programOf(task);
-  const program = useCombinationText().program(code);
+  const text = useCombinationText();
+  const program = text.program(code);
   const view = (
     <DetailedContext.Provider value={detailed}>
       <section
@@ -317,7 +318,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
       </section>
     </DetailedContext.Provider>
   );
-  return code === CLAUDE_CODE ? view : <AgentContext.Provider value={program}>{view}</AgentContext.Provider>;
+  return <AgentContext.Provider value={text.agent(code)}>{view}</AgentContext.Provider>;
 }
 
 export function TerminalTab({ taskId }: TaskTabProps) {

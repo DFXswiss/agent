@@ -36,6 +36,8 @@ Answer every line after its colon.
 <details>
 <summary>Details</summary>
 
+- Events: <!-- how an event the change concerns reaches the user, or that the change concerns none -->
+
 <!-- Everything else: the defect, the fix, the tests, the documents. -->
 
 </details>

@@ -42,6 +42,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 2. `agent_hub.subscriptions.summary` computes it, beside the figure per viewer, in one place: `org_rows` gives the rows, `org_figure` the headline of a variant.
    No other module computes a figure: only the job `urgency.sweep` calls `org_rows` and `org_figure`, through `urgency.rule.org_figures` and its memo of one pass of the job, `urgency.rule.Figures` (`urgency.store.live_figures`).
    A decision computes none: it reads the kept figure through `urgency.rule.Kept` (point 4).
+   The job `subscriptions.overview` reads the same rows (`urgency.rule.org_rows`, `variant_rows`) only for the time at which a kept figure reaches the threshold of `low` again, never for a figure ([ADR-4570](4570-keep-the-figures-a-small-view-shows.md)).
    The task page, "My subscriptions" and the agent tool read the figure the hub stored from them (`hub.urgency_figure`, §6 point 5) and compute none.
 3. The variant is the one the choice of the subscription uses for the session (`access._figure` with the model family of `Reader.model`, ADR-091 §3a): the second variant of the summary for a session whose model belongs to the family that variant counts, else `general`.
    For a session of the second agent program it is the variant of that program's family (`openai`), the figure over the subscriptions of that program alone.

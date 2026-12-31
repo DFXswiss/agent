@@ -3055,6 +3055,11 @@ def test_a_job_facts_nobody_can_read_hide_ends_as_a_wait_for_the_checks(leads: b
     assert (kept.wait_reason, kept.wait_until) == ("read_failed", NOW + end)
     busy = step(replace(stale, turn_ended=False), kept, end)
     assert busy.wait_reason == "read_failed"  # an open turn does not take the place of the reason
+    late = step(replace(stale, turn_ended=False), kept, end + second)  # after the end it takes the job, not the wait
+    assert (late.step, late.order, late.since, late.hidden_since) == ("checks", None, NOW + minute, None)
+    assert late.wait_reason == machine.TURN_OPEN
+    rests = cast(machine.Order, step(stale, late, end + 2 * second).order)
+    assert (rests.kind, rests.reason) == ("ask", machine.CHECKS_REASON)  # with the end of the turn, not 6 hours later
     over = step(stale, kept, end + second)
     asked = cast(machine.Order, over.order)
     assert (over.step, asked.kind, asked.reason) == ("asked", "ask", machine.CHECKS_REASON)
@@ -3070,6 +3075,29 @@ def test_a_job_facts_nobody_can_read_hide_ends_as_a_wait_for_the_checks(leads: b
     assert step(stale, got, 11 * minute).hidden_since is None
     assert step(replace(stale, open=False), anew, 11 * minute).hidden_since is None
     assert step(replace(stale, head="d" * 40), anew, 11 * minute).hidden_since is None
+
+
+@pytest.mark.parametrize("leads", [False, True])
+def test_the_job_for_the_rows_ends_the_wait_of_a_fork_s_head(leads: bool) -> None:
+    """Review 1 of #4577: a pass saw the light checks of a fork's head only once they were green, so the state kept the
+    wait without an end, and facts nobody could read after that held the head for good, without the job `ask`."""
+    fork = _on_a_fork(records=True, leads=leads)
+    named = step(fork, State())
+    assert (named.wait_reason, named.fork_wait) == ("fork_head", True)
+    minute, second = timedelta(minutes=1), timedelta(seconds=1)
+    open_ = replace(fork, ci=machine.ROWS_OPEN, rows_open=True, wait=machine.NO_WHY)
+    first = step(open_, named, minute)
+    assert (cast(machine.Order, first.order).reason, first.fork_wait) == (machine.ROWS_OPEN, False)
+    stale = replace(open_, ci="pending", rows_open=False, checks_stale=True, wait=FAILED_READ)
+    queued = step(stale, first, 2 * minute)
+    end = 2 * minute + machine.CHECKS_WAIT
+    assert queued.wait_until == NOW + end
+    assert step(stale, queued, end).waiting
+    asked = cast(machine.Order, step(stale, queued, end + second).order)
+    assert (asked.kind, asked.reason) == ("ask", machine.CHECKS_REASON)
+    # another job proves no run of every light workflow: one of them may still have none
+    red = step(replace(fork, ci="failure"), named, minute)
+    assert (cast(machine.Order, red.order).kind, red.fork_wait) == ("fix_checks", True)
 
 
 def test_stale_facts_offer_no_delivered_job_for_the_rows_again() -> None:

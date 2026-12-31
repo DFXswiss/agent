@@ -1,13 +1,19 @@
 {
   "columns": [
     ["org_id", "uuid"],
-    ["seq", "bigint"]
+    ["seq", "bigint"],
+    ["unreadable_total", "integer"],
+    ["pending_total", "integer"],
+    ["unreadable", "jsonb"],
+    ["pending", "jsonb"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the last stored delivery whose repository name the job pulls.covered_repos took over, per organization",
-      "(ADR-4518, migration 20261230120622_covered_pulls)"
+      "(ADR-4518, migration 20261230120622_covered_pulls)",
+      "migration 20261231013000_covered_follow_up: what that job worked out of the repositories outside the figures,",
+      "their two numbers and the first ones by name with the reason, which a request only reads (ADR-1191)"
     ]
   }
 }

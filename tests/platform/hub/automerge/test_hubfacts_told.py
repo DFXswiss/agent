@@ -237,13 +237,14 @@ def test_a_delivery_announces_the_pull_requests_it_changed_and_wakes_the_job(mon
     ]
     handoff.enqueue(pulls, DirtyQueue())
     assert set(TOLD.known()) == {(repo, 1)}
-    assert woken == ["pulls.ready"]
+    both = ["pulls.ready", "cicontrol.plan"]  # the build, and the pass that plans the checks of a new head
+    assert woken == both
     handoff.enqueue([handoff.Read(Key.repo(repo), "issues")], DirtyQueue())
-    assert woken == ["pulls.ready"]
+    assert woken == both
     queue = DirtyQueue()
     assert handoff.enqueue(handoff.Reads(unread=[(repo, 3)]), queue) == 0  # a check ended, the CI state stayed
     assert set(TOLD.known()) == {(repo, 1), (repo, 3)}
-    assert woken == ["pulls.ready"] * 2
+    assert woken == both * 2
 
 
 def test_a_build_asked_for_once_more_wakes_the_job_when_it_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -468,6 +469,26 @@ def test_the_facts_of_a_reviewed_pull_request_are_renewed_before_they_expire(
     assert lane(scene) == 0
     scene.desk.hub.clock.advance(2)
     assert lane(scene, built()) == 1
+
+
+@pytest.mark.parametrize("scarce", [False, True])
+def test_the_job_builds_overdue_facts_only_after_what_a_merge_waits_for(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, scarce: bool
+) -> None:
+    """The facts of three drafts are an hour old and one finished pull request changed: the finished one is built first,
+    then `OVERDUE_PER_CALL` of the drafts; while the budget is scarce none of them."""
+    scene = told_scene(checkpoints, monkeypatch)
+    _many(scene, 3)
+    now = scene.desk.hub.clock()
+    _row(scene, support.NUMBER, **FINISHED)
+    _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
+    for number in range(support.NUMBER + 1, support.NUMBER + 4):
+        _row(scene, number, draft=True)
+        _kept(scene, number, built=now - timedelta(minutes=60), changed=False)
+    monkeypatch.setattr(hubfacts, "CONCURRENT", 1)
+    overdue = 0 if scarce else hubfacts.OVERDUE_PER_CALL
+    assert lane(scene, *[built() for _ in range(4)], scarce=scarce) == 1 + overdue
+    assert scene.built[0][1] == support.NUMBER
 
 
 def test_a_budget_that_runs_low_leaves_one_builder(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

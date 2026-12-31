@@ -274,6 +274,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.github_identities',
   'read.device.github_identity',
   'read.device.github_mirror_checks',
+  'read.device.github_mirror_ci_reports',
   'read.device.github_mirror_comments',
   'read.device.github_mirror_pull',
   'read.device.github_mirror_pulls',
