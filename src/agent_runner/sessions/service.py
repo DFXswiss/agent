@@ -177,8 +177,8 @@ class SessionService:
     async def _desired(self, item: Desired, book: Any, known: set[str], local_ids: set[str]) -> None:
         """One assigned main session of the desired state against the store."""
         if item.state == "requested" and item.session_id not in known:
-            if ending(self.env.context):
-                self.env.line(f"start_left session_id={item.session_id} reason=daemon_ends")  # the next daemon starts it
+            if ending(self.env.context):  # the next daemon starts it
+                self.env.line(f"start_left session_id={item.session_id} reason=daemon_ends")
             elif self._owner_member(book, item):
                 self.schedule_start(item)
             else:
