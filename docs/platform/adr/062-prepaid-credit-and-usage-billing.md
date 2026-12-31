@@ -202,7 +202,7 @@ device can therefore neither cause nor avoid a charge.
   Continue the interrupted work." (no user text; recorded in the runner table `runner.credit_pause`, delivered
   once with a stable prompt ID; the chat shows the session's `resuming` transition and the answer).
   Sessions that were idle stay suspended until the next prompt, as after an idle suspension.
-- **Overdraft**: between the crossing of 0 and the stop lie one settle (≤ 5 s), the hint and the interrupt; the
+- **Overdraft**: between the crossing of 0 and the stop lie one settle (≤ 5 s), the hint and the interrupt, and the runtime the runner has measured and not sent yet (up to about two minutes since 2026-12-31, section 3); the
   overdraft is bounded by that time.
   A runner of an older release does not stop sessions: runners are updated before
   the first price list is added (runbook).
