@@ -262,6 +262,8 @@ These are GitHub's rate limit (`refused:limited_<code>`, `refused:github_429`), 
 The next one waits after it as after one that never left the hub, and the waits of both kinds count together.
 The same holds for a pull request without a link (`automerge.unlinked`), which has no state that marks the head readied: the hub records its next Ready only once `readying.failed` finds that the one before ended without the write and its wait is over (`readying.ordered`, `paced`).
 A written Ready there is final only until the reader records a change back to draft after it ended (`readying.DRAFTED_AGAIN`), such as after a push of another head: when the pull request then is a draft at the readied head again, the hub records one more Ready, at most `MAX_ATTEMPTS` of a head in all.
+Limit: a pull request that leaves draft and becomes a draft again between two reads leaves no recorded change, so the written Ready stays final and a person or a session marks the pull request ready.
+The audit row `pr.merge_held` then names `ready_final`, and after used up attempts `attempts_exhausted`, both with `merged_by` `person` (`readying.PERSON_GOES_ON`); while a further Ready may follow it names `draft` with `hub`.
 A refusal (a missing permission, `graphql_error`), `stale` and `failed` count as an attempt as before.
 Of those that were sent, a Ready that ended `failed`, `refused:github_5xx`, `refused:timeout`, `refused:unreachable` or `refused:invalid_answer` gets the compensation of an unclear one, as above, because GitHub may have carried it out (`prflow.store.READY_UNCLEAR`).
 GitHub's rate limit carries out nothing, so it needs none.
