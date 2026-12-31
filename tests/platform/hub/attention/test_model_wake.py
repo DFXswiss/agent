@@ -25,7 +25,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import model_wake, prompts
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.attention.support import Situation, suspended_tries
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -243,6 +243,19 @@ def test_a_pause_between_two_refusals_leaves_them_one_chain(situation: Situation
     situation.hub.clock.advance(60)
     attention_jobs.recheck(situation.hub.app.state.hub)
     assert situation.kind(task) == ("needs_decision", "model_refused")
+
+
+@pytest.mark.parametrize(("days", "step"), [(7.9, "planned"), (8.0, "exhausted")])
+def test_a_session_suspended_in_every_wait_reaches_the_bound(situation: Situation, days: float, step: str) -> None:
+    """Five transitions a try: 8 days are more of them than any fixed number of rows read."""
+    _task, session = _refused(situation)
+    began = situation.hub.clock()
+    assert suspended_tries(situation, session, timedelta(days=days)) > 5 * model_wake.HISTORY_LIMIT
+    _until(situation, began + timedelta(days=days))
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle", RATE)
+    situation.hub.clock.advance(30)
+    assert _run(situation) == {step: 1}
 
 
 def test_an_answered_turn_before_a_pause_ends_the_chain(situation: Situation) -> None:

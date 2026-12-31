@@ -271,7 +271,8 @@ A formula of its own for the choice would be a second figure.
   Which sessions count in the choice and how is defined only in [KONZEPT E-73](../KONZEPT.md#e-73); the former penalties `START_SHARE` and `LIVE_SHARE` of ADR-081 §3 are gone.
   `agent_hub.models.assigned` is its one implementation for every place that chooses a subscription: the access decision, the program of a new task or subagent (`agent_hub.agents.choice`) and of a hosted orchestrator (`agent_hub.agents.hosted_choice`).
   It recognizes such a session by what the hub stores: its current order (`hub.session_access`: carried out by its runner, without a wait) and its state (`hub.session.state`).
-  A turn the hub moved to another subscription and that goes on there by itself is recognized by the continuation its runner reports (`hub.session.retry_wait_until`) or by the pause for its access that cut it, for at most 15 minutes after the order.
+  A turn the hub moved to another subscription and that goes on there by itself is recognized by the time of its continuation (`hub.session.retry_wait_until`) while that is ahead or passed at most 60 seconds ago, for at most 45 minutes after the order: the longest wait of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) with the longest hold after it.
+  Or it is recognized by the pause for its access that cut it, for at most 15 minutes after the order.
   A task whose program was chosen for a subscription is recognized by `hub.task_combination.access_key` until its first session has an order.
   A session has one current order, so it never counts twice, and the count is logged next to the figure.
   The measured `fetched_at` of a reading and the time of a placement have no part in it.

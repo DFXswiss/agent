@@ -99,8 +99,8 @@ HINTED = timedelta(hours=1)
 """How long a due continuation its device has not handed is hinted by `_DUE`; one a limit held for longer is hinted once
 nothing holds it any more (`_holding`)."""
 PAGE_LIMIT = 100
-HISTORY_LIMIT = 2000
-"""The newest transitions of a session a chain is read from: more than the longest chain of `refusals.BOUNDS` makes."""
+HISTORY_LIMIT = 500
+"""The transitions of a session one statement of `_history` reads; how many a chain has is no bound of it."""
 _REASON_LIST = ", ".join(f"'{reason}'" for reason in REASONS)
 _STOP_LIST = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
 STOPPED_SQL = (
@@ -128,7 +128,7 @@ _STOPS = (
 )
 """The stops of some tasks the hub may continue (module docstring, "Which"), each by lookups of its own session."""
 _HISTORY = (
-    "SELECT state, reason, received_at FROM hub.session_transition WHERE session_id = %s AND seq < %s"
+    "SELECT seq, state, reason, received_at FROM hub.session_transition WHERE session_id = %s AND seq < %s"
     " ORDER BY seq DESC LIMIT %s"
 )
 _INSERT = (
@@ -228,14 +228,26 @@ class Chain:
         return stop.at - self.same >= BOUNDS[stop.reason] or stop.at - self.first >= refusals.LONGEST
 
 
+def _history(connection: Connection, stop: Stop) -> Iterator[tuple[str, str | None, datetime]]:
+    """The transitions of the session before `stop`, the newest first, read page by page as far as they are asked for:
+    a session that is suspended in every wait reports five of them per try, so no number of them stands for a time."""
+    seq, more = stop.seq, True
+    while more:
+        rows = connection.execute(_HISTORY, (stop.session, seq, HISTORY_LIMIT)).fetchall()
+        for _seq, state, reason, at in rows:
+            yield state, reason, at
+        more = len(rows) == HISTORY_LIMIT
+        seq = rows[-1][0] if rows else seq
+
+
 def chain(connection: Connection, stop: Stop) -> Chain:
     """The stops back to the last turn that ended without one, that a person started, or that ran at least
-    `refusals.WORKED` before it was refused. An `idle` without a stop is the end of a turn only when the session worked
-    right before it: a session that is resumed after a pause reports the same `idle` once its agent is ready, and that
-    ends nothing."""
+    `refusals.WORKED` before it was refused, or until they lasted `refusals.LONGEST`: what came before that changes
+    nothing. An `idle` without a stop is the end of a turn only when the session worked right before it: a session that
+    is resumed after a pause reports the same `idle` once its agent is ready, and that ends nothing."""
     first, before, ended, answered = stop.at, 0, stop.at, False
     same, other = stop.at, False
-    for state, reason, at in connection.execute(_HISTORY, (stop.session, stop.seq, HISTORY_LIMIT)):
+    for state, reason, at in _history(connection, stop):
         if state == "working":
             # `ended`: when the next transition ended this turn
             if answered or reason in (None, prompts.TYPED_TURN) or ended - at >= refusals.WORKED:
@@ -243,6 +255,8 @@ def chain(connection: Connection, stop: Stop) -> Chain:
         elif state == "idle" and reason in MODEL_STOP_REASONS:
             first, before, other = at, before + 1, other or reason != stop.reason
             same = same if other else at
+            if stop.at - first >= refusals.LONGEST:
+                break
         ended, answered = at, state == "idle" and reason not in MODEL_STOP_REASONS
     return Chain(first, before, same)
 

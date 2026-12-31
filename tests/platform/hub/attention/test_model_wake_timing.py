@@ -14,9 +14,10 @@ import psycopg
 import pytest
 
 from agent_hub.db.pool import transaction
+from agent_hub.models import refusals
 from agent_hub.notices import model_wake as notices
 from agent_hub.sessions import model_wake
-from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.attention.support import Situation, suspended_tries
 
 BOUND_SECONDS = 0.1
 CALLS, WARM = 50, 5
@@ -79,6 +80,32 @@ def test_every_read_of_the_continuations_stays_below_100_ms(
             ).fetchall()
         )
     assert "model_wake_due" in plan, plan
+
+
+@pytest.mark.timing
+def test_the_longest_chain_is_read_below_100_ms(situation: Situation, owner: psycopg.Connection[Any]) -> None:
+    """A session refused for as long as the platform goes on, suspended in every wait: its whole chain, page by page."""
+    task, session = situation.working()
+    situation.step(session, "idle", "model_rate_limit")
+    transitions = suspended_tries(situation, session, refusals.LONGEST)
+    owner.execute("ANALYZE hub.session_transition")
+    situation.hub.clock.advance(refusals.LONGEST.total_seconds())
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle", "model_rate_limit")
+    situation.hub.clock.advance(30)
+    durations = []
+    with transaction(situation.hub.pool) as connection:
+        [stop] = model_wake.stops(connection, [UUID(task)], ["model_rate_limit"], situation.hub.clock())
+        for _call in range(WARM + CALLS):
+            began = time.perf_counter()
+            chain = model_wake.chain(connection, stop)
+            durations.append(time.perf_counter() - began)
+            assert chain.ends(stop)
+    slowest = max(durations[WARM:])
+    print("ms max", "chain", round(slowest * 1000, 1), "transitions", transitions)
+    assert slowest < BOUND_SECONDS
+    page = model_wake.HISTORY_LIMIT
+    _measured(situation, {"history": (model_wake._HISTORY, (session, stop.seq, page), page)})
 
 
 def _passes(situation: Situation, name: str) -> None:

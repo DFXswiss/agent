@@ -10,7 +10,7 @@ written directly for the read suites.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.attention import store
@@ -182,6 +182,26 @@ class Situation:
             since,
             since,
         )
+
+
+SUSPENDED_TRIES = """
+INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)
+SELECT n.session_id, n.last + t.try * 5 + s.step, (ARRAY['suspended', 'resuming', 'idle', 'working', 'idle'])[s.step],
+  (ARRAY[NULL, NULL, NULL, 'platform_prompt', 'model_rate_limit'])[s.step], w.at, w.at
+FROM (SELECT session_id, max(seq) AS last, max(received_at) AS began FROM hub.session_transition
+  WHERE session_id = %s GROUP BY session_id) n,
+  generate_series(0, %s::int - 1) t(try), generate_series(1, 5) s(step),
+  LATERAL (SELECT n.began + make_interval(secs => t.try * 1350 + s.step * 270) AS at) w
+"""
+"""Tries of a session the provider refuses each time and that is suspended in every wait, one per mean wait of the
+schedule (1350 s)."""
+
+
+def suspended_tries(situation: Situation, session: str, during: timedelta) -> int:
+    """`SUSPENDED_TRIES` for `during` after the newest transition of `session`; how many transitions it has then."""
+    situation.desk.execute(SUSPENDED_TRIES, session, int(during.total_seconds() // 1350))
+    [(count,)] = situation.desk.rows("SELECT count(*) FROM hub.session_transition WHERE session_id = %s", session)
+    return int(count)
 
 
 def attention_frames(published: MemoryPublisher) -> list[tuple[str, Json]]:
