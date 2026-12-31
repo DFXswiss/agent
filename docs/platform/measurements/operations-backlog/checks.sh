@@ -62,7 +62,7 @@ TESTS=(
   tests/platform/hub/workgroups/test_lists.py
   tests/platform/hub/monitoring/test_fleet.py
   tests/platform/monitoring/test_assets.py
-  tests/platform/test_{contracts_version,derived_files,text_only}.py
+  tests/platform/test_{contracts_version,derived_files,text_only,fixed_limits,fleet_form}.py
 )
 
 tests() {
@@ -77,8 +77,11 @@ with measure_response_time.server() as url:
     done = subprocess.run(sys.argv[1:], env={**os.environ, "AGENT_HUB_TEST_POSTGRES": url})
 raise SystemExit(done.returncode)
 PYTHON
-  check pytest python /tmp/with_postgres.py python -m pytest -q -n 4 -m "not linux and not live and not volume" "${TESTS[@]}"
+  check pytest env PYTEST_SHARD_REPORT="$out/seconds.json" python /tmp/with_postgres.py \
+    python -m pytest -p pytest_shard -q -n 4 -m "not linux and not live and not volume" "${TESTS[@]}"
   grep -E '^(FAILED|ERROR)|passed|failed' "$out/pytest.log"
+  # the measured seconds of each test file, for tests/platform/shard_seconds
+  cat "$out/seconds.json"
   check vitest bash -c \
     'cd web && npx vitest run tests/core/platform/fleet.test.ts tests/ui/devices.test.tsx tests/core/explanations'
 }

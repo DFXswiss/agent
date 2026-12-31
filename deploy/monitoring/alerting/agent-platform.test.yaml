@@ -718,12 +718,12 @@ tests:
       - series: 'agent_hub_device_operations_waiting{server="hub-host", device="late-device"}'
         values: '40x60'
       - series: 'agent_hub_device_operations_waiting{server="hub-host", device="short-device"}'
-        values: '40x8 _x52'
+        values: '40x8 stale'
     alert_rule_test:
       - eval_time: 4m
         alertname: agent-hub-device-operations-waiting
         exp_alerts: []
-      - eval_time: 8m
+      - eval_time: 6m
         alertname: agent-hub-device-operations-waiting
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
