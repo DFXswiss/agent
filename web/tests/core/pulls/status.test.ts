@@ -270,6 +270,7 @@ describe('readStatuses of a repository outside the core ones', () => {
           shown('x/form', 1, { state: 'dirty' }),
           shown('x/flag', 1, { display_only: 'yes' }),
           shown('x/late', 1),
+          shown('x/broken', 1),
         ],
         [
           'junk',
@@ -279,6 +280,7 @@ describe('readStatuses of a repository outside the core ones', () => {
           named('x/failing', { reader: 'failing' }),
           named('x/refused', { read_error: 'not_installed' }),
           named('x/late', { reader: 'throttled' }),
+          named('x/broken', { reader: 'failing' }),
           named('x/throttled', { reader: 'throttled' }),
           named('x/off', { reader: 'not_configured' }),
           named('x/form'),
@@ -286,7 +288,10 @@ describe('readStatuses of a repository outside the core ones', () => {
         ],
       ),
     );
-    const names = ['read', 'unread', 'failing', 'refused', 'late', 'throttled', 'off', 'form', 'flag', 'nowhere'];
+    const names = [
+      ...['read', 'unread', 'failing', 'refused', 'late', 'broken', 'throttled', 'off', 'form', 'flag'],
+      'nowhere',
+    ];
     const states = await readStatuses(
       w.context,
       target(w),
@@ -294,6 +299,10 @@ describe('readStatuses of a repository outside the core ones', () => {
     );
     expect(states.get('x/late#1')).toMatchObject({ found: true, reader: { state: 'throttled', reset_at: null } });
     states.delete('x/late#1');
+    // a row of a repository whose newest read failed carries that: it is the read before (red before: dropped)
+    expect(states.get('x/broken#1')).toMatchObject({ found: true, reader: { state: 'failing' } });
+    states.delete('x/broken#1');
+    // and a row such a repository lacks has no reader of its own to blame: it may simply be missing
     expect(Object.fromEntries(states)).toEqual({
       'x/read#1': 'not_open',
       'x/unread#1': 'no_row',

@@ -83,13 +83,32 @@ _OPERATIONS = (
 )
 
 
-def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
-    """An organization with two idle tasks: the measured one with its main session and `SESSIONS` resting or ended
+_DEVICE = (
+    "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, state, enrolled_at, agent_version, os, arch, capacity,"
+    " updated_at, offline_since) VALUES (%s, 'platform', sha256('k'::bytea), sha256('s'::bytea), 'active', %s, '0.1.0',"
+    " 'macos', 'arm64', '{}'::jsonb, %s, %s)"
+)
+_AWAY = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at)"
+    " SELECT md5('away-' || n)::uuid, %(task)s, %(session)s, %(org)s, %(wg)s, %(owner)s, %(owner)s, 'github.comment',"
+    " 'executing', %(now)s - make_interval(secs => n), %(now)s - make_interval(secs => n)"
+    " FROM generate_series(1, %(away)s) AS n"
+)
+AWAY = 200
+"""Running operations of the third task, all of a resting session on a device that is offline: the statement reads
+every one of them with its session and its device before it answers that none counts."""
+
+
+def _seed(database: HubDatabase) -> tuple[UUID, UUID, UUID]:
+    """An organization with three idle tasks: the measured one with its main session and `SESSIONS` resting or ended
     subagents of `STEPS` transitions each, one of which the model provider stopped; the other with `ROWS` operations,
-    `RUNNING` of them running. The two task IDs."""
+    `RUNNING` of them running; the third with `AWAY` running operations of a session on an offline device. The three
+    task IDs."""
     org, wg, owner = _v7(), _v7(), _v7()
-    measured, other = _v7(), _v7()
-    mains = {measured: _v7(), other: _v7()}
+    measured, other, away = _v7(), _v7(), _v7()
+    mains = {measured: _v7(), other: _v7(), away: _v7()}
+    device = _v7()
     with database.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
         admin.execute(
@@ -108,11 +127,14 @@ def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
         assert stopped is not None
         admin.execute(_STEPS, {**values, "task": measured, "steps": STEPS, "stopped": stopped[0]})
         admin.execute(_OPERATIONS, {**values, "task": other, "session": mains[other], "rows": ROWS, "running": RUNNING})
-    return measured, other
+        admin.execute(_DEVICE, (device, FIXED_NOW, FIXED_NOW, FIXED_NOW))
+        admin.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", (device, mains[away]))
+        admin.execute(_AWAY, {**values, "task": away, "session": mains[away], "away": AWAY})
+    return measured, other, away
 
 
 @pytest.fixture
-def seeded(migrated_db: HubDatabase) -> tuple[UUID, UUID]:
+def seeded(migrated_db: HubDatabase) -> tuple[UUID, UUID, UUID]:
     """`_seed` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
     inserts are the test's own SQL; then the seed's vacuum, analyze and checkpoint (`quiet`)."""
     with statement_budget.fixture_setup("seeded"):
@@ -145,9 +167,9 @@ def _plan(connection: psycopg.Connection[Any], query: str, values: Any) -> str:
 
 @pytest.mark.timing
 def test_whether_a_task_works_is_one_bounded_statement_for_many_sessions(
-    hub_pool: Pool, seeded: tuple[UUID, UUID]
+    hub_pool: Pool, seeded: tuple[UUID, UUID, UUID]
 ) -> None:
-    measured, other = seeded
+    measured, other, away = seeded
     figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
         connection.autocommit = True
@@ -155,11 +177,13 @@ def test_whether_a_task_works_is_one_bounded_statement_for_many_sessions(
             _plan(connection, taskstate._WORKS, {"task": measured}),
             _plan(connection, taskstate._WORKS, {"task": other}),
             _plan(connection, taskstate._SETTLE, ([measured, other],)),
+            _plan(connection, taskstate._WORKS, {"task": away}),
         ):
             assert not [scan for scan in SCANNED if scan in plan], plan
         # what the statements find: the measured task rests with the stop of its subagent, the other one works
         assert tuple(_works(connection, measured))[:2] == (False, "model_rate_limit")
         assert tuple(_works(connection, other)) == (True, None, None)
+        assert tuple(_works(connection, away)) == (False, None, None)  # none of its operations counts
         assert {row[0]: row[-1] for row in _settle(connection, [measured, other])} == {measured: False, other: True}
         # the stop is the newest transition of a resting session: a subagent that worked on after it holds none
         assert STEPS % 2 == 0
@@ -170,7 +194,7 @@ def test_whether_a_task_works_is_one_bounded_statement_for_many_sessions(
         # the generic plan, which knows no task: the same bound in every run
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
-            for name, task in (("many sessions", measured), ("many operations", other)):
+            for name, task in (("many sessions", measured), ("many operations", other), ("device away", away)):
                 figures[f"_WORKS generic ({name})"] = _slowest(partial(_works, connection, task, prepare=True))
                 figures[f"_SETTLE generic ({name})"] = _slowest(partial(_settle, connection, [task], prepare=True))
         finally:

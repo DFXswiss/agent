@@ -348,11 +348,32 @@ def _of_comments(
     return newest.result, newest.head
 
 
+NO_CHECKS: Mapping[str, Any] = {"ci": "none", "rollup": None, "mergeable": None, "mergeable_current": False}
+"""What a head has before GitHub was asked for it."""
+STALE: LiteralString = (
+    "UPDATE hub.covered_pull SET asked_at = %(asked)s, due_at = LEAST(CASE WHEN due_at = %(again)s THEN NULL"
+    " ELSE due_at END, %(later)s) WHERE repo_id = %(repo)s AND number = %(number)s AND state = 'open'"
+)
+"""A read that is older than the stored state wrote nothing: the pull request is read again after `READ_SECONDS`, or
+when a delivery asked for it meanwhile (`LEAST` passes over the null of a claim nothing followed)."""
+
+
 def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, again: datetime, now: datetime) -> None:
     """Store a full read GitHub was asked for at `asked`. Its next read is none, unless one was asked for since
     (`due_at` is no longer the claim's `again`) or GitHub still works out the merge state: then once after
-    `READ_SECONDS` and every `CLAIM_SECONDS` from there on."""
+    `READ_SECONDS` and every `CLAIM_SECONDS` from there on.
+
+    A delivery that came while GitHub answered may hold a newer state than the answer: one that closed the pull request,
+    or one with a new head. The answer is older when its `updated_at` is before the stored one, as a delivery is
+    (`agent_hub.pulls.covered.delivery`). Nothing of it is written then, so no closed pull request comes back and no
+    head goes back; an open one is read again (`STALE`)."""
     before = found(connection, repo, pull.number)
+    if before is not None and before["updated_at"] > pull.updated_at:
+        later = asked + timedelta(seconds=READ_SECONDS)
+        given = {"repo": repo.id, "number": pull.number, "asked": asked, "again": again, "later": later}
+        connection.execute(STALE, given)
+        connection.execute(READ, (now, repo.id))
+        return
     merge = MERGE_STATES.get(pull.mergeable)
     counted = [
         derive.CheckRow(check.kind, check.workflow, check.name, check.github_id, check.conclusion)
@@ -395,16 +416,28 @@ def write_unread(
 ) -> bool:
     """The full read GitHub was asked for at `asked` failed; whether the hub holds the pull request. A stored one keeps
     its state, with a merge state that is not current, so it is never shown as ready. One the hub does not hold gets
-    what GitHub's list says of it (`listed`), without a check or a review, like a new one of a delivery. It is read
-    again `CLAIM_SECONDS` after `asked` (`claim`)."""
+    what GitHub's list says of it (`listed`), without a check or a review, like a new one of a delivery. So does one the
+    hub holds as ended that GitHub lists as open again (reopened), unless the stored state is the newer one: its
+    repository would count as read completely without it. It is read again `CLAIM_SECONDS` after `asked` (`claim`)."""
     before = found(connection, repo, number)
-    if before is not None:
+    reopened = (
+        before is not None
+        and before["state"] != "open"
+        and listed is not None
+        and listed.state == "open"
+        and listed.updated_at >= before["updated_at"]
+    )
+    if before is not None and not reopened:
         if before["mergeable_current"]:
             put(connection, repo, number, {"mergeable_current": False}, before=before, now=now)
         return True
     if listed is None:
         return False
+    unknown: dict[str, Any] = {}
+    if before is not None:  # reopened: a new head has no check yet, and the merge state is of before it ended
+        unknown = dict(NO_CHECKS) if before["head_sha"] != listed.head_sha else {"mergeable_current": False}
     values: dict[str, Any] = {
+        **unknown,
         "title": listed.title,
         "author": listed.author,
         "draft": listed.draft,
@@ -420,22 +453,25 @@ def write_unread(
         "asked_at": asked,
         "due_at": asked + timedelta(seconds=CLAIM_SECONDS),
     }
-    put(connection, repo, number, values, before=None, now=now)
+    put(connection, repo, number, values, before=before, now=now)
     return True
 
 
 READ: LiteralString = "UPDATE hub.covered_repo SET read_at = %s WHERE id = %s AND state = 'covered'"
 """GitHub answered a read of one pull request. It says nothing of a failed read of the repository's list, which only the
-next answered list takes back (`LISTED`)."""
+next answered list takes back (`LISTED`), and nothing of whether the count is current (`RECONCILED`)."""
 GONE: LiteralString = (
     "UPDATE hub.covered_pull SET state = 'closed', closed_at = %(now)s, changed_at = %(now)s, read_at = %(now)s,"
     " due_at = NULL, merge_ready = false WHERE repo_id = %(repo)s AND number = %(number)s AND state = 'open'"
+    " AND due_at IS NOT DISTINCT FROM %(again)s"
 )
 
 
-def write_gone(connection: Any, repo: Repo, number: int, now: datetime) -> None:
-    """GitHub answered that it has no such pull request (moved with its repository, or removed): it is open no more."""
-    connection.execute(GONE, {"repo": repo.id, "number": number, "now": now})
+def write_gone(connection: Any, repo: Repo, number: int, *, again: datetime, now: datetime) -> None:
+    """GitHub answered that it has no such pull request (moved with its repository, or removed): it is open no more.
+    Not when something came for it since the read was claimed (`due_at` is no longer the claim's `again`): a delivery
+    may have stored a newer state than this answer, so the read it asked for decides."""
+    connection.execute(GONE, {"repo": repo.id, "number": number, "now": now, "again": again})
 
 
 LISTED: LiteralString = (
@@ -443,9 +479,13 @@ LISTED: LiteralString = (
     " default_branch = coalesce(%(default_branch)s, default_branch), state = 'covered', read_at = %(now)s,"
     " read_error = NULL, read_failure = NULL WHERE id = %(id)s AND state IN ('covered', 'forbidden')"
 )
+INCOMPLETE: LiteralString = (
+    "UPDATE hub.covered_repo SET incomplete_since = coalesce(incomplete_since, %(started)s) WHERE id = %(id)s"
+    " AND state = 'covered'"
+)
 RECONCILED: LiteralString = (
-    "UPDATE hub.covered_repo SET reconciled_at = %(started)s, interval_seconds = %(interval)s, due_at = %(due)s"
-    " WHERE id = %(id)s AND state = 'covered'"
+    "UPDATE hub.covered_repo SET reconciled_at = %(started)s, incomplete_since = NULL,"
+    " interval_seconds = %(interval)s, due_at = %(due)s WHERE id = %(id)s AND state = 'covered'"
 )
 REFUSED: LiteralString = (
     "UPDATE hub.covered_repo SET state = CASE WHEN %(error)s = 'forbidden' THEN 'forbidden' ELSE 'not_installed' END,"
@@ -468,8 +508,16 @@ def write_listed(
     connection.execute(LISTED, values)
 
 
+def write_incomplete(connection: Any, repo: Repo, started: datetime) -> None:
+    """GitHub's list of the reconciliation begun at `started` names pull requests the hub does not hold yet: until each
+    is stored (`write_reconciled`) the repository has no current count, whatever the hub read of it before and also
+    after a restart, which forgets what waits. The time of the first such reconciliation stays."""
+    connection.execute(INCOMPLETE, {"id": repo.id, "started": started})
+
+
 def write_reconciled(connection: Any, repo: Repo, started: datetime, interval: int) -> None:
-    """Every open pull request of the reconciliation begun at `started` is stored; its next one follows the lane."""
+    """Every open pull request of the reconciliation begun at `started` is stored; its next one follows the lane. The
+    count is current from here on, for as long as `repos.COUNTABLE` says."""
     due_at = started + timedelta(seconds=interval)
     connection.execute(RECONCILED, {"id": repo.id, "started": started, "interval": interval, "due": due_at})
 

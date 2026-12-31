@@ -377,6 +377,7 @@
   "reader.throttled": "Das GitHub-Kontingent des Lesers im Hub ist aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
   "reader.throttled_until": "Das GitHub-Kontingent des Lesers im Hub ist bis {time} aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
   "reader.not_configured": "Dem Hub fehlt eine GitHub-App zum Lesen: Das ist der letzte Stand, den der Hub gelesen hat.",
+  "reader.failing": "Das letzte Lesen dieses Repositorys durch den Hub ist fehlgeschlagen: Das ist der Stand davor, und der Hub versucht es von selbst erneut.",
   "intro": "Die offenen Pull Requests der Tasks dieser Workgroup – was dich braucht, steht oben.",
   "one.info": "Offen sind die Pull Requests, die GitHub in den Repositories der Übersichts-Einstellung dieser Organisation, in ihren Kern-Repositories und in jedem weiteren Repository eines GitHub-Inhabers mit aktivem Webhook zum Hub als offen führt, so wie der Hub sie zuletzt gelesen hat: Entwürfe, Release-Pull-Requests, alle Autoren und Basen, mit oder ohne Task. Jede Zahl führt zu ihrer Liste, auch „–“, das steht, wo der Hub keine Zahl hat.",
   "one.former": "In der geöffneten Adresse ebenfalls genannt: {list}",
