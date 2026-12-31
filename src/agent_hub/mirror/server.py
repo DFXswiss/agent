@@ -1,0 +1,318 @@
+"""The mirror process: `python -m agent_hub.mirror.server` (ADR-4716 section 2).
+
+It runs the lane jobs (`agent_hub.mirror.LANE_JOBS`) apart from the hub, from the hub's image and with the hub's
+environment (`AGENT_HUB_*`, `agent_hub.config.load_config`), so both read the same configuration and switches.
+It serves no request of the Agent API; without it the hub runs the same jobs itself (`agent_hub.mirror.standin`).
+
+- **Address**: `AGENT_MIRROR_HOST` (default `127.0.0.1`) and `AGENT_MIRROR_PORT` (default 8791), only for
+  `GET /health`.
+- **Health**: 200 while the duties were looked at within `LOOK_SECONDS` and no pass runs longer than its bound
+  (`STUCK_SECONDS`), else 503; the JSON body names the state, the jobs this process runs and how long each pass has run.
+  The state is `active` with a duty, `standby` beside another mirror process, and `waiting` before the first
+  verification of the one App.
+- **When it takes over**: at once without the settings of the one App of DFX Agent, else once the App is verified in
+  this process (`ready`), so a process that cannot read GitHub never takes the jobs from the hub.
+- **Its own work**: it verifies the one App (`keep_verified`), writes what its GitHub clients measured
+  (`github_budgets.jobs.flush_hub_meter`), and writes `agent_hub_mirror.prom` (`write_textfile`) beside the hub's file.
+- **Its end**: SIGTERM and SIGINT halt the lanes, wait up to `STOP_SECONDS` for the running passes and give the duties
+  back; the exit code is 0. A pass beyond its bound cannot be ended from outside its thread, so the process ends itself
+  with `EXIT_STUCK`: its locks fall free, the hub or a second mirror process takes over, and the container's restart
+  policy starts it again. Exit code 2 is a wrong configuration, 3 a failed start (no database), as the hub's.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import logging.config
+import os
+import signal
+import sys
+import threading
+import time
+from collections.abc import Callable, Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from agent_hub import github_calls, signals
+from agent_hub.app import configure_registries
+from agent_hub.cli import EXIT_CONFIG, EXIT_START_FAILED, SWITCH_INTERVAL_S, log_config
+from agent_hub.clock import system_clock
+from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.db.pool import HubPool
+from agent_hub.deliveryledger import ledger
+from agent_hub.dfx_app import boundary, shared, socket_key
+from agent_hub.dfx_app import jobs as app_jobs
+from agent_hub.dfx_app import tokens as dfx_tokens
+from agent_hub.github_budgets import hub_meter
+from agent_hub.github_budgets import jobs as budget_jobs
+from agent_hub.http.context import HubContext
+from agent_hub.http.limits import RateLimiter
+from agent_hub.http.readlog import ReadLog
+from agent_hub.jobs import Job, check_jobs
+from agent_hub.mirror import duty
+from agent_hub.mirror.duty import Duty
+from agent_hub.mirror.lane import Lane
+from agent_hub.mirror.link import Link
+from agent_hub.mirror.standin import apart, lane_pool
+from agent_hub.pulls import etag_figures, github_app, reconciler
+from agent_hub.pulls import metrics as pull_metrics
+from agent_hub.registry import JOBS, concat_sequences
+from agent_hub.scheduler import settings
+from agent_hub.storage import textfile
+
+LOG = logging.getLogger("agent_hub.mirror")
+HOST = "AGENT_MIRROR_HOST"
+PORT = "AGENT_MIRROR_PORT"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8791
+EXIT_STUCK = 4
+STOP_SECONDS = 20.0
+"""How long a stop waits for the running passes; the container's grace period is longer (runbook hub-operation.md)."""
+WATCH_SECONDS = 1.0
+LOOK_SECONDS = 15.0
+"""The oldest look at the duties of a healthy process: as long as the database keeps a silent session of it
+(`duty.IDLE_SECONDS`)."""
+STUCK_SECONDS = {"ghmirror.project": 120.0, "github_budgets.fold": 120.0}
+STUCK_DEFAULT_SECONDS = 600.0
+"""The longest pass of a lane job: a projector's pass takes at most `projector.PASS_LIMIT` deliveries and the fold stops
+after `FOLD_PASS_S`; the other three wait for GitHub, the ledger's pass by its own deadline within its lease, and the
+reconciliation of a repository by the timeouts of its requests."""
+VERIFY_LOOK_SECONDS = 20.0
+VERIFY_AGAIN_SECONDS = 480.0
+"""How long a verification of the one App is kept before it is renewed: within `provider.VERIFY_SECONDS` (600), so no
+read of the jobs has to verify first, and less often than the hub's own job, which also decides on a new grant."""
+TEXTFILE_SECONDS = 60.0
+FILE_NAME = "agent_hub_mirror.prom"
+
+
+class _Verified:
+    """When this process verified the one App last (monotonic), None before."""
+
+    at: float | None = None
+
+
+def keep_verified(context: Any, *, timer: Callable[[], float] = time.monotonic) -> bool:
+    """One look at the one App of DFX Agent: build and verify its provider while it is not ready, and again after
+    `VERIFY_AGAIN_SECONDS`; whether it asked GitHub."""
+    provider = shared.current()
+    if (
+        provider is not None
+        and provider.ready()
+        and _Verified.at is not None
+        and timer() - _Verified.at < VERIFY_AGAIN_SECONDS
+    ):
+        return False
+    if app_jobs.verified(context) is not None:
+        _Verified.at = timer()
+    return True
+
+
+def ready(config: Any) -> bool:
+    """Whether this process can run the jobs: without the settings of the one App at once, else once it is verified
+    (module docstring)."""
+    if config.dfx_app is None or config.core_repos_org is None or not boundary.production(config.public.origin):
+        return True
+    provider = shared.current()
+    return provider is not None and provider.ready()
+
+
+def render(wall: float, hooks: frozenset[str]) -> str:
+    """The body of `agent_hub_mirror.prom`: the counters this process keeps in its memory, each with the label
+    `process="mirror"`, so they stay apart from the hub's own series of the same names."""
+    lines = [
+        *github_calls.CALLS.lines(),
+        *etag_figures.lines(github_app.kept_by_client()),
+        *pull_metrics.READ_FAILURES.lines(),
+        *ledger.STATS.lines(hooks),
+    ]
+    written = [
+        "# HELP agent_hub_mirror_textfile_timestamp_seconds Unix time the mirror process wrote this file.",
+        "# TYPE agent_hub_mirror_textfile_timestamp_seconds gauge",
+        f"agent_hub_mirror_textfile_timestamp_seconds {round(wall, 3)}",
+    ]
+    return "\n".join([*written, *(labelled(line) for line in lines)]) + "\n"
+
+
+def labelled(line: str) -> str:
+    """A line of the text format with the label `process="mirror"` added first; a comment stays as it is."""
+    if line.startswith("#"):
+        return line
+    name, brace, rest = line.partition("{")
+    if brace:
+        return f'{name}{{process="mirror",{rest}'
+    name, _, value = line.partition(" ")
+    return f'{name}{{process="mirror"}} {value}'
+
+
+def write_textfile(context: Any) -> bool:
+    """Write `agent_hub_mirror.prom` into the hub's textfile directory; False without one."""
+    directory = context.config.textfile_dir
+    if directory is None:
+        return False
+    body = render(time.time(), ledger.current_hooks(context.config))
+    textfile.write_atomic(directory, body, name=FILE_NAME)
+    return True
+
+
+OWN_JOBS = (
+    Job("mirror.verify", VERIFY_LOOK_SECONDS, keep_verified),
+    Job("mirror.hub_meter", hub_meter.FLUSH_SECONDS, budget_jobs.flush_hub_meter),
+    Job("mirror.textfile", TEXTFILE_SECONDS, write_textfile),
+)
+"""What this process does for itself, whoever holds the duties."""
+
+
+class Mirror:
+    """The running mirror process (module docstring)."""
+
+    def __init__(self, config: HubConfig, *, jobs: list[Job] | None = None, pool: HubPool | None = None) -> None:
+        self.config = config
+        self.pool = lane_pool(config, "agent-hub-mirror") if pool is None else pool
+        self.context = HubContext(
+            config=config,
+            pool=self.pool,
+            clock=system_clock,
+            signer=config.signer(),
+            resolvers={},
+            limiter=RateLimiter(system_clock),
+            read_log=ReadLog(self.pool),
+            github_tokens=dfx_tokens.install(config, self.pool),
+        )
+        lane_jobs = apart(check_jobs(concat_sequences(JOBS)))[1] if jobs is None else jobs
+        self.link = Link(self.context, duty.MIRROR)
+        self.own = [Lane(job, self.context) for job in OWN_JOBS]
+        self.duty = Duty(
+            duty.MIRROR,
+            [Lane(job, self.context) for job in lane_jobs],
+            config.database.connect_kwargs(),
+            ready=lambda: ready(config),
+            on_message=self.link.take,
+            on_connected=self.link.connected,
+            on_tick=self.link.tick,
+        )
+
+    def start(self) -> None:
+        settings.bind(self.config)
+        reconciler.scope_kept(True)
+        self.link.attach()
+        for lane in self.own:
+            lane.begin()
+        self.duty.start()
+
+    def stop(self) -> bool:
+        """The orderly end; whether every pass of a lane job ended in time."""
+        socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
+        ended = self.duty.stop(STOP_SECONDS)
+        for lane in self.own:
+            lane.stop(1.0)
+        self.link.detach()
+        reconciler.scope_kept(False)
+        reconciler.reset()
+        self.pool.close()
+        return ended
+
+    def stuck(self) -> list[str]:
+        """The lane jobs whose running pass is beyond its bound."""
+        return [
+            lane.job.name
+            for lane in self.duty.lanes
+            if lane.running_for() > STUCK_SECONDS.get(lane.job.name, STUCK_DEFAULT_SECONDS)
+        ]
+
+    def health(self) -> tuple[int, dict[str, Any]]:
+        """The answer of `GET /health`, from memory."""
+        looked = time.monotonic() - self.duty.looked_at
+        stuck = self.stuck()
+        held = self.duty.held
+        state = "active" if held else "standby" if self.duty.present else "waiting"
+        body = {
+            "status": state,
+            "looked_seconds": round(looked, 1),
+            "stuck": stuck,
+            "jobs": {
+                lane.job.name: {"duty": lane.job.name in held, "pass_seconds": round(lane.running_for(), 1)}
+                for lane in self.duty.lanes
+            },
+        }
+        return (503 if stuck or looked > LOOK_SECONDS else 200), body
+
+
+def _handler(mirror: Mirror) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            status, body = mirror.health() if self.path == "/health" else (404, {"status": "not_found"})
+            data = json.dumps(body).encode("ascii")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            """No line per health check."""
+
+    return Handler
+
+
+def address(environ: Mapping[str, str]) -> tuple[str, int]:
+    """`AGENT_MIRROR_HOST` and `AGENT_MIRROR_PORT`; a wrong port is a `ConfigError` that names no value."""
+    raw = environ.get(PORT) or str(DEFAULT_PORT)
+    if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= 65535:
+        raise ConfigError(f"{PORT} must be a port between 1 and 65535")
+    return environ.get(HOST) or DEFAULT_HOST, int(raw)
+
+
+def serve(mirror: Mirror, server: ThreadingHTTPServer, stop: threading.Event) -> int:
+    """Run until `stop` is set or a pass is stuck; the exit code."""
+    threading.Thread(target=server.serve_forever, name="agent-hub-mirror-health", daemon=True).start()
+    mirror.start()
+    LOG.info("mirror process started")
+    try:
+        while not stop.wait(WATCH_SECONDS):
+            stuck = mirror.stuck()
+            if stuck:
+                LOG.error("mirror process ends itself: %s runs beyond its bound", ",".join(stuck))
+                return EXIT_STUCK
+        mirror.stop()
+        LOG.info("mirror process stopped")
+        return 0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def main(environ: Mapping[str, str] | None = None) -> int:
+    """Start the process from the environment and run it to its end; the exit code (module docstring)."""
+    env = os.environ if environ is None else environ
+    logging.config.dictConfig(log_config())
+    try:
+        config = load_config(env)
+        host, port = address(env)
+    except ConfigError as error:
+        print(f"agent-hub-mirror: {error}", file=sys.stderr)
+        return EXIT_CONFIG
+    signals.configure()
+    configure_registries(config)
+    try:
+        mirror = Mirror(config)
+    except Exception:
+        LOG.error("mirror process: no database at the start", exc_info=True)
+        return EXIT_START_FAILED
+    try:
+        server = ThreadingHTTPServer((host, port), _handler(mirror))
+    except OSError:
+        LOG.error("mirror process: the address of the health check is taken", exc_info=True)
+        mirror.pool.close()
+        return EXIT_START_FAILED
+    stop = threading.Event()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda _number, _frame: stop.set())
+    sys.setswitchinterval(SWITCH_INTERVAL_S)
+    return serve(mirror, server, stop)
+
+
+if __name__ == "__main__":
+    code = main()
+    logging.shutdown()
+    os._exit(code)  # a stuck pass holds its thread, and no thread of this process has work left that must end

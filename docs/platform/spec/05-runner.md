@@ -553,6 +553,7 @@ Any failure leaves no partial identity (keys written last-but-one, `device.json`
 Triggers: every WebSocket hint, every 30 s, after reconnect.
 A run has two parts ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `reconcile/engine.py`).
 The start part holds the steps up to the sessions and the subagents: the state, the logs, the keys, the assignments and what a session starts with.
+It ends with the steps that follow the test runs and work VMs the hub placed on the device (`run_placements`, `work_placements`): they only begin or end tasks, and a placement the device does not confirm within its lease is lost.
 The rest holds every other step, among them those whose work waits for a VM, a provider or GitHub (`workvm`, `mac`, the prompts, the central builds, the model accounts, the wipes).
 While a rest runs, a hint that may announce a start (`session.start`, `reconcile`) begins the start part of the next run at once, and without a hint it begins after 30 s.
 So a session's start waits for the start part before it at most, never for the rest.
@@ -4743,6 +4744,10 @@ what the runner does: it carries the order out and reports facts.
   Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`).
   It continues on the same access and ranks nothing (ADR-818 §6).
+  A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
+  It takes the same three waits with a count of its own, it follows a wait of its order, and after the last one the subagent fails as before (runner migration `20261231100500_turn_retry_login`).
+  Its prompt says "The model provider refused the login of the last request, so your last turn ended early.
+  Continue the interrupted work where you stopped."; a main session is left to `model.revocation`.
   A person's waiting prompt or
   an ended session drops it; while a credit or model pause holds the session it stays due.
   A model pause counts the
@@ -6737,7 +6742,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   (§9 "Wake").
   A turn that ends with
   `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
-  `server_error`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
+  `server_error`, and a refused login, `authentication_failed`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
   only when it gives up does the child fail.
   Until then the parent's next instruction waits as behind any running
   turn and the result answers `working`; `subagent.stop` ends the wait.

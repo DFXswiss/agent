@@ -144,6 +144,9 @@
           },
           "start_failures": {
             "$ref": "../common.json#/$defs/device_start_failures"
+          },
+          "operations_waiting": {
+            "$ref": "../common.json#/$defs/device_operations_waiting"
           }
         },
         "required": [
@@ -185,7 +188,8 @@
               "host_name": {},
               "retired": {},
               "runner_version": {},
-              "start_failures": {}
+              "start_failures": {},
+              "operations_waiting": {}
             },
             "additionalProperties": false
           },
@@ -210,7 +214,8 @@
               "name_hint": {},
               "retired": {},
               "runner_version": {},
-              "start_failures": {}
+              "start_failures": {},
+              "operations_waiting": {}
             },
             "additionalProperties": false
           }

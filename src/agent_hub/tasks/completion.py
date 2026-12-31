@@ -162,6 +162,7 @@ from agent_hub.sessions.taskstate import (
     lock_task,
     lock_tasks,
     lock_tasks_sent,
+    read_task,
 )
 from agent_hub.tasks import obligations
 
@@ -799,6 +800,26 @@ def _link_pending(connection: Connection, task_id: UUID) -> bool:
 def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow | None:
     """Book the locked task as done by its agent when it reported so and the steps hold (module docstring): the closed
     row, None when it stays open. Called at the end of `refresh_task`, after the task's attention record was derived."""
+    reported = _done_report(connection, task)
+    if reported is None:
+        return None
+    from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
+
+    operation, session, person = reported
+    actor = Actor(MAIN_AGENT, session)
+    closed = close_task(connection, task, now, actor, effects)
+    stop_sessions(connection, closed, now, actor, effects)
+    detail = {"by": "agent", "reason": AGENT_REASON, "operation": str(operation)}
+    # the person the agent acted for, while still a member of the task's org (as on the registration's row)
+    behalf = person if person is not None and is_member(connection, closed.org_id, person) else None
+    audit(connection, actor, "task.close", closed, now, detail=detail, session_id=session, on_behalf_of=behalf)
+    effects.org_frame(closed.org_id, "task", rows.task_json(connection, task.id) or {})
+    return closed
+
+
+def _done_report(connection: Connection, task: TaskRow) -> tuple[UUID, UUID, UUID | None] | None:
+    """The report (`_reported`) that books the task as done now, None while a step of `agent_done` does not hold. Reads
+    alone: `agent_done` asks with the task locked, `recheck_reports` first without a lock (ADR-4716 section 7)."""
     if task.state != IDLE:
         return None
     reported = _reported(connection, task.id)
@@ -820,18 +841,7 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     ).fetchone()
     if category is None or tuple(category) not in BOOKED_FROM or _busy(connection, task):
         return None
-    from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
-
-    operation, session, person = reported
-    actor = Actor(MAIN_AGENT, session)
-    closed = close_task(connection, task, now, actor, effects)
-    stop_sessions(connection, closed, now, actor, effects)
-    detail = {"by": "agent", "reason": AGENT_REASON, "operation": str(operation)}
-    # the person the agent acted for, while still a member of the task's org (as on the registration's row)
-    behalf = person if person is not None and is_member(connection, closed.org_id, person) else None
-    audit(connection, actor, "task.close", closed, now, detail=detail, session_id=session, on_behalf_of=behalf)
-    effects.org_frame(closed.org_id, "task", rows.task_json(connection, task.id) or {})
-    return closed
+    return reported
 
 
 Reported = dict[UUID, dict[tuple[int, str], bool]]
@@ -1181,6 +1191,13 @@ def pending_reports(connection: Connection) -> list[UUID]:
         {"idle": IDLE, "type": COMPLETE_TYPE, "states": list(REPORTED)},
     ).fetchall()
     return [cast(UUID, row[0]) for row in found]
+
+
+def report_holds(connection: Connection, task_id: UUID) -> bool:
+    """Whether `recheck_reports` would book the task, read without any lock (`_done_report`): most candidates stay open
+    for as long as a person or a pull request takes, and each took the global audit lock in every pass before."""
+    task = read_task(connection, task_id)
+    return task is not None and _done_report(connection, task) is not None
 
 
 def recheck_reports(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
