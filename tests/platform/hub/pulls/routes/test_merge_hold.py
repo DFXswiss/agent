@@ -49,7 +49,7 @@ def get(desk: Desk, path: str, **params: str) -> Json:
 
 
 def world(seed: Seed) -> str:
-    """One repository with a pull request nothing holds (1), the one a test holds (2) and one whose own row waits (3)."""
+    """A repository with a pull request nothing holds (1), the one a test holds (2) and one whose own row waits (3)."""
     repo = seed.repo("invented/one", private=False, read_at=seed.now, reconciled_at=seed.now)
     seed.pull(repo, 1, **CLEAN)
     seed.pull(repo, 2, **CLEAN)
@@ -125,9 +125,7 @@ def test_every_read_names_what_holds_it_and_no_count_calls_it_ready(
     ],
     ids=["never_judged", "another_head", "changed_since", "without_facts"],
 )
-def test_what_the_hub_has_not_judged_is_not_ready_and_says_so(
-    desk: Desk, seed: Seed, change: str, hold: Json
-) -> None:
+def test_what_the_hub_has_not_judged_is_not_ready_and_says_so(desk: Desk, seed: Seed, change: str, hold: Json) -> None:
     world(seed)
     seed.run(change, {"b": SHA_B, "before": seed.now - timedelta(minutes=1)})
     shows(desk, hold)

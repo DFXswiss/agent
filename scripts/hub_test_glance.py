@@ -168,8 +168,8 @@ class _Writer:
         is one ready to merge (`agent_hub.pulls.review_source.held_by`)."""
         self.connection.execute(
             "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-            " rule_version, assessed_at, facts_built_at, source_changed_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha,"
-            " p.head_sha, 'merge', 'test', %s, %s, p.changed_at FROM hub.core_pull p"
+            " rule_version, assessed_at, facts_built_at, source_changed_at) SELECT p.repo_id, p.number, p.org_id,"
+            " p.head_sha, p.head_sha, 'merge', 'test', %s, %s, p.changed_at FROM hub.core_pull p"
             " WHERE p.repo_id = %s AND p.number = %s",
             (self.now, self.now, self.repo, number),
         )

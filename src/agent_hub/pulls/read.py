@@ -4,8 +4,8 @@ The routes (`agent_hub.pulls.routes`) check the right first and then call one of
 one statement over the columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`) and only
 formats what it read: the hub answers from no copy in memory, and the client computes no figure (E-58, CONTRIBUTING
 "The frontend shows what the database holds"). A pull request counts and shows as `merge_ready`, and has that class,
-only while the hub's stored merge decision holds it with nothing; else it is `waiting`, and `merge_hold` names the condition
-(`agent_hub.pulls.review_source.held_by`), in every read, count and filter alike.
+only while the hub's stored merge decision holds it with nothing; else it is `waiting`, and `merge_hold` names the
+condition (`agent_hub.pulls.review_source.held_by`), in every read, count and filter alike.
 
 - `summary`: per listed repository of the organization its facts, its reader state with its details, its listed
   branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6) and the counts of its open
@@ -465,8 +465,8 @@ def summary(
     connection: Any, org: UUID, user: UUID, *, now: datetime, records: bool = False, choice: Choice | None = None
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user` at `now`, without what `user`
-    ignores; `records` is the switch `records_decide` (`review_source.params`). `choice` picks the repositories out of the rows
-    the statement reads anyway: the totals need every one of them."""
+    ignores; `records` is the switch `records_decide` (`review_source.params`). `choice` picks the repositories out of
+    the rows the statement reads anyway: the totals need every one of them."""
     connection.execute(NO_JIT)
     params = {"org": org, "user": user, **review_source.params(records, now)}
     rows = connection.execute(SUMMARY, params, prepare=PREPARE).fetchall()
