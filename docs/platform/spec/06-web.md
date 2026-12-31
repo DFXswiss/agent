@@ -4076,6 +4076,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "pull request from a fork, a person merges it",
   "protected path, a person merges it – or the hub could not read every changed file at GitHub", "the checks are not green, or the hub could not read them at GitHub") and the refused attempts of the head.
+  While the hub waits or has stopped, the line also says what comes next and who does it - the hub, the task or a person - for the reasons of `AUTO_MERGE_NEXT` (`pulls.auto-merge.next.<reason>`), and a draft names what holds it (ADR-695, addendum of 2026-12-31).
   Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).

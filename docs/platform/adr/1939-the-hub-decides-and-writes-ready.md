@@ -260,6 +260,8 @@ Such a Ready needs no compensation, because GitHub never got it.
 Amended by #4697: neither is a Ready of which GitHub said nothing about the head an attempt, because such a failure passes by itself (`prflow.store.READY_PASSES`).
 These are GitHub's rate limit (`refused:limited_<code>`, `refused:github_429`), a server error (`refused:github_5xx`), no answer in time (`refused:timeout`), a broken connection (`refused:unreachable`), a service that was not available (`refused:unavailable`) and an answer the hub could not read (`refused:invalid_answer`).
 The next one waits after it as after one that never left the hub, and the waits of both kinds count together.
+The same holds for a pull request without a link (`automerge.unlinked`), which has no state that marks the head readied: the hub records its next Ready only once `readying.failed` finds that the one before ended without the write and its wait is over (`readying.ordered`, `paced`).
+A written Ready there is final only until the reader records a change back to draft after it ended (`readying.DRAFTED_AGAIN`), such as after a push of another head: when the pull request then is a draft at the readied head again, the hub records one more Ready, at most `MAX_ATTEMPTS` of a head in all.
 A refusal (a missing permission, `graphql_error`), `stale` and `failed` count as an attempt as before.
 Of those that were sent, a Ready that ended `failed`, `refused:github_5xx`, `refused:timeout`, `refused:unreachable` or `refused:invalid_answer` gets the compensation of an unclear one, as above, because GitHub may have carried it out (`prflow.store.READY_UNCLEAR`).
 GitHub's rate limit carries out nothing, so it needs none.

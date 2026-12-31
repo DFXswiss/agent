@@ -16,8 +16,9 @@ from agent_runner import registry
 from agent_runner.errors import RunnerError
 from agent_runner.sync import codes, extensions, hints, outbox, shutdown, tasks
 from agent_runner.sync.backoff import Backoff
+from agent_runner.sync.http import HubTransportError
 from agent_runner.sync.push import IDLE_POLL_S
-from agent_runner.sync.runtime import SyncOptions, runtime
+from agent_runner.sync.runtime import SyncOptions, own_client, runtime
 from agent_runner.sync.ws import HEARTBEAT_S
 
 from .conftest import Harness, run
@@ -156,6 +157,35 @@ def test_shutdown_flush_with_the_hub_unreachable(harness: Harness) -> None:
             await env.enqueue("metrics", METRICS)
             await shutdown.flush(env.context)
             assert "runner.sync flush_failed error=HubTransportError\n" in env.log()
+
+    run(body)
+
+
+def test_a_reader_with_a_loop_of_its_own_has_connections_of_its_own(harness: Harness) -> None:
+    """`own_client`: another client than the daemon's, whose end leaves a shared transport to the daemon's."""
+
+    class Shared(httpx.AsyncBaseTransport):
+        closed = False
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("away", request=request)
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    async def body() -> None:
+        async with harness.env() as env:
+            context: Any = env.context
+            shared = context.sync_options.transport = Shared()
+            found = own_client(context)
+            assert found is not None
+            assert found.key_id == context.identity.device.key_id
+            with pytest.raises(HubTransportError, match="hub_unreachable"):
+                await found.request("GET", "/v1/device/state")
+            await found.aclose()
+            assert not shared.closed
+            context.identity = None
+            assert own_client(context) is None
 
     run(body)
 
