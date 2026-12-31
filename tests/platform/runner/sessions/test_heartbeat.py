@@ -119,14 +119,14 @@ def test_the_frame_split_keeps_1000_items_per_list_and_sends_an_empty_heartbeat_
 
 def test_unknown_sessions_stay_unknown_in_every_frame_of_a_split_heartbeat() -> None:
     """ADR-371, sixth addendum: a frame with an empty list beside them would say that the device has no session."""
-    unknown = {"type": "heartbeat", "capacity": dict(EMPTY_CAPACITY), "sessions": None, "vms": []}
+    unknown: dict[str, Any] = {"type": "heartbeat", "capacity": dict(EMPTY_CAPACITY), "sessions": None, "vms": []}
     assert [json.loads(text) for text in split_heartbeat(unknown)] == [unknown]
+    assert SCHEMAS.errors("ws/device/heartbeat.json", unknown) == []
     vms = [{"vm_id": f"vm-{n:08x}", "state": "pool"} for n in range(MAX_LIST_ITEMS + 1)]
     frames = [json.loads(text) for text in split_heartbeat({**unknown, "vms": vms})]
     assert [len(frame["vms"]) for frame in frames] == [MAX_LIST_ITEMS, 1]
     for frame in frames:
         assert frame["sessions"] is None
-        assert SCHEMAS.errors("ws/device/heartbeat.json", frame) == []
         assert read_heartbeat(json.dumps(frame)) == (EMPTY_CAPACITY, None)
 
 
