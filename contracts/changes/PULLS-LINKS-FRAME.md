@@ -40,4 +40,5 @@ The interval of 10 s stays for what time alone changes, such as an age class.
 
 ## Fixtures
 
+- `ws/sse/pr_links`: `valid/basic.json`, `invalid/extra-field.json`.
 - `ws/sse/frame`: `valid/pr-links.json`, `invalid/pr-links-without-wg.json`.
