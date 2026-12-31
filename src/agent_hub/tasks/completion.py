@@ -605,12 +605,12 @@ def waits_sent(
     `prompts.undelivered_sent`), else a wait or a silent device (`agent_hub.tasks.pending`, ADR-4681 section 6); a task
     nothing waits for is left out. The one check of every rule that closes a task from the hub's own facts - the rule
     of the ended pull requests (`complete_all`), the agent's own report (`agent_done`) and the delivered result
-    (`agent_hub.tasks.delivered`). With `early` a last turn that is no end keeps the task as well: one that stopped early
-    (`EARLY`) or left an operation or a subagent at work whose result its agent has not read (`UNREAD`); the agent's own
-    report needs neither, since it names the end. With `saved` a task whose
-    close may lose files or the text of an open terminal is kept as well, by the word of `pending.unsaved_sql`: every
-    close the hub makes later than the turn's own end asks for it (ADR-4681 section 8). Four statements for one task
-    and for many, sent now and read by the returned function (ADR-1191)."""
+    (`agent_hub.tasks.delivered`). With `early` a last turn that is no end keeps the task as well: one that stopped
+    early (`EARLY`) or left an operation or a subagent at work whose result its agent has not read (`UNREAD`); the
+    agent's own report needs neither, since it names the end. With `saved` a task whose close may lose files or the
+    text of an open terminal is kept as well, by the word of `pending.unsaved_sql`: every close the hub makes later
+    than the turn's own end asks for it (ADR-4681 section 8). Four statements for one task and for many, sent now and
+    read by the returned function (ADR-1191)."""
     ids = list(task_ids)
     sent = connection.execute(_WAITS, (ids,))
     undelivered = prompts.undelivered_sent(connection, ids)
