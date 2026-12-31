@@ -193,16 +193,22 @@ def write_repo(
     open_issues: int,
     one_review_authors: tuple[str, ...] | None,
     now: datetime,
-) -> bool:
+    default_read: bool = True,
+) -> tuple[bool, str | None]:
     """GitHub's facts of a repository after a successful read (its read error and its failed read cleared) and, when
-    the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key); True
-    when an answered value changed."""
+    the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key).
+    Without `default_read` (GitHub failed on the default branch, `graphql.Page.default_read` false) a `default_branch`
+    of None keeps the branch the row has under its lock, never one the caller read before: a reader that stored another
+    branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed, and the default branch
+    the row has now, which the caller counts with (`derive.counting_base`)."""
     before = connection.execute(
         "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
         # the mode of the update below: a foreign key to the repository passes, so no writer of a row of it waits here
         " WHERE id = %s FOR NO KEY UPDATE",
         (repo.id,),
     ).fetchone()
+    if not default_read and default_branch is None:
+        default_branch = before[2]
     authors = before[5] if one_review_authors is None else list(one_review_authors)
     connection.execute(
         "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
@@ -211,7 +217,7 @@ def write_repo(
         " read_failure_reset_at = NULL WHERE id = %s",
         (github_id, private, default_branch, open_issues, authors, now, repo.id),
     )
-    return tuple(before) != (github_id, private, default_branch, open_issues, None, authors)
+    return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
 
 
 def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime) -> bool:

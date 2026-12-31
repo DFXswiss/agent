@@ -327,6 +327,21 @@ def test_a_dedicated_mac_costs_its_minimum_hours_once(bill: Bill, assigned_ago: 
     assert rest == charged_ms + (0 if assigned_ago < timedelta(hours=24) else 1000)
 
 
+def test_a_price_that_begins_within_a_macs_item_leaves_its_minimum_alone(bill: Bill) -> None:
+    """The minimum ends 90 s and the price doubles 30 s before the end of an item of 120 s: 60 s at the old price, 30 s
+    at the new one, and the minimum once at the price of the item's begin."""
+    first, second = package_list(), package_list()
+    first["runtime"]["mac_minimum_hours"] = second["runtime"]["mac_minimum_hours"] = 24
+    second["runtime"]["per_package_hour"] = 0.144
+    session = _scene(bill, first)
+    now = bill.hub.clock()
+    bill.add_prices(second, now - timedelta(seconds=30), version=2)
+    _mac_request(bill, session, now - timedelta(hours=24, seconds=90))
+    assert bill.runtime(session, 120_000, vm_kind="mac", vm_id="mac-0a1b2c3d", size="mac") == ("ok", None)
+    found = bill.rows("SELECT part, amount_micro_usd, price_version FROM hub.charge ORDER BY part")
+    assert found == [(0, 14_400, 1), (1, 20_736_000, 1), (2, 14_400, 2)]
+
+
 def test_a_mac_without_a_minimum_or_a_request_is_charged_by_its_hours(bill: Bill) -> None:
     session = _scene(bill, package_list())  # no mac_minimum_hours
     _mac_request(bill, session, bill.hub.clock() - timedelta(hours=2))

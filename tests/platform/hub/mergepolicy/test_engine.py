@@ -433,6 +433,8 @@ class DecidedPool:
     def answer(self, sql: str) -> tuple[Any, ...] | None:
         if sql in ENGINE_ROWS:
             return self.found
+        if sql == decide._KEPT_VIEW:  # no facts of the base and no stored view
+            return (None, None, None)
         return self.pulled if sql in DECIDE_ROWS else None
 
     @contextmanager
@@ -451,7 +453,10 @@ class DecidedPool:
                 def fetchone() -> tuple[Any, ...] | None:
                     return answer
 
-                return SimpleNamespace(fetchone=fetchone, rowcount=pool.written_rows)
+                def fetchall() -> list[tuple[Any, ...]]:
+                    return []  # no check that did not succeed (`decide._EXCUSED`)
+
+                return SimpleNamespace(fetchone=fetchone, fetchall=fetchall, rowcount=pool.written_rows)
 
         yield Connection()
 
@@ -526,8 +531,9 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
         found = decided_assessor(pool, decided=decided).assess(request(base))
         answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
         assert bool(pool.written()) is decided
-        # the executor's decision runs with `records_decide` on: the read and the guarded write
-        assert {sql for sql, _params in pool.asked} == (
+        # the executor's decision runs with `records_decide` on: the read and the guarded write, beside the checks the
+        # view of the page names
+        assert {sql for sql, _params in pool.asked} - {decide._EXCUSED} == (
             {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
