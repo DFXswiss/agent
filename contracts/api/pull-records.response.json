@@ -19,9 +19,14 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{40,256}$"
+        },
+        {
           "type": "null"
         }
-      ]
+      ],
+      "description": "the time and the ID of the last record, with sort oldest a cursor of that order (LISTS-VIEWS-TIMES)"
     },
     "total": {
       "description": "the records of the pull request under the request's heads, counted up to 10001, which means more than 10000; absent from a hub of before it",

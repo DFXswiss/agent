@@ -97,7 +97,7 @@ import psycopg
 from agent_hub import personwaits
 from agent_hub.audit.chain import append_audits
 from agent_hub.autofix import store as autofix
-from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, reads
+from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, reads, review_columns, visual_carry
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
@@ -419,6 +419,20 @@ _REVIEWS = {
 `records_decide` (`review_source.row`): of the review records while on, of the A38 review comments while off; the rows
 of the other source stay as history and count for nothing. Of the records only the one that decides its run is read, a
 review of the head before one carried over to it (`records.lists.DECIDING`, each record by its primary key)."""
+
+
+def review_rows(
+    connection: Connection, head: tuple[UUID, int, str], built: Mapping[str, Any] | None, records: bool
+) -> list[tuple[Any, ...]]:
+    """The review rows of `head` (its repository, number and SHA, `_REVIEWS`) and, while the records decide, for a run
+    without one those the visual baseline carry of ADR-1525 keeps for it (`review_columns.CARRIED_REVIEWS`), read only
+    where the newest facts `built` name such a carry."""
+    rows = connection.execute(_REVIEWS[records], head).fetchall()
+    if not records or not (built or {}).get(visual_carry.KEY):
+        return rows
+    own = {row[0] for row in rows}
+    carried = connection.execute(review_columns.CARRIED_REVIEWS, head).fetchall()
+    return [*rows, *(row for row in carried if row[0] not in own)]
 
 
 def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
@@ -1297,7 +1311,7 @@ def _facts_of(
     # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates and the head's own
     # reviews are records (`review_source.row`); after the way back only the comments count
     records = switches is not None and switches.enabled(RECORDS_DECIDE)
-    rows = connection.execute(_REVIEWS[records], (repo_id, number, head)).fetchall()
+    rows = review_rows(connection, (repo_id, number, head), built, records)
     # the policy is read only for a head with a Review 2 comment: most decisions have none yet
     model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
     # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
@@ -1309,8 +1323,8 @@ def _facts_of(
     )
     reviews = reviews_of(rows, model, fallback)
     unread = review2_unread(rows, model)
-    # while the records decide one carry counts, the record `review_carry` writes: it is a review of the head for the
-    # light checks and the merge too, where a judgement of `coordinator.carry` counted for the machine alone
+    # while the records decide only a carry the merge counts too is one: the record `review_carry` writes and the visual
+    # baseline carry (`review_rows`), where a judgement of `coordinator.carry` counted for the machine alone
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY) and not records
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     unreadable = pull[19] != "ok" or pull[20] is not None
@@ -2874,7 +2888,8 @@ def delivered(
     delivered before). `Order.mid`, and `mid` in the audit row, keep whether the prompt went into a turn with its own
     work: one that ran before the job was ordered, or one a person began, also when that turn is over by the report
     (`_into_turn`; never for a job that waited for its end, `Order.waited`). Else the job began the turn
-    (`machine.State.taken`)."""
+    (`machine.State.taken`), and `begun` in the audit row says that the hub knew that turn before the report: no turn of
+    the job is still to come (`agent_hub.earlystop.store.handed_job`)."""
     from agent_hub.sessions.prompts import PLATFORM_TURN  # noqa: PLC0415 - only a delivery needs the prompts
 
     row = connection.execute(ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
@@ -2907,10 +2922,13 @@ def delivered(
         # a turn a person began is on that instruction, also when the job was ordered before it
         before = since is not None and (in_ms(since) <= order.at or cast(Any, turn)[2] != PLATFORM_TURN)
         mid = before or over(order)
-        details.append({"step": str(value["step"]), **({"mid": True} if mid else {})})
         # the turn of the job may have begun, and even ended, before its report: then it counts from its beginning, by
         # the device's clock as the rest it is compared with (`Facts.rested`): the hub may receive both late, together
-        began = now if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else min(now, turn[3])
+        opened = None if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else turn
+        began = now if opened is None else min(now, opened[3])
+        begun = not mid and opened is not None and opened[2] == PLATFORM_TURN
+        turned: dict[str, str | int] = {"mid": True} if mid else {"begun": True} if begun else {}
+        details.append({"step": str(value["step"]), **turned})
         taken = {} if mid else {"taken": [str(session_id), format_time(in_ms(began))]}
         job = replace(order, delivered_at=in_ms(now), session_id=session_id, mid=mid)
         return {**value, **taken, "order": job.json()}
