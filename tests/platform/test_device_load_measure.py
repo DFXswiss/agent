@@ -100,6 +100,41 @@ def test_only_the_phase_of_the_pulls_tells_its_figures_per_request(
     assert "Per request" not in capsys.readouterr().out
 
 
+def test_an_owner_keeps_its_longest_single_statement(load: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub keeps the number and the sum of a request's statements; the measurement adds the single maximum."""
+    from agent_hub.http import timing
+
+    monkeypatch.setattr(timing.Owner, "add", timing.Owner.add)  # the script's change does not stay
+    load.longest_statements(timing)
+    owner, other = timing.Owner("POST", "/v1/device/outbox"), timing.Owner("GET", "/v1/device/pull")
+    for seconds in (0.002, 0.030, 0.004):
+        owner.add(seconds)
+    assert (owner.statements, round(owner.statement_seconds, 6)) == (3, 0.036)  # the hub's own figures stay
+    assert owner.__dict__[load.LONGEST] == 0.030
+    assert load.LONGEST not in other.__dict__  # an owner without a statement has none
+
+
+def test_the_table_tells_the_longest_single_statement(load: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    """Of whichever request had it, per call and over all; figures taken before the value existed show a dash."""
+    requests = [
+        ["POST /v1/device/outbox", 40.0, 1.0, 2.0, 30.0, 5, 12.5],
+        ["POST /v1/device/outbox", 20.0, 0.0, 0.0, 15.0, 3, 14.3],
+        ["GET /v1/device/pull", 5.0, 0.0, 0.0, 3.0, 2, 2.0],
+    ]
+    found = {"seconds": 2.0, "cpu_s": 0.01, "switches": 50, "threads": {"MainThread": 0.01}, "requests": requests}
+    load.report("hub", "1", found)
+    told = capsys.readouterr().out
+    rows = {line.split(" | ")[0]: line for line in told.splitlines() if line.startswith("| `")}
+    assert rows["| `all`"].endswith("| 1.0 | 2.0 | 30.0 | 5 | 14.3 |")
+    assert rows["| `POST /v1/device/outbox`"].endswith("| 1.0 | 2.0 | 30.0 | 5 | 14.3 |")
+    assert rows["| `GET /v1/device/pull`"].endswith("| 0.0 | 0.0 | 3.0 | 2 | 2.0 |")
+    assert "Longest statement |\n" in told
+    load.report("hub", "1", {**found, "requests": [request[:6] for request in requests]})
+    rows = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| `")]
+    assert len(rows) == 3
+    assert all(line.endswith("| - |") for line in rows)
+
+
 def test_the_script_runs_the_phase_of_the_pulls_by_its_name(
     load: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
