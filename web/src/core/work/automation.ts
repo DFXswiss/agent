@@ -314,9 +314,7 @@ export function parsePage<T>(
   if (!isRecord(body) || !Array.isArray(body[key]) || (body[key] as unknown[]).length > PAGE_MAX) return null;
   if (body.next_before !== null && !isNext(body.next_before)) return null;
   const items = (body[key] as unknown[]).map(item);
-  return items.every((found) => found !== null)
-    ? { items: items as T[], next: body.next_before }
-    : null;
+  return items.every((found) => found !== null) ? { items: items as T[], next: body.next_before } : null;
 }
 
 /** A figure of the rules list: a whole number from 0 to `RULE_FIGURE_MAX`. */

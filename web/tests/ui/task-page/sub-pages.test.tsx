@@ -312,30 +312,33 @@ describe('the full list of the work logs', () => {
   it.each([
     ['first on an older hub, which answers the newest first', true, [3, 2], [9, 3, 2], [9, 3, 2, 1]],
     ['last where the hub takes the order', false, [1, 2], [1, 2, 9], [1, 2, 3, 9]],
-  ])('puts a correction %s, for the address with the oldest first, also after scrolling', async (_name, older, ...steps) => {
-    const { t } = await world();
-    const [first, corrected, whole] = steps.map((step) => step.map(id));
-    const log = (n: number) => logs(t, n, 1)[0]!;
-    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, (_body, target) => {
-      if (older && target.includes('sort=')) throw new HubError('request_invalid', 400);
-      return target.includes('before=')
-        ? { worklogs: [log(older ? 1 : 3)], next_before: null, time }
-        : { worklogs: older ? [log(3), log(2)] : [log(1), log(2)], next_before: 'c1', time };
-    });
-    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, () => ({
-      worklog: { ...log(9), created_at: '2026-12-15T10:00:00.000Z', replaces_id: id(2) },
-      time,
-    }));
-    mountPage(t, 'worklogs', '?sort=oldest');
-    const shown = () => screen.getAllByTestId('task.worklogs.item').map((row) => row.dataset.worklogRow);
-    await waitFor(() => expect(shown()).toEqual(first));
-    chooseLogAction(document.querySelector<HTMLElement>(`[data-worklog="${id(2)}"]`)!, 'correct');
-    fireEvent.click(await screen.findByTestId('task.time.correct.form.save'));
-    await waitFor(() => expect(shown()).toEqual(corrected));
-    readOn('task.worklogs.page.rows');
-    await waitFor(() => expect(shown()).toEqual(whole));
-    expect(document.querySelector(`[data-worklog="${id(2)}"]`)).toHaveAttribute('data-state', 'replaced');
-  });
+  ])(
+    'puts a correction %s, for the address with the oldest first, also after scrolling',
+    async (_name, older, ...steps) => {
+      const { t } = await world();
+      const [first, corrected, whole] = steps.map((step) => step.map(id));
+      const log = (n: number) => logs(t, n, 1)[0]!;
+      t.client.on(`GET /v1/tasks/${TASK}/worklogs`, (_body, target) => {
+        if (older && target.includes('sort=')) throw new HubError('request_invalid', 400);
+        return target.includes('before=')
+          ? { worklogs: [log(older ? 1 : 3)], next_before: null, time }
+          : { worklogs: older ? [log(3), log(2)] : [log(1), log(2)], next_before: 'c1', time };
+      });
+      t.client.on(`POST /v1/tasks/${TASK}/worklogs`, () => ({
+        worklog: { ...log(9), created_at: '2026-12-15T10:00:00.000Z', replaces_id: id(2) },
+        time,
+      }));
+      mountPage(t, 'worklogs', '?sort=oldest');
+      const shown = () => screen.getAllByTestId('task.worklogs.item').map((row) => row.dataset.worklogRow);
+      await waitFor(() => expect(shown()).toEqual(first));
+      chooseLogAction(document.querySelector<HTMLElement>(`[data-worklog="${id(2)}"]`)!, 'correct');
+      fireEvent.click(await screen.findByTestId('task.time.correct.form.save'));
+      await waitFor(() => expect(shown()).toEqual(corrected));
+      readOn('task.worklogs.page.rows');
+      await waitFor(() => expect(shown()).toEqual(whole));
+      expect(document.querySelector(`[data-worklog="${id(2)}"]`)).toHaveAttribute('data-state', 'replaced');
+    },
+  );
 
   it('searches the person, the duration and the opened note of each log', async () => {
     const { t } = await world();

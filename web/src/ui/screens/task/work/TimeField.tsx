@@ -111,10 +111,7 @@ export function useLogPages(task: string, limit: number, enabled = true, asked?:
   );
   const { pages: read, readOn, change } = useOrderedPages(load, logId, enabled);
   /** Applies a change the hub answered in place (module comment). */
-  const apply = useCallback(
-    (log: WorkLog) => change((logs, atEnd) => applyLogChange(logs, log, atEnd)),
-    [change],
-  );
+  const apply = useCallback((log: WorkLog) => change((logs, atEnd) => applyLogChange(logs, log, atEnd)), [change]);
   const { status, code, items: logs, next } = read;
   const pages: LogPages = { status, code, logs, next };
   return { pages, readOn, apply };

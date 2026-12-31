@@ -911,8 +911,7 @@ describe('the full list of the runs on a task', () => {
   it('goes on behind the first page with the oldest first by the cursor the hub names, unchanged', async () => {
     const { t } = await world();
     // as the hub answers it behind the run 199: an opaque text, no ID of a run
-    const cursor =
-      'eyJhdCI6MCwiaWQiOiJiZGZhZTE4YTQ1ZTFhYmM0fDAxOTBmMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDBiMDE5OSJ9';
+    const cursor = 'eyJhdCI6MCwiaWQiOiJiZGZhZTE4YTQ1ZTFhYmM0fDAxOTBmMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDBiMDE5OSJ9';
     t.client.on(`GET /v1/tasks/${TASK}/rule-runs`, (_body, target) =>
       target.includes('before=')
         ? { runs: [run(200)], next_before: null }
