@@ -780,12 +780,15 @@ def jit_of(connection: psycopg.Connection[Any], repo: UUID) -> None:
         print("R5 walk jit", jit, "available/setting/above", settings, "cost", cost, "ms", ms, "JIT", timing)
 
 
-def scans(plan: dict[str, Any]) -> list[tuple[str, int, int]]:
-    """Every scan of an index in an EXPLAIN ANALYZE plan: its index, the rows it gave and the rows its filter
-    removed."""
-    found: list[tuple[str, int, int]] = []
-    if "Index Name" in plan:
-        found.append((plan["Index Name"], plan["Actual Rows"], plan.get("Rows Removed by Filter", 0)))
+def scans(plan: dict[str, Any]) -> list[tuple[str, str, int, int]]:
+    """Every node of an EXPLAIN ANALYZE plan that reads a table or an index: its kind, its index (or table), the rows
+    it gave over all its loops and the rows its filter removed."""
+    found: list[tuple[str, str, int, int]] = []
+    name = plan.get("Index Name") or plan.get("Relation Name")
+    if name is not None:
+        loops = int(plan.get("Actual Loops", 1))
+        rows, removed = int(plan["Actual Rows"]) * loops, int(plan.get("Rows Removed by Filter", 0)) * loops
+        found.append((plan["Node Type"], name, rows, removed))
     for inner in plan.get("Plans", []):
         found += scans(inner)
     return found
@@ -820,8 +823,8 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
             explain = "EXPLAIN (ANALYZE, FORMAT JSON) " + heads._OPEN
             explained = psycopg.ClientCursor(connection).execute(explain, opened)
             [(plan,)] = explained.fetchall()
-        for index, given, removed in scans(plan[0]["Plan"]):
-            print("turns", case, "index", index, "rows", given, "removed by filter", removed)
+        for kind, index, given, removed in scans(plan[0]["Plan"]):
+            print("turns", case, kind, index, "rows", given, "removed by filter", removed)
         print("turns", case, "_OPEN ms", plan[0]["Execution Time"])
         report(
             {
