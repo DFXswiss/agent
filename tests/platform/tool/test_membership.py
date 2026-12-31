@@ -381,15 +381,31 @@ def test_seq_conflict_is_retried_on_a_reread_log(tool: Tool, hub: HubFake, accou
 
 
 def test_follow_ups_report_their_refusal(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """Carol left a workgroup Bob never read: its rotation is still owed after Bob's removal. The hub takes the removal
+    and refuses the rotation before it (`upkeep`) and after it, and then the wraps the credential-key check reads."""
     org = team(tool)
+    wg = wg_create(tool, org)
+    carol_tool, _ = join(hub, tool, org, tmp_path, "Carol", "--wg", f"{wg}:write")
     _, bob = join(hub, tool, org, tmp_path, "Bob")
-    hub.hooks[("GET", "/v1/me/credentials")] = lambda b, r: (503, {"error": "unavailable"})
-    original = hub.r_platform_log
-    hub.override("r_platform_log", lambda r, b: (200, {**original(r, b)[1], "head": {"seq": 99}}))
+    assert carol_tool.run("org", "leave", "--org", org)[1]["changed"] is True
+    calls: list[int] = []
+
+    def appended(body: Any, request: Any) -> tuple[int, Any] | None:
+        calls.append(1)
+        return None if len(calls) == 2 else (403, {"error": "forbidden"})
+
+    def wraps(body: Any, request: Any) -> tuple[int, Any] | None:
+        return (403, {"error": "forbidden"}) if len(calls) == 3 else None
+
+    hub.hooks[("POST", f"/v1/orgs/{org}/log")] = appended
+    hub.hooks[("GET", "/v1/wraps")] = wraps
     code, removed = tool.run("member", "remove", "--org", org, "--user", bob.id)
-    assert (code, removed["error"], removed["changed"]) == (1, "partly_refused", True)
+    assert (code, removed["error"], removed["changed"], len(calls)) == (1, "partly_refused", True, 3), removed
     assert {"pending_rotation", "credentials"} <= {item["step"] for item in removed["refused"]}
-    assert removed["pending_rotation"] == {"error": "hub_refused", "reason": "log_chain"}
+    assert (removed["pending_rotation"]["error"], removed["pending_rotation"]["hub_error"]) == (
+        "hub_refused",
+        "forbidden",
+    )
     assert removed["credentials"]["error"] == "hub_refused"
 
 

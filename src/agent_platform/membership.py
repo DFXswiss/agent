@@ -184,7 +184,7 @@ def owed_planner(platform: PlatformState | None, marked: dict[Scope, int] | None
 
 def rotate_pending(account: Account, org: str) -> dict[str, Any]:
     """Up to `MAX_PENDING_BATCHES` owed batches of `org`: the scopes rotated and the devices unassigned."""
-    platform = account.platform() if account.platform_root else None
+    platform = platform_for(account, account.org_log(org).state, []) if account.platform_root else None
     planner = owed_planner(platform, flagged(account, org))
     scopes: list[dict[str, object]] = []
     devices: set[str] = set()

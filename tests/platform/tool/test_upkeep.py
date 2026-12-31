@@ -116,6 +116,8 @@ def test_a_hub_without_a_platform_log_refuses_nothing_while_no_log_names_a_platf
     org = team(tool)
     code, written = tool.run("whiteboard", "add", "--org", org, "--text", "x")
     assert (code, written["ok"], "upkeep" in written) == (0, True, False), written
+    code, rotated = tool.run("org", "rotate", "--org", org)
+    assert (code, rotated["batches"]) == (0, 0), rotated
     hub.hooks.clear()
     grant_platform_access(hub, org)
     wg = wg_create(tool, org)
