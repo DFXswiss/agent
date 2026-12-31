@@ -1917,6 +1917,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Anything that alters what the user sees must appear in the open app within one second, pushed from the source to the page and never fetched by an interval; a periodic comparison may only detect lost events, and a Reload has to start a fresh comparison with the source immediately.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Hard rule: every event reaches the user in under one second, event-based"), `REVIEW.md` ("Hard rule: every event reaches the user in under one second"), `README.md`
+- ID: E-106
+  - Ref: [E-106](../KONZEPT.md#e-106)
+  - Rule (short): A task, a session or a subagent is shown as working only while work demonstrably happens; every wait has a state of its own with its reason and its start time and is neither work nor finished, and where the platform does not know, it says so, on every surface.
+  - Status: offen
+  - Where: `CONTRIBUTING.md` ("Hard rule: working is shown only while work really happens", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: working is shown only while work really happens (E-106)")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
