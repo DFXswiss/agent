@@ -2,7 +2,8 @@
 
 - `hub.core_pull_overview` holds at most one row per organization: the ordered list of its repositories. There is no
   default and no list in the code: without a row the setting is empty and the page shows no repository.
-- `answer(connection, org)`: `{repos, set_at}` of `GET /v1/orgs/{org}/pull-overview` (a member of the organization).
+- The answer of `GET /v1/orgs/{org}/pull-overview` (a member of the organization), `{repos, set_at, list_pending}`, is
+  read in one statement with the state of the reader's list (`agent_hub.pulls.sync.answer`).
 - `put(connection, org, user, repos, now=...)`: `PUT /v1/orgs/{org}/pull-overview` (an admin of the organization): the
   list is checked (`check`: `owner/name`, each once in any case, at most `MAX_REPOS`); an unchanged list writes
   nothing; a change writes the row (the trigger keeps the old one in `hub.row_history`, E-66) and the audit row
@@ -10,7 +11,9 @@
   row of `hub.row_history`), in the chain at once while the global audit lock is free, else committed to wait for its
   place (`agent_hub.audit.readwait.record`, ADR-1191 V51). The caller sends the frame `pulls` after the commit; the
   job `pulls.sync_overview` writes the reader's list within a second (`agent_hub.pulls.sync.sync_overview`), so the
-  save waits neither for the audit lock nor for the lock of that list. The first save also stores the setting as the
+  save waits neither for the audit lock nor for the lock of that list. It waits for one lock only: another save of the
+  same organization that holds the setting's row (`_LOCKED`) or inserts the first one (`_FIRST`), until that save
+  commits; such a save takes no lock that waits, so the wait is its few statements (Review 2 of #1889). The first save also stores the setting as the
   reads below answer it before the first pass (`shown.first`); their rows and figures follow with the next pass of
   `coordinator.next_steps`, which sends the frame `pulls` again.
 
@@ -137,12 +140,6 @@ def setting(connection: Connection, org_id: UUID | str) -> list[str]:
     return [] if row is None else list(row[0])
 
 
-def answer(connection: Connection, org_id: UUID) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/pull-overview` (module docstring)."""
-    row = connection.execute("SELECT repos, set_at FROM hub.core_pull_overview WHERE org_id = %s", (org_id,)).fetchone()
-    return {"repos": [] if row is None else list(row[0]), "set_at": None if row is None else format_time(row[1])}
-
-
 def check(repos: Sequence[str]) -> list[str]:
     """The list as it is stored, or `400 params_invalid` with the pointer of every entry that is no `owner/name` or
     names a repository an earlier entry names (any case), and of the list when it is too long."""
@@ -161,9 +158,11 @@ def check(repos: Sequence[str]) -> list[str]:
 
 def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], *, now: datetime) -> bool:
     """`PUT /v1/orgs/{org}/pull-overview` in the caller's transaction, after the caller checked the admin right
-    (module docstring); True when the list changed. It waits for no lock another transaction may hold long: the row
-    lock of the organization's setting is held only by another save of it, whose transaction takes no lock that waits,
-    and the audit row goes through `agent_hub.audit.readwait.record` (ADR-1191 V51)."""
+    (module docstring); True when the list changed. It takes neither the audit lock nor the lock of the reader's list
+    (ADR-1191 V51): the audit row goes through `agent_hub.audit.readwait.record`. It does wait for another save of the
+    same organization, which holds the setting's row or inserts the first one until its commit; that save takes no
+    lock that waits, so the wait lasts its few statements, measured in
+    `tests/platform/hub/pulls/routes/test_pull_overview_lock_timing.py` (Review 2 of #1889)."""
     wanted = check(repos)
     row = connection.execute(_LOCKED, (org_id,)).fetchone()
     if row is None and connection.execute(_FIRST, (org_id, wanted, user, now)).fetchone() is not None:
