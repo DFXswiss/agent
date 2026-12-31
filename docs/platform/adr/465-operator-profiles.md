@@ -5,6 +5,8 @@ Decision 6 amended by the addendum of 2026-12-02 (the operator's root only on pl
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the platform profile no longer installs the `login` extra and Chromium.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): decision 6 and its addendum: whether the runner account gets root in the guest VMs is the hub's `guest_operator_root` per device (on for platform devices, off for an organisation's), no setting and no install profile - the device state's `decisions`, which the hub stores per device;
 the device holds no default of its own.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): decision 2 is superseded where it refuses a profile to the operator's own agent with full access; a session without full access still takes none.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D11).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

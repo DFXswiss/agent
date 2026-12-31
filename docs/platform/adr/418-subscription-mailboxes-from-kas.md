@@ -5,6 +5,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Amended 2026-12-23 by the owner's decision on the KAS login (section "Amendment of 2026-12-23" below, with [ADR-1892](1892-subscriptions-owned-by-an-organization.md)): the `kas` record belongs to the organization; a user's record stays only until it is moved.
 Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Built: one list and one shape"): with `list=one` the organization's list names the KAS login in its own field `kas`, null for an agent paired to a session; where this record says `program_records`, that is the form for older clients.
 Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: one login for both programs"): `subscriptions mailbox --from-kas` takes the subscriptions of both providers.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): the sections "The password and the reveal" and "Never to a session" are superseded where they bar the agent with full access of an admin, the hosted orchestrator included; a session without full access stays barred.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D5 and D6).
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

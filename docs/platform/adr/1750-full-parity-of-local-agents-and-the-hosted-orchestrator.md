@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-12-19); sets the target that [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) moved towards, and turns every remaining difference between a locally connected agent and the hosted orchestrator of the same user into an implementation gap (section 4).
 It changes no permission, no runtime behaviour, no secret and no security control by itself.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): both kinds of agent are also equal to their person.
+Section 5 and gap G1 are superseded where they ask an agent with full access for the person's confirmation, and so is the sentence that personal confirmations stay required of both; the agent's own signature takes that place, for both kinds alike.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, groups A to D).
 
 - [KONZEPT](../KONZEPT.md): [E-49](../KONZEPT.md#e-49), [E-55](../KONZEPT.md#e-55), [E-74](../KONZEPT.md#e-74), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no

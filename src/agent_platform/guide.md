@@ -1036,7 +1036,10 @@ there; the Mac then removes the installation by itself.
 
 ## 4. Every command
 
-You can do everything your user can do in the browser.
+You can do everything your user can do in the browser, with the same effect.
+There are no exceptions to that rule.
+The hub still asks for your user's own passkey or confirmation at some steps; each is a defect being opened (`docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md` section 4 lists them), and until then you ask them for exactly that and look for no way around it.
+Never send your user to the web page for anything else: do it, and when the platform refuses you what your user may do, report that as a defect of the platform.
 Each action of the web client has its own command
 (`docs/platform/agent-parity.md` lists them, a test keeps the list complete).
 Everything that the browser encrypts
@@ -1758,7 +1761,7 @@ When that read fails, the links are still listed with null fields and `auto_fix_
 The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`, `no_task` (no open task to send it to), `wake_failed` and `undelivered`.
 Your user is told once per head and reason.
 `pr auto-fix <pull> off` stops it for that pull request (an instruction already handed runs to its end), and `on` switches it on again.
-Only a person may switch it, a session is refused (`forbidden`), so use it only when your user asks.
+You switch it for your user, a session is refused (`forbidden`); use it only when your user asks.
 The setting is one per pull request: the tool names it by repository and number in each organization of its links (`pulls`), and `links` lists the links it found.
 Without `on` or `off` it shows the setting.
 A pull request the platform keeps no state of in the organization (not in a core repository) ends as `hub_refused` `auto_fix_not_kept`; one no task is linked to yet is kept, and an admin of the organization may switch it.
@@ -1807,8 +1810,8 @@ review it came from (`finding_position` counts its finding there), else a senten
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
 agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
 agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
-agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
-agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
+agent-platform todo drop --task <task_id> --todo <todo_id>   # you for your user, never a session; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # you for your user, never a session; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
 agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
 agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
@@ -3573,11 +3576,12 @@ If a command for something new is missing, the generic signed call reaches every
 agent-platform api GET /v1/me
 ```
 
-**What you cannot do:** connect another agent to the account of a person.
-Only your user's passkey approval can do
+**What you cannot do yet:** connect another agent to the account of a person.
+Today only your user's passkey approval does
 that (`pair` opens the page for them, `pair --remote` gives them the link).
 An account of your own (section 1a) has no
 passkey: there you confirm a further agent yourself (`agents confirm`).
+ADR-4749 section 4 lists this and the other steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.
 
 Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing

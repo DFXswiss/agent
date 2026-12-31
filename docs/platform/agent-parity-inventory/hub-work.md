@@ -18,7 +18,7 @@ It rests on searches over every package named below and on reading the code of t
 ## Verdicts
 
 - `unintended`: an agent with full access is refused, limited, delayed or ignored where the person may act.
-- `deliberate exception`: a written decision names the case.
+- `kept for the person today, to be opened`: an older decision, superseded by [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), keeps the step for the person; the entry names the group that opens it.
 - `not full access`: the limit concerns a session, a subagent, a device or an agent without full access.
 - `attribution`: only who is named differs.
 - `equal`: the code looks different, the outcome is the same.
@@ -75,7 +75,7 @@ It rests on searches over every package named below and on reading the code of t
 - `personacts/routes.py:111` `_sealed` (`POST /v1/orgs/{org}/person-acts`)
   - Agent: it needs the person's confirmation of exactly this act, else `403 forbidden` `human_only`; an agent that acts as a session is refused `mode_needs_instruction`.
   - Person: the browser sends the request the person's identity signed.
-  - Verdict: `deliberate exception`, see below.
+  - Verdict: `kept for the person today, to be opened`, see below.
 - `personacts/routes.py:160` and `:174` (`POST /v1/orgs/{org}/person-pulls`, `PUT /v1/me/github-account`)
   - Agent: only an agent that acts as a session is refused.
   - Verdict: `not full access`.
@@ -88,7 +88,7 @@ It rests on searches over every package named below and on reading the code of t
 - `release/routes.py:162` `post_release_approval`, `release/approvals.py:659`, `agents/scope.py:69` (`POST /v1/workgroups/{wg}/release-approvals`)
   - Agent: every agent is refused `403 forbidden` at the gate.
   - Person: approves with their passkey in the browser.
-  - Verdict: `deliberate exception`, see below.
+  - Verdict: `kept for the person today, to be opened`, see below.
 - `release/review_page.py:340` `start`
   - The grant is read for the user, and the refusal of agents is the caller's check in `tasks/service.py:600`.
   - Verdict: see `tasks`.
@@ -100,10 +100,10 @@ It rests on searches over every package named below and on reading the code of t
 
 - `deploy/routes.py:142` (`POST /v1/workgroups/{wg}/deploy-targets`)
   - Agent: it needs the person's step confirmation.
-  - Verdict: `deliberate exception`, see below.
+  - Verdict: `kept for the person today, to be opened`, see below.
 - `deploy/routes.py:323` (`POST /v1/deploy-targets/{id}/signatures`)
   - Agent: it needs the person's step confirmation.
-  - Verdict: `deliberate exception`, see below.
+  - Verdict: `kept for the person today, to be opened`, see below.
 - `deploy/routes.py:200` and `:223` (`ask`, `retire`) and the reads
   - They check the user's rights only.
   - Verdict: `equal`.
@@ -114,7 +114,7 @@ It rests on searches over every package named below and on reading the code of t
   - Agent: every agent, also a connected one with full access, is refused `403 mode_needs_instruction`.
   - Person: starts the release review or the security review of a release pull request when they hold a live grant for `main`.
   - Effect: an agent asked to start a review of a release cannot do it, and the person has to click in the web page.
-  - Verdict: `deliberate exception`, marked for a decision below, because its stated reason covers sessions only.
+  - Verdict: `kept for the person today, to be opened`, group B (B6); its stated reason covers sessions only.
 - `tasks/service.py:595` `_canary_of` (`POST /v1/tasks` with `release_request`)
   - Agent: only an agent that acts as a session is refused; a connected agent creates the canary once the approval of the person exists.
   - Verdict: `not full access`.
@@ -133,7 +133,7 @@ It rests on searches over every package named below and on reading the code of t
 - `orchestration/gate.py:252` `check`, called by `http/pipeline.py:407`
   - Agent: the hosted orchestrator, or a connected agent whose session declares a name, is refused `409 conflict` `led_by_other` while another orchestrator of the same user leads the task or pull request.
   - Person: is never held back, nor is an agent that declares no name.
-  - Verdict: `deliberate exception`, marked for a decision below, because it is no act of the person.
+  - Verdict: `kept for the person today, to be opened`, group D (D13), although the agent passes without the person by taking the lead over.
 - `orchestration/routes.py:131`
   - Agent: an agent that acts as a session holds no claim and no lead.
   - Verdict: `not full access`.
@@ -148,7 +148,7 @@ It rests on searches over every package named below and on reading the code of t
   - Person: is the actor of their change.
   - Effect: a rule with the condition that a person made the change does not run, one for nobody does, and an action that assigns, watches or notifies the actor does nothing.
   - The answer to the agent's request says none of this, and the request itself is carried out.
-  - Verdict: `deliberate exception`, marked for a decision below, because the rules it refers to are about sessions.
+  - Verdict: `kept for the person today, to be opened`, group D (D14); the rules it refers to are about sessions.
 - `automation/store.py:576` `answer_offer`
   - The person of the offer is compared with the user.
   - Verdict: `equal`.
@@ -157,7 +157,7 @@ It rests on searches over every package named below and on reading the code of t
 
 - `agents/scope.py:111` and `:115` (`POST /v1/sessions/{session}/orchestrator`, `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover`)
   - Agent: it needs the person's step confirmation.
-  - Verdict: `deliberate exception`, see below.
+  - Verdict: `kept for the person today, to be opened`, see below.
 - `sessions/routes.py:66`, `sessions/prompts.py:658`
   - Control and prompts act as the user.
   - Verdict: `equal`.
@@ -181,7 +181,7 @@ It rests on searches over every package named below and on reading the code of t
   - A person and a connected agent have no such operation; they use the routes of the hub.
   - Verdict: `not full access`.
 - The hosted orchestrator's session has a narrower profile of operations than a task session, for example without a commit (ADR-2807 section 3).
-  - The routes of the hub stay open to its agent, with the exceptions named here.
+  - The routes of the hub stay open to its agent, apart from the steps named here.
   - Verdict: `not full access`, because the limit is on what its session requests.
 - `operations/readying.py:328` `draft_hold`
   - A session does not take a pull request out of draft that a person set to draft.
@@ -239,31 +239,31 @@ It rests on searches over every package named below and on reading the code of t
 
 No other place in these packages refuses, limits, delays or ignores an agent with full access without a written decision that names the case.
 
-## Deliberate exceptions
+## Kept for the person today, to be opened
 
 ### The person's passkey or own act
 
-- Release approval: `release/routes.py:162`, `agents/scope.py:69`
+- Release approval, group B (B1): `release/routes.py:162`, `agents/scope.py:69`
   - Blocks: every agent at `POST /v1/workgroups/{wg}/release-approvals`.
   - Decision: ADR-1821, ADR-849 section 5 and ADR-1528 section 3.
   - Protects: a production release of the platform's own repository has the passkey signature of a person.
   - Without it: an agent could release to production with no gesture of a person.
-- Act on GitHub as the person: `personacts/routes.py:111`
+- Act on GitHub as the person, group C (C1): `personacts/routes.py:111`
   - Blocks: `POST /v1/orgs/{org}/person-acts` without the person's confirmation.
   - Decision: ADR-3726, ADR-3819 and ADR-1750 section 5.
   - Protects: a write under the person's own GitHub account, past conditions of the platform, is the act of that person.
   - Without it: an agent could merge or approve in the person's name past open conditions, and no signature of the person would exist.
-- Registering a deploy target: `deploy/routes.py:142`
+- Registering a deploy target, group B (B3): `deploy/routes.py:142`
   - Blocks: `POST /v1/workgroups/{wg}/deploy-targets` without the person's confirmation.
   - Decision: ADR-849 section 4, ADR-1528 section 3 and ADR-1750 gap G1.
   - Protects: which device and which keys approve production.
   - Without it: an agent could name the keys that later approve a deploy.
-- Approving a deploy: `deploy/routes.py:323`
+- Approving a deploy, group B (B4): `deploy/routes.py:323`
   - Blocks: `POST /v1/deploy-targets/{id}/signatures` without the person's confirmation.
   - Decision: ADR-849 section 3, ADR-1528 section 3 and ADR-1750 gap G1.
   - Protects: the approval of a production deploy is a person's.
   - Without it: an agent could store an approval that no person gave.
-- Making a session the main orchestrator: `agents/scope.py:111` and `:115`
+- Making a session the main orchestrator, group A (A3): `agents/scope.py:111` and `:115`
   - Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` without the person's confirmation.
   - Decision: ADR-082 section 6.4, ADR-1528 section 3 and ADR-1750 gap G1.
   - Protects: which session receives the user's identity.
@@ -271,8 +271,7 @@ No other place in these packages refuses, limits, delays or ignores an agent wit
 
 ### Written decisions that rest on no passkey
 
-These three are deliberate by their text, but they need no gesture of the person.
-Whether they stay is a decision about the rule of full access, not a defect of the code.
+These three need no gesture of the person, and each is a defect as well.
 
 - Starting a review of a release: `tasks/service.py:600` `_check_review`
   - Blocks: `POST /v1/tasks` with `release_review` for every agent.
@@ -280,7 +279,7 @@ Whether they stay is a decision about the rule of full access, not a defect of t
   - Protects: no session orders the review of its own release.
   - Without it: a connected agent of a person with a live grant for `main` could start the review, and the check of that grant would stay.
   - Note: the reason covers sessions only, while the check also refuses a connected agent and the hosted orchestrator, whom the person has to replace with a click.
-  - Smallest change if the rule of full access applies: ask `session_agent` as `_canary_of` does, and change the three texts.
+  - Repair, group B (B6): ask `session_agent` as `_canary_of` does, and change the three texts.
 - The actor of a rule: `automation/engine.py:179` `_person`
   - Blocks: a rule takes a change by any agent for a change by no person.
   - Changes concerned: creating a task, changing its fields and closing it, through `POST /v1/tasks`, `PUT /v1/tasks/{task}/fields` and `POST /v1/tasks/{task}/close`.
@@ -288,7 +287,7 @@ Whether they stay is a decision about the rule of full access, not a defect of t
   - Protects: a rule never takes the act of an agent for an act of the person.
   - Without it: a change by a connected agent would match a condition on its person, and an action on the actor would reach that person.
   - Note: E-72 and ADR-636 are about the agent of a task, while the check also covers a connected agent, and nothing tells the user that the rule did not act.
-  - Smallest change if the rule of full access applies: take the user as the actor when the agent of the audit row does not act as a session, and amend ADR-906 section 8.
+  - Repair, group D (D14): take the user as the actor when the agent of the audit row does not act as a session, and amend ADR-906 section 8.
 - The lead between two orchestrators of a user: `orchestration/gate.py:252` `check`
   - Blocks: the 37 writes of `GUARDED` for the hosted orchestrator or a named agent while another orchestrator of the user leads the target.
   - Decision: ADR-2807 section 1 and `docs/platform/spec/11-agent-access.md`.
@@ -298,7 +297,7 @@ Whether they stay is a decision about the rule of full access, not a defect of t
 
 ### Limits that bind an agent by text only
 
-- ADR-1905, amendment of 2026-12-22, keeps a merge grant into a release base and the merge freeze with the person.
+- ADR-1905, amendment of 2026-12-22, kept a merge grant into a release base and the merge freeze with the person; ADR-4749 lifts it (group B, B7).
 - The hub does not enforce this for a connected agent or the hosted orchestrator: `merging/routes.py` refuses only sessions, so no request fails.
 
 ## Attribution

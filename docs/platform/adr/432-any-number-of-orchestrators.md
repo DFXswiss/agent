@@ -9,6 +9,8 @@ orchestrator, `agent_one_per_user`) and [ADR-320](320-hosted-orchestrator.md) §
 second step, §7). §7 superseded by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the
 owner): the orchestrator hosted at `/orchestrator` is exactly one per user and always the same one; §1-§6 and §8-§9
 stay.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): the passkey gesture is no longer the only way to confirm a further agent of a person's account; an active agent with full access confirms it with its own signature.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A1).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-63](../KONZEPT.md#e-63)
 - Deviates from DESIGN.md: no

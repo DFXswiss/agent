@@ -14,9 +14,10 @@ Every place has exactly one verdict:
 
 | Verdict | Meaning |
 | --- | --- |
-| `unintended` | A difference no written decision names; a repair is stated |
-| `deliberate exception` | A written decision names the case; no change is proposed |
-| `not full access` | A limit of a platform session of a task, not of the person's connected agent |
+| `unintended` | A difference no written decision ever named; a repair is stated |
+| `kept for the person today, to be opened` | An older decision, superseded by ADR-4749, keeps the step for the person; the entry names the group that opens it |
+| `impossible for a program` | A third party asks for a human |
+| `not full access` | A limit of a platform session of a task or of a revoked agent, not of the person's connected agent |
 | `attribution` | Only shows who acted |
 | `equal` | Looks like a difference and is none |
 
@@ -33,7 +34,7 @@ Unintended:
 - U2: `web/src/core/tasks/send.ts:384` (`wrapCredentialKey`) takes only key wraps the person signed.
 - U3: `web/src/core/wg-settings/settings.ts:462` (`publishConstraints`) hides the refusal of the merge constraints.
 
-Deliberate exceptions:
+Named by an older decision (the entries at the end give each its verdict):
 
 - E1: automation rules, `web/src/core/work/automation.ts:217` and `web/src/ui/screens/automation/words.ts:160`.
 - E2: records a revoked or replaced agent signed, `web/src/core/github/connection.ts:129` and `web/src/core/github/wrapper-keys.ts:23`.
@@ -148,7 +149,7 @@ The guest and `src/agent_core` are included.
 
 Unintended: none found.
 
-Deliberate exceptions:
+Named by an older decision (the entries at the end give each its verdict):
 
 - E1 has its decision on the hub; the runner holds no part of it.
 - E2: `src/agent_runner/credentials/cache.py:945` and `src/agent_runner/credentials/identities.py:176`.
@@ -220,13 +221,14 @@ Attribution, in one line: the sender line of a prompt in `src/agent_runner/promp
 - Repair: made in #4743 and only listed here.
 - Note: the comments at lines 32 to 37 and 457 to 461 say that a person has to save again.
 
-## Deliberate exceptions
+## Steps kept for the person today, and protections that stay
 
-No change to any of these is proposed.
-E1, E11, E12 and E13 limit an agent with full access most directly, so the rule needs to name how it stands to them.
+Each entry has its own verdict: a step `kept for the person today, to be opened` is a defect of [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, and the others restrict no active agent with full access against its person.
+"Decision" names the older decision, "Protects" and "Without it" the reason it gave.
 
 ### E1: a change by an agent has no person as its actor in an automation rule
 
+- Verdict: `kept for the person today, to be opened`, group D (D14).
 - Blocks: a condition that asks for a person is false for an agent's change, and an action that names the actor does nothing.
 - Decision: [ADR-906](../adr/906-work-management.md), section on rules, with [E-72](../KONZEPT.md#e-72) and [ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md).
 - Protects: a rule from taking the work of agents for the act of a person.
@@ -234,6 +236,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E2: a record signed by a revoked or replaced agent is not accepted
 
+- Verdict: `not full access`: only a revoked or replaced agent is concerned.
 - Blocks: reading and sealing again a credential, mailbox, account or vault record until an active agent or the person signs it again.
 - Decision: [ADR-082](../adr/082-agent-own-identity.md) sections 9.5 and 9.14, for company accounts with [ADR-681](../adr/681-github-app-company-identity.md).
 - Protects: the person's records from the holder of a revoked key.
@@ -242,6 +245,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E3: a former agent introduces no new credential key
 
+- Verdict: `not full access`: only a revoked or replaced agent is concerned.
 - Blocks: a key epoch known only from a former agent, and sealing under an epoch while a needed log is missing or blocked.
 - Decision: [ADR-082](../adr/082-agent-own-identity.md) section 9.15.
 - Protects: new secrets from being sealed under a key a revoked agent chose.
@@ -249,6 +253,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E4: an organization joined through a revoked agent waits for a confirmation
 
+- Verdict: `not full access`: only a revoked or replaced agent is concerned.
 - Blocks: the devices of that organization from reading the person's credential key until the person or an active agent confirms it.
 - Decision: [ADR-082](../adr/082-agent-own-identity.md) section 9.1 and [ADR-432](../adr/432-any-number-of-orchestrators.md).
 - Protects: the person's credentials from an organization that only a revoked key joined.
@@ -256,6 +261,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E5: an organization's mail provider login signed by a revoked agent is not accepted
 
+- Verdict: `not full access`: only a revoked or replaced agent is concerned.
 - Blocks: a stored login a revoked agent signed; one of a former administrator opens only under the newest key (`web/src/core/credentials/orgkas.ts:213`).
 - Decision: [ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23.
 - Protects: the mailboxes of the organization.
@@ -264,6 +270,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E6: an agent adds itself only above every earlier agent of its person
 
+- Verdict: `not full access`: only a revoked or replaced agent is concerned.
 - Blocks: an older agent from adding itself to a log again; the person can add it.
 - Decision: [ADR-082](../adr/082-agent-own-identity.md) section 9.1 and [ADR-432](../adr/432-any-number-of-orchestrators.md).
 - Protects: the person from the return of an agent they replaced.
@@ -271,6 +278,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E7: steps that protect the account need the person's passkey
 
+- Verdict: `kept for the person today, to be opened`, group A and B (ADR-4749 names each step).
 - Blocks: an agent's step on passkeys, pairing, revocation, key rotation and the like until the person confirms exactly that request.
 - Decision: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G1, [ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3 and [E-55](../KONZEPT.md#e-55).
 - Protects: the account from being taken over with an agent's key.
@@ -278,6 +286,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E8: only a person approves a production release
 
+- Verdict: `kept for the person today, to be opened`, group B (B1).
 - Blocks: an approval, its signature and its review by an agent, a session or the hosted orchestrator.
 - Decision: [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) and [ADR-849](../adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md).
 - Protects: production.
@@ -285,6 +294,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E9: only a person merges a release into `main`
 
+- Verdict: `equal`: it is a working rule on who merges, and the hub refuses only an agent that acts as a session; the approval of a release is E8.
 - Blocks: the merge of `staging` into `main` by an agent; an agent merges a release into `staging` with a release grant.
 - Decision: [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) and [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md).
 - Protects: the branch production runs from.
@@ -292,6 +302,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E10: only a person answers a check for humans
 
+- Verdict: `impossible for a program`: the provider asks for a human, ADR-4749 section 6.
 - Blocks: a click an agent sends into a provider's check; the runner ignores it and writes `click_refused` to its log.
 - Decision: [E-39](../KONZEPT.md#e-39) and [ADR-100](../adr/100-parallel-subscription-logins.md) section 4.
 - Protects: the account at the provider, which asks for a human.
@@ -299,6 +310,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E11: an act with the person's own GitHub account is signed by the person
 
+- Verdict: `kept for the person today, to be opened`, group C (C1).
 - Blocks: a merge, Ready, approval, closing, reopening, re-run or workflow start that an agent signed itself.
 - What stays possible: the agent asks for the act, the person confirms it, and the person's browser signs it.
 - Decision: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md) decision 9, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md) and [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md), gap G1.
@@ -307,6 +319,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E12: only a person declares the consents of a new provider account
 
+- Verdict: `kept for the person today, to be opened`, group D (D10).
 - Blocks: the consents in an agent's request; they are dropped and only the runner's log says so (`consents_ignored`).
 - Decision: [ADR-100](../adr/100-parallel-subscription-logins.md) section 5 and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md).
 - Protects: the person from a declaration they did not make.
@@ -314,6 +327,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E13: only a person takes a profile of a platform process
 
+- Verdict: `kept for the person today, to be opened`, group D (D11).
 - Blocks: the request `process.profile` of an operator's agent; it ends `forbidden`.
 - Decision: [ADR-465](../adr/465-operator-profiles.md) decision 2.
 - Protects: the processes of the platform from a capture started by a session.
@@ -321,6 +335,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E14: the hosted orchestrator's own session writes no files
 
+- Verdict: `not full access`: the limit is on what its own session runs in its virtual machine, not on an action of its person on the platform.
 - Blocks: file tools that write, questions and most platform tools inside the session of the hosted orchestrator.
 - What stays possible: the commands of its person through its own tools, but for those ADR-1528 section 3 keeps with the person.
 - Local agent: it works on the person's computer, where the platform sets no such limit.
@@ -330,6 +345,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E15: a revoked agent gets no keys and no answers
 
+- Verdict: `not full access`: only a revoked or replaced agent is concerned.
 - Blocks: key wraps for a revoked agent, and its device requests, which end `key_unknown`.
 - Decision: [ADR-082](../adr/082-agent-own-identity.md) sections 9.1 and 9.12.
 - Protects: the person from an agent they disconnected.
@@ -337,6 +353,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E16: Telegram messages reach only the hosted orchestrator
 
+- Verdict: `kept for the person today, to be opened`, group D (D12).
 - Blocks: a local agent from receiving the messages of the linked Telegram account.
 - Decision: [ADR-706](../adr/706-telegram-channel-of-the-hosted-orchestrator.md) section 1.
 - Protects: the one conversation that Telegram and the web share.
@@ -344,6 +361,7 @@ E1, E11, E12 and E13 limit an agent with full access most directly, so the rule 
 
 ### E17: an agent's own device gives no assignment in the older core
 
+- Verdict: `not full access`: it concerns agents of the older core, not connected agents.
 - Blocks: `POST /api/assignments` and the reply to an assignment with the token of a device paired to an agent's login; both end `403`.
 - What it concerns: agents of the team file of `src/agent_core`, not the agents connected to the platform.
 - Decision: [DESIGN.md](../../../DESIGN.md) sections 2, 17 and 25.5.

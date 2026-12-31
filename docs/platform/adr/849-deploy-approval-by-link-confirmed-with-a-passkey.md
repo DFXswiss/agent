@@ -12,6 +12,8 @@ Does not change the corrections of 2026-12-14 and 2026-12-21 of [ADR-758](758-th
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, open for the owner's confirmation): a deploy target belongs to the repository at the level of the organization and is released per workgroup by an admin, no longer created by any member who writes to a workgroup (section 4).
 Each released workgroup gets a copy of it sealed with its own key, never one sealed with the organization's key.
 The mailbox, the keys and the approval stay as they are.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 1 to 6 and 10 are superseded where only a person's gesture approves; the hub and the receiving device also accept the own signature of an agent with full access, made with its own listed key and never recorded as the person's gesture.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, B1 to B4).
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

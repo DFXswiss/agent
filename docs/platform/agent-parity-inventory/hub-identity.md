@@ -5,7 +5,7 @@ It is an inventory of the code at commit `1d6cc9537c88efc8e22259d0ece5739630b459
 Paths are relative to `src/agent_hub/`, unless they begin with `docs/`.
 
 The rule it measures against: an agent with full access may do what its user may do with the same rights, and being an agent is by itself no reason for a refusal or a different result.
-[KONZEPT E-49](../KONZEPT.md#e-49) allows a difference only where a written exception names the case and its reason.
+[KONZEPT E-106](../KONZEPT.md#e-106) and [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) allow no exception.
 [KONZEPT E-91](../KONZEPT.md#e-91) and [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) demand the same result for a local agent and the hosted orchestrator.
 
 Covered packages: `http`, `auth`, `agents`, `stepconfirm`, `me`, `users`, `orgs`, `invites`, `platform`, `platformjoin`, `platformkey`, `credentials`, `model_credentials`, `vault`, `mailboxes`, `subscriptions`, `telegram`, `push`, `notifications`, `device`, `vnc`, `hostbridge`, `requests`.
@@ -44,8 +44,8 @@ A comparison with `actor(principal).kind` or `actor(principal).id` also reaches 
 ## Verdicts
 
 - `unintended`: a different result without a written decision that requires the person's own act.
-- `deliberate exception`: a written decision names the case and requires the person's gesture, proof or own act.
-- `not full access`: only an agent without full access is affected.
+- `kept for the person today, to be opened`: an older decision, superseded by ADR-4749, requires the person's gesture, proof or own act; the entry names the group that opens it.
+- `not full access`: only an agent without full access is affected, or one the person revoked or replaced.
 - `attribution`: only the record of who acted differs.
 - `equal`: the code looks at the kind of principal, and the result is the same.
 
@@ -58,7 +58,7 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 - `http/pipeline.py:138` `check_auth`: admits an active agent to every route class of the browser, apart from the two lists of `agents/scope.py`.
   - Verdict: `equal` for every route outside the lists; the lists are D1 to D13.
 - `http/pipeline.py:171` `step_gated` and `http/pipeline.py:388` `_confirm_step`: hold an agent's request on a step of the person until the person confirmed it.
-  - Verdict: `deliberate exception`, D6 to D13; the needless question for three routes is U3.
+  - Verdict: `kept for the person today, to be opened`, D6 to D13; the needless question for three routes is U3.
 - `http/pipeline.py:376`: limits requests per key, with the same number for a session and an agent (`http/limits.py:57`, `http/limits.py:59`).
   - Verdict: `equal`.
 - `http/pipeline.py:401` `_check_lead`: refuses a write on a target that another orchestrator of the same user leads.
@@ -67,11 +67,11 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `auth`
 
 - `auth/register.py:148` `begin` and `auth/register.py:187` `_shape_check`: adding a passkey needs a browser session.
-  - Verdict: `deliberate exception`, D1.
+  - Verdict: `kept for the person today, to be opened`, D1.
 - `auth/approval_passkeys.py:267` `begin`: asks everybody for a fresh assertion of a passkey.
-  - Verdict: `deliberate exception`, D8.
+  - Verdict: `kept for the person today, to be opened`, D8.
 - `auth/recovery.py:229`: the recovery to a new agent is refused for an account with a passkey.
-  - Verdict: `deliberate exception`, D14; the route is anonymous, so no agent with full access is refused by it.
+  - Verdict: `kept for the person today, to be opened`, D14; the route is anonymous, so no agent with full access is refused by it.
 - `auth/sessions.py:36` `end_session`: an agent that ends its session revokes itself, as a browser ends its own session.
   - Verdict: `equal`; each caller ends its own access.
 - `auth/sessions.py:67` `renew_session`: changes nothing for an agent, whose key has no end to extend.
@@ -80,19 +80,19 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `agents`
 
 - `agents/scope.py:62` `EXCEPTIONS`: refuses six routes to every agent.
-  - Verdict: `deliberate exception`, D1 to D5.
+  - Verdict: `kept for the person today, to be opened`, D1 to D5.
 - `agents/scope.py:80` `ORCHESTRATOR_EXCEPTIONS`: nineteen steps of the person.
-  - Verdict: `deliberate exception`, D6 to D13.
+  - Verdict: `kept for the person today, to be opened`, D6 to D13.
 - `agents/routes.py:246` `_confirm`, `agents/store.py:395` `confirm` and `agents/store.py:473` `_check_session`: refuse an agent of an account with a passkey as the confirmer of a further agent.
-  - Verdict: `deliberate exception`, D6.
+  - Verdict: `kept for the person today, to be opened`, D6.
 - `agents/orchestrator.py:215` `_owned`, called by `request` (`agents/orchestrator.py:294`): refuses an agent that asks to make a session a main orchestrator.
-  - Verdict: `deliberate exception`, D7.
+  - Verdict: `kept for the person today, to be opened`, D7.
 - `agents/orchestrator.py:503` `store_handover`: refuses an agent that hands a session its orchestrator access.
-  - Verdict: `deliberate exception`, D7.
+  - Verdict: `kept for the person today, to be opened`, D7.
 - `agents/orchestrator.py:215` `_owned`, called by `view` (`agents/orchestrator.py:249`): refuses an agent that only reads the state of the same step.
   - Verdict: `unintended`, U1.
 - `agents/hosted.py:249` `skip_gesture`: the pairing of the hosted orchestrator needs the person's browser session and no extra gesture.
-  - Verdict: `deliberate exception`, part of D6.
+  - Verdict: `kept for the person today, to be opened`, part of D6.
 - `agents/identity.py:140` `apply_batches`: refuses entries that invite or that make an admin inside a confirmation or a conversion.
   - Verdict: `equal`; the browser gets the same refusal there.
 - `agents/store.py:601` `convert`: converts an agent paired before ADR-082, only for an account with a passkey.
@@ -101,9 +101,9 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `stepconfirm`
 
 - `stepconfirm/gate.py:255` `admit`: answers `403 confirmation_required` until the person confirmed exactly this request.
-  - Verdict: `deliberate exception`, D6 to D13, and U3 for three of the routes.
+  - Verdict: `kept for the person today, to be opened`, D6 to D13, and U3 for three of the routes.
 - `stepconfirm/routes.py` and `stepconfirm/person.py`: listing and declining are open to an agent, confirming is not.
-  - Verdict: `deliberate exception`, D3.
+  - Verdict: `kept for the person today, to be opened`, D3.
 
 ### `me`
 
@@ -113,9 +113,9 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `orgs` and `invites`
 
 - `orgs/routes.py:504` `admin_gate`, also called by `invites/routes.py:77`: the hosted orchestrator needs the person's confirmation for an entry that makes an admin.
-  - Verdict: `deliberate exception`, D15.
+  - Verdict: `kept for the person today, to be opened`, D15.
 - `orgs/routes.py:518` `_trust_gate`: the confirmation of an organization needs the person's confirmation.
-  - Verdict: `deliberate exception`, D16.
+  - Verdict: `kept for the person today, to be opened`, D16.
 - `orgs/append.py:97` `browser_refuses`: refuses invitations and device joins on the log route.
   - Verdict: `equal`; it does not look at who asks.
 - `orgs/append.py:171` `authored`: an entry is signed by the agent or, for a user, by the user.
@@ -124,13 +124,13 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `credentials` and `subscriptions`
 
 - `credentials/orgkas.py:116` `admit`, used by `credentials/routes.py:782`, `:802`, `:846` and `:896`: refuses the hosted orchestrator the organization's mail provider login (KAS).
-  - Verdict: `deliberate exception`, D17.
+  - Verdict: `kept for the person today, to be opened`, D17.
 - `credentials/routes.py:860` `reveal_org_kas`: refuses every agent with its own identity, also a local one.
-  - Verdict: `deliberate exception`, D18.
+  - Verdict: `kept for the person today, to be opened`, D18.
 - `subscriptions/orgowned.py:899` `_open_rotation`, used by `subscriptions/routes.py:1879`, `:1914` and `:1944`: refuses the hosted orchestrator the rotation of an organization's key while the organization holds that login.
-  - Verdict: `deliberate exception`, D17.
+  - Verdict: `kept for the person today, to be opened`, D17.
 - `subscriptions/routes.py:1611`: leaves that login out of the list for the hosted orchestrator, inside a `200` answer and without a word about it.
-  - Verdict: `deliberate exception`, D17.
+  - Verdict: `kept for the person today, to be opened`, D17.
 - `credentials/routes.py:315` and `credentials/routes.py:346`: refuse the documents of the orchestrators' mission, or leave them out of the list, for `session_agent` alone.
   - Verdict: `not full access`; a local agent and the hosted orchestrator read and write them.
 - `credentials/routes.py:327` `user_author`: names the agent as author of a record and checks its certificate.
@@ -141,9 +141,9 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `vnc`, `terminal` and `requests`
 
 - `vnc/routes.py:81` `require_computer`, called by `requests/routes.py:210`: refuses `vnc.open` of an agent paired to a session, also of the hosted orchestrator.
-  - Verdict: `deliberate exception`, D19.
+  - Verdict: `kept for the person today, to be opened`, D19.
 - `vnc/routes.py:75` `holder` and `vnc/routes.py:88` `client_row`: an agent joins only the screen it asked for itself.
-  - Verdict: `deliberate exception`, D20.
+  - Verdict: `kept for the person today, to be opened`, D20.
 - `terminal/routes.py:65` `client_side`: compares the user of the request, not the key that signed it.
   - Verdict: `equal`.
 - `requests/store.py:627`: checks the signature of an agent under the agent's key and the right of its user.
@@ -152,7 +152,7 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `hostbridge`
 
 - `hostbridge/service.py:350` `require_personal`: refuses the hosted orchestrator the switch, the work and the releases of the laptop bridge.
-  - Verdict: `deliberate exception`, D21.
+  - Verdict: `kept for the person today, to be opened`, D21.
 - `hostbridge/routes.py:118` `_agent`: refuses the browser of the person, because only the agent tool on the laptop serves the bridge.
   - Verdict: `equal` for this inventory; the restriction is on the person's side.
 
@@ -172,9 +172,9 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 - `log/state.py:188` `acting`: gives an agent every right of its user, among them the admin's.
   - Verdict: `equal`.
 - `log/verify.py:575` `_agent_add`: an agent adds itself, never another agent.
-  - Verdict: `deliberate exception`, part of D6.
+  - Verdict: `kept for the person today, to be opened`, part of D6.
 - `log/wraps.py:88` `anchored` and `log/wraps.py:113` `cred_readers`: a membership joined through an agent loses its consent when that agent is revoked.
-  - Verdict: `deliberate exception`, D22.
+  - Verdict: `not full access`, D22: only a revoked agent is concerned.
 - `log/wraps.py:113` `cred_readers` and `wraps/catchup.py:94` `catch_up`: an agent reads and fills what its user reads and fills.
   - Verdict: `equal`.
 - `events/store.py:510`: stores `author_kind` `agent` and the agent's ID as author, and the user as the actor of the audit row.
@@ -222,14 +222,14 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 - What the code does: while the feature `step_confirmation` is on, an agent of an account with a passkey gets `403 confirmation_required`; after the person confirmed, the repeated request reaches a handler that refuses every such agent.
 - Effect: the person opens the web page and gives a passkey gesture, and the agent still gets a bare `403 forbidden`.
 - Note: ADR-1750 section 5 records that the handler's answer stays the same after the confirmation.
-  It does not say why the person is asked first, and the refusal itself remains deliberate (D6 and D7).
-- Smallest repair: the gate refuses an agent of an account with a passkey on these three routes at once, with a reason that names the person's own step, and stores no confirmation.
-- What stays: no agent gains a step by this; only the useless question to the person goes.
+  It does not say why the person is asked first; the refusal itself is to be opened (D6 and D7).
+- Repair: group A opens the three routes to the agent's own signature (ADR-4749 A1 and A3), and the question to the person goes with it.
 
-## Deliberate exceptions
+## Kept for the person today, to be opened
 
 Each entry has four facts: what it blocks, which decision set it, what it protects, and what would change without it.
-None of them is proposed for removal.
+Each names the group and the entry of ADR-4749 section 4 that opens it.
+D22 is the one entry that stays: it protects against a revoked agent and restricts no active one.
 
 D6 to D13 are the entries of `ORCHESTRATOR_EXCEPTIONS`.
 While the feature `step_confirmation` is on, a local agent and the hosted orchestrator of an account with a passkey both need the person's confirmation of exactly that request.
@@ -238,6 +238,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D1: adding a passkey
 
+- Group: A (A4).
 - Place: `agents/scope.py:63` and `:64`, `auth/register.py:148` and `:187`.
 - Routes: `POST /v1/passkeys/register/begin` and `POST /v1/passkeys/register/finish`.
 - Blocks: every agent, from creating a passkey of the account.
@@ -247,6 +248,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D2: the assertion before a new recovery code
 
+- Group: A (A6).
 - Place: `agents/scope.py:65`.
 - Route: `POST /v1/me/recovery/begin`.
 - Blocks: every agent, from starting the passkey assertion.
@@ -256,6 +258,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D3: confirming a step of the person
 
+- Group: A (A10).
 - Place: `agents/scope.py:67`.
 - Route: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`.
 - Blocks: every agent, from confirming its own or another agent's step.
@@ -265,6 +268,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D4: approving a release of this repository
 
+- Group: B (B1).
 - Place: `agents/scope.py:69`.
 - Route: `POST /v1/workgroups/{wg}/release-approvals`.
 - Blocks: every agent, from giving the approval that orders the merge and the rollout.
@@ -274,6 +278,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D5: the pass of the web page to a screen
 
+- Group: D (D1).
 - Place: `agents/scope.py:74`.
 - Route: `POST /v1/vnc/{request}/passes`.
 - Blocks: every agent, from getting the one-time pass to a screen the person's page opened.
@@ -283,6 +288,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D6: confirming and revoking agents
 
+- Group: A (A1 and A2).
 - Place: `agents/scope.py:81` to `:83`, `agents/routes.py:246`, `agents/store.py:395` and `:473`, `agents/hosted.py:249`, `log/verify.py:575`.
 - Routes: `POST /v1/me/agents`, `DELETE /v1/me/agents` and `DELETE /v1/me/agents/{agent_id}`.
 - Blocks: the confirmation of a further agent for every agent of an account with a passkey, also after the person's confirmation; the revocations until the person confirmed them.
@@ -292,6 +298,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D7: making a session a main orchestrator
 
+- Group: A (A3).
 - Place: `agents/scope.py:111` and `:115`, `agents/orchestrator.py:215` and `:503`.
 - Routes: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover`.
 - Blocks: every agent, also after the person's confirmation.
@@ -301,6 +308,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D8: passkeys and approval keys of the account
 
+- Group: A (A5) and B (B2).
 - Place: `agents/scope.py:85` to `:91`, `auth/approval_passkeys.py:267`.
 - Routes: `DELETE /v1/passkeys/{credential_id}`, `POST /v1/me/approval-passkeys/register/begin`, `POST /v1/me/approval-passkeys/register/finish` and `DELETE /v1/me/approval-passkeys/{credential_id}`.
 - Blocks: the four steps until the person confirmed; adding a key also needs the person's authenticator.
@@ -310,6 +318,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D9: deploy targets and their signatures
 
+- Group: B (B3 and B4).
 - Place: `agents/scope.py:93` and `:95`.
 - Routes: `POST /v1/workgroups/{wg}/deploy-targets` and `POST /v1/deploy-targets/{id}/signatures`.
 - Blocks: both writes until the person confirmed.
@@ -319,6 +328,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D10: key bundles and the rotation of the account's key
 
+- Group: A (A6 and A7).
 - Place: `agents/scope.py:97` and `:99`.
 - Routes: `PUT /v1/me/bundles/{slot}` and `POST /v1/me/credentials/rotate`.
 - Blocks: both writes until the person confirmed, among them a new recovery code.
@@ -328,6 +338,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D11: the owner's confirmation of a held message, mail or session
 
+- Group: A (A11).
 - Place: `agents/scope.py:101` and `:103`.
 - Routes: `PUT /v1/vault/items/{id}/confirmations/{operation}` and `PUT /v1/vault/items/{id}/vm/sessions/{session}`.
 - Blocks: both decisions until the person confirmed.
@@ -337,6 +348,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D12: the settings of those confirmations
 
+- Group: A (A12).
 - Place: `agents/scope.py:105` to `:109`.
 - Routes: `PUT /v1/vault/items/{id}/vm`, `PUT /v1/vault/items/{id}/send` and `PUT /v1/mailboxes/{id}/write`.
 - Blocks: the three settings until the person confirmed.
@@ -346,6 +358,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D13: an act on GitHub as the person
 
+- Group: C (C1).
 - Place: `agents/scope.py:113`; the refusal is in `personacts/routes.py:121`, outside this part.
 - Route: `POST /v1/orgs/{org}/person-acts`.
 - Blocks: the act until the person confirmed it, always, and for an account without a passkey altogether (`human_only`).
@@ -355,6 +368,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D14: recovery to a new agent of an account with a passkey
 
+- Group: A (A6).
 - Place: `auth/recovery.py:229`.
 - Route: `POST /v1/recovery/finish` with `agent`.
 - Blocks: whoever holds the recovery code, from pairing a new agent directly to such an account.
@@ -364,15 +378,17 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D15: a new admin, asked by the hosted orchestrator
 
+- Group: A (A8).
 - Place: `orgs/routes.py:504` `admin_gate`.
 - Routes: `POST /v1/orgs/{org}/log` and `POST /v1/orgs/{org}/invites`, for an entry that makes an admin.
 - Blocks: the hosted orchestrator until the person confirmed; `403 human_only` where no confirmation is possible.
-- Decision: ADR-1528 section 3, and ADR-1750 section 5, which keeps the difference to a local agent on purpose.
+- Decision: ADR-1528 section 3, and ADR-1750 section 5, which kept the difference to a local agent on purpose.
 - Protects: the organization, because an admin has every right in it and reads its key.
 - Without it: the hosted orchestrator could make an admin alone, as a local agent can today.
 
 ### D16: confirming an organization
 
+- Group: A (A9).
 - Place: `orgs/routes.py:518` `_trust_gate`.
 - Route: `POST /v1/orgs/{org}/log` with a `trust` entry.
 - Blocks: an agent until the person confirmed; with the feature off only an agent paired to a session.
@@ -382,6 +398,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D17: the organization's KAS login and the hosted orchestrator
 
+- Group: D (D6).
 - Place: `credentials/orgkas.py:116`, `subscriptions/orgowned.py:899` and `subscriptions/routes.py:1611`.
 - Routes: `GET`, `PUT` and `DELETE /v1/orgs/{org}/kas`, `POST /v1/orgs/{org}/kas/move`, and the list `GET /v1/orgs/{org}/subscriptions`.
 - Routes of the rotation: `POST /v1/orgs/{org}/credentials/rotate`, `POST /v1/orgs/{org}/credentials/rotations/{id}/records` and `POST /v1/orgs/{org}/credentials/rotations/{id}/finish`.
@@ -392,6 +409,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D18: showing the organization's KAS password
 
+- Group: D (D5).
 - Place: `credentials/routes.py:860` `reveal_org_kas`.
 - Route: `POST /v1/orgs/{org}/kas/reveal`.
 - Blocks: every agent with its own identity, local and hosted, with `403 human_only`.
@@ -402,6 +420,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D19: opening a screen from a session
 
+- Group: D (D3).
 - Place: `vnc/routes.py:81` `require_computer`, called by `requests/routes.py:210`.
 - Route: `POST /v1/device-requests` with the kind `vnc.open`.
 - Blocks: the hosted orchestrator with `403 human_only`; a local agent is admitted.
@@ -411,6 +430,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D20: a screen somebody else asked for
 
+- Group: D (D2).
 - Place: `vnc/routes.py:75` and `:88`.
 - Route: `GET /v1/vnc/{request}`.
 - Blocks: an agent, from joining a screen the person's web session or another agent opened.
@@ -420,6 +440,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D21: the laptop bridge
 
+- Group: D (D4).
 - Place: `hostbridge/service.py:350` `require_personal`.
 - Routes: `PUT /v1/me/host`, `POST /v1/me/host/poll`, `POST /v1/me/host/answer` and `PUT /v1/workgroups/{wg}/host`.
 - Blocks: the hosted orchestrator with `403 personal_agent_only`; a local agent is admitted.
@@ -429,6 +450,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D22: a membership joined through an agent that was revoked
 
+- Verdict: `not full access`; no group opens it, because it restricts no active agent.
 - Place: `log/wraps.py:88` `anchored` and `log/wraps.py:97` `unconfirmed`.
 - Routes: every route that stores or lists wraps of the account's key, such as `POST /v1/wraps` and `GET /v1/orgs/{org}/catch-up`.
 - Blocks: after the revocation, that organization's devices get no new credential key of the user until the membership is confirmed; an active agent is not affected.

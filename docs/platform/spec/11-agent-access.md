@@ -453,16 +453,25 @@ classes `browser` and `agent` (and on anonymous routes), with the user's rights 
 query.
 Equality is the default for routes added later; rule [E-49](../KONZEPT.md#e-49) makes it binding for rights and
 attribution too, also for an agent with its own identity (§5.6).
-Exceptions (one list, each with its reason; only what needs
-the user's authenticator): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
+
+**Never less than the person** ([E-106](../KONZEPT.md#e-106), [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+An agent with full access is never refused, limited, delayed or silently ignored where its user is not, and being an agent is never by itself a reason for another result.
+The same action has the same effect, also in what the hub accepts, keeps and applies afterwards.
+No command sends the user to the web page for something it was asked to do, and none reports success when a part of its effect was refused.
+There are no exceptions.
+The agent has exactly its user's rights and never more; a revoked or replaced agent has none, and a session without full access keeps its limits.
+Where a step is a WebAuthn gesture, the hub and any device that verifies the approval accept the agent's own signature instead, made with its key under full access; nobody copies a passkey, imitates a gesture or records an agent's act as the user's own gesture.
+**What this specification still keeps for the person describes the built state, not a permission**: here, in the sections 4, 5, 8, 11 and 11a and in every other specification such a step is a defect, listed with the group that opens it in ADR-4749 section 4.
+
+The routes the gate still refuses to every agent (`EXCEPTIONS`, one list; each a defect to be opened, ADR-4749 A4, A6, A10, B1 and D1): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
 passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
 `PUT /v1/me/bundles/recovery` and its signed request as the proof).
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
 Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`).
-`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
-A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is never an agent's own.
+`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other route of this list.
+A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is not an agent's own yet, a defect to be opened (ADR-4749 C1).
 An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `request` null, an entry of `ORCHESTRATOR_EXCEPTIONS`), the person confirms exactly it, and their browser signs the device request `github.person_act`; without that confirmation the hub answers `403 forbidden` (`human_only`).
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
@@ -482,7 +491,7 @@ passkey removal, identity bundles, the recovery code, listing and revoking agent
 The orchestrator acts only through these controlled interfaces (the agent tool and the API, signed with its own key,
 checked and audited by the hub); there is no side path around checks and audit (ADR-056 §4).
 
-With ADR-563 §10.5 (AUTH-07) the exceptions read: the WebAuthn ceremonies need an authenticator (a property of the
+With ADR-563 §10.5 (AUTH-07), superseded by E-106 for an agent with full access, these refusals read: the WebAuthn ceremonies need an authenticator (a property of the
 passkey method; the tool opens the browser), and `POST /v1/me/agents` needs a fresh proof of a sign-in method of the
 account, which a delegated agent key never is – the same rule for every account, without a check on passkeys.
 An
@@ -491,7 +500,7 @@ session.
 
 **Local agents and the hosted orchestrator** ([E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)).
 For the same user, every platform action is available alike to a locally connected agent, whatever program runs it, and to the hosted orchestrator (§11a), with the same capabilities, scope, approval requirements and results.
-The connection origin alone never grants or denies a platform action, and the exceptions above bind both sides alike.
+The connection origin alone never grants or denies a platform action, and the refusals above, as long as they are built, bind both sides alike.
 Where this specification still keeps a step from one side (§11a, ADR-1528 sections 2 to 4), that is an implementation gap of ADR-1750 section 4, not an exception.
 
 **Several orchestrators of one user** (ADR-2807, `agent_hub.orchestration`, `contracts/changes/ORCHESTRATOR-CLAIM.md`).
@@ -502,6 +511,7 @@ The write's own transaction judges the lead once more under the audit lock, so a
 A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
+That a named agent is held back where its user is not is a defect to be opened (ADR-4749 D13).
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
 There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
 
@@ -521,6 +531,7 @@ A used-up model quota, credit or cost bound stops the passes: `mission passes sh
 An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
+It is the built state and superseded by E-106: the groups A to C of ADR-4749 open each of these steps to the agent's own signature.
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
 These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
@@ -642,6 +653,7 @@ source, the hub's registered routes and the tool's parser of the same checkout a
 section or route of the web client has no row, when a route the browser calls has no `done` row (or only `n/a` and
 `pending` rows with their reason), when a `done` row names a command the tool lacks, or when a command has no example
 in the agent guide.
+A command counts only with the same effect as the action in the web client (E-106); the guards of [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 3 prove the effect, this test proves only that the command exists.
 `agent-platform api <METHOD> <path> [--body <json>|-]` sends any signed request and prints the
 verified answer; it is a fallback, not the way for any action of the web client.
 One row per command group (the
@@ -1660,8 +1672,7 @@ The end-to-end scenarios of the agent access are E2E-49 and E2E-50 (`07-testing.
 are other scenarios).
 Everything else below is part of this package.
 
-Hub: resolver, route parity (every registered user route admits an active agent, the exception list exactly the
-WebAuthn ceremonies and `POST /v1/me/agents`), an agent cannot confirm a pairing, a second pairing leaves the first
+Hub: resolver, route parity (every registered user route admits an active agent, the refused routes exactly `EXCEPTIONS` of §6 until they are opened), the same effect as the person for every writing route (ADR-4749 section 3), an agent cannot confirm a pairing, a second pairing leaves the first
 active (two `confirmed`/`active` rows, also under concurrent confirmations; an agent entry without `alongside`
 refused with `client_outdated`, an `alongside` batch refused with `peer_outdated` while a device lacks
 `log.agents_alongside`, ADR-432), notifications of account-changing agent actions, per-source limit, pairing life cycle, gesture

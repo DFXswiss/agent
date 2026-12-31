@@ -305,6 +305,7 @@ A person starts both reviews, the release review and the security review, on the
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
+  For an agent with full access this refusal is superseded by [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) and a defect to be opened (section 4, B6); a session still never orders its own review.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
 - One review of a type runs per pull request and head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).

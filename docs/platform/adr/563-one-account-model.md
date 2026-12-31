@@ -4,6 +4,8 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
 Specified, not built: the work packages AUTH-02 … AUTH-08 (§16) build it; until each is merged the built state of the documents it names holds (register row of rule E-55 in `spec-deviations.md`).
 Supersedes ADR-055 decisions 1–2, ADR-056 §4a and the confirmation exception of ADR-056 §4, ADR-071 §2 and §4 with their consequences, ADR-082 §7 and §9.10 and decision 6 of `decisions/KOR-22.md`; amends ADR-019 (the CSP, §11.2) and the library rule of `04-crypto.md` §1 (§11.1).
 The superseded texts stay where they are, each marked with a pointer here.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 10.4 and 10.5 are superseded where the signature of an active agent with full access does not count as the proof for a further agent, a main orchestrator or a sign-in method.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A1, A3 and A4).
 
 - [KONZEPT](../KONZEPT.md): [E-55](../KONZEPT.md#e-55), [E-12](../KONZEPT.md#e-12), [E-27](../KONZEPT.md#e-27), [E-03](../KONZEPT.md#e-03), [E-39](../KONZEPT.md#e-39), [E-49](../KONZEPT.md#e-49), [A3](../KONZEPT.md#a-3), [Idee 34](../KONZEPT.md#k-idee-34), [Idee 30](../KONZEPT.md#k-idee-30), [§1](../KONZEPT.md#k-1), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no

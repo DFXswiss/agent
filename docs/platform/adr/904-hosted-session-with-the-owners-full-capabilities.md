@@ -15,6 +15,8 @@ work VMs" - and with it [E-37](../KONZEPT.md#e-37), on which that rejection rest
 [E-08](../KONZEPT.md#e-08) that the work VM holds no credentials - for masked environment and per-item plain values in
 a work VM (section 3, question 3); and [ADR-098](098-working-modes.md) §5 for messages the owner's sessions send as the
 owner (question 8).
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 4 and decisions 8 and 9 are superseded where they keep the laptop bridge, the approval of a held message, mail or session, or the settings of those approvals for the person against their own agent with full access.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A11, A12 and D4).
 
 - [KONZEPT](../KONZEPT.md): [E-74](../KONZEPT.md#e-74), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-08](../KONZEPT.md#e-08), [E-11](../KONZEPT.md#e-11), [E-72](../KONZEPT.md#e-72), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [A7](../KONZEPT.md#a-7), [§2 Punkt 3](../KONZEPT.md#k-2-b3)
 - Deviates from DESIGN.md: no
