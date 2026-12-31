@@ -192,8 +192,8 @@ a waiting session, whose order may stay as it is (`agent_hub.models.occasions.ou
 defined there alone; here `product` gives the free quota, `agent_hub.models.assigned` the sessions that count, `share`
 the value compared and `order_key` the order, for every place that chooses a subscription. Candidates are the further
 subscriptions the one rule releases for the organization (`agent_hub.subscriptions.shared.released_in`); a token file
-of a device is none (ADR-538, amended 2026-12-27): a session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
-its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
+of a device is none (ADR-538, amended 2026-12-27): a session whose order still names one (`FILE`) gets a new order by
+the same walk (`_former`). Each excluded one keeps its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
 verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
 reported the record's token expired or refused, its renewal refused, or a login that never completed, `LOGIN_CAUSES`,
 `hub.subscription_need`; or the session ran on a token file), `blocked` and `deferred` (a central limit), `used_up`
@@ -548,7 +548,7 @@ def walk(
     free subscriptions, no paid access. `ended(step)`: an access whose record no step here reads bars the step in the
     same way (`Reader.ended`); asked only for a step no own access bars already."""
     out = Outcome()
-    own = pool_used_up = refused = False
+    own = pool_used_up = refused = brief = False
     for step in plan(preference, family):
         if logs and not combinations.logs_permitted(family_of(step, family), KIND_OF[step]):
             # marked only for a step that would serve the session: one no access serves gets no access, never "used up"
@@ -587,10 +587,9 @@ def walk(
         else:
             found = look(step)
             used_up = _take(out, step, found)
-            if found.brief:
-                break  # a short refusal of this session moves nobody to paid access (ADR-818, 2026-12-31)
             pool_used_up = pool_used_up or (step == OPERATOR and used_up)
-        if out.found is not None:
+            brief = found.brief  # a short refusal of this session moves nobody to paid access (ADR-818, 2026-12-31)
+        if brief or out.found is not None:
             break
     return out
 

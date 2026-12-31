@@ -2685,10 +2685,10 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     `SessionAccess.tsx`). A session that waits does not run on the subscription its order names: the sentence says
     why it waits on it (`WAITS_ON`). One decided without a figure says so. Every other one names the free quota and the
     sessions the hub counted, and what of the two decided by the hub's statement: the sessions (`in_flight`), the quota
-    (`most_free`), or neither - the session keeps its subscription. Without a chosen subscription the sentence is the one of the access
-    kind (`_kind_text`). The chosen subscription is named as `list` names it (`_candidate`), one without a name as
-    the page names it (`decision.unnamed`); a stored address of an undecodable token has its reason behind it
-    (`subaddresses.fallback_mark`), which the page does not say."""
+    (`most_free`), or neither - the session keeps its subscription. Without a chosen subscription the sentence is the
+    one of the access kind (`_kind_text`). The chosen subscription is named as `list` names it (`_candidate`), one
+    without a name as the page names it (`decision.unnamed`); a stored address of an undecodable token has its reason
+    behind it (`subaddresses.fallback_mark`), which the page does not say."""
     if chosen is None:
         return _kind_text(found)
     # its address with its own name in brackets, as the page (`fullName`, owner order of 2026-12-23); a token file by

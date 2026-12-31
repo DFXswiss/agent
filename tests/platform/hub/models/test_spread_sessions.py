@@ -196,8 +196,13 @@ def test_a_hundred_sessions_spread_over_ten_subscriptions_and_leave_a_used_up_on
         occasions.review(keys.hub)
         assert _orders(keys) == moved
 
-    # one after the other is used up, each for another time: as long as one is free, no session waits
-    refused, releases = {*wave, crowded}, [ends]
+    _use_up_one_by_one(keys, left, {*wave, crowded}, ends, alone)
+
+
+def _use_up_one_by_one(keys: Keys, left: dict[str, float], refused: set[str], ends: datetime, alone: int) -> None:
+    """The end of the test above. One after the other of `left` is used up, each for another time: as long as one is
+    free, no session waits. `refused`: the sessions refused before; `ends`: the release of the one used up before."""
+    releases = [ends]
     waits = {key: 3 * 3600 + 600 * place for place, key in enumerate(left)}
     soonest = list(left)[3]
     waits[soonest] = 2 * 3600
