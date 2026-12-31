@@ -187,10 +187,22 @@ def turn(connection: Any) -> int:
     return int(connection.execute(TURN).fetchone()[0])
 
 
+_FIRST: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('covered_pull:' || %s::uuid || ':' || %s, 0))"
+)
+"""The place of a pull request the hub does not hold yet, held to the end of the transaction (`found`)."""
+
+
 def found(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     """The stored values of a pull request, its row held to the end of the transaction; None for one the hub does not
-    hold, of which nothing is held: a writer that then adds it meets the other writer at the unique key of `_PUT`."""
+    hold. There is no row to hold then, so the caller holds the pull request's place instead (`_FIRST`) and looks
+    again: of two writers that both found nothing, a delivery and a read of GitHub, the second waits here for the
+    first, then finds its row with its `generation` and decides with it, instead of writing its own older answer over
+    it at the unique key of `_PUT`. Two statements more, only for a pull request the hub does not hold."""
     row = connection.execute(_FOUND, (repo.id, number)).fetchone()
+    if row is None:
+        connection.execute(_FIRST, (repo.id, number))
+        row = connection.execute(_FOUND, (repo.id, number)).fetchone()
     return None if row is None else dict(zip(_VALUES, row, strict=True))
 
 

@@ -70,6 +70,7 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The listener of every hub process wakes its job `webhooks.relay` (`agent_hub.jobs.wake`), which begins its pass at once, with its order, its transaction per delivery, its lock and its position as before, for the core repositories too.
   A rolled back transaction announces nothing, an announcement the bus could not send is sent again, and a gap of the listener wakes the relay as well.
   The relay's pass every second stays, only as the safety net for an announcement that was lost.
+  The announcements of many deliveries are one wake-up and a pass hands on at most 500 deliveries, so a full pass begins the next one itself at once, until a pass is not full (`run_job` in `src/agent_hub/webhooks/relay.py`); between two passes the runner's slot is free for the other jobs, and a failed pass wakes nothing.
   Nothing of the relay, no settlement and no read of GitHub runs inside the webhook's request.
 - In the transaction of the relayed delivery the repository becomes `archived`, or `covered` again and due for a reading at once, and the stored row of the repositories outside the figures is brought up to date.
 - At the end of that pass, after its last delivery is handed on and outside every delivery's transaction, the figures of each organization of which a repository changed are settled once, however many deliveries of the pass changed it, and its browsers get the frame `pulls` of the live connection.

@@ -638,6 +638,34 @@ def test_an_archive_state_the_job_corrects_is_logged_as_a_defect_of_the_event_pa
     assert len(corrections(caplog)) == 2
 
 
+def test_a_state_a_delivery_wrote_while_the_job_s_pass_ran_is_no_lost_event(
+    covered: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4657 (hint): the job logged a correction before its write, so a delivery that archived the
+    repository after the pass had read its row was named a lost event, although the write then left the row to the
+    delivery. The line is logged only for a row the pass wrote. Red before: one line."""
+    name = "second-org/app"
+    caplog.set_level(logging.WARNING, logger="agent_hub.pulls")
+    covered.facts = {name: fact(github_id=71)}
+    covered.pass_()
+    assert covered.states()[name] == "covered"
+    read = repos._rows
+
+    def then_told(connection: Any, org_id: Any) -> Any:
+        rows = read(connection, org_id)  # the pass has read the row; now the delivery arrives and commits its word
+        payload = {"repository": {"id": 71, "full_name": name}}
+        assert delivery.repository_told(connection, "archived", payload, covered.clock(), covered.clock())
+        return rows
+
+    monkeypatch.setattr(repos, "_rows", then_told)
+    covered.facts[name] = fact(github_id=71, archived=True)  # the list says the same as the delivery
+    covered.pass_(60)
+    monkeypatch.setattr(repos, "_rows", read)
+    assert corrections(caplog) == []  # the delivery said it: nothing was lost
+    told = "SELECT archived, archive_told_at IS NOT NULL FROM hub.covered_repo WHERE full_name = 'second-org/app'"
+    assert covered.one(told) == (True, True)
+
+
 def test_the_facts_come_from_the_reader_app_s_scope_without_the_provider(
     covered: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

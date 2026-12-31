@@ -36,7 +36,7 @@ from agent_hub.webhooks import store as webhook_store
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
-from tests.platform.hub.pulls.routes.test_covered_pulls import ask, outside_pass
+from tests.platform.hub.pulls.routes.test_covered_pulls import ask, outside_pass, repository_delivery
 from tests.platform.hub.pulls.routes.test_pull_overview import count, counts_path, get
 
 DAY = 86_400.0
@@ -66,10 +66,10 @@ class Stamped(publish.MemoryPublisher):
         with self._came:
             self._at.clear()
 
-    def came(self, number: int) -> float:
-        """When the frame `pulls` number `number` came, waited for at most `WAIT_SECONDS`."""
+    def came(self, number: int, wait: float = WAIT_SECONDS) -> float:
+        """When the frame `pulls` number `number` came, waited for at most `wait` seconds."""
         with self._came:
-            assert self._came.wait_for(lambda: len(self._at) >= number, WAIT_SECONDS), "the frame `pulls` never came"
+            assert self._came.wait_for(lambda: len(self._at) >= number, wait), "the frame `pulls` never came"
             return self._at[number - 1]
 
     def pulls(self) -> list[dict[str, Any]]:
@@ -182,3 +182,33 @@ def test_a_repository_delivery_reaches_the_page_by_its_own_event(
         "\nfrom the delivery's request to the frame `pulls`:"
         f" archived {archived_ms:.1f} ms, unarchived {unarchived_ms:.1f} ms"
     )
+
+
+def test_more_stored_deliveries_than_one_pass_relays_are_all_handed_on_after_one_wake_up(
+    desk: Desk, seed: CoveredSeed, published: Stamped
+) -> None:
+    """Review 2 of #4657 (the merge blocker): the announcements of many deliveries are one wake-up, and a pass hands on
+    at most `relay.PASS_LIMIT` deliveries, so what a full pass left behind waited for the timed pass. A full pass now
+    begins the next one itself. More than `PASS_LIMIT` deliveries are stored here without an announcement, then one
+    signed delivery through the route is the one wake-up; the timed pass is off and nobody calls the relay. Red before:
+    the first pass ended at `PASS_LIMIT`, and the last delivery's frame never came."""
+    seed.covered_pull(seed.covered(TOOL), 1)
+    hook = {"id": uuid4(), "owner": "example-org", "secret": SECRET, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**hook, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    waiting = relay.PASS_LIMIT + 60
+    for seq in range(1, waiting + 1):
+        repository_delivery(desk, seed, hook["id"], f"example-org/other-{seq}", "edited", seq=seq)
+    position = "SELECT seq FROM hub.github_delivery_relay"
+    assert desk.fleet.rows(position) == [(0,)]  # stored, and nothing began a pass
+    published.clear()
+
+    sent = delivered(desk, "archived")  # stored last, behind more than one pass
+    took_ms = (published.came(1, 120.0) - sent) * 1000
+    assert published.pulls() == [{"org_id": str(desk.scene.org)}]
+    assert desk.fleet.rows(position) == [(waiting + 1,)]  # every one handed on, in two passes
+    assert desk.fleet.rows("SELECT count(*) FROM hub.github_delivery_raw") == [(waiting + 1,)]
+    counts = get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert counts["unreadable"] == [{"name": TOOL, "reason": "archived"}]
+    print(f"\n{waiting + 1} stored deliveries, one wake-up: the last one's frame `pulls` after {took_ms:.1f} ms")

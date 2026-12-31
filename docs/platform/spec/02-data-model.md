@@ -2873,6 +2873,8 @@ The backup exports none of them: a restored hub projects its audit again.
     Since migration `20261231160000_covered_told`: `generation` bigint (>= 0, default 0), the turn of the `pull_request` delivery that wrote the row last, 0 while none did.
     A full read writes its answer only while the number is the one it found when GitHub was asked, since `updated_at` does not tell a delivery from an answer of the same second.
     The sequence `covered_turn` (writer USAGE, the same migration) gives the turns: a delivery takes the next one, and a reconciliation takes one before it asks GitHub for a repository's list, so a list never reopens a row a delivery ended after that list was asked for (`agent_hub.pulls.covered.store.write_unread`); it only grows.
+    A restore sets it to the highest restored `generation` (`TURNS` in `agent_hub.backup.restore`), so the turns of a restored hub stand above every restored row.
+    A writer that finds no row of a pull request holds its place by an advisory lock of the transaction and looks again (`store.found`), so of two first writers the second finds the first one's row and its `generation`.
     No text of a comment or a review and no code is stored (E-67).
     Never deleted; every change is kept in `row_history` (trigger `covered_pull_history`, E-66), except one of `responsible_task`, `changed_at`, `read_at`, `asked_at` or `due_at` alone.
     Exported with its organization.

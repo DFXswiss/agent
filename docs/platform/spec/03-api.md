@@ -5788,6 +5788,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
     nothing that uses the delivery runs in the request: the store transaction announces the stored delivery, the announcement leaves with the commit over the hub's live bus (the channel `hub_deliveries` of `agent_hub.stream.bus`; no statement of the request in a hub process);
     the listener of every hub process then wakes the job `webhooks.relay`, whose timed pass every second is only the safety net for a lost announcement (`agent_hub.webhooks.jobs`, ADR-4518 section 2);
+    a pass that handed on its most, 500 deliveries, begins the next pass itself at once, so more stored deliveries than that never wait for the timed pass;
     the job hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
     a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
     with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;

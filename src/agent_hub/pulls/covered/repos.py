@@ -332,11 +332,12 @@ KEEP: LiteralString = (
     " incomplete_since = CASE WHEN c.state = EXCLUDED.state THEN c.incomplete_since END,"
     " read_error = CASE WHEN c.state = EXCLUDED.state THEN c.read_error END,"
     " read_failure = CASE WHEN c.state = EXCLUDED.state THEN c.read_failure END"
-    " WHERE c.archive_told_at IS NOT DISTINCT FROM EXCLUDED.archive_told_at"
+    " WHERE c.archive_told_at IS NOT DISTINCT FROM EXCLUDED.archive_told_at RETURNING c.full_name"
 )
-"""Write the rows that changed. One that enters another state starts anew: due at once, and counted only after its next
-complete reconciliation. A row a `repository` delivery wrote since the pass read it (`archive_told_at` is no longer what
-the pass saw, `v.told_at`) is left as that delivery wrote it: the next pass decides with its word."""
+"""Write the rows that changed; the names of those it wrote. One that enters another state starts anew: due at once, and
+counted only after its next complete reconciliation. A row a `repository` delivery wrote since the pass read it
+(`archive_told_at` is no longer what the pass saw, `v.told_at`) is left as that delivery wrote it and is not among the
+names: the next pass decides with its word."""
 LOCK: LiteralString = (
     "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('covered_repo:' || %s::uuid, 0))"
 )
@@ -411,8 +412,8 @@ CORRECTED = (
 
 
 def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
-    """Log every archive state of a known repository that this pass takes from the list of the installations; how
-    many. GitHub says it with a `repository` delivery (`delivery.repository_told`), and this comparison is only the
+    """Log every archive state of a known repository that this pass took from the list of the installations, of the
+    rows `found` it wrote (`KEEP`: a row a delivery wrote while the pass ran is none of them); how many. GitHub says it with a `repository` delivery (`delivery.repository_told`), and this comparison is only the
     safety net behind it: a state it has to correct is one no delivery told, a lost event, which is logged as a defect
     of the event path (CONTRIBUTING.md, the hard rule of events, point 6). A repository the hub sees for the first time
     is no correction: no delivery could have told its state before. By GitHub's ID, never by a name."""
@@ -435,11 +436,14 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
-    _corrected(stored, found)
     changed = [_written(row, now) for row in found if stored.get(row.full_name) != row]
+    kept: set[str] = set()
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
-        connection.execute(KEEP, {"org": reach.org_id, "now": now, "rows": rows})
+        wrote = connection.execute(KEEP, {"org": reach.org_id, "now": now, "rows": rows}).fetchall()
+        kept.update(str(row[0]) for row in wrote)
+    # after the write: a row a delivery wrote meanwhile was left to it, so its event was not lost
+    _corrected(stored, [row for row in found if row.full_name in kept])
     return len(changed)
 
 

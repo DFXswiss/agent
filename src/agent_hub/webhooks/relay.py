@@ -50,7 +50,8 @@ shows as the job's errors and, for an owner with open pull requests, after 30 mi
 
 A pass relays at most `PASS_LIMIT` deliveries. The job begins a pass when a delivery is committed (the store
 transaction's announcement wakes it, `agent_hub.webhooks.jobs`) and, as the safety net for a lost announcement, every
-`PASS_SECONDS`. A delivery that is relayed late is
+`PASS_SECONDS`. A full pass begins the next one itself at once (`run_job`), so more stored deliveries than one pass
+relays never wait for the timer. A delivery that is relayed late is
 late for the readers only: the stored row, the answer to GitHub and its 10 seconds do not depend on it.
 """
 
@@ -69,9 +70,11 @@ from agent_hub import github_echo
 from agent_hub.automerge import standing
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
+from agent_hub.jobs import wake as wake_job
 from agent_hub.pulls import frames, handoff, page_link
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
+from agent_hub.stream.bus import RELAY_JOB
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
 
@@ -329,5 +332,10 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
 
 
 def run_job(context: Any) -> None:
-    """The job `webhooks.relay`: one pass."""
-    drain(context)
+    """The job `webhooks.relay`: one pass. A full pass may have left stored deliveries behind, and the announcements of
+    many deliveries are one wake-up, so it begins its next pass itself, at once and without the timer (`wake`: kept
+    while this pass runs), until a pass is not full. Between two passes the runner's slot is free and the passes that
+    wait for one are woken first, so the other jobs run as before. A pass that failed raises here and wakes nothing:
+    its delivery is handed on again by the next announcement or the timed pass, never in a loop without a pause."""
+    if drain(context) >= PASS_LIMIT:
+        wake_job(RELAY_JOB)
