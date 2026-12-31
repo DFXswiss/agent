@@ -13,8 +13,8 @@ state the link's own read stored counts only while its newest read did not fail 
 1a. `pull_late_<cause>`: the hub did not order the review of its head, or start its light checks after a clean Review 1,
    in time - an error of the hub, with its cause (`agent_hub.coordinator.machine.State.late`, from the state of the
    coordinator that leads it at exactly this head for this task; one this hub has no reason for is `silent`);
-1b. `pull_many_rounds`, `pull_job_again`: the pull request does not converge, or the job of its head came again and again
-   without a result (`agent_hub.coordinator.machine.State.repeats`, from the same state);
+1b. `pull_many_rounds`, `pull_job_again`: the pull request does not converge, or the job of its head came again and
+   again without a result (`agent_hub.coordinator.machine.State.repeats`, from the same state);
 2. `pull_draft`: it is a draft;
 3. `pull_conflict`: GitHub's last answer for exactly this head is a conflict (also while a push to the base makes the
    hub ask again);
@@ -246,10 +246,8 @@ def lack(pull: Pull) -> str:
     if not pull.kept:
         return UNREAD
     if pull.late is not None:
-        if f"pull_{pull.late}" in PULL_REPEATS:
-            return f"pull_{pull.late}"
-        code = f"pull_late_{pull.late}"
-        return code if code in PULL_LATE else "pull_late_silent"
+        named = (f"pull_{pull.late}", f"pull_late_{pull.late}")
+        return next((code for code in named if code in PULL_REPEATS + PULL_LATE), "pull_late_silent")
     if pull.draft:
         return "pull_draft"
     if pull.conflict:
@@ -396,7 +394,8 @@ def _columns() -> dict[str, str]:
         " CROSS JOIN LATERAL (SELECT m.driver_state AS state"
         " UNION ALL SELECT m.driver_state -> 'others' -> (r.full_name || '#' || p.number)) s"
         " WHERE m.task_id = k.task AND m.mode = 'coordinator' AND m.state = 'on'"
-        " AND coalesce(s.state ->> 'late', s.state ->> 'repeats') IS NOT NULL AND s.state ->> 'repo' = r.full_name AND s.state ->> 'number' = p.number::text"
+        " AND coalesce(s.state ->> 'late', s.state ->> 'repeats') IS NOT NULL"
+        " AND s.state ->> 'repo' = r.full_name AND s.state ->> 'number' = p.number::text"
         " AND s.state ->> 'head' = p.head_sha LIMIT 1)",
         "ordered": "CASE WHEN d.verdict = 'person' AND d.rules ->> 'stage' = 'feature' THEN"
         f" {orders.COVERING.format(link='l', task='t')} IS NOT NULL END",

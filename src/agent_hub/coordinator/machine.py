@@ -169,8 +169,8 @@ hub leads, such a job is ordered again instead ("A job nobody works on"). Every 
 
 **Rounds that do not end** (ADR-4718). A review job tells the session to repair what the review found and to push, so
 the new head often comes without a job that counts a round. While the hub leads, a head that replaces one whose Review 1
-or Review 2 found defects counts a round as well, once per head and whoever pushed it (`_observed`). `State.total` counts
-the rounds of the whole pull request and survives the job `ask`. From `ROUNDS` of them on the state names it
+or Review 2 found defects counts a round as well, once per head and whoever pushed it (`_observed`). `State.total`
+counts the rounds of the whole pull request and survives the job `ask`. From `ROUNDS` of them on the state names it
 (`State.repeats`), and the first Review 1 of each further head waits with the reason `rounds_pause` for a growing time
 after the head came (`_paused`). The third time a job nobody finished comes again is named the same way. Neither asks a
 person, and neither ever stops the pull request.
