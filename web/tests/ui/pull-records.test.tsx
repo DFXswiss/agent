@@ -240,8 +240,8 @@ describe('the records of the head', () => {
 
   it.each([
     ['not_admin', 'person', 'A person merges it', 'the hub could not confirm that a task of an admin created it'],
-    ['ready_refused', 'person', 'A person merges it', 'GitHub refused to let the hub mark it ready'],
-    ['light_refused', 'person', 'A person merges it', 'GitHub refused to let the hub start the light checks'],
+    ['ready_refused', 'hub', 'The hub merges it once nothing is missing', 'so a person marks it ready'],
+    ['light_refused', 'person', 'A person merges it', 'the hub could not start the light checks'],
     ['no_checks', 'hub', 'The hub merges it once nothing is missing', 'this head has no checks'],
     ['review2', 'hub', 'The hub merges it once nothing is missing', 'the second review is missing or found defects'],
     ['new_code', 'hub', 'The hub merges it once nothing is missing', 'a reason this page does not know yet: new_code'],

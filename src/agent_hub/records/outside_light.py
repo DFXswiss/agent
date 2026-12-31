@@ -25,7 +25,7 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
    (`live.GitHubWriter`, kind `ci_dispatch`) through the provider's role `coordinator` and its existing operation
    `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents` read), only in a repository the
    installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>`, which is audited once
-   and shown on the pull request's page (`outside_write.tell_refused`), or `failed`. When
+   and shown on the pull request's page (`outside_write.settle`), or `failed`. When
    GitHub's answer stopped deciding on the repository after the claim, nothing is sent and the row waits again without
    an outcome (`live.SCOPE_UNKNOWN`, ADR-2842).
 
@@ -219,8 +219,8 @@ def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
         if row is not None:
             outcome = _carried_out(row, writer)
             with transaction(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
-                connection.execute(OUTCOME, (None if outcome == WAIT else outcome, now, row[0], row[8]))
-                outside_write.tell_refused(connection, row[0], records.LIGHT_REFUSED, outcome, now)
+                kept = None if outcome == WAIT else outcome
+                outside_write.settle(connection, OUTCOME, (row[0], row[8]), kept, records.LIGHT_REFUSED, now)
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"

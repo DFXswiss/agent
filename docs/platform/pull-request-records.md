@@ -1056,8 +1056,10 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   The read keeps for it the head branch of the repository itself and the paths of `lifecycle.light_workflows`, at most ten.
   A repository whose trusted file names no light workflows keeps running its workflows on their own triggers.
 - A write that is refused (#4756), for example in a repository the App may only read: the hub does not send it again at that head by itself.
-  The page of the pull request names it instead of a hold of the merge: `ready_refused` for a refused Ready while the pull request is a draft, `light_refused` for a refused start of the light checks while its checks are not green, both with a person as the one who goes on (`store.OUTSIDE_PULL`).
-  It is audited once per write as `pr.merge_held` with the reason `ready_refused:<code>` or `light_refused:<code>` (`outside_write.tell_refused`).
+  The page of the pull request names it instead of a hold of the merge: `ready_refused` for a refused Ready while the pull request is a draft, `light_refused` for a refused start of the light checks while its checks are not green (`store.OUTSIDE_PULL`).
+  A person does that one step, and the page names who merges afterwards as for every other hold (`outside_merge.merger_at`): the hub where it may merge the head by itself.
+  It is audited once per write as `pr.merge_held` with the reason `ready_refused:<code>` or `light_refused:<code>` (`outside_write.settle`).
+  A refused way back to draft is no refused Ready: it is audited as `revert_refused:<code>`, after the Ready and after the comparison alike, and the page does not name it.
 - What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
   The hub checks the switches, the configuration, the provider's tenant and that the installation reaches the repository; GitHub alone checks that the installation holds the write permissions.
 - The merge (#2558): the hub's one merge executor merges such a pull request on the rule and the conditions of a core pull request, never on a list of its own (`agent_hub.records.outside_merge`, migration `20261224121328_pull_record_pull_merge`), and only while the merge executor runs (`merge_executor`).

@@ -429,14 +429,16 @@ def merger(row: Any, repo: str, hold: str) -> str:
 
 
 def merger_of(connection: Any, org: UUID, pull: store.Outside) -> str | None:
-    """`merger` of the hold the page of `pull` shows (`ROW` by its key), None without a hold; a person for a write
-    GitHub refused the hub (`store.WRITE_REFUSED`), without a statement."""
-    if pull.hold is None:
-        return None
-    if pull.hold in store.WRITE_REFUSED:
-        return "person"
-    row = connection.execute(ROW, (org, pull.repo, pull.number)).fetchone()
-    return None if row is None else merger(row, pull.repo, pull.hold)
+    """`merger` of the hold the page of `pull` shows (`merger_at`), None without a hold."""
+    return None if pull.hold is None else merger_at(connection, org, pull.repo, pull.number, pull.hold)
+
+
+def merger_at(connection: Any, org: UUID, repo: str, number: int, hold: str) -> str | None:
+    """`merger` of `hold` for the pull request `number` of `repo` (`ROW` by its key), None without its row. After a
+    write GitHub or the hub's writer refused (`held:ready_refused`, `held:light_refused`) a person does that one step,
+    and the hub merges like any other head it may merge."""
+    row = connection.execute(ROW, (org, repo, number)).fetchone()
+    return None if row is None else merger(row, repo, hold)
 
 
 def _withheld(found: merge_contract.Assessment) -> str:

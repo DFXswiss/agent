@@ -548,11 +548,10 @@ READY_REFUSED, LIGHT_REFUSED = "ready_refused", "light_refused"
 """Why the hub cannot finish a pull request outside the core repositories although nothing else is open: GitHub or the
 hub's own writer refused to mark it ready (`agent_hub.records.outside_write`), or to start its light checks
 (`agent_hub.records.outside_light`), for example because the App may not write there. The hub does not try it again at
-that head, so a person does it."""
-WRITE_REFUSED = frozenset({f"held:{READY_REFUSED}", f"held:{LIGHT_REFUSED}"})
-"""The holds `OUTSIDE_PULL` names for a refused write; none is ever kept as `merge_failure`."""
+that head, so a person does that step; who merges afterwards says `agent_hub.records.outside_merge.merger_at`."""
 _READY_REFUSED: LiteralString = (
-    "state = 'open' AND ready_head = head_sha AND starts_with(ready_outcome, 'refused:') AND facts ->> 'draft' = 'true'"
+    "state = 'open' AND ready_head = head_sha AND starts_with(ready_outcome, 'refused:')"
+    " AND NOT starts_with(ready_outcome, 'refused:revert_') AND facts ->> 'draft' = 'true'"
 )
 _LIGHT_REFUSED: LiteralString = (
     "state = 'open' AND light_head = head_sha AND starts_with(light_outcome, 'refused:')"
@@ -569,8 +568,9 @@ OUTSIDE_PULL: LiteralString = (
 """The row of a pull request outside the core repositories of the organization by `owner/name` in lower case and number
 (one row by the key `pull_record_pull_key`), with why the hub does not merge it and the time of the build that says so:
 only while it is open, for exactly its head and the base GitHub names now (`agent_hub.records.outside_merge`). A refused
-write of exactly its head comes first (`WRITE_REFUSED`), with the time the hub was asked for it: a refused Ready while
-it is a draft, a refused start of the light checks while its checks are not green."""
+write of exactly its head comes first (`held:ready_refused`, `held:light_refused`; neither is ever kept as
+`merge_failure`), with the time the hub was asked for it: a refused Ready while it is a draft, but not a refused way
+back to draft (`refused:revert_<code>`), and a refused start of the light checks while its checks are not green."""
 OUTSIDE_NAMES: LiteralString = "SELECT id, repo FROM hub.pull_record_pull WHERE id = ANY(%s)"
 """`owner/name` of the rows of pull requests outside the core repositories a page of to-dos names (primary key)."""
 REVIEW_RECORDED_OUTSIDE: LiteralString = (

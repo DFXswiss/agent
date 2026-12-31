@@ -24,6 +24,8 @@ repositories"; contracts/changes/PULL-RECORDS-OUTSIDE-HUB.md), check H3e through
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -34,6 +36,8 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import features, github_access
+from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
+from agent_hub.db.pool import transaction
 from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.pulls.graphql import GUARD_FILE
@@ -419,21 +423,68 @@ def refusals_audited(ops: Ops) -> list[tuple[Any, ...]]:
     return [(detail["reason"], detail["merged_by"]) for *_who, detail in rows]
 
 
-def test_a_repository_the_app_may_not_write_to_is_named_once_and_not_tried_again(ops: Ops) -> None:
-    """GitHub refuses the Ready: the page says that a person goes on, the audit names it once, and no later pass sends
-    the write again; out of draft, or at a newer head, the page names it no more."""
+REFUSING = live.WriteRefused("github_403")
+"""GitHub's refusal of a write in a repository the App may only read."""
+
+
+@pytest.mark.parametrize(("admin", "merges"), [(True, "hub"), (False, "person")])
+def test_a_repository_the_app_may_not_write_to_is_named_once_and_not_tried_again(
+    ops: Ops, admin: bool, merges: str
+) -> None:
+    """GitHub refuses the Ready: page and audit name it once, with the one who merges once a person marked it ready (the
+    hub only an admin's), and no later pass sends the write again; out of draft, or at a newer head, the page names it
+    no more."""
     accepted(ops)
+    by_admin(ops, str(ops.desk.rows("SELECT task_id FROM hub.pull_record_pull")[0][0]), admin=admin)
     assert shown(ops) is None
-    refusing = Lifecycle(error=live.WriteRefused("github_403"))
+    refusing = Lifecycle(error=REFUSING)
     assert carried(ops, refusing) == {"refused:github_403": 1}
     assert carried(ops, refusing) == {}
-    assert shown(ops) == ("ready_refused", "person")
-    assert refusals_audited(ops) == [("ready_refused:github_403", "person")]
+    assert shown(ops) == ("ready_refused", merges)
+    assert refusals_audited(ops) == [("ready_refused:github_403", merges)]
     read(ops, {**CLEAN, "draft": False})
     assert shown(ops) is None
     read(ops)
     ops.desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s", NEWER)
     assert shown(ops) is None
+
+
+class NoWayBack(Lifecycle):
+    """The writer whose way back to draft GitHub refuses."""
+
+    def write(self, write: live.Write) -> str | None:
+        if write.kind == "draft_hold":
+            raise REFUSING
+        return super().write(write)
+
+
+def test_a_refused_way_back_to_draft_is_audited_as_that_and_shown_as_no_refused_ready(ops: Ops) -> None:
+    """GitHub marked a newer head ready and refuses the way back: nobody refused the Ready of the decided head."""
+    accepted(ops)
+    assert carried(ops, NoWayBack(answered=NEWER)) == {"refused:revert_github_403": 1}
+    assert shown(ops) is None
+    assert refusals_audited(ops) == [("revert_refused:github_403", "hub")]
+
+
+def test_a_refusal_waits_for_the_audit_lock_before_it_locks_the_row(ops: Ops) -> None:
+    """A registration holds the audit lock when it writes the row. Before, the refusal locked the row first and then
+    waited for the audit lock, so both waited for each other and the refusal could be lost."""
+    accepted(ops)
+    results: list[dict[str, int]] = []
+    job = threading.Thread(target=lambda: results.append(carried(ops, Lifecycle(error=REFUSING))))
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s AND NOT granted"
+    with transaction(ops.hub.pool) as registration:
+        wait_audit_lock(registration)
+        job.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows(waiting, AUDIT_LOCK):
+            assert time.monotonic() < deadline, "the job never waited for the audit lock"
+            time.sleep(0.002)
+        # refused at once where the waiting job holds the row
+        assert registration.execute("SELECT id FROM hub.pull_record_pull FOR UPDATE NOWAIT").fetchall()
+    job.join(timeout=10)
+    assert results == [{"refused:github_403": 1}]
+    assert refusals_audited(ops) == [("ready_refused:github_403", "hub")]
 
 
 UNDECIDED = live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)
