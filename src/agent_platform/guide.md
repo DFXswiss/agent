@@ -3718,6 +3718,7 @@ agent-platform diagnose --task <task_id>
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
 the login of a subscription expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
+A task whose turn the model provider refused is `task_continues` while the platform continues it by itself (at `retry_at`), and `task_needs_person` when somebody has to act; `cause` names the refusal.
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended.

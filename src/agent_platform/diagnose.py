@@ -44,6 +44,10 @@ A running task with a session, the main one or a subagent, that is `resuming` si
 newest transition into it) is `session_resume_stuck` instead of `task_running`, also when no prompt waits: a session its
 device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
 (2026-12-26: three such sessions, and diagnose said `task_running`).
+
+A task whose turn the model provider refused stands still and is no `task_running` either (KONZEPT E-106, ADR-4686):
+`task_continues` while the platform continues it, else `task_needs_person`, each with the `cause`. Both follow the
+hub's attention record and the task's stop (`agent_platform.tasks.provider_stop`); the findings above come first.
 """
 
 from __future__ import annotations
@@ -225,6 +229,27 @@ REASONS |= {
         " session (`agent-platform session stop --session <session_id>`). Before you write to the task again, look at"
         " `agent-platform task queue --task <task_id>`: a prompt listed there still waits; sent again, it would run"
         " twice."
+    ),
+    "task_continues": (
+        "The task waits and does not work now: the platform continues it by itself, at `retry_at` where that is known."
+        " Nothing to do."
+    ),
+    "task_needs_person": (
+        "The task stands still and the platform does not know that it goes on by itself. Look at `agent-platform task"
+        " show --task <task_id>` and write to the task to continue it. While its device is offline (`agent-platform"
+        " device list`) it is unknown whether it still goes on there."
+    ),
+}
+# The next step of a `task_needs_person` whose turn the model provider refused, by the reason of the stop; any other
+# reason gets the step of `REASONS`.
+REFUSED: dict[str, str] = {
+    "model_authentication_failed": (
+        "The model provider refused the login. Whoever owns the subscription signs in to it again (`agent-platform"
+        " claude connect` or `agent-platform program login`); the task then continues by itself."
+    ),
+    "model_billing_error": (
+        "The model provider refused the request for want of credit. Add credit at the provider or connect another model"
+        " access, then write to the task to continue it."
     ),
 }
 TAKING = frozenset({"idle", "suspended", "resuming"})
@@ -492,9 +517,9 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
     return False
 
 
-def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
+def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, Any]:
     """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, else running."""
+    not finish, a turn the model provider refused, else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
@@ -503,10 +528,36 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
         return finding("task", "prompt_undelivered")
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
-    return finding("task", "task_running")
+    return _refused(answer) or finding("task", "task_running")
 
 
-def _task(account: Account, task: str) -> dict[str, str]:
+def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The finding of a task that stands still because the model provider refused a turn (module docstring), None for
+    any other: `task_continues` with the `retry_at` of the next try, or `task_needs_person`; `cause` is the reason of
+    the stop, of the task or else of the session that reported it (a subagent's; null when none names it)."""
+    from agent_platform import tasks  # noqa: PLC0415 - it reads the modules that import this one
+
+    row = answer["task"]
+    stop = tasks.provider_stop(answer)
+    record = answer.get("attention")
+    named = tasks.record_field(row, record, "reason")
+    if stop is None and named not in (tasks.MODEL_RETRY, tasks.MODEL_REFUSED):
+        return None
+    if stop is not None:
+        cause, retry_at, continues = stop["reason"], stop["retry_at"], stop["continues"]
+    else:  # a subagent's turn was refused: the task's own row names no stop
+        reasons = [session.get("state_reason") for _created, session, _transitions in _listed(answer)]
+        cause = next((reason for reason in reasons if reason in tasks.MODEL_STOPS), None)
+        until = cast(dict[str, Any], record).get("wait_until")
+        retry_at = until if isinstance(until, str) else None
+        continues = named == tasks.MODEL_RETRY
+    if continues:
+        return {**finding("task", "task_continues"), "cause": cause, "retry_at": retry_at}
+    step = REFUSED.get(str(cause), REASONS["task_needs_person"])
+    return {**finding("task", "task_needs_person"), "next": step, "cause": cause}
+
+
+def _task(account: Account, task: str) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/tasks/{segment(task)}")
     found_row = answer.get("task")
     row: dict[str, Any] = found_row if isinstance(found_row, dict) else {}
@@ -529,7 +580,7 @@ def _task(account: Account, task: str) -> dict[str, str]:
 
 def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     me = account.me()
-    findings: list[dict[str, str]] = []
+    findings: list[dict[str, Any]] = []
     if not me.get("orgs"):
         findings.append(finding("organizations", "no_org"))
     settings = me.get("settings")

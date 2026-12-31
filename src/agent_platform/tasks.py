@@ -173,6 +173,8 @@ GITHUB_WAIT = "github_wait"
 """The attention reason of a task whose operation waits for the GitHub quota and is checked again by itself."""
 MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
+MODEL_REFUSED = "model_refused"
+"""The attention reason of a task whose refused turn nothing continues by itself (`diagnose`)."""
 ANSWER_GRACE_S = 300
 """`task wait`: how long a task that waits after a turn is waited for its main session's output of that turn, which can
 reach the hub after the session's state (`turn_ended`)."""
