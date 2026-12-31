@@ -1863,6 +1863,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC); index (`repo_id`, `number`) WHERE `number` IS NOT NULL (since `20261227030000_measuring_changes`)
     index (`org_id`, `repo_id`, `created_at`) WHERE `night` IS NULL AND `started_by` IS NULL (`measuring_run_renewal`, since `20261231184500_measuring_renewal`): the runs that renew rows before they are too old
   - Renewal: a run with neither `night` nor `started_by` is one the job `measuring.renew` started (`agent_hub.measuring.renewal`); the tries of a row are counted from these runs and kept nowhere else.
+    One the night took over from is `stopped` with the reason `night_began` and counts as no try.
   - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` is the commit the hub wrote for it and `number` the pull request it ended with, by which the hub knows that pull request (`agent_hub.prflow.measured`).
     The commit is kept as soon as it exists, so a run that is `publishing` or `failed` may have one without a `number`.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
@@ -1893,8 +1894,9 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`; the four bounds since `20261230110000_measuring_capacity_bound`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
   - Bounds: `device_vms` DEFAULT 2 (1-4), `device_cores` DEFAULT 4 (1-6), `total_vms` DEFAULT 8 (1-32), `total_cores` DEFAULT 24 (16-64 since `20261230130300_measuring_bounds_hold`, 1-64 before): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all for the organization (spec 16 §18.1b).
-  - Renewal (since `20261231184500_measuring_renewal`): `renew_hours` DEFAULT 12 (4-48), how many hours before a row of develop is too old the hub renews it.
-    `given_up` jsonb NULL, no setting: the rows the hub starts no further run for, `{total, rows}` with every row, of which `GET /v1/orgs/{org}/measuring-runs` answers one page, written by the job `measuring.renew` when it changed; null before its first pass.
+  - Renewal (since `20261231184500_measuring_renewal`): `renew_hours` DEFAULT 24 (4-48), how many hours before a row of develop is too old the hub renews it.
+    `given_up` jsonb NULL, no setting: the rows of develop that need a person, `{total, rows}` with every row, of which `GET /v1/orgs/{org}/measuring-runs` answers one page; null before they were stored first.
+    It is written when it changed, in the transaction of the event that changes it, and by the job `measuring.renew` for what the passing of time changes (`agent_hub.measuring.renewal.keep`).
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
 - Table: `measuring_night` (migration `20261230102058_measuring_nights`; `left_at` since `20261230123852_measuring_night_left`)
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL, `left_at` timestamptz NULL

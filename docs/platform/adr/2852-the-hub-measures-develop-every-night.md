@@ -242,20 +242,49 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
 - It starts when a row in order would be too old within the lead time, and takes along the rows that follow within 6 hours, so that rows of the same night give one run.
   The hub takes the maximum age from the rule of the branch (`agent_hub.pulls.owner.MAX_AGE`), and an ignored row is due only once its ignore ends as well.
   A red row, one nobody measured and one the hub cannot read stay with the night: they are not red for their age.
-- The lead time is a number of the setting, `renew_hours`, from 4 to 48 and 12 at first, the same 12 hours from which the pages mark a row as soon too old.
-  A small run and its pull request take about 2 hours, and the other 10 are the night of the person who merges it.
+- The lead time is a number of the setting, `renew_hours`, from 4 to 48 and 24 at first.
+  A person merges the pull request (point 16), so the lead time has to leave that person a part of a working day, whatever the hour of the expiry.
+  With 12 hours the run for a row that expires in the morning would begin in the evening, and its pull request would have to be merged at night.
+  With 24 hours a whole day and night lie before the expiry, of which a small run and its pull request take about 2 hours (an assumption).
+  The pages still mark a row as soon too old from 12 hours before its end on.
 - Nothing starts for a row that is renewed already: while a run of the repository is under way, while the run of an open window is still to start, while its fresh result stands in an open pull request of a run or in one merged within the last hour, and while an open pull request is named as its repair.
-  A row that would have at least the lead time less 2 hours left when the next window opens is left to the night.
+- A row is left to the coming night only when it ends at least 36 hours after the window opens: the last limit of a run, 24 hours, within which its results are entered however slow the devices are, and 12 hours for the merge.
+  So at the default no row is left to a night that has not begun; that needs a lead time above 36 hours.
+- From 04:45 on the night takes over from a renewal that still runs: it ends that run and measures its rows with all the others, once its own run can start, and the run it ended counts as no try of its rows.
+  A run by hand and a renewal whose pull request the hub is writing go on, and hold the night back as before.
 - A row gets at most three runs per expiry, each at the earliest one hour after the last one ended.
-  The hub counts them from the runs it keeps, those of this job that measured the row and began after the result develop still has, so no counter can be lost and a new result begins a new count.
-  After the third, or when a person stopped one, no further run starts for the row by itself, and the page and `measure list` name it with the reason of the last one (`given_up`).
+  The hub counts them from the runs it keeps: those of this job that measured the row and began within the lead time of its present expiry, so no counter can be lost and a new result begins a new count.
+  After the third, or when a person stopped one, no further run starts for the row by itself.
   A start that cannot begin, because no task is set or the hub does not hold the lists, costs no try.
-- The job stores these rows and how many they are in `measuring_setting.given_up` when they changed, and a request only reads one page of them ([E-101](../KONZEPT.md#e-101)).
+- The page and `measure list` name every row within the lead time, or too old already, that needs a person (`given_up`).
+  One whose new result waits in an open pull request of any measuring run has the reason `to_merge`, the pull request and the time by which it has to be merged, before and after the expiry.
+  One the hub starts no further run for has the reason of the last one.
+- The hub stores these rows and how many they are in `measuring_setting.given_up`, and a request only reads one page of them ([E-101](../KONZEPT.md#e-101)).
+  Every row is stored: each is a row of a list of develop, of which the hub takes at most 5,000 per list, and one takes about 0.2 KB (calculated).
   The page of the runs shows the first three and leads to the list page of every one with the hub's number.
-  So the page names a row at the first pass after its last run ended, at most five minutes later: that pass is what decides that no further run starts.
+- They are stored in the transaction of the event that changes them ([E-105](../KONZEPT.md#e-105)): the end or the stop of a run, its pull request opened, merged, closed or opened again, a new list of develop, and another lead time.
+  The job keeps only what the passing of time changes, as when a row enters the lead time, and logs every other row it has to correct as a defect of the event path.
 - One transaction per repository takes the lock of its starts first and then reads, starts and plans, and writes the audit row `measuring_run.start` with the reason `renewal`.
   So two hubs at once start one run, and a hub that ends in between leaves a planned run with its audit row or nothing.
 - The pull request of the branch `measuring/results` still holds the newest results of its last five whole runs, and the renewals since then beside them: a run of a few rows pushes no row of a night out.
+
+For a row that ends at each hour of a day this gives, with the time in Zurich (`test_a_row_that_expires_at_any_hour_of_a_day_gets_its_run`):
+
+| Lead time | The row ends between 02:00 and 05:00 | It ends at another hour |
+|---|---|---|
+| 4 hours | a run of its own 4 hours before, at night | a run of its own 4 hours before; one that would begin in the window of the night waits for the night's run |
+| 24 hours | it enters the lead time in the window of the night, and that night's run renews it | a run of its own 24 hours before |
+| 48 hours | as with 24 hours, two days before | from 14:00 to 02:00 it is left to the coming night, which begins at least 36 hours before the end; else a run of its own 48 hours before |
+
+A row can still turn develop red by its age:
+
+- Nobody merges the pull request in time; the page names it with its deadline.
+- All three runs failed, or a person stopped one; the page names the reason.
+- It enters the lead time while a run of the repository is under way, and that one ends late.
+  With 24 hours this is a row that ends from 02:00 on and that the night before did not renew either: the run of the night ends in the evening as a rule and within 24 hours at the latest, so little time or none stays for the merge.
+  A lead time of 48 hours leaves a day more, and with 4 hours the same holds for every row that ends from 06:00 on.
+- The night took over from its renewal, and the row waits for the end of the whole run.
+- Nothing can start or end: no task is set, the hub, every device or GitHub is down, or the hub does not hold the lists of develop or refused one.
 
 ## Consequences
 
@@ -302,8 +331,11 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
   A repeated VM waits again, so this holds for it as well.
-- A renewal that is still under way when the window opens holds the night back like a run by hand (point 2): when it has not ended by 05:00, that night has no run and is named with `run_under_way`.
-  The 2 hours a row may lack at the start of the night keep a renewal from starting just before it.
+- A renewal costs no night: from 04:45 on the night takes over from it, and what it had measured by then is measured again.
+  Only one whose pull request the hub is writing until 05:00, as while GitHub does not answer, leaves that night without a run, which is named with `run_under_way`.
+- In normal operation no renewal starts: a row reaches the lead time of 24 hours 48 hours after its run, and by then a night has renewed it or carries its result in an open pull request.
+  One failed night starts none either, because the next one is under way when its rows get there; two in a row do, with at most three runs per row and expiry.
+  So 24 hours instead of 12 make the same runs begin 12 hours earlier; the number of runs changes only for a row that a pull request would have renewed in these 12 hours.
 - Develop stays green only when a person merges the pull request of a renewal in time; the hub merges none (point 16).
 
 ## Alternatives considered
@@ -311,7 +343,8 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
 - **An earlier or a second night**: rows get old at every hour, because pull requests renew them all day, and a night that fails would still leave them to turn red.
 - **A table with the tries of each row**: a second record of what the runs already say, which could differ from them.
-  The stored rows given up are only shown; no start is decided from them.
+  The stored rows that need a person are only shown; no start is decided from them.
+- **A merge by the hub**: point 16 leaves every merge of these pull requests to a person, so the lead time and the named deadline give that person the time instead.
 - **A whole run instead of the due rows**: hours of test VMs for a handful of rows, by day beside the work of people.
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
