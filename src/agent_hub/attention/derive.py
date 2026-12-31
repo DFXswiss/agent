@@ -952,6 +952,29 @@ def hub_next(inputs: Inputs, record: Attention) -> str | None:
 
 NEXT_OF_PULL: Mapping[str, str] = MappingProxyType({"pull_hub_merge": HUB_MERGES, "pull_person": HUB_PERSON})
 """The next step of a resting task whose pull request already names who has it: the hub's merge, or a named person."""
+_BY_ITSELF = (HUB_CONTINUES, HUB_UNKNOWN)
+NEXT_STEPS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        NEEDS_DECISION: MappingProxyType({QUOTA_CHOICE[1]: _BY_ITSELF, "": (HUB_PERSON,)}),
+        BLOCKED: MappingProxyType({**dict.fromkeys(PAUSED_REASONS, _BY_ITSELF), "": (HUB_PERSON, *_BY_ITSELF)}),
+        WORKING: MappingProxyType(
+            {
+                **{reason: _BY_ITSELF for reason, word in AGENT_STATES[WORKING].items() if word == "starting"},
+                "": (HUB_WORKS, *_BY_ITSELF),
+            }
+        ),
+        DONE: MappingProxyType(
+            {
+                **{reason: (step,) for reason, step in NEXT_OF_PULL.items()},
+                **dict.fromkeys((IDLE, UNSTARTED), (HUB_NOTHING, *_BY_ITSELF)),
+                "": (HUB_WATCHES, HUB_NOTHING, *_BY_ITSELF),
+            }
+        ),
+    }
+)
+"""The next steps `hub_next` can give an open record: category → reason → steps, `""` every other reason of the category
+(a test compares them with the derivation). A stored record with another one was written by a hub that does not know the
+column (`agent_hub.attention.standstill`)."""
 
 
 def _at_rest(inputs: Inputs, record: Attention) -> str:

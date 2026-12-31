@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import product
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -17,6 +18,7 @@ from agent_hub.attention import store
 from agent_hub.attention.derive import (
     CATEGORIES,
     HUB_NEXT,
+    NEXT_STEPS,
     QUIET_WAITS,
     UNNAMED_REASONS,
     Attention,
@@ -222,6 +224,45 @@ def test_a_wait_begins_with_its_own_reason(before: tuple[str, str, str], after: 
     found = _store(current, after, task_state="starting" if after.reason == "starting" else "idle")
     assert found.since == (AT if begins else STARTED)
     assert (found.stands_since, found.cause_since) == (STARTED, STARTED)
+
+
+@pytest.mark.parametrize(
+    ("reason", "task_state"),
+    [("queued", "scheduling"), ("starting", "starting"), ("operation", "working"), ("subagents", "working")],
+)
+def test_a_wait_and_the_work_around_it_each_begin_with_themselves(reason: str, task_state: str) -> None:
+    """KONZEPT E-106, all inside the category `working`: the wait after work begins now, and so does the work after the
+    wait; the phase is no new occasion, and only the wait is a standstill."""
+    waits = _store(STORED, Attention("working", reason), task_state=task_state)
+    assert (waits.hub_next, waits.since, waits.seq) == ("continues", AT, STORED.seq)
+    assert (waits.stands_since, waits.cause_since) == (AT, AT)
+    older = replace(waits, since=STARTED, stands_since=STARTED, cause_since=STARTED)
+    works = _store(older, Attention("working", "working"), task_state="working", turn_runs=True)
+    assert (works.hub_next, works.since, works.seq) == ("works", AT, STORED.seq)
+    assert (works.stands_since, works.cause_since) == (None, None)
+    # what goes on keeps its beginning
+    assert _store(older, Attention("working", reason), task_state=task_state).since == STARTED
+    assert _store(STORED, Attention("working", "working"), task_state="working", turn_runs=True).since == STARTED
+
+
+def test_the_next_steps_of_a_record_are_exactly_those_the_derivation_gives() -> None:
+    """`NEXT_STEPS`, by which the job finds a record a hub of the release before wrote: a step left out there would
+    have the job derive the same record every minute, one too many would leave a contradiction standing."""
+    flags = ("turn_runs", "prompt_waits", "run_untold", "pull_open")
+    for category, (_order, reasons) in CATEGORIES.items():
+        for reason in (*reasons, "a_later_reason"):
+            if reason == "closed":
+                continue
+            found = set()
+            states = ["idle"] if category == "done" else ["scheduling", "starting", "working", "idle", "failed"]
+            for values in product((False, True), repeat=len(flags)):
+                facts: dict[str, Any] = dict(zip(flags, values, strict=True))
+                if reason in ("idle", "unstarted") and facts["pull_open"]:
+                    continue  # derived only without an open pull request
+                for state, silent in product(states, (None, AT)):
+                    found.add(_next(Attention(category, reason), state, silent_since=silent, **facts))
+            steps = NEXT_STEPS[category]
+            assert found == set(steps.get(reason, steps[""])), (category, reason)
 
 
 def test_a_wake_begins_with_the_end_of_its_step_also_once_the_hub_gave_it_up() -> None:

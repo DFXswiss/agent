@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from agent_hub.attention import jobs, standstill, store
-from agent_hub.attention.derive import UNNAMED_REASONS
+from agent_hub.attention.derive import CATEGORIES, HUB_NEXT, NEXT_STEPS, UNNAMED_REASONS
 from agent_hub.audit import chain
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.registry import JOBS, concat_sequences
@@ -480,6 +480,31 @@ def test_a_next_step_that_is_missing_or_contradicts_its_category_is_derived_agai
     situation.desk.execute("UPDATE hub.task_attention SET hub_next = %s WHERE task_id = %s", value, task)
     assert _run(situation) == 0
     assert _stored(situation, task) == "nothing"
+
+
+def test_every_contradiction_of_a_record_is_found_and_nothing_else(situation: Situation) -> None:
+    """Each reason with each next step: the search names the record exactly when the derivation never gives the two
+    together, and a pass leaves none behind."""
+    task = _resting(situation)
+    write = "UPDATE hub.task_attention SET category = %s, reason = %s, hub_next = %s WHERE task_id = %s"
+    for category, (_order, reasons) in CATEGORIES.items():
+        for reason in reasons:
+            for step in HUB_NEXT:
+                situation.desk.execute(write, category, reason, step, task)
+                steps = NEXT_STEPS[category]
+                wrong = reason != "closed" and step not in steps.get(reason, steps[""])
+                assert (situation.desk.rows(standstill._UNDERIVED) != []) is wrong, (category, reason, step)
+    for category, reason, step in (
+        ("blocked", "session_failed", "watches_pull"),
+        ("blocked", "github_wait", "person"),
+        ("done", "pull_person", "watches_pull"),
+        ("done", "pull_checks_red", "person"),
+        ("done", "idle", "watches_pull"),
+        ("working", "queued", "works"),
+    ):
+        situation.desk.execute(write, category, reason, step, task)
+        assert _run(situation) == 0
+        assert (situation.kind(task), _stored(situation, task)) == (("done", "idle"), "nothing")
 
 
 def test_two_passes_side_by_side_count_a_standstill_once(situation: Situation) -> None:

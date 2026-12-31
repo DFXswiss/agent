@@ -36,7 +36,7 @@ another reason is logged and passed over, so it holds back no other task (`_alon
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
@@ -45,7 +45,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store
-from agent_hub.attention.derive import IDLE, UNNAMED_REASONS
+from agent_hub.attention.derive import IDLE, NEXT_STEPS, UNNAMED_REASONS
 from agent_hub.audit.chain import AuditRow, append_audits, wait_audit_lock
 from agent_hub.jobs.turns import Turns, bound
 from agent_hub.sessions.effects import Effects
@@ -61,17 +61,26 @@ STANDING: Turns[UUID] = Turns(JOB)
 """The standstills whose count another transaction's lock left over."""
 LINKS = 50
 """How many of a task's oldest open pull requests one look reads."""
+
+
+def _words(values: Iterable[str]) -> str:
+    return ", ".join(f"'{value}'" for value in values)
+
+
+def _contradictions() -> Iterator[str]:
+    """The conditions of a record whose next step its category and reason never have (`derive.NEXT_STEPS`)."""
+    for category, reasons in NEXT_STEPS.items():
+        own = [reason for reason in reasons if reason]
+        for reason, steps in reasons.items():
+            which = f"reason = '{reason}'" if reason else f"reason NOT IN ({_words(own)})"
+            yield f"(category = '{category}' AND {which} AND hub_next NOT IN ({_words(steps)}))"
+
+
 _UNDERIVED = (
-    "SELECT task_id FROM hub.task_attention WHERE reason <> 'closed' AND (hub_next IS NULL"
-    " OR (category = 'working' AND hub_next NOT IN ('works', 'continues', 'unknown'))"
-    " OR (category = 'needs_decision' AND hub_next NOT IN ('person', 'continues', 'unknown'))"
-    " OR (category = 'blocked' AND hub_next NOT IN ('person', 'continues', 'unknown'))"
-    " OR (category = 'done' AND hub_next = 'works')"
-    f" OR (category = 'done' AND reason = '{IDLE}' AND hub_next IN ('person', 'merges')))"
-    " ORDER BY task_id"
+    "SELECT task_id FROM hub.task_attention WHERE reason <> 'closed'"
+    f" AND (hub_next IS NULL OR {' OR '.join(_contradictions())}) ORDER BY task_id"
 )
-"""The open records without a next step, or with one their category - and `done/idle`, the reason a rest ends in -
-never has (`derive.hub_next`)."""
+"""The open records without a next step, or with one their category and reason never have."""
 _PULLED = (
     "(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l WHERE l.task_id = t.id"
     " AND l.session_id IS NOT NULL AND l.outcome IS NULL AND l.created_at <= %(before)s"

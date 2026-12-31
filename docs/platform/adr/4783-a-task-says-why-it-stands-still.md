@@ -102,7 +102,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 - The job `attention.recheck` also derives, once a minute, the records whose next step a device decides: those that go on by themselves or whose device is silent, those of a running operation, and those of a working task with a session on a silent device.
   It also derives a record that names a question, a stop or a wait while something works beside it, and one of a standstill whose task has a running operation or a session with a turn: `stands_since` changes there without a write.
-- The job `attention.standstill` derives an open record that has no next step, or one its category or `done/idle` never has: it comes from before this change, or from a hub of the release before during a rolling start.
+- The job `attention.standstill` derives an open record that has no next step, or one its category and reason never have (`NEXT_STEPS`, beside the derivation): it comes from before this change, or from a hub of the release before during a rolling start.
 
 ## Consequences
 
