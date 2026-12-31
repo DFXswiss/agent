@@ -221,7 +221,7 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
 - The order of the pull requests of a number and their recorded outcomes stay develop's rule: only the next pull
   request ends or delays one, and a recorded merge or closing counts only for the group of its creation.
   This pull request tried two extensions and the reviews found, in three rounds, histories where each did worse than
-  develop; at da68f602 both were taken out, not refined.
+  develop; after the reviews at da68f602, aa886eec took both out, not refined.
   The first let a pull request that is not the neighbour end or delay an older one whose facts it contradicts; a read
   of the old pull request from the response cache, after the new one of its number began, then ended or delayed the
   new one, and the push went to a later pull request instead of the open #1.
