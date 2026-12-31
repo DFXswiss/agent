@@ -13,7 +13,8 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 1. `running` or `waiting`: the hub merges it now, or has its merge in the queue;
 2. `owner`: only the owner's merge is missing - the hub's decision for exactly this head and state says so (an author
    who is no admin, a rule of `mergepolicy.contract.BY_A_PERSON`), or a finished release pull request goes into `main`;
-   also, after 3 to 5, a finished head the machine says only a person makes Ready or merges (`person_merge`, ADR-3371);
+   also, after 3 to 5, a head the machine says only a person can go on with (`person_merge`): a finished one (ADR-3371),
+   or one in a fork whose light checks still have no run when the machine's wait for them ends (ADR-1417);
    none of it of a superseded one (`Pull.superseded`), which waits for its end and for no merge;
 3. `running`: an operation (a test run first), a review, another subagent or the main session of the task works on it;
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the

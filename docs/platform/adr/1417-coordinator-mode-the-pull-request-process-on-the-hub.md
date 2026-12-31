@@ -701,6 +701,8 @@ The hub never starts the light checks of a fork's head, since its workflow files
   Then the reason is `person_merge` ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)), and the list of the open pull requests names a person as the one who acts next.
   Before, the wait had no end, and the list named the session, which can do nothing about it.
   - The bound is the time every light check gets for its first run, so a person who starts the checks at once is never named.
+    It counts from the start of the step `checks`, also over passes whose facts cannot be read.
+    When it ends during such passes, the first pass that reads the facts again names the person.
   - No job goes to the session: nothing it does ends this wait, so a job would come again for ever.
   - No check counts as passed: the step stays `checks`, and Ready and the merge need the same checks as before.
   - A task the hub does not lead keeps `fork_head` without an end.

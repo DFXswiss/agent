@@ -256,7 +256,7 @@ def test_a_head_has_one_deadline_for_its_checks_however_often_the_step_begins() 
     assert step(open_, waiting, hours).checks_since is None
     assert step(replace(runs, ci="success", wait=machine.NO_WHY), waiting, hours).checks_since is None
     assert step(replace(runs, head=OTHER, review1=None), waiting, hours).checks_since is None
-    # a fork's head waits without an end until its checks run
+    # a fork's head gets no job however long it waits, until its checks run
     fork = waits_for(wait=(machine.FORK_HEAD, None, ()), review2=clean(2))
     named = step(fork, State())
     assert (named.wait_reason, named.checks_since) == (machine.FORK_HEAD, None)
