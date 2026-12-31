@@ -101,7 +101,8 @@ def delivered(ops: Ops, repo_id: str, created: datetime) -> None:
     """The reader's row of the number (`hub.core_pull`, one per name and number, so a replacement overwrites it) names
     the pull request #544 GitHub opened at `created`, as a delivery moves it at once after a replacement: a new row by
     the author `someone`, an existing one with only GitHub's creation time changed (its author stays). The repository's
-    GitHub ID and the mirror move only with the next read of the repository (`incarnation`)."""
+    GitHub ID moves with the next read of the repository, the mirror with the projection of a delivery, neither here
+    (`incarnation` writes both)."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
@@ -121,10 +122,10 @@ def delivered(ops: Ops, repo_id: str, created: datetime) -> None:
 def incarnation(
     ops: Ops, repo_id: str, github_id: int, pull_id: int | None, created: datetime, *, login: str = "someone"
 ) -> None:
-    """The repository under GitHub's ID `github_id` with its pull request #544, opened on GitHub at `created`, as the
-    next read of the repository stores it: the repository's GitHub ID, the reader's row of the number (`delivered`,
-    whose author an existing row keeps) and - unless `pull_id` is None - the mirror's row under GitHub's ID of the pull
-    request (`hub.gh_pull`) by the author `login`."""
+    """The repository under GitHub's ID `github_id` with its pull request #544, opened on GitHub at `created`: the
+    repository's GitHub ID as its next read stores it, the reader's row of the number (`delivered`, whose author an
+    existing row keeps) and - unless `pull_id` is None - the mirror's row under GitHub's ID of the pull request
+    (`hub.gh_pull`) by the author `login`, which the projection of a delivery writes, never a read."""
     ops.desk.execute("UPDATE hub.core_repo SET github_id = %s WHERE id = %s", github_id, repo_id)
     delivered(ops, repo_id, created)
     if pull_id is None:

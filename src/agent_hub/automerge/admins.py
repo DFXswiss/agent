@@ -72,12 +72,12 @@ def creation_counts(row: LiteralString) -> LiteralString:
     creation the hub cannot compare yet counts once the mirror or the row arrives. Two gaps stay (ADR-695, addendum of
     2026-12-31): a creation without an ID or of a pull request the mirror never held is decided by the times, so an end
     the hub received late, or within `CREATION_SKEW` before GitHub created the replacement, is taken for the creation
-    of the replacement; and an old pull request the same login opened in the same second as the replacement passes both comparisons while
-    `hub.core_repo.github_id` is stale, so its ID proves the old creation for the replacement (follow-up of #4777,
-    to-do 206: the logins close it for pull requests of different authors). The reader keeps no immutable ID of the
-    present pull request or of the repository at its read that the mirror's row could be compared with
-    (`hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep), so closing the rest needs a new
-    column and a change of the reader."""
+    of the replacement; and an old pull request the same login opened in the same second as the replacement passes both
+    comparisons while `hub.core_repo.github_id` is stale, so its ID proves the old creation for the replacement
+    (follow-up of #4777, to-do 206: the logins close it for pull requests of different authors). The reader keeps no
+    immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared
+    with (`hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep), so closing the rest needs a
+    new column and a change of the reader."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
         " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"

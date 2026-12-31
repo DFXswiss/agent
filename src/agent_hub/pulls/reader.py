@@ -66,13 +66,11 @@ A read is ordered by when it asked GitHub, not by when GitHub answered (follow-u
 whose first page finds the repository's row held by a read that began later writes nothing more and is no
 reconciliation (`store.RepoWritten.older`), and a read of a pull request whose row a `pull_request` delivery wrote after
 the read began writes nothing and is read again before its reconciliation counts it (`store.Written.refused`; a read
-that is no reconciliation's is queued again as `pull_request`); so does a listed branch whose row holds a push or read
-that began later and another head (`store.BranchWritten.older`): the branch is queued again, the blob IDs of its lists
-the same answer named are not kept, and the reconciliation is not marked. A check of the branch's head moves the row's
-time as well, but an answer that names the stored head still writes, so continuous checks refuse no reconciliation
-while the stored head is the branch's. After a push whose delivery is late or lost, a check of the head stored before
-refuses each answer that names the new head and whose read it falls into, until the push arrives or a read passes
-without such a check.
+that is no reconciliation's is queued again as `pull_request`). A listed branch is compared by what the hub knew of it
+before it asked (`store.tips`), not by a time: when a push or another read moved it meanwhile and the answer names
+another head or no branch (`store.BranchWritten.older`), the branch is queued again, the blob IDs of its lists the same
+answer named are not kept, and the reconciliation is not marked. A check of the branch's head is no such move, so
+continuous checks refuse no reconciliation, also after a push whose delivery is late or lost.
 
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
@@ -419,14 +417,16 @@ class Reader:
 
     def _stored(
         self, context: Any, repo: store.Repo, now: datetime, *, records: bool
-    ) -> tuple[dict[int, store.Stored], Any]:
-        """The stored rows of the repository's pull requests, and what the first page asks GitHub about the default
+    ) -> tuple[dict[int, store.Stored], Any, dict[str, tuple[Any, ...]]]:
+        """The stored rows of the repository's pull requests, what the first page asks GitHub about the default
         branch: the kept tip and the heads the merge owner's proofs rest on whose time has come at `now`
-        (`heads.wanted`, ADR-695 addendum of 2026-12-30), read before the reconciliation asks."""
+        (`heads.wanted`, ADR-695 addendum of 2026-12-30), and what the hub knows of the listed branches
+        (`store.tips`), all read before the reconciliation asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         with transaction(context.pool) as connection:
-            return store.stored_pulls(connection, repo, records=records), heads.wanted(connection, repo.id, now=now)
+            stored = store.stored_pulls(connection, repo, records=records)
+            return stored, heads.wanted(connection, repo.id, now=now), store.tips(connection, repo)
 
     async def _page(
         self, repo: store.Repo, request: Any, *, first: bool, bases: tuple[str, ...]
@@ -456,7 +456,7 @@ class Reader:
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
-        stored, ask = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
+        stored, ask, tips = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)
         branches, production = _listed(repo, files), _production(files)
@@ -503,7 +503,7 @@ class Reader:
             page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
-                written = self._write_first(context, repo, page, now, ask=ask, answers=answers)
+                written = self._write_first(context, repo, page, now, ask=ask, answers=answers, tips=tips)
                 if written is None:  # a newer read holds the repository: this one is no reconciliation of it
                     return False
                 changed, outdated, default_branch, refused = written
@@ -521,7 +521,7 @@ class Reader:
             cursor = page.cursor
         self._unseen(repo, stored, seen, queued)
         # every page is answered: complete now, or once every pull request queued here is written (`_settle`); a
-        # branch whose row holds a later push or read was queued again, and its read completes the reconciliation
+        # branch that moved while GitHub was asked was queued again, and its read completes the reconciliation
         if not refused:
             self._settle(context, repo, now, queued)
         return changed
@@ -694,6 +694,7 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
+        tips: Mapping[str, tuple[Any, ...]] | None = None,
     ) -> tuple[bool, frozenset[int], str | None, bool] | None:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
         branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub. Where
@@ -705,9 +706,9 @@ class Reader:
         the reconciliation counts with. None where a read that began later holds the repository's row
         (`store.RepoWritten.older`, follow-up of #4731): this read writes nothing more, neither branches nor lists, and
         the caller ends it without marking a reconciliation, since the newer read's own reconciliation answers it.
-        Last, whether a listed branch's row holds a push or read that began later (`store.BranchWritten.older`): that
-        branch is queued again, the blob IDs of its lists this answer named are not kept, and this reconciliation is not
-        marked."""
+        Last, whether a listed branch moved since `tips`, read before GitHub was asked, and this answer names another
+        head or none (`store.BranchWritten.older`): that branch is queued again, the blob IDs of its lists this answer
+        named are not kept, and this reconciliation is not marked."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
@@ -734,9 +735,11 @@ class Reader:
             refused: set[str] = set()
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
-                wrote, moved, older = store.write_branch(connection, repo, branch, now, written=context.clock())
+                wrote, moved, older = store.write_branch(
+                    connection, repo, branch, now, written=context.clock(), known=tips
+                )
                 changed, outdated = wrote or changed, outdated | moved
-                if older:  # a push or read the row holds began later: read the branch again (`store.BranchWritten`)
+                if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
                     refused.add(branch.name)
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
             every = lists.specs(repo.full_name, repo.branches)

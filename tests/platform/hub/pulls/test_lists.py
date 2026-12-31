@@ -11,7 +11,6 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -33,6 +32,7 @@ from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - its fixt
     entries,
     frames,
     key,
+    meanwhile,
     pool,
     scene,
 )
@@ -428,23 +428,28 @@ def test_the_first_pass_reads_every_list_with_one_query(held: Scene) -> None:
     assert held.one(heads) == (2,)  # the commits these files belong to
 
 
-def test_a_refused_branch_keeps_no_list_of_the_same_answer(held: Scene) -> None:
-    """A reconciliation that began before a delivered push of `develop` writes neither that branch's head nor the blob
+def test_a_refused_branch_keeps_no_list_of_the_same_answer(held: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reconciliation answered before a delivered push of `develop` writes neither that branch's head nor the blob
     IDs of its lists it was answered with the older head (`store.BranchWritten.older`): `lists_sha` and the lists stay
     of the same answer, and the branch's next read keeps them. The other branch's lists are kept as before."""
     held.run()
-    repo, delivered, pushed = held.repo(), held.clock() + timedelta(seconds=30), "9" * 40
+    repo, pushed = held.repo(), "9" * 40
     files = held.github.repos[NAME].files
     files[("develop", TEST_PATH)] = TEST_HEADER + "b,2026-11-20T10:00:00Z,3,1,pass,\n"
     files[("staging", TEST_PATH)] = TEST_HEADER + "b,2026-11-20T10:00:00Z,4,1,pass,\n"
     before = _files(held)
-    with held.writer.transaction():  # the hand-off of the push, after the read below began
-        held.writer.execute(
-            "UPDATE hub.core_branch SET head_sha = %s, read_at = %s WHERE repo_id = %s AND name = 'develop'",
-            (pushed, delivered, repo.id),
-        )
-    older = SimpleNamespace(**{**vars(held.context), "clock": lambda: delivered - timedelta(seconds=1)})
-    held.reader.loop.run_until_complete(held.reader.reconcile(older, repo))
+    held.clock.advance(60)
+
+    def push() -> None:  # its hand-off, after GitHub answered and before the hub has the answer
+        with held.writer.transaction():
+            held.writer.execute(
+                "UPDATE hub.core_branch SET head_sha = %s, read_at = %s WHERE repo_id = %s AND name = 'develop'",
+                (pushed, held.clock(), repo.id),
+            )
+
+    with monkeypatch.context() as patch:
+        meanwhile(held, patch, push)
+        held.reader.loop.run_until_complete(held.reader.reconcile(held.context, repo))
     after = _files(held)
     for name in (TESTS, TIMES):
         assert after[("develop", name)] == before[("develop", name)], f"the refused branch's {name} was kept"
