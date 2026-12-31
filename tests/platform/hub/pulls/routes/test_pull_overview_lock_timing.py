@@ -450,10 +450,10 @@ def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
 ) -> None:
     """Review 2 of #1889: the save waits for neither advisory lock, but two saves of one organization meet at the
     setting's row (`overview._LOCKED`) or its first insert (`overview._FIRST`), and the later one waits until the
-    earlier one commits. `WRITERS` threads save `CALLS` times each as the same admin, all at once; every single request
-    and every statement of the route stays within 100 ms, measured at the hub. A sampler counts how often a save was
-    seen waiting for another and prints it; the audit chain verifies and the saves left between one and `CALLS` audit
-    rows per thread."""
+    earlier one commits. `WRITERS` threads save `CALLS` times each as the same admin, all at once; every
+    single request and every statement of the route stays within 100 ms, measured at the hub. A sampler
+    counts how often a save was seen waiting for another and prints it; the audit chain verifies and the
+    saves left between one and `CALLS` audit rows per thread."""
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * WRITERS * 50)
     state = desk.hub.app.state
     original = state.hub
