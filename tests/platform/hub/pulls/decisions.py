@@ -26,11 +26,21 @@ JUDGE: LiteralString = (
 """The decision of the present head and row of every pull request whose own row is ready to merge, or of those of one
 repository and number; the hub never decides the merge of any other."""
 
+SETTLE: LiteralString = (
+    "WITH x AS (" + holding.READ + ") UPDATE hub.core_pull p SET decision_hold = x.hold FROM x"
+    " WHERE p.id = x.id AND x.hold IS DISTINCT FROM p.decision_hold"
+)
+"""The job's own question (`agent_hub.evaluation.hold.READ`), its answers written at once: a pass writes each changed
+row in a transaction of its own, which a seed of 50,000 rows cannot wait for."""
+
 EARLIER: dict[str, Any] = {"kind": "all_checks", "found": {"code": "aggregate_earlier", "values": {}}}
 """The hold of a head whose aggregate status judged an earlier definition of the checks."""
 UNJUDGED = {"kind": "same_commit", "found": {"code": "new_commit", "values": {}}}
 UNREAD = {"kind": "fresh_facts", "found": {"code": "facts_waiting", "values": {}}}
 FAILED = {"kind": "assessor", "found": {"code": "assessor_failed", "values": {}}}
+FROZEN = {"kind": "no_freeze", "found": {"code": "frozen", "values": {}}}
+OTHER_POLICY = {"kind": "same_policy", "found": {"code": "policy_changed", "values": {}}}
+NO_EXECUTOR = {"kind": "assessor", "found": {"code": "executor_unavailable", "values": {}}}
 
 
 def judge(
@@ -51,12 +61,8 @@ def judge(
 
 def settle(connection: Any, now: datetime, hub: holding.Hub | None = None, *, records: bool = False) -> int:
     """What a pass of the job `evaluation.hold` stores at `now` on a hub whose gates are open and whose executor merges
-    (or on `hub`), by its own statements in the caller's transaction; how many rows it changed."""
-    params, after, count = holding.asked(hub or holding.Hub(records=records), now), decide.FIRST, 0
+    (or on `hub`), of every open pull request in one statement of the caller's transaction; how many rows it changed."""
+    repo, number = decide.FIRST
+    params = {**holding.asked(hub or holding.Hub(records=records), now), "repo": repo, "number": number}
     connection.execute(overview.NO_JIT)
-    while True:
-        changed, last, _built = holding.page(connection, params, after)
-        count += sum(holding.write(connection, item) for item in changed)
-        if last is None:
-            return count
-        after = (last[2], last[3])
+    return int(connection.execute(SETTLE, {**params, "limit": 1_000_000}).rowcount)

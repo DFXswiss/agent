@@ -58,7 +58,7 @@ def test_one_lookup_answers_what_the_lookups_per_run_answer(migrated_db: HubData
                 admin.execute(
                     "SELECT p.number, h.review1_hidden, h.review2_hidden FROM hub.core_repo r"
                     f" JOIN hub.core_pull p ON p.repo_id = r.id{joined} ORDER BY p.number",
-                    review_source.params(records, FIXED_NOW),
+                    review_source.params(records),
                 ).fetchall()
                 for joined in (review_source.join(), review_source.join_once())
             ]

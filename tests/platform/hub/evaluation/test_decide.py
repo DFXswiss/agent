@@ -22,7 +22,7 @@ import pytest
 from agent_hub.automerge import check_details, holds, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
-from agent_hub.evaluation import decide
+from agent_hub.evaluation import decide, hold
 from agent_hub.evaluation.jobs import JOBS
 from agent_hub.features import (
     E93_AGENT_DB_AUTHORITY,
@@ -177,8 +177,11 @@ def context(pool: Any, *features: str) -> Any:
 
 def test_the_job_is_discovered_and_runs_every_minute_and_at_once_when_woken() -> None:
     found = [job for area, jobs in discover(JOB_POINT) if area == "evaluation" for job in jobs]
-    assert [(job.name, job.interval_seconds, job.wakeable) for job in found] == [("evaluation.decide", 60.0, True)]
-    assert JOBS[0].run is decide.sweep
+    assert [(job.name, job.interval_seconds, job.wakeable) for job in found] == [
+        ("evaluation.decide", 60.0, True),
+        ("evaluation.hold", 5.0, True),
+    ]
+    assert [job.run for job in JOBS] == [decide.sweep, hold.run_job]
 
 
 def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:

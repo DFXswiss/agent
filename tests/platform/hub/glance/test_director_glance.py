@@ -8,6 +8,7 @@ import importlib.util
 import sys
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -19,7 +20,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.pulls.decisions import EARLIER, UNJUDGED
+from tests.platform.hub.pulls.decisions import EARLIER, UNJUDGED, settle
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.tasks.support import frames
 
@@ -110,10 +111,12 @@ def test_a_pull_request_the_hub_holds_names_the_condition_instead_of_ready(ops: 
     held = "UPDATE hub.core_pull_decision SET verdict = 'wait', blockers = '{checks}', rules = %s WHERE number = %s"
     with storing(ops.hub.pool) as connection:
         connection.execute(held, (Jsonb({"hold": EARLIER}), ready))
+        settle(connection, datetime.now(UTC))
     assert shown() == (False, EARLIER)
     with storing(ops.hub.pool) as connection:
         # the hub may delete no row (E-66): from here on the decision is one of another pull request
         connection.execute("UPDATE hub.core_pull_decision SET number = number + 1000 WHERE number = %s", (ready,))
+        settle(connection, datetime.now(UTC))
     assert shown() == (False, UNJUDGED)
 
 
