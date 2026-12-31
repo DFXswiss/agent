@@ -8,7 +8,7 @@
   "access.api_key": "API-Key",
   "access.api_key.hint": "Nur dein gespeicherter API-Key.",
   "access.platform": "DFX-Plattform",
-  "access.platform.hint": "Der Modellzugang von DFX (OpenRouter).",
+  "access.platform.hint": "Der Modellzugang von DFX: DeepSeek-Modelle über OpenRouter.",
   "platform-note": "Der Zugang über die DFX-Plattform ist nur auf DFX-Ausführungsgeräten verfügbar. Auf eigenen Geräten brauchen Sessions dein Abo oder deinen API-Key.",
   "model.label": "Modell",
   "model.main": "Hauptagent",

@@ -179,6 +179,13 @@ Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply uncha
     The context window and the maximum output are the provider's own as well, from the model page of each, read on 2026-12-28.
     `gpt-6.3-astra` has 1 050 000 and 128 000 tokens (<https://developers.openai.com/api/docs/models/gpt-6.3-astra>), `gpt-5.2-codex` 400 000 and 128 000 (the page named above).
 
+    **Decision 31b: a second fast model of DFX access** (2026-12-31, pull request #4899).
+    The example also lists `deepseek/deepseek-v4.1-flash-1214` in the platform list, after the default, which stays `deepseek/deepseek-v4.1-flash-1017`.
+    Its values are the ones of the OpenRouter model list, read on 2026-12-31: 1 048 576 tokens of context, 393 216 of output, and 0.15, 0.60 and 0.003 USD per million tokens for input, output and cache read.
+    The list names no price for a cache write, so a written token costs the input price, as for the default.
+    The model takes text and images and supports tools, the choice of a tool and parallel tool calls.
+    The price is the list price of the model; an endpoint behind it may charge another one, and the cost of a use is the one the provider reports (`usage.cost`), not a product of these numbers.
+
     The price step is the optional `long_context_price` of a model entry, beside `price_per_mtok`, whose form stays.
     It is judged per request, before requests are summed.
     A model without an entry, as those of the family `google`, is valued at 0 and listed with the price null.
