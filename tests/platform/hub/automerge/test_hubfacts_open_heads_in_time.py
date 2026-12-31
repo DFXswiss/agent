@@ -587,7 +587,6 @@ def test_facts_older_than_the_bound_are_measured_and_named_as_late(
 ) -> None:
     """Nothing changed since the build, so no change waits: the facts of an open draft older than `BOUND_S` are late all
     the same, by the same gauge and error; younger than `AGED_WAIT_S` they do not count at all."""
-    hubfacts.reset()
     now = scene.desk.hub.clock()
     _row(scene, support.NUMBER, draft=True)
     _kept(scene, support.NUMBER, built=now, changed=False)
@@ -597,6 +596,7 @@ def test_facts_older_than_the_bound_are_measured_and_named_as_late(
         (hubfacts.BOUND_S + 1, 1, True),
     ):
         caplog.clear()
+        hubfacts.reset()  # the ages lie closer together than `WAITING_EVERY_S`
         with scene.desk.hub.pool.connection() as connection, caplog.at_level(logging.ERROR, "agent_hub.automerge"):
             found = hubfacts.look(connection, now + timedelta(seconds=age), [scene.repo.id])
         assert found is not None

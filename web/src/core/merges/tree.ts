@@ -101,7 +101,17 @@ function entriesOf(value: unknown, level: number): Entry[] | null {
       children === null
     )
       return null;
-    found.push({ key, kind, state, name, found: { code: item.found.code, values }, readAt, refreshing, link, children });
+    found.push({
+      key,
+      kind,
+      state,
+      name,
+      found: { code: item.found.code, values },
+      readAt,
+      refreshing,
+      link,
+      children,
+    });
   }
   return found;
 }

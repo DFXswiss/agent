@@ -303,9 +303,7 @@ def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints,
     assert (entry(found, "text")["found"]["code"], found["facts_built_at"]) == ("never_read", None)
 
 
-def test_the_tree_is_read_in_five_statements_by_key(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_tree_is_read_in_five_statements_by_key(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """The page asks for nothing but the hub's own rows of this pull request (ADR-1191)."""
     pull(checkpoints, NUMBER)
     facts(checkpoints)

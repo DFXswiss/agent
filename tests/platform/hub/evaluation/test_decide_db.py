@@ -247,11 +247,11 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     assert fresh[2:] == (HEAD, True, built)
     late = NOW + timedelta(hours=1)
     assert decided(late) == ("unknown", ["facts"], HEAD, True, built)
-    versions = _versions(owner, OPEN_WITH_FACTS)
     facts = "UPDATE hub.core_pull_facts SET failure = %s, built_at = %s WHERE repo_id = %s"
     owner.execute(facts, ("timeout", late, repo))
     later = late + timedelta(minutes=1)
     assert decided(later) == ("unknown", ["facts"], HEAD, True, built), "the outcomes keep the time of their facts"
+    versions = _versions(owner, OPEN_WITH_FACTS)
     owner.execute("UPDATE hub.core_pull_decision SET shown_rules = NULL, shown_facts_built_at = NULL")
     assert _versions(owner, OPEN_WITH_FACTS) == versions, "what is only shown is no decision"
     owner.execute(facts, (None, late, repo))

@@ -186,7 +186,7 @@ AGED = NOW - timedelta(minutes=20)
 def aged(stage: str = tree.FEATURE, *, shown: dict[str, Any] | None = None, **changes: Any) -> tree.Source:
     """A pull request the hub decided without fresh facts, with the outcomes on the older facts of its head."""
     unread = {"head": HEAD, "stage": stage, "authorization": "person_order", "rules": [["facts", "unknown", "x"]]}
-    kept = {"rules": unread, "decision_blockers": ("facts",), "reviewed": ("clean", "clean")}
+    kept: dict[str, Any] = {"rules": unread, "decision_blockers": ("facts",), "reviewed": ("clean", "clean")}
     of_facts = tuple((code, None) for code in (constraints.UNREAD, constraints.NOT_GREEN, constraints.APPROVALS))
     kept |= {"shown_rules": shown or rules_of(stage), "shown_at": AGED, "facts": of_facts}
     return source(stage, **{**kept, **changes})
