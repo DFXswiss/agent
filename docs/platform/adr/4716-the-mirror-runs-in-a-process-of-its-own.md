@@ -1,6 +1,6 @@
 # ADR-4716: The webhook mirror and the reconciliation run in a process of their own
 
-Status: Accepted (2026-12-31), on the owner's order that the mirror answers the builds of merge facts also under load.
+Status: Accepted (2026-12-31).
 It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the reconciliation leaves the job `pulls.read`.
 It amends [ADR-1914](1914-every-github-quota-wait-is-a-defect.md) (section 2b): a pass of the fold repeats its steps.
 It builds on [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) and [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) and changes none of their conditions.

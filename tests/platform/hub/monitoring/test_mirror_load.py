@@ -13,7 +13,10 @@ For `SECONDS` seconds
   clock runs `SCALE` times as fast as the wall, so every pause of a lane counts `SCALE` times in the ages.
 
 The figures are printed (`pytest -s`): the longest time a delivery waited for the projector, the oldest reconciliation
-in the hub's time and the longest time a report waited for its fold."""
+in the hub's time and the longest time a report waited for its fold.
+
+The test is not marked `timing` (ADR-3753): its bounds are no speed of a request, a page or a statement, but the ages at
+which a build of merge facts stops taking the mirror's answer, and jobs that wait behind others exceed them by far."""
 
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ import asyncio
 import dataclasses
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
@@ -44,6 +47,7 @@ from tests.platform.hub import installation
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import both, double, pull, stored
 from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.monitoring.github_capacity_volume import largest_reports
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_github_budgets import item, report
 from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, FakeRepo, GitHub, check_run
@@ -284,13 +288,27 @@ def production_shape(watch: Watch) -> list[dict[str, Any]]:
     return budgets
 
 
-def test_the_fold_works_off_a_backlog_of_forty_thousand_reports_within_an_hour(
-    watch: Watch, writer: psycopg.Connection[Any], migrated_db: HubDatabase
+@pytest.mark.parametrize(
+    ("shape", "part", "wanted"),
+    [
+        pytest.param(production_shape, 400, BACKLOG / HOUR_S + REPORTS_PER_S, id="production"),
+        pytest.param(lambda watch: largest_reports(watch)[0], 60, 2 * REPORTS_PER_S, id="contract-maximum"),
+    ],
+)
+def test_the_fold_works_off_a_backlog_beside_a_busy_audit_lock(
+    watch: Watch,
+    writer: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    shape: Callable[[Watch], list[dict[str, Any]]],
+    part: int,
+    wanted: float,
 ) -> None:
-    """Measured on a part of it, while another writer holds the audit lock half of the time: the passes with the pause
-    between them take `BACKLOG` reports and those that arrive meanwhile in less than an hour, and fold each once."""
-    part = 400
-    assert report(watch, watch.shared, *production_shape(watch)).status_code == 200
+    """While another writer holds the audit lock half of the time, the passes with the pause between them take
+    `BACKLOG` reports of production's shape and those that arrive meanwhile in less than an hour, measured on a part of
+    it; and of reports at the contract's maximum, each folded alone, at least twice as many as arrive. Each report is
+    folded once."""
+    budgets = shape(watch)
+    assert report(watch, watch.shared, *budgets).status_code == 200
     writer.execute(
         "INSERT INTO hub.github_budget_report (device_id, received_at, budgets) SELECT r.device_id,"
         " r.received_at + n * interval '1 second', r.budgets FROM hub.github_budget_report r, generate_series(1, %s) n",
@@ -320,11 +338,11 @@ def test_the_fold_works_off_a_backlog_of_forty_thousand_reports_within_an_hour(
         other.join(10)
     took = time.monotonic() - began + passes * budget_jobs.FOLD_SECONDS
     rate = part / took
-    print(f"reports={part} passes={passes} seconds={took:.1f} reports_per_s={rate:.1f}")
+    print(f"budgets={len(budgets)} reports={part} passes={passes} seconds={took:.1f} reports_per_s={rate:.1f}")
     assert folded == part
-    assert rate > BACKLOG / HOUR_S + REPORTS_PER_S
+    assert rate > wanted
     [(waits,)] = watch.desk.rows("SELECT sum(waits) FROM hub.github_quota_wait")
-    assert waits == 3 * part  # each held lane of each report once
+    assert waits == part * sum(sum(budget["held"].values()) for budget in budgets)  # each hold of each report once
 
 
 def test_a_pass_of_the_fold_ends_at_a_held_lock_and_after_its_time(

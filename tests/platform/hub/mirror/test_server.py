@@ -240,23 +240,24 @@ DELIVERIES = 400
 
 
 class Process:
-    """`python -m agent_hub.mirror.server` on the test's database."""
+    """`python -m agent_hub.mirror.server`, or with `hub` the hub itself, on the test's database."""
 
-    def __init__(self, database: HubDatabase, offset: int) -> None:
+    def __init__(self, database: HubDatabase, offset: int, *, hub: bool = False) -> None:
         self.port = free_port(offset)
         environ = {name: value for name, value in os.environ.items() if not name.startswith("AGENT_HUB_")}
-        environ.update(hub_environ(database), AGENT_MIRROR_PORT=str(self.port))
+        environ.update(hub_environ(database), **{"AGENT_HUB_PORT" if hub else "AGENT_MIRROR_PORT": str(self.port)})
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "agent_hub.mirror.server"],
+            [sys.executable, "-m", "agent_hub" if hub else "agent_hub.mirror.server"],
             env=environ,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL if hub else subprocess.PIPE,  # nobody reads the hub's log while it runs
             text=True,
         )
 
-    def state(self) -> str | None:
+    def state(self, path: str = "/health") -> str | None:
+        """What the health check at `path` says, None while nothing answers there."""
         try:
-            return str(asked(self.port)[1]["status"])
+            return str(asked(self.port, path)[1].get("status"))
         except OSError:
             return None
 
@@ -335,3 +336,32 @@ def test_a_crash_a_release_and_a_restart_of_either_process_lose_no_delivery(
             if found is not None and found.process.poll() is None:
                 found.end(signal.SIGKILL)
     assert projected(writer) == (DELIVERIES + 60, DELIVERIES + 60)
+
+
+def test_a_crash_of_the_hub_loses_no_delivery_whichever_process_runs_the_jobs(
+    scene_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    """The hub is killed in the middle of a pass it runs itself: a mirror process started afterwards goes on where the
+    last commit stood. The hub is killed again beside that process: the jobs run on. Every delivery is projected
+    exactly once."""
+    last = store_some(writer, 1, DELIVERIES)
+    running = [Process(scene_db, 24, hub=True)]
+    try:
+        until(lambda: position(writer) > 0, 60)
+        assert running[0].end(signal.SIGKILL)[0] == -signal.SIGKILL
+        killed_at = position(writer)
+        assert 0 < killed_at < last, "the kill met no running pass"
+        running.append(Process(scene_db, 25))
+        until(lambda: position(writer) == last, 60)
+        assert projected(writer) == (DELIVERIES, DELIVERIES)
+        running.append(Process(scene_db, 26, hub=True))
+        until(lambda: running[2].state("/v1/health") is not None, 60)
+        assert running[2].end(signal.SIGKILL)[0] == -signal.SIGKILL
+        last = store_some(writer, 1001, 20)
+        assert until(lambda: position(writer) == last) < 5
+        assert running[1].state() == "active"
+    finally:
+        for found in running:
+            if found.process.poll() is None:
+                found.end(signal.SIGKILL)
+    assert projected(writer) == (DELIVERIES + 20, DELIVERIES + 20)
