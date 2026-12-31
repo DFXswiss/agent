@@ -26,6 +26,7 @@ import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.attention.derive import WORKING, agent_state
+from agent_hub.sessions.derive import ACTIVE_TASK_SQL
 
 Connection = psycopg.Connection[Any]
 IDLE, QUESTION, FAILED, STOPPED = "idle", "question", "failed", "stopped"
@@ -137,11 +138,13 @@ def _newest(user: str) -> str:
     )
 
 
-_WORKS = "t.state IN ('scheduling', 'starting', 'working')"
+_WORKS = f"t.state IN {ACTIVE_TASK_SQL}"
+"""A task that waits for something that ends by itself, or whose device does not answer, is not at rest (ADR-4759)."""
 
 
 def working(user: str) -> str:
-    """The SQL whether one of the user's watched tasks works or is about to, for one user and the tasks they read."""
+    """The SQL whether one of the user's watched tasks works or goes on by itself, for one user and the tasks they
+    read."""
     return (
         "EXISTS (SELECT 1 FROM hub.task t JOIN hub.orchestrator_watch w ON w.task_id = t.id"
         f" WHERE w.ended_at IS NULL AND {_WORKS} AND w.user_id = {user} AND t.wg_id = ANY({workgroups(user)}))"
@@ -149,7 +152,7 @@ def working(user: str) -> str:
 
 
 def among_working(user: str) -> str:
-    """The same for each of a page of users, without the access. It reads the tasks that work (index `task_working`)
+    """The same for each of a page of users, without the access. It reads the tasks that work (index `task_active`)
     once per statement and looks up who watches each (`OFFSET 0` keeps that a lookup by the index
     `orchestrator_watch_task`): as a join the planner read every watched task of every user, and to read those of the
     page took 66 ms with all in memory."""

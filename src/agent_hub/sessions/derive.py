@@ -17,18 +17,27 @@
 A refused transition leaves the runner's state unknown to the hub; the runner then reports its full current state
 (`session_transition` with `resync`, HOT-44), which `resync_step` takes from every state that has not begun to end.
 
-**Task state.** A `closed` task stays closed (only a user leaves it, by a follow-up prompt). Otherwise the task works
-(`works_sql`, ADR-4581) ⇒ `working`: a session of it is `working` and not interrupted, a subagent of it is on its
-way to work (a start-up state or `resuming`, not interrupted), or an operation of one of its live sessions runs
-(`accepted`, `executing`), whose end wakes that session. So a task whose main session ended its turn while a
-subagent, a review, a test run or a wait for checks goes on is never `idle`. Else by the main session (the newest
-session of depth 0): a live main
-session interrupted because its device failed (ADR-087 section 2) ⇒ `scheduling` with the reason `device_failed`;
-`requested` without a device ⇒
-`scheduling` with the scheduler's reason, every other start-up state and `resuming` ⇒ `starting`, `idle`, `suspended`,
-`stopping` and `stopped` ⇒ `idle` (the task waits for the user), `failed` ⇒ `failed` with the session's reason (a
-follow-up prompt creates a new main session, so a failed main session is never "retry pending") - except a main
-session that only rests (`MainSession.rests`, addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after its
+**Task state** (`task_state`, ADR-4759). A `closed` task stays closed (only a user leaves it, by a follow-up prompt).
+Otherwise the parts of the task decide (`agent_hub.sessions.work`), in this order:
+
+1. a part works - a turn runs, or a machine is busy with an operation - ⇒ `working`;
+2. the main session (the newest session of depth 0) has no place: none exists, it is `requested` without a device, or
+   it is live and interrupted because its device failed (ADR-087 section 2) ⇒ `scheduling` with the scheduler's reason
+   or `device_failed`;
+3. the main session starts or resumes ⇒ `starting`;
+4. the hub cannot know about a part, because the device that carries it does not answer ⇒ `unknown` with the reason
+   `device_silent` since the device went away;
+5. a part waits ⇒ `pending` with the cause of the oldest wait as its reason, since that wait began;
+6. the main session `failed` ⇒ `failed` with the session's reason (a follow-up prompt creates a new main session, so
+   a failed main session is never "retry pending");
+7. else ⇒ `idle`: the turn ended and the task waits for a person.
+
+So a wait is never `working` (E-106), and a task whose main session ended its turn while a subagent, a review, a test
+run or a wait for checks goes on is never `idle`. Every part that waits or is unknown stands in `hub.task.waits`
+beside the state, also while another part works.
+
+A failed main session counts as `idle` in step 6 when it
+only rests (`MainSession.rests`, addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after its
 turn had ended, or the hub's watchdog ended it `stalled` in a resume that began after its turn had ended
 (`agent_hub.sessions.recovery.resume_stalled`, task 01a29cae of 2026-12-22), and nothing of it is open, so the task
 is `idle` like after any ended turn and its next prompt, or a conflict notice of the pull request watch
@@ -41,16 +50,20 @@ the open kinds).
 refused the request carries that as its reason (`MODEL_STOP_REASONS`, `model_stop_sql`, ADR-4581): the runner
 reports the `idle` transition of such a turn with the reason `model_<class>` (`MODEL_STOPS`), and the stop holds
 until that session works again. The task's `state_at` is the time of the stop. While the runner continues the turn
-by itself the attention record names the time (`working/model_retry`); once it gave up the record is
-`blocked/model_refused` (`agent_hub.attention.derive`).
+by itself the task is `pending` with the reason `model_retry`; once it gave up the task is `idle` and the attention
+record asks a person (`needs_decision/model_refused`, `agent_hub.attention.derive`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
-STARTUP = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
-WORKING, IDLE, SUSPENDED, RESUMING = "working", "idle", "suspended", "resuming"
+from agent_hub.sessions import work
+from agent_hub.sessions.work import DEVICE_SILENT, Parts, parts_sql
+
+STARTUP, RESUMING, MODEL_STOPS = work.STARTUP, work.RESUMING, work.MODEL_STOPS
+WORKING, IDLE, SUSPENDED = "working", "idle", "suspended"
 STOPPING, STOPPED, FAILED = "stopping", "stopped", "failed"
 STATES = (*STARTUP, WORKING, IDLE, SUSPENDED, RESUMING, STOPPING, STOPPED, FAILED)
 FINAL = frozenset({STOPPED, FAILED})
@@ -73,24 +86,14 @@ TRANSITIONS: dict[str, tuple[str, ...]] = {state: _targets(state) for state in S
 """The allowed transitions per state (a copy of `contracts/enums/session-states.json` `transitions`, HOT-44)."""
 
 SCHEDULING, STARTING, CLOSED = "scheduling", "starting", "closed"
+PENDING, UNKNOWN = "pending", "unknown"
+"""The task waits for something other than a person, and the hub cannot know what the task does (ADR-4759)."""
 INTERRUPTED_SQL = (
     "(interrupted_at IS NOT NULL AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at))"
 )
 """SQL over a `hub.session` row: it is interrupted now (ADR-087 section 2)."""
 
 
-RUNNING_OPERATIONS = ("accepted", "executing")
-"""The states of an operation that runs; its end wakes the session that requested it."""
-MODEL_STOPS = {
-    "rate_limit": "model_rate_limit",
-    "overloaded": "model_overloaded",
-    "server_error": "model_server_error",
-    "authentication_failed": "model_authentication_failed",
-    "billing_error": "model_billing_error",
-}
-"""The error class of a turn the model provider refused (the guest's `stop_error`) → the reason of the session's
-`idle` transition and of its task while it is `idle` (a copy of `contracts/common.json` `model_stop_reason`; the
-runner's `agent_runner.sessions.journal.MODEL_STOPS` holds the same pairs)."""
 MODEL_STOP_REASONS = frozenset(MODEL_STOPS.values())
 
 
@@ -98,32 +101,18 @@ def _quoted(values: tuple[str, ...] | frozenset[str]) -> str:
     return ", ".join(f"'{value}'" for value in sorted(values))
 
 
-def works_sql(task: str) -> str:
-    """SQL, a boolean: the task whose ID is the SQL expression `task` works (module docstring). Two yes-or-no lookups
-    in the caller's statement, never a read per session: the task's sessions, and its running operations in the order
-    of the partial index `operation_task_running`, whose predicate names the same literal states (one row in the
-    order of an index, as `agent_hub.attention.store._RUNNING`: the plan reads only the task's running operations).
-    A session whose device failed (`INTERRUPTED_SQL`) counts in neither: nothing of it runs, and its task shows the
-    failure (`device_failed`) as before. An operation counts neither while the device of its session is offline or
-    retired - a resting session there is never interrupted, and the device cannot wake it - nor while a
-    live main session of the task is interrupted."""
-    startup = _quoted((*STARTUP, RESUMING))
+def derivation_sql(task: str) -> str:
+    """SQL, the four JSON columns the state of the task whose ID is the SQL expression `task` is derived from: its main
+    session (`[state, state_reason, placed, interrupted, id]`, NULL for none), its live sessions and its running
+    operations (`agent_hub.sessions.work.parts_sql`), and the stop by the model provider that holds it
+    (`[reason, received_at]`, NULL for none). One read in the statement of the caller, by indexes, however many
+    sessions and ended operations the task has."""
     return (
-        f"(EXISTS (SELECT 1 FROM hub.session WHERE task_id = {task} AND NOT {INTERRUPTED_SQL}"
-        f" AND (state = '{WORKING}' OR (depth > 0 AND state IN ({startup}))))"
-        f" OR (SELECT true FROM hub.operation o WHERE o.task_id = {task}"
-        f" AND o.state IN ({', '.join(repr(state) for state in RUNNING_OPERATIONS)})"
-        f" AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id AND r.state NOT IN ({_quoted(FINAL)})"
-        " AND NOT (r.interrupted_at IS NOT NULL"
-        " AND (r.interruption_ended_at IS NULL OR r.interruption_ended_at < r.interrupted_at))"
-        # a resting session is never interrupted (`agent_hub.failover.sweep.ACTIVE`): its device says whether it is away
-        " AND NOT EXISTS (SELECT 1 FROM hub.device d WHERE d.id = r.device_id"
-        " AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL)))"
-        # an interrupted main session shows the failure, whatever a resting subagent still has open
-        f" AND NOT EXISTS (SELECT 1 FROM hub.session m WHERE m.task_id = {task} AND m.depth = 0"
-        f" AND m.state NOT IN ({_quoted(FINAL)}) AND m.interrupted_at IS NOT NULL"
-        " AND (m.interruption_ended_at IS NULL OR m.interruption_ended_at < m.interrupted_at))"
-        " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL)"
+        f"(SELECT jsonb_build_array(m.state, m.state_reason, m.device_id IS NOT NULL, {INTERRUPTED_SQL}, m.id)"
+        f" FROM hub.session m WHERE m.task_id = {task} AND m.depth = 0"
+        " ORDER BY m.created_at DESC, m.id DESC LIMIT 1),"
+        f" {parts_sql(task)},"
+        f" (SELECT jsonb_build_array(z.reason, z.received_at) FROM {model_stop_sql(task)} z)"
     )
 
 
@@ -202,7 +191,12 @@ def runner_not_updated_sql(failover_of: str) -> str:
     )
 
 
-TASK_STATES = (SCHEDULING, STARTING, WORKING, IDLE, FAILED, CLOSED)
+TASK_STATES = (SCHEDULING, STARTING, WORKING, PENDING, UNKNOWN, IDLE, FAILED, CLOSED)
+ACTIVE_TASK_STATES = (SCHEDULING, STARTING, WORKING, PENDING, UNKNOWN)
+"""The task states in which something of the task works, waits for something other than a person, or cannot be known:
+such a task goes on by itself, so no reader takes it for finished or free (ADR-4759)."""
+ACTIVE_TASK_SQL = "('scheduling', 'starting', 'working', 'pending', 'unknown')"
+"""`ACTIVE_TASK_STATES` as the literal list of the partial index `task_active`."""
 RESTS = "agent_exited"
 """The failure reason of a main session that may only rest (`MainSession.rests`): the guest found its agent gone. The
 other one is `stalled` after a resume of a resting session (`agent_hub.sessions.taskstate.RESTING_FAILURES`)."""
@@ -240,30 +234,46 @@ class MainSession:
     """It failed after its turn had ended and nothing of it is open (`agent_hub.sessions.recovery.rests`)."""
 
 
+@dataclass(frozen=True)
+class TaskState:
+    """The derived state of a task: `since` only where the state began before the write that stores it - a wait, a
+    silent device or a stop by the model provider."""
+
+    state: str
+    reason: str | None = None
+    since: datetime | None = None
+
+
 def task_state(
     *,
     closed: bool,
-    any_working: bool,
+    parts: Parts,
     main: MainSession | None,
     scheduling_reason: str | None,
-    model_stop: str | None = None,
-) -> tuple[str, str | None]:
-    """The derived `(state, state_reason)` of a task (module docstring). `any_working`: the task works (`works_sql`);
-    `model_stop`: the stop by the model provider that holds a live session of it (`model_stop_sql`), the reason of a
-    task that is `idle`."""
+    model_stop: tuple[str, datetime] | None = None,
+) -> TaskState:
+    """The derived state of a task (module docstring). `parts`: what of it works and waits
+    (`agent_hub.sessions.work.parts`); `model_stop`: the stop by the model provider that holds a live session of it
+    with its time (`model_stop_sql`), the reason of a task that is `idle`."""
     if closed:
-        return CLOSED, None
-    if any_working:
-        return WORKING, None
+        return TaskState(CLOSED)
+    if parts.works:
+        return TaskState(WORKING)
     if (
         main is None
         or (main.state == "requested" and not main.placed)
         or (main.interrupted and main.state not in FINAL)
     ):
         interrupted = main is not None and main.interrupted
-        return SCHEDULING, DEVICE_FAILED if interrupted else scheduling_reason
+        return TaskState(SCHEDULING, DEVICE_FAILED if interrupted else scheduling_reason)
     if main.state in STARTUP or main.state == RESUMING:
-        return STARTING, None
+        return TaskState(STARTING)
+    if parts.silent is not None:
+        return TaskState(UNKNOWN, DEVICE_SILENT, parts.silent.since)
+    if parts.pending is not None:
+        return TaskState(PENDING, parts.pending.cause, parts.pending.since)
     if main.state == FAILED and not main.rests:
-        return FAILED, main.state_reason
-    return IDLE, model_stop if model_stop in MODEL_STOP_REASONS else None
+        return TaskState(FAILED, main.state_reason)
+    if model_stop is not None and model_stop[0] in MODEL_STOP_REASONS:
+        return TaskState(IDLE, *model_stop)
+    return TaskState(IDLE)

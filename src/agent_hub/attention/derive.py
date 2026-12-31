@@ -14,7 +14,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
    that reason beside its own (`Attention.need`), so the people who can help are told
    (`agent_hub.attention.store`, step 4);
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
-2a. the main session is live (not `stopped`/`failed`) and waits:
+2a. the main session is live (not `stopped`/`failed`) and waits (while another part of the task works, or the hub cannot
+   know about a part, only the `needs_decision` records of this rule count; the wait itself stands in the task's
+   `waits`, ADR-4759):
    a. it is held by the urgency rule (ADR-1148 section 7: an open row of `hub.urgency_hold`, read only while the
       switch `urgency_quota_pause` is on, `Inputs.main_held`) → `needs_decision/credit_empty` (ref: the session) while
       the org's credit is exhausted (credit first, ADR-081 section 4 point 6), else `blocked/urgency_hold` (ref: the
@@ -48,29 +50,23 @@ that an open question (rule 3a) comes before the record of every other rule but 
       ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
    (ref: the operation);
-3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
-   item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
-   platform checks it again at that time and goes on with it by itself or holds it again (ADR-1051 addendum of
-   2026-12-21), so the task is "In progress" and its text names the time of the next check; a time that has
-   passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
-3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
-   rate limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`, FIX-02
-   amendment 2026-12-11) → `working/model_retry` with the earliest such time: the session is idle, but nobody needs
-   to write to it, so the task is "In progress" and its text names the time; a time that has passed counts as no wait,
-   as in 3c;
+3c. task `pending` (ADR-4759: no part of it works and one waits for something other than a person,
+   `agent_hub.sessions.work`) → `pending/<cause>` of the oldest wait, with its known end as `wait_until`; task
+   `unknown` (the device that carries a part does not answer) → `unknown/device_silent`; neither names an object, and
+   `since` is when the wait began or the device went away;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
-   `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
-5. task `starting` → `working/starting`; task `working` (ADR-4581: a session of it works, a subagent of it starts or
-   an operation of a live session of it runs, `agent_hub.sessions.derive.works_sql`) → an operation of the task
-   `accepted` or `executing` → `working/operation`, no session of depth 0 `working` but a subagent `working` or on its
-   way to work → `working/subagents`, else `working/working`;
+   `needs_decision/device_missing`; otherwise the reason's record or `pending/queued`;
+5. task `starting` → `pending/starting`; task `working` (ADR-4759: a turn of it runs or a machine is busy with an
+   operation of it) → a machine is busy with an operation → `working/operation`, no session of depth 0 `working` but a
+   subagent → `working/subagents`, else `working/working`;
 6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
    (ref: the user it is assigned to); a task whose reason is a stop by the model provider
    (`agent_hub.sessions.derive.MODEL_STOP_REASONS`, ADR-4581: a live session of it ended its last turn because the
-   provider refused the request, and rule 3d found no continuation due) → `blocked/model_refused` (ref: the main
-   session); a task with a link in a stored conflict that no session was told of past the
+   provider refused the request, and no continuation is due, or the task would be `pending`) →
+   `needs_decision/model_refused` (ref: the main session): the task waits for a person; a task with a link in a stored
+   conflict that no session was told of past the
    bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a link nobody read
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
@@ -86,11 +82,12 @@ that an open question (rule 3a) comes before the record of every other rule but 
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
-of `working` or `done` names no object (a phase change inside `working` is no new occasion).
+of `working`, `pending`, `unknown` or `done` names no object (a phase change inside them is no new occasion).
 
 The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these records: `working` is "In progress",
-`needs_decision` "Waiting for a person", `blocked`, `done/idle`, `done/pull_*` and `done/unstarted` "No agent";
-`done/closed` is not open.
+`pending` "Waiting" (it goes on by itself), `unknown` "Unknown", `needs_decision` "Waiting for a person", `blocked`,
+`done/idle`, `done/pull_*` and `done/unstarted` "No agent"; `done/closed` is not open. Nothing that waits lies in
+`working` (KONZEPT E-106).
 
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
@@ -100,11 +97,12 @@ record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for mod
 card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
 low, ADR-1148), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge, which the reason
 names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
-(`done/unstarted`: nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page,
-the task overview and the tools count the same tasks.
+(`done/unstarted`: nobody started an agent on it), `pending`, `unknown` and `working`. Each lies in exactly one
+overview, so the start page, the task overview and the tools count the same tasks.
 
 The task state of the web client's design DFX Work (`WORK_STATES`, `work_state_of`) joins both for every record:
-`merge` (the situation), `waiting`, `working` and `noagent` (the rest of each overview) and `done` (`done/closed`).
+`merge` (the situation), `waiting`, `working`, `pending`, `unknown` and `noagent` (the rest of each overview) and `done`
+(`done/closed`).
 
 What the clients show of a record is computed here as well, once (move of 2026-12-04, contracts/changes/
 ATTENTION-STATE.md): the one state word of the task (`agent_state`, `AGENT_STATES`) with the kind of its "since" line
@@ -117,14 +115,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any
 from uuid import UUID
 
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
+from agent_hub.sessions.work import CAUSES, DEVICE_SILENT, QUEUED, STARTING
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
+PENDING, UNKNOWN = "pending", "unknown"
+"""The task waits for something other than a person, and the hub cannot know what it does (ADR-4759)."""
 ASCENDING, DESCENDING = "since_asc", "since_desc"
 PULL_LATE = (
     "pull_late_silent",
@@ -170,6 +171,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "quota_choice",
                 "assigned",
                 "merge",
+                "model_refused",
             ),
         ),
         BLOCKED: (
@@ -189,13 +191,11 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "conflict_untold",
                 "urgency_hold",
                 "pulls_unfinished",
-                "model_refused",
             ),
         ),
-        WORKING: (
-            DESCENDING,
-            ("queued", "starting", "working", "operation", "subagents", "github_wait", "model_retry"),
-        ),
+        WORKING: (DESCENDING, ("working", "operation", "subagents")),
+        PENDING: (DESCENDING, CAUSES),
+        UNKNOWN: (DESCENDING, (DEVICE_SILENT,)),
         DONE: (DESCENDING, ("idle", "closed", "unstarted", *PULL_LACKS)),
     }
 )
@@ -264,17 +264,17 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         # the main session's device failed (ADR-087): it continues there or on another device by itself
         "device_failed": (BLOCKED, "device_failed"),
         # the platform starts the failed session again by itself (ADR-371): nobody must act yet
-        "recovering": (WORKING, "starting"),
+        "recovering": (PENDING, STARTING),
         # waiting for capacity or for the key of an organization device: quiet, it goes on by itself
-        "capacity_exhausted": (WORKING, "queued"),
-        "wg_vm_limit": (WORKING, "queued"),
-        "placement_full": (WORKING, "queued"),
-        "keys_pending": (WORKING, "queued"),
+        "capacity_exhausted": (PENDING, QUEUED),
+        "wg_vm_limit": (PENDING, QUEUED),
+        "placement_full": (PENDING, QUEUED),
+        "keys_pending": (PENDING, QUEUED),
         # no device reports a fresh load measurement (ADR-819 section 6): placed with the next heartbeat that does
-        "load_unknown": (WORKING, "queued"),
+        "load_unknown": (PENDING, QUEUED),
         # the task's model is chosen and no device runs it yet (ADR-641 section 2 as amended): placed by itself once a
         # device announces `task.model`, as `load_unknown` once a device reports; the task page names the reason
-        "device_outdated": (WORKING, "queued"),
+        "device_outdated": (PENDING, QUEUED),
     }
 )
 WG_DEVICE_REASONS = frozenset({"device_offline"})
@@ -302,10 +302,10 @@ PULLS_UNFINISHED: Outcome = (BLOCKED, "pulls_unfinished")
 """Rule 6 (ADR-1490): an idle task whose main session stopped with pull request work of the newest instruction of a
 person unfinished, and which the hub's wake did not get going; it comes before the merge: such a pull request is not
 ready to be merged."""
-MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
-"""Rule 6 (ADR-4581): an idle task of which a live session ended its last turn because the model provider refused the
-request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
-platform is due (rule 3d comes first): nothing goes on by itself, so somebody must push it. It comes before the pull
+MODEL_REFUSED: Outcome = (NEEDS_DECISION, "model_refused")
+"""Rule 6 (ADR-4581, ADR-4759): an idle task of which a live session ended its last turn because the model provider
+refused the request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of
+the platform is due: nothing goes on by itself, the task waits for a person. It comes before the pull
 requests of the task: what they lack waits for the agent that stands still."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
@@ -319,20 +319,31 @@ organization is below the threshold of the task's urgency; it continues by itsel
 threshold the figure reaches, and always with `urgent`."""
 CREDIT_EMPTY: Outcome = (NEEDS_DECISION, "credit_empty")
 """Rule 2a a: a held task whose organization's credit is used up shows the credit first (ADR-081 section 4 point 6)."""
-GITHUB_WAIT: Outcome = (WORKING, "github_wait")
-"""An operation of the task waits for the GitHub account's quota and is checked again at `wait_until`, when it goes on
-by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21)."""
-MODEL_RETRY: Outcome = (WORKING, "model_retry")
-"""The platform continues by itself at `wait_until` a turn a model error ended (FIX-02 amendment 2026-12-11)."""
+BEFORE_4759 = frozenset(
+    {
+        (WORKING, "queued"),
+        (WORKING, "starting"),
+        (WORKING, "github_wait"),
+        (WORKING, "model_retry"),
+        (BLOCKED, "model_refused"),
+    }
+)
+"""Records a hub before ADR-4759 stored and this one never derives: `attention.recheck` derives them again."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
 CLOSED = "closed"
 OVERVIEW_WORKING, OVERVIEW_WAITING, OVERVIEW_NO_AGENT = "working", "waiting", "no_agent"
+OVERVIEW_PENDING, OVERVIEW_UNKNOWN = "pending", "unknown"
 OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
-        # an agent works: a session runs, starts or waits in the queue and goes on by itself
+        # an agent works: a turn of it runs, or a machine is busy with an operation of it
         OVERVIEW_WORKING: (WORKING,),
+        # nothing works and nobody is asked: a start, a place, an operation or a provider is waited for, and the task
+        # goes on by itself
+        OVERVIEW_PENDING: (PENDING,),
+        # the device that carries the work does not answer
+        OVERVIEW_UNKNOWN: (UNKNOWN,),
         # a person must answer, approve or decide (a question, an approval, a connection, credit, a device, quota)
         OVERVIEW_WAITING: (NEEDS_DECISION,),
         # no agent works and nobody is asked: the session failed, ended or waits for model quota (with the time it
@@ -340,11 +351,12 @@ OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
         OVERVIEW_NO_AGENT: (BLOCKED, DONE),
     }
 )
-"""The overview of the open tasks (the start page's three numbers): overview → the categories it counts. Every record
+"""The overview of the open tasks (the start page's numbers): overview → the categories it counts. Every record
 falls into exactly one overview except `done/closed` (a closed task is not open); see `overview_of`."""
 SITUATION_ANSWER, SITUATION_PERSON, SITUATION_MERGE, SITUATION_DECISION = "answer", "person", "merge", "decision"
 SITUATION_STUCK, SITUATION_PAUSED = "stuck", "paused"
 SITUATION_PULL, SITUATION_RESULT, SITUATION_TODO, SITUATION_WORKING = "pull", "result", "todo", "working"
+SITUATION_PENDING, SITUATION_UNKNOWN = "pending", "unknown"
 SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
     {
         # in the order of the start page: what a person must do first
@@ -357,6 +369,8 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_PULL: (DONE, PULL_LACKS),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
+        SITUATION_UNKNOWN: (UNKNOWN, None),
+        SITUATION_PENDING: (PENDING, None),
         SITUATION_WORKING: (WORKING, None),
     }
 )
@@ -373,52 +387,78 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
         SITUATION_PULL: OVERVIEW_NO_AGENT,
         SITUATION_RESULT: OVERVIEW_NO_AGENT,
         SITUATION_TODO: OVERVIEW_NO_AGENT,
+        SITUATION_UNKNOWN: OVERVIEW_UNKNOWN,
+        SITUATION_PENDING: OVERVIEW_PENDING,
         SITUATION_WORKING: OVERVIEW_WORKING,
     }
 )
 """The overview each situation lies in (a test proves it agrees with `OVERVIEW`)."""
 WORK_MERGE, WORK_WAITING, WORK_WORKING, WORK_NO_AGENT, WORK_DONE = "merge", "waiting", "working", "noagent", "done"
-WORK_STATES = (WORK_MERGE, WORK_WAITING, WORK_WORKING, WORK_NO_AGENT, WORK_DONE)
-"""The five task states of the web client's design DFX Work (06-web.md section 5.1a), in its order: `merge` (the
+WORK_PENDING, WORK_UNKNOWN = "pending", "unknown"
+WORK_STATES = (WORK_MERGE, WORK_WAITING, WORK_WORKING, WORK_PENDING, WORK_UNKNOWN, WORK_NO_AGENT, WORK_DONE)
+"""The task states of the web client's design DFX Work (06-web.md section 5.1a), in its order: `merge` (the
 situation `merge`: an idle task whose own pull requests wait for a person's merge), `waiting` (every other record of the
-overview `waiting`: a person must answer, approve or decide), `working` (the overview `working`: an agent works or its
-start waits for a place), `noagent` (the overview `no_agent`: no agent works and nobody is asked, the task is not
-closed) and `done` (`done/closed`). Every record lies in exactly one of them (`work_state_of`)."""
+overview `waiting`: a person must answer, approve or decide), `working` (the overview `working`: an agent works),
+`pending` (the overview `pending`: the task waits for something other than a person, e.g. a place or a start),
+`unknown` (the overview `unknown`: the device that carries the work does not answer), `noagent` (the overview
+`no_agent`: no agent works and nobody is asked, the task is not closed) and `done` (`done/closed`). Every record lies in
+exactly one of them (`work_state_of`)."""
 WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
-    {OVERVIEW_WAITING: WORK_WAITING, OVERVIEW_WORKING: WORK_WORKING, OVERVIEW_NO_AGENT: WORK_NO_AGENT}
+    {
+        OVERVIEW_WAITING: WORK_WAITING,
+        OVERVIEW_WORKING: WORK_WORKING,
+        OVERVIEW_PENDING: WORK_PENDING,
+        OVERVIEW_UNKNOWN: WORK_UNKNOWN,
+        OVERVIEW_NO_AGENT: WORK_NO_AGENT,
+    }
 )
 """The task state of each overview's records outside the situation `merge` (`work_state_of`)."""
 
 
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
-        NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
+        NEEDS_DECISION: MappingProxyType(
+            {ASSIGNED[1]: "assigned", MERGE[1]: "merge", MODEL_REFUSED[1]: "failed", "": "question"}
+        ),
         BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", "": "failed"}),
         DONE: MappingProxyType(
             {CLOSED: "closed", UNSTARTED: "none", **dict.fromkeys(PULL_LACKS, "pull"), "": "result"}
         ),
-        # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well;
-        # `working/model_retry`: the session stands still until the platform continues its turn (P1 of 2026-12-22: a
-        # task refused with a `429` must not say `working` while nothing runs)
+        # the reasons beside the default are records a hub before ADR-4759 stored (`BEFORE_4759`), and
+        # `working/quota_wait` one of before 2026-12-01: they read as what they are until they are derived again
         WORKING: MappingProxyType(
             {
                 "queued": "starting",
                 "starting": "starting",
-                QUOTA_WAIT[1]: "paused",
-                MODEL_RETRY[1]: "paused",
+                "github_wait": "waits",
+                "quota_wait": "paused",
+                "model_retry": "paused",
                 "": "working",
             }
         ),
+        PENDING: MappingProxyType(
+            {
+                QUEUED: "starting",
+                STARTING: "starting",
+                "quota_wait": "paused",
+                "urgency_hold": "paused",
+                "model_retry": "paused",
+                "": "waits",
+            }
+        ),
+        UNKNOWN: MappingProxyType({"": "unknown"}),
     }
 )
 """The one state word of a task (06-web.md section 4.0, "One state per card"): category → reason → state, `""` every
-other reason of the category. The words are `working` (an agent works, also while an action of it runs or waits for
-the GitHub quota, or its helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
-or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
-something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
-computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model refusal
-ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent on it).
-Every record of the hub derives the task's state at its write, so the word needs no other input."""
+other reason of the category. The words are `working` (an agent works, also while a machine is busy with an action of it
+or its helpers work), `waits` (it waits for something other than a person: a test's place, checks, a mail, the GitHub
+quota), `unknown` (its device does not answer), `result` (the agent ended its turn), `question` (a person must answer,
+approve or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it
+lacks something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits
+for a computer or starts), `failed` (stuck, also after a refusal of the model provider nothing continues), `paused` (it
+waits for model quota, the platform continues a turn a model refusal ended at a known time, or the urgency rule holds
+it), `closed` and `none` (nobody started an agent on it). Every record of the hub derives the task's state at its write,
+so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
         "working": "working",
@@ -430,6 +470,8 @@ SINCE_KINDS: Mapping[str, str] = MappingProxyType(
         "starting": "starting",
         "failed": "blocked",
         "paused": "paused",
+        "waits": "waits",
+        "unknown": "unknown",
         "closed": "done",
         "none": "none",
     }
@@ -623,11 +665,8 @@ class Inputs:
     step_of: UUID | None = None
     """The person an open step waits for (ADR-2911): the assignee of a task a `person.request` captured, its owner
     included and whatever its status, or its owner while nobody is assigned; None for every other task."""
-    github_wait_until: datetime | None = None
-    """The earliest end of the GitHub quota waits of the task's live sessions (HOT-52), else None."""
-    retry_until: datetime | None = None
-    """The earliest time the platform continues a turn of a live session of the task that a model rate limit, an
-    overload or a server error ended (FIX-02 amendment 2026-12-11), else None."""
+    wait_until: datetime | None = None
+    """The known end of the wait a `pending` task names (`hub.task.waits`, ADR-4759), else None."""
     pull: str | None = None
     """What the open pull request of the task that is furthest from its merge lacks (rule 6, read only for an idle
     task): one of `PULL_LACKS`, `merge` when every one only waits for a person's merge, None without an open one
@@ -642,8 +681,8 @@ class Inputs:
 
 @dataclass(frozen=True)
 class Attention:
-    """A derived record: category, reason, the object the next action refers to, for a quota wait, when the task
-    continues by itself, and for an open step what the agent on it waits for (rule 1a)."""
+    """A derived record: category, reason, the object the next action refers to, for a wait with a known end, when the
+    task continues by itself, and for an open step what the agent on it waits for (rule 1a)."""
 
     category: str
     reason: str
@@ -698,7 +737,7 @@ def _scheduling(inputs: Inputs) -> Attention:
         return Attention(*known)
     if not inputs.device_assigned:
         return Attention(NEEDS_DECISION, "device_missing")
-    return Attention(*(known or (WORKING, "queued")))
+    return Attention(*(known or (PENDING, QUEUED)))
 
 
 def live(main_state: str | None) -> bool:
@@ -760,45 +799,22 @@ def _idle(inputs: Inputs) -> Attention:
 
 
 def _by_state(inputs: Inputs) -> Attention:
-    """Rules 4-6."""
-    if inputs.task_state == "scheduling":
-        return _scheduling(inputs)
-    if inputs.task_state == "starting":
-        return Attention(WORKING, "starting")
-    if inputs.task_state == WORKING:
-        return _working(inputs)
-    return _idle(inputs)
-
-
-CONTINUED_STOPS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
-"""The stops by the model provider the runner continues by itself (`agent_runner.model.retry`); it never continues a
-refused sign-in or a billing refusal."""
-STOP_REPORT_WAIT = timedelta(seconds=60)
-"""How long after such a stop the hub expects the runner's report of its continuation (ADR-4581): the runner reports
-the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
-continuation follows 10 seconds after the stop. Until then the record is `working/model_retry` with this time as
-`wait_until`, never `blocked/model_refused` for a turn that goes on; the job of the timed records derives it again
-when the time has passed."""
-
-
-def continuation_expected(state: str, reason: str | None, stopped_at: datetime, now: datetime) -> datetime | None:
-    """Until when the report of a continuation is expected for an `idle` task with the stop `reason` since
-    `stopped_at` (`STOP_REPORT_WAIT`), None for every other task and once that time has passed."""
-    if state != "idle" or reason not in CONTINUED_STOPS:
-        return None
-    until = stopped_at + STOP_REPORT_WAIT
-    return until if until > now else None
-
-
-def _timed(inputs: Inputs) -> Attention | None:
-    """Rules 3c and 3d: the task is checked again (3c) or goes on by itself (3d) at a time."""
-    if inputs.task_state not in ("working", "idle"):
-        return None
-    if inputs.github_wait_until is not None:
-        return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
-    if inputs.retry_until is not None:
-        return Attention(*MODEL_RETRY, wait_until=inputs.retry_until)
-    return None
+    """Rules 3c and 4-6."""
+    match inputs.task_state:
+        case "scheduling":
+            return _scheduling(inputs)
+        case "starting":
+            return Attention(PENDING, STARTING)
+        case "working":
+            return _working(inputs)
+        case "pending":
+            # a state always carries its cause; one a later hub knows is still a wait
+            cause = inputs.task_reason if inputs.task_reason in CAUSES else "operation"
+            return Attention(PENDING, cause, wait_until=inputs.wait_until)
+        case "unknown":
+            return Attention(UNKNOWN, DEVICE_SILENT)
+        case _:
+            return _idle(inputs)
 
 
 def _ended(inputs: Inputs) -> Attention | None:
@@ -806,10 +822,15 @@ def _ended(inputs: Inputs) -> Attention | None:
     if inputs.task_state == "failed":
         reason = inputs.main_reason or inputs.task_reason or ""
         return _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
+    found = None
     if inputs.main_held and live(inputs.main_state):
-        return _held(inputs)
-    if waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until, inputs.main_order_waits):
-        return _quota(inputs)
+        found = _held(inputs)
+    elif waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until, inputs.main_order_waits):
+        found = _quota(inputs)
+    if found is not None:
+        # another part of the task works, or is unknown: the wait stands beside it in `hub.task.waits` (ADR-4759)
+        other = found.category == BLOCKED and inputs.task_state in (WORKING, UNKNOWN)
+        return None if other else found
     if inputs.credit_exhausted and quota_paused(inputs.main_state, inputs.main_reason):
         # credit first (ADR-081 section 4 point 6): the quota wait is lifted, but the runner keeps the session
         # suspended while the organization's credit is used up
@@ -821,7 +842,7 @@ def derive(inputs: Inputs) -> Attention:
     """The attention record of a task (module docstring)."""
     if inputs.task_state == "closed":
         return Attention(DONE, CLOSED)
-    rest = _ended(inputs) or _last_turn(inputs) or _timed(inputs) or _by_state(inputs)
+    rest = _ended(inputs) or _last_turn(inputs) or _by_state(inputs)
     needed = rest.category == NEEDS_DECISION and rest.reason in BEFORE_ANSWER
     if inputs.step_of is not None:
         return Attention(*ASSIGNED, "user", inputs.step_of, need=rest.reason if needed else None)

@@ -7,7 +7,8 @@ responsible for with their stages and reverts - a few statements over indexes, n
 
 **The state word** (`state_word`): `done` for a closed task, `failed` for a failed one or one whose attention record
 says `failed`, `working` while the attention record's category is `working` (or, without a record, while the task is
-scheduled, starting or working), `waiting` for every other open task.
+working), `waiting` for every other open task, also one that starts, waits for something other than a person or whose
+device does not answer (ADR-4759; the attention record beside it says which).
 
 **The task's pull requests** (ADR-1137 section 6): a pull request of a core repository belongs to the task when its
 responsible task (`agent_hub.pulls.tasks.responsible_join`, the rule the pull request reads answer) is this task: the
@@ -47,7 +48,7 @@ from agent_hub.sessions import rows
 
 Connection = psycopg.Connection[Any]
 LIMIT = 100
-WORKING_STATES = frozenset({"scheduling", "starting", "working"})
+WORKING_STATES = frozenset({"working"})
 READ_ERRORS = frozenset({"alias_unmapped", "not_installed", "forbidden"})
 
 flows = functools.cache(check.flows)

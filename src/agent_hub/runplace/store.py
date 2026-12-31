@@ -97,6 +97,9 @@ NO_LEASE = datetime.min.replace(tzinfo=UTC)
 """A time before the end of every lease (`lease_floor`)."""
 LIVE = ("placed", "accepted", "running")
 ENDED = ("ended", "refused", "lost", "cancelled")
+SIGNAL = "run.placement"
+"""The internal signal (`task_id`) after an attempt started, or ended: whether the test's task works follows from it
+(ADR-4759, `agent_hub.sessions.signals`). The writers of an attempt never take the audit lock, so they only signal."""
 OUTCOMES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
 EVENTS = frozenset({"accepted", "refused", "alive", "started", "ended"})
 REASON_LOST = "device_lost"

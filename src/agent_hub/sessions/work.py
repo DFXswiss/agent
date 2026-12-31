@@ -1,0 +1,405 @@
+"""What of a task works, what waits and what the hub cannot know (ADR-4759, KONZEPT E-106).
+
+Every state of a session (`SESSIONS`) and of an operation (`OPERATIONS`) has exactly one meaning: `WORK`, `WAIT` (with
+a cause and a beginning), `REST` after an ended turn, `END` or `UNKNOWN`. An `executing` operation is judged by its
+type (`EXECUTING`), because the runner reports that state before it calls the executor: it is no proof that a machine
+is busy. A test fails when a state or an operation type has no entry here.
+
+`parts_sql` is the one read of a task's parts, four JSON columns in the statement of the caller; `parts` makes of them
+what works (`Parts.works`) and what does not (`Parts.waits`, oldest first). `agent_hub.sessions.derive.task_state`
+turns that into the state of the task. Nothing else in the hub and no client decides again whether something works.
+
+- A session on a retired device and an operation of an ended or interrupted session count as nothing. While the main
+  session is interrupted no operation of the task counts: the task shows the failure of the device.
+- A session or an operation on a device that is offline is unknown since the device went away (`DEVICE_SILENT`). A test
+  runs on the device of its attempt (`hub.run_placement`), so that device decides for it.
+- `subagent.request` is no part of its own: the session it made says whether the subagent waits or works.
+- An operation the runner carries out itself (`MACHINE`) is part of the turn while its session is in one, and is not
+  listed beside it: a turn with many short operations writes the task no more often for them.
+- A wait time that has passed counts as no wait (`github_wait_until`, `retry_wait_until`): a runner restarted during a
+  wait never reports its end.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from types import MappingProxyType
+from typing import Any
+from uuid import UUID
+
+from agent_hub.crypto.encoding import format_time
+
+WORK, WAIT, REST, END, UNKNOWN = "work", "wait", "rest", "end", "unknown"
+MEANINGS = (WORK, WAIT, REST, END, UNKNOWN)
+STARTUP = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
+RESUMING = "resuming"
+SESSIONS: Mapping[str, str] = MappingProxyType(
+    {
+        **dict.fromkeys(STARTUP, WAIT),
+        RESUMING: WAIT,
+        "working": WORK,
+        "idle": REST,
+        "suspended": REST,
+        "stopping": END,
+        "stopped": END,
+        "failed": END,
+    }
+)
+"""The meaning of each session state by itself; a silent device, a failed one and a reported wait change it (`_session`,
+module docstring)."""
+OPERATIONS: Mapping[str, str] = MappingProxyType(
+    {
+        "received": WAIT,
+        "accepted": WAIT,
+        "executing": WORK,
+        **dict.fromkeys(("succeeded", "failed", "rejected", "denied", "expired", "duplicate"), END),
+    }
+)
+"""The meaning of each operation state; `executing` is work only where `EXECUTING` says so for its type."""
+
+QUEUED, STARTING, OPERATION, TEST_VM, WORK_VM = "queued", "starting", "operation", "test_vm", "work_vm"
+GITHUB_WAIT, CHECKS, MAIL, HOST, SUBAGENT = "github_wait", "checks", "mail", "host", "subagent"
+MODEL_RETRY, QUOTA_WAIT, URGENCY_HOLD, DEVICE = "model_retry", "quota_wait", "urgency_hold", "device"
+DEVICE_SILENT = "device_silent"
+CAUSES = (
+    QUEUED,
+    STARTING,
+    OPERATION,
+    TEST_VM,
+    WORK_VM,
+    GITHUB_WAIT,
+    CHECKS,
+    MAIL,
+    HOST,
+    SUBAGENT,
+    MODEL_RETRY,
+    QUOTA_WAIT,
+    URGENCY_HOLD,
+    DEVICE,
+)
+"""The causes of a wait: a place, a start, an operation to be carried out or its result, the VM of a test, a work VM (or
+browser VM or Mac), the GitHub quota, checks, a mail, the laptop of a person, a subagent, the model provider (a refused
+turn, the quota, the hold by urgency) and the return of a failed device."""
+
+MACHINE, PLACED, CHILD = "machine", "placed", "child"
+"""`EXECUTING`: the runner carries the operation out itself; the attempt of the test decides; the subagent's session
+decides."""
+EXECUTING: Mapping[str, str] = MappingProxyType(
+    {
+        **dict.fromkeys(
+            (
+                "github.list_repositories",
+                "github.checkout",
+                "github.get_pull_request",
+                "github.create_branch",
+                "github.commit",
+                "github.push",
+                "github.create_pull_request",
+                "github.comment",
+                "github.list_issues",
+                "github.get_issue",
+                "github.create_issue",
+                "github.update_issue",
+                "github.update_pull_request",
+                "github.list_pull_requests",
+                "github.request_connection",
+                "github.list_identities",
+                "github.merge_base",
+                "github.list_reviews",
+                "github.merge",
+                "github.rebase",
+                "github.bundle",
+                "github.list_commits",
+                "github.get_job_logs",
+                "github.rerun",
+                "github.workflow_dispatch",
+                "ci.rerun",
+                "cloudflare.pages_deploy",
+                "cloudflare.pages_rollback",
+                "dfx.debug",
+                "loki.query",
+                "web.request",
+                "mail.draft",
+                "mail.label",
+                "mail.send",
+                "telegram.find",
+                "telegram.send",
+                "milestone.list",
+                "milestone.show",
+                "milestone.link_pr",
+                "milestone.link_task",
+                "monitor.set_check",
+                "monitor.result",
+                "monitor.mute",
+                "monitor.configure",
+                "pull.note",
+                "pull.note_list",
+                "review.verdict",
+                "security.report",
+                "task.set_title",
+                "task.complete",
+                "task.mode",
+                "task.capture",
+                "task.todo_list",
+                "task.todo_add",
+                "task.todo_done",
+                "task.todo_drop",
+                "human.question",
+                "human.approval",
+                "person.request",
+                "subagent.stop",
+                "browser.close",
+                "mac.release",
+                "workvm.release",
+            ),
+            MACHINE,
+        ),
+        "test.run": PLACED,
+        "subagent.request": CHILD,
+        "subagent.instruct": SUBAGENT,
+        "workvm.request": WORK_VM,
+        "browser.open": WORK_VM,
+        "mac.request": WORK_VM,
+        "github.get_checks": CHECKS,
+        "mail.find": MAIL,
+        **dict.fromkeys(
+            (
+                "host.exec",
+                "host.file",
+                "host.applescript",
+                "host.browser.navigate",
+                "host.browser.snapshot",
+                "host.browser.click",
+                "host.browser.type",
+                "host.browser.evaluate",
+                "host.browser.screenshot",
+            ),
+            HOST,
+        ),
+    }
+)
+"""What an `executing` operation of each type is: `MACHINE`, `PLACED`, `CHILD`, or the cause of the wait it stands for.
+A type that is not named here is a wait (`OPERATION`), never work."""
+RUNNING_OPERATIONS = ("accepted", "executing")
+"""The states of an operation that has not ended."""
+WAITS_MAX = 20
+"""The waits a task names at most, the oldest first."""
+OPERATIONS_MAX = 50
+"""The newest operations of a task that have not ended and that one derivation reads."""
+
+MODEL_STOPS = {
+    "rate_limit": "model_rate_limit",
+    "overloaded": "model_overloaded",
+    "server_error": "model_server_error",
+    "authentication_failed": "model_authentication_failed",
+    "billing_error": "model_billing_error",
+}
+"""The error class of a turn the model provider refused (the guest's `stop_error`) → the reason of the session's
+`idle` transition and of its task while it is `idle` (a copy of `contracts/common.json` `model_stop_reason`; the
+runner's `agent_runner.sessions.journal.MODEL_STOPS` holds the same pairs)."""
+CONTINUED_STOPS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
+"""The stops by the model provider the runner continues by itself (`agent_runner.model.retry`); it never continues a
+refused sign-in or a billing refusal."""
+STOP_REPORT_WAIT = timedelta(seconds=60)
+"""How long after such a stop the hub expects the runner's report of its continuation (ADR-4581): the runner reports
+the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
+continuation follows 10 seconds after the stop. Until then the task waits for the model provider with this time as its
+end, never for a person."""
+
+
+def continuation_expected(reason: str | None, stopped_at: datetime | None, now: datetime) -> datetime | None:
+    """Until when the report of a continuation is expected after the stop `reason` at `stopped_at`
+    (`STOP_REPORT_WAIT`), None for a stop the runner does not continue and once that time has passed."""
+    if stopped_at is None or reason not in CONTINUED_STOPS:
+        return None
+    until = stopped_at + STOP_REPORT_WAIT
+    return until if until > now else None
+
+
+@dataclass(frozen=True)
+class Wait:
+    """A part of a task that does not work: the cause, the beginning, the known end, and the session and the operation
+    it belongs to."""
+
+    cause: str
+    since: datetime
+    until: datetime | None = None
+    session_id: UUID | None = None
+    operation_id: UUID | None = None
+
+    def as_json(self) -> dict[str, Any]:
+        """The form of `hub.task.waits` and of the task object."""
+        return {
+            "cause": self.cause,
+            "since": format_time(self.since),
+            "until": None if self.until is None else format_time(self.until),
+            "session_id": None if self.session_id is None else str(self.session_id),
+            "operation_id": None if self.operation_id is None else str(self.operation_id),
+        }
+
+
+@dataclass(frozen=True)
+class Parts:
+    """What `parts` found: whether a part works, and the parts that do not, the oldest first."""
+
+    works: bool = False
+    waits: tuple[Wait, ...] = ()
+
+    @property
+    def silent(self) -> Wait | None:
+        """The oldest part the hub cannot know about."""
+        return next((wait for wait in self.waits if wait.cause == DEVICE_SILENT), None)
+
+    @property
+    def pending(self) -> Wait | None:
+        """The oldest wait."""
+        return next((wait for wait in self.waits if wait.cause != DEVICE_SILENT), None)
+
+
+def _interrupted(alias: str) -> str:
+    return (
+        f"({alias}.interrupted_at IS NOT NULL AND ({alias}.interruption_ended_at IS NULL"
+        f" OR {alias}.interruption_ended_at < {alias}.interrupted_at))"
+    )
+
+
+def parts_sql(task: str) -> str:
+    """SQL, two columns of JSON arrays (NULL for none) of the task whose ID is the SQL expression `task`: its live
+    sessions that are more than at rest, and its newest operations that have not ended. The literal states let the
+    planner read the partial indexes `session_task_live` and `operation_task_running`; an attempt of a test is read by
+    `run_placement_operation_started`."""
+    return (
+        "(SELECT jsonb_agg(jsonb_build_array(s.id, s.state, s.device_id IS NOT NULL, s.created_at,"
+        f" CASE WHEN {_interrupted('s')} THEN s.interrupted_at END, d.offline_since,"
+        # the hold by urgency writes its look-again time into the same column as the quota wait
+        " s.wait_until IS NOT NULL OR (s.state = 'suspended' AND s.state_reason = 'model_quota_exhausted'"
+        " AND EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = s.id AND q.wait IS NOT NULL)),"
+        " s.wait_until, s.wait_at, s.wait_until IS NOT NULL AND EXISTS (SELECT 1 FROM hub.urgency_hold u"
+        " WHERE u.session_id = s.id AND u.released_at IS NULL),"
+        " s.github_wait_until, s.github_wait_at, s.retry_wait_until, s.retry_wait_at,"
+        " (SELECT n.received_at FROM hub.session_transition n WHERE n.session_id = s.id ORDER BY n.seq DESC LIMIT 1)))"
+        " FROM hub.session s LEFT JOIN hub.device d ON d.id = s.device_id"
+        f" WHERE s.task_id = {task} AND s.state NOT IN ('stopped', 'failed') AND s.state <> 'stopping'"
+        " AND d.retired_at IS NULL AND (s.state NOT IN ('idle', 'suspended') OR s.wait_until IS NOT NULL"
+        " OR s.github_wait_until IS NOT NULL OR s.retry_wait_until IS NOT NULL"
+        f" OR s.state_reason = 'model_quota_exhausted' OR {_interrupted('s')})),"
+        " (SELECT jsonb_agg(jsonb_build_array(o.id, o.session_id, o.type, o.state, o.created_at, r.state,"
+        " r.github_wait_until, d.offline_since, p.state, v.offline_since))"
+        f" FROM (SELECT id, session_id, type, state, created_at FROM hub.operation WHERE task_id = {task}"
+        f" AND state IN ('accepted', 'executing') ORDER BY created_at DESC, id DESC LIMIT {OPERATIONS_MAX}) o"
+        " JOIN hub.session r ON r.id = o.session_id LEFT JOIN hub.device d ON d.id = r.device_id"
+        " LEFT JOIN hub.run_placement p ON p.operation_id = o.id AND p.started_at IS NOT NULL"
+        " LEFT JOIN hub.device v ON v.id = p.target"
+        f" WHERE r.state NOT IN ('stopped', 'failed') AND NOT {_interrupted('r')} AND d.retired_at IS NULL)"
+    )
+
+
+def _at(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)
+
+
+def _session(row: Sequence[Any], now: datetime) -> tuple[bool, list[Wait]]:
+    """Whether the session of a row of `parts_sql` works, and what of it waits or is unknown."""
+    session = UUID(row[0])
+    state, placed = row[1:3]
+    created, interrupted, offline = _at(row[3]), _at(row[4]), _at(row[5])
+    held, wait_until, wait_at, urgency = row[6], _at(row[7]), _at(row[8]), row[9]
+    github_until, github_at, retry_until, retry_at, entered = (_at(value) for value in row[10:15])
+    assert created is not None
+    begun = entered or created
+    if interrupted is not None:
+        return False, [Wait(DEVICE, interrupted, None, session)]
+    found = []
+    if github_until is not None and github_until > now:
+        found.append(Wait(GITHUB_WAIT, github_at or begun, github_until, session))
+    if held:
+        cause = URGENCY_HOLD if urgency else QUOTA_WAIT
+        return False, [*found, Wait(cause, wait_at or begun, wait_until, session)]
+    meaning = SESSIONS.get(state)
+    if meaning == WORK:
+        if offline is not None:
+            return False, [*found, Wait(DEVICE_SILENT, offline, None, session)]
+        return True, found
+    if meaning == WAIT:
+        cause = QUEUED if state == STARTUP[0] and not placed else STARTING
+        return False, [*found, Wait(cause, begun if state == RESUMING else created, None, session)]
+    if retry_until is not None and retry_until > now:
+        found.append(Wait(MODEL_RETRY, retry_at or begun, retry_until, session))
+    return False, found
+
+
+def _operation(row: Sequence[Any], now: datetime) -> tuple[bool, Wait | None]:
+    """Whether the operation of a row of `parts_sql` works, and what it waits for or that it is unknown."""
+    operation, session = UUID(row[0]), UUID(row[1])
+    op_type, state, created, session_state = row[2], row[3], _at(row[4]), row[5]
+    github_until, offline, attempt, target_offline = _at(row[6]), _at(row[7]), row[8], _at(row[9])
+    assert created is not None
+    kind = EXECUTING.get(op_type, OPERATION)
+    if kind == CHILD:
+        return False, None
+    if attempt == "running":
+        if target_offline is None:
+            return True, None
+        return False, Wait(DEVICE_SILENT, target_offline, None, session, operation)
+    if kind == MACHINE and session_state == "working":
+        return False, None  # part of the turn, whose session is a part of its own
+    if op_type.startswith("github.") and github_until is not None and github_until > now:
+        return False, None  # the wait of its session names it
+    if offline is not None:
+        return False, Wait(DEVICE_SILENT, offline, None, session, operation)
+    if kind == MACHINE:
+        return (True, None) if state == "executing" else (False, Wait(OPERATION, created, None, session, operation))
+    if kind == PLACED:
+        # an attempt that started and ended leaves the operation waiting for its result
+        kind = TEST_VM if attempt is None else OPERATION
+    return False, Wait(kind, created, None, session, operation)
+
+
+def parts(
+    sessions: Sequence[Sequence[Any]] | None,
+    operations: Sequence[Sequence[Any]] | None,
+    now: datetime,
+    *,
+    main_interrupted: bool = False,
+    stop: tuple[str, datetime] | None = None,
+) -> Parts:
+    """The parts of a task from the two columns of `parts_sql` (module docstring). `stop`: the newest stop by the model
+    provider that holds a live session of the task, with its time: while the runner's report of the continuation is
+    expected, and none is known yet, the task waits for the model provider since the stop."""
+    works, waits = False, []
+    for row in sessions or ():
+        active, found = _session(row, now)
+        works = works or active
+        waits.extend(found)
+    for row in () if main_interrupted else operations or ():
+        active, wait = _operation(row, now)
+        works = works or active
+        if wait is not None:
+            waits.append(wait)
+    if stop is not None and not any(wait.cause == MODEL_RETRY for wait in waits):
+        until = continuation_expected(stop[0], stop[1], now)
+        if until is not None:
+            waits.append(Wait(MODEL_RETRY, stop[1], until))
+    waits.sort(key=lambda wait: (wait.since, wait.cause, str(wait.operation_id or wait.session_id)))
+    return Parts(works, tuple(waits))
+
+
+def stored(found: Parts) -> list[dict[str, Any]]:
+    """`hub.task.waits` of these parts: the oldest `WAITS_MAX`."""
+    return [wait.as_json() for wait in found.waits[:WAITS_MAX]]
+
+
+MACHINE_TYPES = tuple(sorted(name for name, kind in EXECUTING.items() if kind == MACHINE))
+"""The operation types that work while they are `executing`."""
+
+
+def machine_runs_sql(operation: str) -> str:
+    """SQL, a boolean over a `hub.operation` row aliased `operation`: a machine is busy with it as far as its own rows
+    say - the reason `operation` of a task that works, never the decision whether it works."""
+    types = ", ".join(f"'{name}'" for name in MACHINE_TYPES)
+    return (
+        f"({operation}.state = 'executing' AND {operation}.type IN ({types}) OR EXISTS (SELECT 1"
+        f" FROM hub.run_placement p WHERE p.operation_id = {operation}.id AND p.state = 'running'))"
+    )

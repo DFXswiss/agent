@@ -1928,6 +1928,9 @@ def dispatch(
             raise
         unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
+        if req.kind == "run" and unjudged.get("placement_state") == "lost":
+            # a started test whose target fell silent: its task no longer works (ADR-4759), after the commit
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return later.told(db, device, req, unjudged, now) if leave else unjudged
     if leave:
         # a judgement reads every device of the workgroup: never in a request, also while its locks are free (ADR-1191,

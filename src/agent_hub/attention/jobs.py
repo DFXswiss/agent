@@ -9,10 +9,10 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
-(`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
-record is `working/github_wait` or `working/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
-2026-12-11: a runner restarted during the wait never reports its end, and nothing else is written when the time
-passes; `store.read_inputs_all` takes such a time as none).
+(`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks with a
+record only a hub before ADR-4759 stored (`derive.BEFORE_4759`; none is left after the first pass). A wait whose time
+has passed is no matter of this job: the task state itself follows (`agent_hub.operations.jobs.settle_lagging`), and
+the record with it.
 A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
@@ -35,7 +35,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import pulls, store
-from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
+from agent_hub.attention.derive import BEFORE_4759, IDLE, MERGE, PULL_LACKS
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
@@ -74,8 +74,9 @@ _RECHECK = (
     "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling' OR EXISTS (SELECT 1 FROM hub.task_attention a"
     " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
-    " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
-    " ORDER BY 1"
+    " UNION SELECT a.task_id FROM hub.task_attention a"
+    " JOIN unnest(%(categories)s::text[], %(reasons)s::text[]) AS k(category, reason)"
+    " ON k.category = a.category AND k.reason = a.reason ORDER BY 1"
 )
 
 
@@ -102,11 +103,12 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 
 def recheck(context: Any) -> int:
-    """Re-derive the records of the tasks waiting for a device, of the GitHub waits and model continuations whose time
-    has passed and of the tasks whose pull requests moved (module docstring); how many were looked at."""
+    """Re-derive the records of the tasks waiting for a device, those of a hub before ADR-4759 and those of the tasks
+    whose pull requests moved (module docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
+            old = sorted(BEFORE_4759)
+            params = {"categories": [entry[0] for entry in old], "reasons": [entry[1] for entry in old]}
             found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
         moved = _moved(connection, context.clock())
         found += moved

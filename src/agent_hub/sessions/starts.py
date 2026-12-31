@@ -59,7 +59,15 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.derive import WORK_DONE, WORK_MERGE, WORK_NO_AGENT, WORK_WAITING, WORK_WORKING
+from agent_hub.attention.derive import (
+    WORK_DONE,
+    WORK_MERGE,
+    WORK_NO_AGENT,
+    WORK_PENDING,
+    WORK_UNKNOWN,
+    WORK_WAITING,
+    WORK_WORKING,
+)
 from agent_hub.attention.read import DONE_WINDOW, readable_workgroups
 from agent_hub.attention.store import with_attention
 from agent_hub.audit.recorder import unchanged
@@ -90,12 +98,16 @@ GROUP_OF_STATE = {
     WORK_MERGE: "waiting",
     WORK_WAITING: "waiting",
     WORK_WORKING: "running",
+    WORK_PENDING: "noagent",
+    WORK_UNKNOWN: "noagent",
     WORK_NO_AGENT: "noagent",
     WORK_DONE: "finished",
 }
 """The group of each task state of the design DFX Work (`agent_hub.attention.derive.WORK_STATES`), every one named:
 "Waiting" what needs somebody, "Running", "No agent" (also a paused, a stuck task and one with a result, the words of
-the row's ring) and "Finished"."""
+the row's ring) and "Finished". A task that waits for something other than a person or whose device does not answer
+(ADR-4759) counts under "No agent": no agent works on it now, its record says what it waits for, and a client of before
+these states refuses a group it does not know."""
 _SESSION_COLUMNS = f"s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at, {label_sql('s.model_id')}"
 _REQUEST = "LEFT JOIN hub.operation o ON o.id = t.request_operation_id"
 """The `person.request` or `task.capture` that captured a task, with the asking session (module docstring)."""

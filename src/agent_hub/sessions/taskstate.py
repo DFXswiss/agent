@@ -48,6 +48,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditRow, append_audit, try_audit_lock, wait_audit_lock
@@ -55,17 +56,17 @@ from agent_hub.sessions import rows
 from agent_hub.sessions.derive import (
     CLOSED,
     FAILED,
+    FINAL,
     IDLE,
-    INTERRUPTED_SQL,
     RESTS,
     SCHEDULING,
-    WORKING,
     MainSession,
-    model_stop_sql,
+    TaskState,
+    derivation_sql,
     task_state,
-    works_sql,
 )
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.work import parts, stored
 
 Connection = psycopg.Connection[Any]
 SIGNAL = "task.state"
@@ -300,14 +301,15 @@ def _write_states(
     """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
     and record the signal `task.state` of each in their order. `activity` also sets their `last_activity_at` to `now` in
     the same statement (`close_tasks`): a second update of the same rows would run the triggers of `hub.task` (its row
-    history) once more for every task. `since` is the `state_at` of a state that began before this write (the stop by
-    the model provider of an `idle` task, ADR-4581); the transition keeps `now`."""
+    history) once more for every task. `since` is the `state_at` of a state that began before this write
+    (`derive.TaskState.since`); the transition keeps `now`. The waits are emptied: `refresh_task` stores those of the
+    new state next, and a closed task has none."""
     closed = state == CLOSED
     ids = [task.id for task in tasks]
     touched = ", last_activity_at = %s" if activity else ""
     connection.execute(
-        "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s"
-        f"{touched} WHERE id = ANY(%b::uuid[])",
+        "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s,"
+        f" waits = '[]'{touched} WHERE id = ANY(%b::uuid[])",
         (
             state,
             reason,
@@ -333,12 +335,8 @@ write_state = _write_state
 """Write a task state with its transition (a captured task reopened by its status, ADR-107 section 5)."""
 
 
-def _main_session(connection: Connection, task_id: UUID) -> MainSession | None:
-    row = connection.execute(
-        f"SELECT state, state_reason, device_id IS NOT NULL, {INTERRUPTED_SQL}, id FROM hub.session"
-        " WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
-        (task_id,),
-    ).fetchone()
+def _main_session(connection: Connection, task_id: UUID, row: Sequence[Any] | None) -> MainSession | None:
+    """The main session of the first column of `derive.derivation_sql`."""
     if row is None:
         return None
     state, reason = row[0], row[1]
@@ -347,8 +345,37 @@ def _main_session(connection: Connection, task_id: UUID) -> MainSession | None:
         state_reason=reason,
         placed=bool(row[2]),
         interrupted=bool(row[3]),
-        rests=state == FAILED and reason in RESTING_FAILURES and _rests(connection, task_id, row[4]),
+        rests=state == FAILED and reason in RESTING_FAILURES and _rests(connection, task_id, UUID(row[4])),
     )
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What a task is now: its state and the parts of it that wait or are unknown (`hub.task.waits`)."""
+
+    state: TaskState
+    waits: list[dict[str, Any]]
+
+
+def _derived(
+    connection: Connection, task: TaskRow, row: Sequence[Any], now: datetime, scheduling_reason: str | None = None
+) -> Derived:
+    """The derivation of `task` from the four columns of `derive.derivation_sql`. Without a `scheduling_reason` a task
+    that stays `scheduling` keeps its reason."""
+    main_row, sessions, operations, stop_row = row
+    if scheduling_reason is None and task.state == SCHEDULING:
+        scheduling_reason = task.state_reason
+    main = _main_session(connection, task.id, main_row)
+    stop = None if stop_row is None else (stop_row[0], datetime.fromisoformat(stop_row[1]))
+    found = parts(
+        sessions,
+        operations,
+        now,
+        main_interrupted=main is not None and main.interrupted and main.state not in FINAL,
+        stop=stop,
+    )
+    state = task_state(closed=False, parts=found, main=main, scheduling_reason=scheduling_reason, model_stop=stop)
+    return Derived(state, stored(found))
 
 
 RESTING_FAILURES = (RESTS, "stalled")
@@ -374,38 +401,32 @@ def refresh_task(
     *,
     scheduling_reason: str | None = None,
     reopen: bool = False,
+    derived: Derived | None = None,
 ) -> TaskRow:
-    """Derive and store the task state, touch `last_activity_at`, record the `task` frame (module docstring).
+    """Derive and store the task state with its waits, touch `last_activity_at`, record the `task` frame (module
+    docstring).
 
     `scheduling_reason` is the scheduler's reason while the main session waits for a device; without it a task that
-    stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt).
+    stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt). `derived`:
+    the derivation the caller read under the lock of the row (`settle_all`).
     """
     if task.state == CLOSED and not reopen:
         attention.refresh(connection, task.id, now, effects)
         return task
-    works = connection.execute(_WORKS, {"task": task.id}).fetchone()
-    reason = scheduling_reason
-    if reason is None and task.state == SCHEDULING:
-        reason = task.state_reason
-    state, state_reason = task_state(
-        closed=False,
-        any_working=bool(works and works[0]),
-        main=_main_session(connection, task.id),
-        scheduling_reason=reason,
-        model_stop=None if works is None else works[1],
-    )
-    if (state, state_reason) != (task.state, task.state_reason):
-        # a stop by the model provider began when the hub received it, also when the task comes back to it later
-        since = works[2] if works is not None and state == IDLE and state_reason is not None else None
-        task = _write_state(connection, task, state, state_reason, now, actor=actor, effects=effects, since=since)
-    elif works is not None and state == IDLE and state_reason is not None and works[2] is not None:
-        # the same class of stop, but of another session: the stop that held before ended (its session worked again or
-        # ended) and an older one still holds, whose time the task names
-        connection.execute(
-            "UPDATE hub.task SET state_at = %s WHERE id = %s AND state_at <> %s", (works[2], task.id, works[2])
-        )
+    if derived is None:
+        row = connection.execute(_DERIVE, {"task": task.id}).fetchone()
+        assert row is not None  # scalar subqueries: always one row
+        derived = _derived(connection, task, row, now, scheduling_reason)
+    found = derived.state
+    # a wait, a silent device and a stop by the model provider began before this write; while the state and its reason
+    # stay, the oldest one may still have ended, and the task names the time of the one that holds now
+    since = None if found.since is None else min(found.since, now)
+    if (found.state, found.reason) != (task.state, task.state_reason):
+        task = _write_state(connection, task, found.state, found.reason, now, actor=actor, effects=effects, since=since)
     connection.execute(
-        "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
+        "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s), waits = %s,"
+        " state_at = COALESCE(%s, state_at) WHERE id = %s",
+        (now, Jsonb(derived.waits), since, task.id),
     )
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     attention.refresh(connection, task.id, now, effects)
@@ -417,18 +438,43 @@ def refresh_task(
     return task
 
 
-_WORKS = (
-    f"SELECT w.works, s.reason, s.received_at FROM (SELECT {works_sql('%(task)s')} AS works) w"
-    f" LEFT JOIN LATERAL {model_stop_sql('%(task)s')} s ON true"
-)
-"""Whether a task works, and the stop by the model provider that holds it with the time the hub received it
-(`agent_hub.sessions.derive`), in one statement however many sessions the task has."""
-_SETTLE = (
-    f"SELECT {_COLUMNS}, {works_sql('hub.task.id')} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
-)
-"""The task rows `settle_all` holds, each with whether its task works: the lock and the read in one statement."""
-SETTLED_BY_OPERATIONS = frozenset({IDLE, WORKING})
-"""The task states a running operation decides between (`settle_all`): every other state is the main session's."""
+_DERIVE = f"SELECT {derivation_sql('%(task)s')}"
+"""What the state of a task is derived from (`agent_hub.sessions.derive.derivation_sql`), in one statement however many
+sessions the task has."""
+_COMPARE = f"SELECT {_COLUMNS}, state_at, waits, {derivation_sql('hub.task.id')} FROM hub.task"
+_SETTLE = f"{_COMPARE} WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
+"""The task rows `settle_all` holds, each with what its state is derived from: the lock and the read in one
+statement."""
+
+
+def _outdated(connection: Connection, row: Sequence[Any], now: datetime) -> tuple[TaskRow, Derived | None]:
+    """The task of a row of `_COMPARE`, with its derivation when the stored state, reason, beginning or waits differ
+    from it. A closed task and a task without a main session (a captured one) are never outdated: a person set their
+    state."""
+    task = _task(tuple(row[:6]))
+    if task.state == CLOSED or row[8] is None:
+        return task, None
+    derived = _derived(connection, task, row[8:], now)
+    found = derived.state
+    same = (
+        (found.state, found.reason) == (task.state, task.state_reason)
+        and (found.since is None or row[6] == min(found.since, now))
+        and row[7] == derived.waits
+    )
+    return task, None if same else derived
+
+
+def outdated(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, bool]:
+    """The tasks of `task_ids` whose stored state differs from the derivation, read without a lock, in the order of
+    their IDs: True where only the end of a stored wait passed (`until`: no writer runs at that time), False where a
+    writer should have stored the change (`agent_hub.operations.jobs.settle_lagging`)."""
+    found = {}
+    for row in connection.execute(f"{_COMPARE} WHERE id = ANY(%b::uuid[]) ORDER BY id", (list(task_ids),)).fetchall():
+        task, derived = _outdated(connection, row, now)
+        if derived is not None:
+            ends = [wait["until"] for wait in row[7] if wait["until"] is not None]
+            found[task.id] = any(datetime.fromisoformat(end) <= now for end in ends)
+    return found
 
 
 def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Actor, effects: Effects) -> None:
@@ -437,23 +483,22 @@ def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Ac
 
 
 def settle_all(connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects) -> None:
-    """After an operation of each task began or ended (ADR-4581): the task state follows, then the attention record.
+    """After something a task's state is derived from changed - an operation of each task began or ended, a test took
+    or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759).
 
-    A running operation of a live session makes its task `working`, and its end leaves the task to its sessions
-    (`agent_hub.sessions.derive`). The writers of an operation's state hold the global audit lock when they call this
-    (a registration, a reported step and the expiry job, which tried it), so the task rows are taken without asking
-    for it again, in the order of their IDs and after the operation rows, as a push that reports a step and then a
-    session's wait takes them. One statement locks the rows and reads whether each task works; only a task whose
-    stored state disagrees is derived again (`refresh_task`, which refreshes its attention record), the records of the
-    others are refreshed together as before."""
+    The caller holds the global audit lock (a registration, a reported step and the expiry job, which tried it), so
+    the task rows are taken without asking for it again, in the order of their IDs and after the operation rows, as a
+    push that reports a step and then a session's wait takes them. One statement locks the rows and reads what each
+    state is derived from; only a task whose stored state, beginning or waits disagree is written (`refresh_task`,
+    which refreshes its attention record), the records of the others are refreshed together as before."""
     tasks = sorted(set(task_ids))
     if not tasks:
         return
     rest = []
     for row in connection.execute(_SETTLE, (tasks,)).fetchall():
-        task, works = _task(tuple(row[:-1])), bool(row[-1])
-        if task.state in SETTLED_BY_OPERATIONS and works != (task.state == WORKING):
-            refresh_task(connection, task, now, actor, effects)
+        task, derived = _outdated(connection, row, now)
+        if derived is not None:
+            refresh_task(connection, task, now, actor, effects, derived=derived)
         else:
             rest.append(task.id)
     if rest:

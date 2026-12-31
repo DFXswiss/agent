@@ -32,6 +32,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
+from agent_hub import signals
 from agent_hub.central.relay import Online
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -91,7 +92,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
     device, now = device_id(principal), context.clock()
     root, online = context.config.platform_root_key, Online(now, context.config.device_online_seconds)
 
-    def work(connection: Any) -> tuple[dict[str, Any], UUID, list[UUID]]:
+    def work(connection: Any) -> tuple[dict[str, Any], store.Attempt, list[UUID]]:
         answer = store.report(
             connection,
             device,
@@ -108,11 +109,13 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
             answer["relay"], tell = relay.keyed(connection, attempt, body.run_key, root, online)
         elif attempt.state in store.ENDED:
             tell = relay.executor_of(connection, attempt.id)
-        return answer, attempt.source, tell
+        return answer, attempt, tell
 
-    answer, source, tell = await _write(context, work)
+    answer, attempt, tell = await _write(context, work)
+    if body.event == "started" or attempt.state in store.ENDED:
+        signals.emit(store.SIGNAL, task_id=attempt.task_id)
     if answer["state"] in ("refused", "ended"):
-        hint(source, "reconcile")
+        hint(attempt.source, "reconcile")
     for executor in tell:
         hint(executor, "reconcile")
     return answer
@@ -124,11 +127,12 @@ async def post_cancel(context: Context, principal: ActiveDevice, body: CancelReq
     longer name the attempt."""
     device, now, attempt = device_id(principal), context.clock(), UUID(body.placement_id)
 
-    def work(connection: Any) -> tuple[dict[str, Any], list[UUID]]:
+    def work(connection: Any) -> tuple[dict[str, Any], UUID, list[UUID]]:
         answer = store.cancel(connection, device, attempt_id=attempt, reason=body.reason, now=now)
-        return answer, relay.executor_of(connection, attempt)
+        return answer, store.of_id(connection, attempt).task_id, relay.executor_of(connection, attempt)
 
-    answer, tell = await _write(context, work)
+    answer, task, tell = await _write(context, work)
+    signals.emit(store.SIGNAL, task_id=task)
     for told in (UUID(answer.pop("target")), *tell):  # the grant's executor ends the grant of a cancelled run at once
         hint(told, "reconcile")
     return answer

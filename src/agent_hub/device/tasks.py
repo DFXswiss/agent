@@ -12,6 +12,9 @@ is `404 not_found`. Rows carry metadata only - titles, prompts and output live i
   sections 1 and 3). Like every task row (`task_row` of contracts/api/objects.json) it carries `pr_links` and
   `pr_open`, the number of the task's linked pull requests and of those without an outcome
   (contracts/changes/PR-LINKS.md).
+- `task_state` is the task's state (ADR-4759) and `waits` its waits. `state` is the same, except that it says
+  `scheduling` without a reason for `pending` and `unknown`: a runner of before these states drops a row with a state it
+  does not know, and an agent would no longer see the task. A newer runner reads `task_state`.
 - The list is newest first (`created_at DESC, id DESC`, 02-data-model.md section 1 rule 5) with the optional filter
   `state`, at most `limit` rows (default 50, max 200) and the opaque cursor `next_before` (b64u of the canonical
   `{"at": <microseconds>, "id"}` of the last row); `before` continues after that row.
@@ -35,12 +38,14 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, forma
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.sessions.derive import PENDING, UNKNOWN
+from agent_hub.sessions.derive import TASK_STATES as _TASK_STATES
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 200
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-TASK_STATES = frozenset({"scheduling", "starting", "working", "idle", "failed", "closed"})
+TASK_STATES = frozenset(_TASK_STATES)
 _TASK_COLUMNS = (
     "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, t.created_at, t.state_at, t.last_activity_at,"
     " t.closed_at,"
@@ -52,7 +57,8 @@ _TASK_COLUMNS = (
     " (SELECT e.id FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id AND e.kind = 'task.agent_name'"
     " ORDER BY e.scope_seq DESC LIMIT 1),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
-    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    " t.waits"
 )
 _SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
@@ -113,8 +119,19 @@ def task_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "name_event_id",
         "pr_links",
         "pr_open",
+        "waits",
     )
-    return {name: _json(value) for name, value in zip(names, row, strict=True)}
+    found = {name: _json(value) for name, value in zip(names, row, strict=True)}
+    found["task_state"] = found["state"]
+    if found["state"] in NEW_STATES:
+        found["state"], found["state_reason"] = OLD_STATE, None
+    return found
+
+
+NEW_STATES = frozenset({PENDING, UNKNOWN})
+OLD_STATE = "scheduling"
+"""What `state` says for a state of `NEW_STATES` (module docstring): the state a runner of before ADR-4759 knows for a
+task that goes on by itself and does not work."""
 
 
 def encode_cursor(at: datetime, task: UUID) -> str:

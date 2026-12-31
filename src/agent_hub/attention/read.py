@@ -12,23 +12,24 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   (`agent_hub.device.tasks.encode_cursor`: the `since` of the page's last row and its task ID) and continues in the
   list order. The first page (without `before`) names the `total` of the list under all its filters, counted up to
   `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; a later page names none.
-  With `overview` instead of `category` the list holds the open tasks of one overview (`working`, `waiting`,
-  `no_agent`; `agent_hub.attention.derive.OVERVIEW`): the records of its categories without `done/closed`, in the
-  order of these categories (they share it). With `situation` (HOT-53; `agent_hub.attention.derive.SITUATIONS`) the
-  list holds the open tasks of one situation: the records of its category with its reasons; `situation=closed` the
-  closed tasks (`done/closed`, newest first - with `since` the tasks finished since then).
+  With `overview` instead of `category` the list holds the open tasks of one overview (`working`, `pending`,
+  `unknown`, `waiting`, `no_agent`; `agent_hub.attention.derive.OVERVIEW`): the records of its categories without
+  `done/closed`, in the order of these categories (they share it). With `situation` (HOT-53;
+  `agent_hub.attention.derive.SITUATIONS`) the list holds the open tasks of one situation: the records of its category
+  with its reasons; `situation=closed` the closed tasks (`done/closed`, newest first - with `since` the tasks finished
+  since then).
 - `summary`: `needs_decision`, `needs_decision_mine`, `blocked`, `working` and `done_since` (the `done` records with
   `since` at or after the parameter, default the last 24 hours; a closed task's `since` is its close, by whoever booked
   it), `closed_since` (the part of them that is closed: "Finished today", the list `situation=closed`), the overview
-  of the open tasks: `open_working`, `open_waiting` and `open_no_agent` (every open task in exactly one of them,
-  `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`, `open_merge`,
-  `open_decision`, `open_stuck`, `open_paused`, `open_pull`, `open_result`, `open_todo` and `open_working` (every open
-  task in exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-58: the hub
-  computes it, its clients show it). `needs_decision` and `needs_decision_mine` also count the caller's own records of
-  open deploy requests (`deploy_approvals`, ADR-849 section 7), which wait for the caller like a
-  task's decision; the open tasks' counters count tasks only, and `needs_decision_mine_tasks` is the part of
-  `needs_decision_mine` that counts tasks: the number of the list `category=needs_decision&mine=1`
-  (contracts/changes/LISTS-WAITING-TASKS.md).
+  of the open tasks: `open_working`, `open_pending`, `open_unknown`, `open_waiting` and `open_no_agent` (every open task
+  in exactly one of them, `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`,
+  `open_merge`, `open_decision`, `open_stuck`, `open_paused`, `open_pull`, `open_result`, `open_todo`, `open_working`,
+  `open_pending` and `open_unknown` (every open task in exactly one of them as well), and `open_total`, every open task
+  (the sum of the situations; rule E-58: the hub computes it, its clients show it). `needs_decision` and
+  `needs_decision_mine` also count the caller's own records of open deploy requests (`deploy_approvals`, ADR-849 section
+  7), which wait for the caller like a task's decision; the open tasks' counters count tasks only, and
+  `needs_decision_mine_tasks` is the part of `needs_decision_mine` that counts tasks: the number of the list
+  `category=needs_decision&mine=1` (contracts/changes/LISTS-WAITING-TASKS.md).
 - `summary_across` (`GET /v1/me/attention/summary`): the counters of `summary` for every org the caller is an active
   member of (`orgs`: each with its `org_id`, in the order of `GET /v1/me`, newest org first) and their sums (`total`) -
   the start page's tiles over every organization of the user.
@@ -179,10 +180,11 @@ def list_attention(
 
 def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[str, int]:
     """The open tasks of the workgroups by overview (`agent_hub.attention.derive.overview_of`): every record of an open
-    task counts in exactly one of `open_working`, `open_waiting` and `open_no_agent` - and by situation
-    (`situation_of`) in exactly one of `open_answer`, `open_person`, `open_merge`, `open_decision`, `open_stuck`,
-    `open_paused`, `open_pull`, `open_result`, `open_todo` and `open_working` (the situation `working` is the overview
-    `working`); `open_total` is every open task, the sum of the situations."""
+    task counts in exactly one of `open_working`, `open_pending`, `open_unknown`, `open_waiting` and `open_no_agent` -
+    and by situation (`situation_of`) in exactly one of `open_answer`, `open_person`, `open_merge`, `open_decision`,
+    `open_stuck`, `open_paused`, `open_pull`, `open_result`, `open_todo`, `open_working`, `open_pending` and
+    `open_unknown` (the last three are the overviews of the same names); `open_total` is every open task, the sum of the
+    situations."""
     counts = dict.fromkeys(OVERVIEW, 0)
     situations = dict.fromkeys(SITUATIONS, 0)
     found = connection.execute(
@@ -220,8 +222,9 @@ def situation_clause(situation: str, alias: str = "a") -> tuple[str, list[Any]]:
 def work_state_clause(state: str, alias: str = "a") -> tuple[str, list[Any]]:
     """The SQL condition (with its parameters) of the records of one task state of the design DFX Work
     (`agent_hub.attention.derive.work_state_of`): `done` the closed tasks, `merge` the situation `merge`, and
-    `waiting`, `working` and `noagent` the categories of their overview without `done/closed` and the situation
-    `merge` - the same records `work_state_of` gives that state (a test compares both for every reason)."""
+    `waiting`, `working`, `pending`, `unknown` and `noagent` the categories of their overview without `done/closed` and
+    the situation `merge` - the same records `work_state_of` gives that state (a test compares both for every
+    reason)."""
     if state == WORK_DONE:
         return situation_clause(CLOSED_LIST, alias)
     if state == WORK_MERGE:
@@ -291,7 +294,7 @@ MINE_TASKS = "needs_decision_mine_tasks"
 SUMMARY_FIELDS = tuple(
     dict.fromkeys((*COUNTERS, MINE_TASKS, *(f"open_{name}" for name in (*SITUATIONS, *OVERVIEW)), "open_total"))
 )
-"""Every field of `summary` (`open_working` is both a situation and an overview)."""
+"""Every field of `summary` (a name that is both a situation and an overview stands once)."""
 
 
 def summary_across(connection: Connection, user: UUID, since: datetime | None, now: datetime) -> dict[str, Any]:
