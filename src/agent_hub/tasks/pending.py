@@ -29,6 +29,10 @@ record and the rules that close a task:
   rule without a finding (`hub.session.checked_turn_seq`), so the absence of a case says nothing. The version of the
   device's runner proves no single turn: the rule may be off, or the session or its guest's process began without it.
 
+`unread_sql` says that the last turn of the newest main session left an operation or a subagent at work (section 2,
+`agent_hub.sessions.derive.open_below_sql`) and that session is live: its agent has not read what came of it, also when
+it has ended since, and the wake may still be on its way. False for a session that never worked and for one that ended.
+
 `unsaved_sql` answers what a close of the task may lose (ADR-4681 section 8): a close stops the sessions, and the device
 then removes their files. It answers the first of these words that holds, NULL when nothing is lost and for a task whose
 main sessions never worked:
@@ -52,7 +56,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from agent_hub.sessions.derive import FINAL, RUNNING_OPERATIONS, model_stop_sql
+from agent_hub.sessions.derive import FINAL, RUNNING_OPERATIONS, model_stop_sql, open_below_sql
 
 OPERATION, MODEL_PROVIDER, QUOTA, SILENT = "operation", "model_provider", "quota", "device_silent"
 PULL_MISSING, TERMINAL_OPEN, FILES_UNSAVED, FILES_UNKNOWN = (
@@ -148,6 +152,17 @@ def end_unchecked_sql(task: str) -> str:
         " WHERE pt.session_id = pn.id AND pt.state = 'working' ORDER BY pt.seq DESC LIMIT 1)"
         f" FROM hub.session pn WHERE pn.task_id = {task} AND pn.depth = 0"
         " ORDER BY pn.created_at DESC, pn.id DESC LIMIT 1), false)"
+    )
+
+
+def unread_sql(task: str) -> str:
+    """SQL, a boolean: the agent of the task has not read what its last turn left at work (module docstring). The newest
+    main session is looked up first, and the work below it only for a live one that had a turn."""
+    return (
+        f"COALESCE((SELECT CASE WHEN pr.state NOT IN ({_ENDED}) AND (SELECT true FROM hub.session_transition pw"
+        " WHERE pw.session_id = pr.id AND pw.state = 'working' ORDER BY pw.seq DESC LIMIT 1) IS NOT NULL"
+        f" THEN {open_below_sql('pr.id')} ELSE false END FROM (SELECT ps.id, ps.state FROM hub.session ps"
+        f" WHERE ps.task_id = {task} AND ps.depth = 0 ORDER BY ps.created_at DESC, ps.id DESC LIMIT 1) pr), false)"
     )
 
 

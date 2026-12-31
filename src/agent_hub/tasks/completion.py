@@ -57,8 +57,9 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
    (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, and no session of it is in a
    running state (`RUNNING`); and nothing of it waits (`waits_sent`, ADR-4681 section 6): no prompt waits for its
    delivery, no operation is under way, no session waits for the model provider or for quota, and no device of a live
-   session is silent; nor did its last turn stop early (`EARLY`, ADR-4681 section 7), nor may the close lose files or
-   an open terminal's text (`pending.unsaved_sql`, section 8); `agent` otherwise;
+   session is silent; nor did its last turn stop early (`EARLY`, ADR-4681 section 7) or leave a result its
+   agent has not read (`UNREAD`, section 2), nor may the close lose files or an open terminal's text
+   (`pending.unsaved_sql`, section 8); `agent` otherwise;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -147,7 +148,7 @@ import psycopg
 from agent_hub import signals
 from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
-from agent_hub.attention.derive import ENDED_EARLY, NEEDS_DECISION, RESTING
+from agent_hub.attention.derive import ENDED_EARLY, NEEDS_DECISION, RESTING, RESULT_UNREAD
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
@@ -175,7 +176,7 @@ from agent_hub.sessions.taskstate import (
     read_task,
 )
 from agent_hub.tasks import obligations
-from agent_hub.tasks.pending import REPORT, ended_early_sql, unsaved_sql, waits_sql
+from agent_hub.tasks.pending import REPORT, ended_early_sql, unread_sql, unsaved_sql, waits_sql
 
 Connection = psycopg.Connection[Any]
 MAX_ITEMS = 50
@@ -586,12 +587,15 @@ PROMPT = "prompt"
 agent worked or before it starts again, and no result answers that prompt."""
 EARLY = "early_stop"
 """The word for a task whose last turn stopped early (`agent_hub.tasks.pending.ended_early_sql`)."""
+UNREAD = RESULT_UNREAD[1]
+"""The word for a task whose agent has not read what its last turn left at work (`agent_hub.tasks.pending.unread_sql`),
+the reason of its attention record as well."""
 _WAITS = (
-    f"SELECT k.id, {waits_sql('k.id')}, {ended_early_sql('k.id')}, {unsaved_sql('k.id')}"
+    f"SELECT k.id, {waits_sql('k.id')}, {ended_early_sql('k.id')}, {unread_sql('k.id')}, {unsaved_sql('k.id')}"
     " FROM unnest(%b::uuid[]) AS k(id)"
 )
-"""What each task waits for (`agent_hub.tasks.pending`), NULL for nothing, whether its last turn stopped early, and what
-a close of it may lose, NULL for nothing."""
+"""What each task waits for (`agent_hub.tasks.pending`), NULL for nothing, whether its last turn stopped early, whether
+it left a result nobody read, and what a close of it may lose, NULL for nothing."""
 
 
 def waits_sent(
@@ -601,8 +605,9 @@ def waits_sent(
     `prompts.undelivered_sent`), else a wait or a silent device (`agent_hub.tasks.pending`, ADR-4681 section 6); a task
     nothing waits for is left out. The one check of every rule that closes a task from the hub's own facts - the rule
     of the ended pull requests (`complete_all`), the agent's own report (`agent_done`) and the delivered result
-    (`agent_hub.tasks.delivered`). With `early` a last turn that stopped early keeps the task as well (`EARLY`); the
-    agent's own report needs it not, since a report in that turn makes its end legitimate. With `saved` a task whose
+    (`agent_hub.tasks.delivered`). With `early` a last turn that is no end keeps the task as well: one that stopped early
+    (`EARLY`) or left an operation or a subagent at work whose result its agent has not read (`UNREAD`); the agent's own
+    report needs neither, since it names the end. With `saved` a task whose
     close may lose files or the text of an open terminal is kept as well, by the word of `pending.unsaved_sql`: every
     close the hub makes later than the turn's own end asks for it (ADR-4681 section 8). Four statements for one task
     and for many, sent now and read by the returned function (ADR-1191)."""
@@ -612,8 +617,9 @@ def waits_sent(
 
     def read() -> dict[UUID, str]:
         found: dict[UUID, str] = {}
-        for task_id, wait, stopped_early, unsaved in sent.fetchall():
-            word = wait or (EARLY if early and stopped_early else None) or (unsaved if saved else None)
+        for task_id, wait, stopped_early, unread, unsaved in sent.fetchall():
+            no_end = EARLY if stopped_early else UNREAD if unread else None
+            word = wait or (no_end if early else None) or (unsaved if saved else None)
             if word is not None:
                 found[task_id] = word
         return found | dict.fromkeys(undelivered(), PROMPT)
@@ -631,7 +637,7 @@ def _before_close(
 ) -> tuple[dict[UUID, list[tuple[Any, ...]]], set[UUID], set[UUID], dict[UUID, datetime], set[UUID]]:
     """What `complete_all` reads of its open tasks after their attention records are refreshed: their pull requests
     (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`) or of
-    which something waits, whose last turn stopped early or whose close may lose files (`waits_sent`), when each was
+    which something waits, whose last turn is no end or whose close may lose files (`waits_sent`), when each was
     reopened (`_REOPENED`) and which keep a to-do open (`_TODOS_OPEN`, only while the switch `task_todos` is on). The
     statements go out together and are read after the last one is sent: in the pipeline of a report (`report`) that is
     one wait instead of one each (ADR-1191). They read the open tasks; `complete_all` takes the verdicts of its
@@ -721,7 +727,7 @@ def complete_all(
     # the record reads the outcomes too: a pull request still open is what the record names (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
     # the reads before the close go out together, after the refresh (`_CALM` reads the refreshed records)
-    # `running` also names the tasks of which something waits or whose last turn stopped early: no end (E-106)
+    # `running` also names the tasks of which something waits or whose last turn is no end (E-106, `waits_sent`)
     pulls, calm, running, reopened, todos = _before_close(connection, unclosed)
     verdicts = {task_id: Verdict(ALREADY_CLOSED) for task_id in ids if task_id not in pulls}
     candidates: list[UUID] = []
@@ -1224,16 +1230,17 @@ _ENDED = (
     " AND p.seq = r.seq - 1 WHERE r.task_id = c.id AND p.state = 'closed' AND r.state <> 'closed'"
     " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = c.id"
     " AND m.session_id IS NOT NULL) LIMIT 1) IS NULL"
-    f" AND {waits_sql('c.id')} IS NULL AND NOT {ended_early_sql('c.id')} AND {unsaved_sql('c.id')} IS NULL"
+    f" AND {waits_sql('c.id')} IS NULL AND NOT {ended_early_sql('c.id')} AND NOT {unread_sql('c.id')}"
+    f" AND {unsaved_sql('c.id')} IS NULL"
     " ORDER BY c.id LIMIT %(limit)s"
 )
 """The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
 session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
 outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
-brings them applies the rule itself), nothing of them waits, their last turn did not stop early and a close loses
-nothing (`agent_hub.tasks.pending`) - the steps `complete_all` decides again under the task's lock. So a task the rule
-cannot book now is no candidate, and no such task holds a place of the pass; only an undelivered prompt, which its
-delivery soon ends, is read by `complete_all` alone.
+brings them applies the rule itself), nothing of them waits, their last turn did not stop early and left no result
+unread, and a close loses nothing (`agent_hub.tasks.pending`) - the steps `complete_all` decides again under the task's
+lock. So a task the rule cannot book now is no candidate, and no such task holds a place of the pass; only an
+undelivered prompt, which its delivery soon ends, is read by `complete_all` alone.
 
 Whether somebody reopened a task, whether something of it waits and whether its last turn stopped early is asked last,
 of the tasks `c` every other condition left (`OFFSET 0` keeps the planner from merging the two), by the primary key of

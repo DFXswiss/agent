@@ -89,11 +89,11 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP, open_below_sql, retry_until_sql
+from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 from agent_hub.supervision.rules import OF_TODOS
-from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unsaved_sql
+from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unread_sql, unsaved_sql
 
 Connection = psycopg.Connection[Any]
 FRAME = "attention"
@@ -238,7 +238,7 @@ _INPUTS = (
     " ELSE false END,"
     f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END,"
     # rule 6 (ADR-4681 sections 2 and 8): that turn left work whose result nobody read, or a close may lose something
-    f" CASE WHEN {_RESTED} AND m.id IS NOT NULL THEN {open_below_sql('m.id')} ELSE false END,"
+    f" CASE WHEN {_RESTED} THEN {unread_sql('t.id')} ELSE false END,"
     f" CASE WHEN {_RESTED} THEN {unsaved_sql('t.id')} END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"

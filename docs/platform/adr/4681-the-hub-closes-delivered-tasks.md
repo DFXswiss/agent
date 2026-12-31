@@ -57,6 +57,7 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 8. The early-stop check has no case for that turn end, or found it legitimate, and the guest proved that it checked that end (section 7).
 9. That turn left no operation and no subagent at work (`agent_hub.sessions.recovery.open_below`).
    Otherwise its agent has not read the result, also when it is there by now: the record is `blocked/result_unread`, and the next turn ends it.
+   The rule of the ended pull requests asks the same (`agent_hub.tasks.pending.unread_sql`), since the wake for that result may arrive after the merge.
 10. The close loses nothing (section 8).
 11. No working mode, orchestrator, process analysis or urgency hold leads it.
    The mode `auto_merge` leads no task: it only decides about pull requests.
@@ -195,7 +196,7 @@ These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) 
 - A finished task whose last turn nobody checked stays open until a person closes it or a checked turn follows.
   That is every task without a pull request while `work_through` is off, and every turn from before the update of its device.
   Each of them counts as stuck and unknown after 15 minutes, so the number of stuck tasks grows until then.
-- Tasks of ended pull requests closed without a look at the device before; one with a live subagent, unsaved files or a device not updated yet now stays open with its reason.
+- Tasks of ended pull requests closed without a look at the device before; one with a live subagent, a result its agent has not read, unsaved files or a device not updated yet now stays open with its reason.
 - The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes.
 - A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.
 

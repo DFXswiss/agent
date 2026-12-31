@@ -839,13 +839,22 @@ def _late_subagent(ops: Ops, task: str, session: str) -> None:
     ops.desk.execute("UPDATE hub.session SET ended_at = %s WHERE task_id = %s AND depth = 1", later, task)
 
 
+@pytest.mark.parametrize("merged", [False, True])
 @pytest.mark.parametrize("leave", [_late_operation, _late_subagent])
 def test_a_task_stays_open_until_its_agent_read_what_its_turn_waited_for(
-    ops: Ops, leave: Callable[[Ops, str, str], None]
+    ops: Ops, leave: Callable[[Ops, str, str], None], merged: bool
 ) -> None:
-    """Red before: nothing of it ran any more, so the hub closed it 15 minutes after the turn, before the late wake."""
+    """Red before: nothing of it ran any more, so the hub closed it 15 minutes after the turn, before the late wake, and
+    one whose pull requests are merged (`merged`) at once."""
     task, session = _asked(ops)
     leave(ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+        assert _pass(ops) == 0  # that rule waits for no quiet time
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert completion.pulls_ended(connection) == []
+            verdict = completion.complete_if_done(connection, UUID(task), ops.hub.clock(), Effects())
+        assert verdict == completion.Verdict(completion.OPEN, completion.AGENT)  # as a device's report is answered
     _wait(ops)
     assert _pass(ops) == 0
     assert _why(ops, task) == "result_unread"
