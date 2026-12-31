@@ -526,8 +526,8 @@ smallest ID, so mostly on the device it had just failed on.
 ### Consequences
 - A session its device has no more is judged by what a frame last named of it for up to 45 s.
 - A device that connects anew again and again within 45 s holds back the sessions it does not name for as long (ended by the fourth addendum).
-- No release of the hub reads the form without the time: `main` got neither it nor the column before the time was added, so both reach production together.
-  The release before them does not read the column at all, so two releases side by side never read it differently.
+- No release of the hub reads the form without the time: `main` got neither it nor the column before the time was added on `develop`.
+  The release before them does not read the column at all, so it reads neither form differently.
 
 ## Fourth addendum (2026-12-31): a reconnect renews no protection
 
@@ -541,14 +541,20 @@ smallest ID, so mostly on the device it had just failed on.
   The hub stores a connect before any heartbeat arrives, also of a connection that ends without one, and `last_heartbeat_at` moves with it.
   So `reported_states` keeps the time of the newest frame itself (`presence.FRAME`), and a connect keeps every entry.
 - **While a connected device sent no frame for 30 s, no session of it is judged**, only a stop as before (`presence.SILENT_SECONDS`, two heartbeats; `Heard.silent`).
-  A device that only connects and never sends a frame is silent for 60 min at most, from the first of these connects (`presence.MUTE`, `HELD_SECONDS`).
 - **After such a silence, a session no frame names is not judged for 45 s from the first frame** (`presence.BACK`), because that frame may name only a part of the sessions.
-- **A word from before the connection ends nothing** (`Heard.before`): the session is judged once the new connection names it or that word is 45 s old.
+- **Both end once the device's contact was unsteady for 60 min** (`presence.UNSTEADY`, `HELD_SECONDS`), so neither connects without a frame nor frames after ever new silences hide a lost session for good.
+  That time begins with a connect or a frame after a silence, and frames that come for 45 s without a silence end it.
+  A device without any contact for 5 min was away and not unsteady: its next connect begins the time anew (`presence.AWAY_SECONDS`, the default time of the failover).
+- **While a device is silent, its last frame stays its word**, up to 60 min: a session it named within 45 s before that frame counts as named, so an unsteady device keeps the sessions it goes on naming.
+- **A word from before the connection ends nothing** (`Heard.before`): the session is judged once the new connection names it or that word is too old.
 - **The watchdog judges the age of an entry itself**, before the locks and with the locked row (`Heard.of`).
 
 ### Consequences
-- A session its device has no more is judged 45 s after the last frame that named it, or after the first frame that followed a silence, however often the device connects.
-- A device that sends no frame for 30 s again and again gets the 45 s each time; once its connection ended, the rules for devices that are away count.
+- A session its device has no more is judged 45 s after the last frame that named it, or after the first frame that followed a silence; on a device whose contact stays unsteady, 60 min after that began at the latest.
+- After these 60 min a session of such a device that its frames name only in part may be judged between two frames of one heartbeat.
+- Once the connection ended, the rules for devices that are away count.
+- When a release with the third addendum runs beside one with this addendum, its watchdog reads the words a connect kept, of any age, until the first heartbeat of that connection.
+  This lasts as long as the rollout, and needs a session that was named idle before the connect and has held a prompt for over 5 min.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

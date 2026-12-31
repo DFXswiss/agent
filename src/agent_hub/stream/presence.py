@@ -22,9 +22,9 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
   (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
   split into several, and an entry goes `NAMED_KEPT_SECONDS` after the last frame that named the session. A connect
-  keeps the entries. Beside them stand the time of the newest frame, of the first frame after a silence and of the first
-  connect since the newest frame (`FRAME`, `BACK`, `MUTE`): only frames move the first two, so a device that connects
-  again and again renews nothing, and a connection that ends before its first heartbeat says nothing. `worked_at`
+  keeps the entries. Beside them stand the time of the newest frame, of the first frame after a silence and since when
+  the device's contact is unsteady (`FRAME`, `BACK`, `UNSTEADY`): only frames move the first two, so a connection that
+  ends before its first heartbeat says nothing. `worked_at`
   keeps for each session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; a connect
   keeps it), so the watchdog also sees a turn that ended again (`agent_hub.failover.watchdog.Heard`). Both hold at most
   `KEPT_SESSIONS` sessions. A heartbeat that carries a
@@ -94,13 +94,16 @@ the column stays small."""
 NAMED_KEPT_SECONDS = 45
 """How long `reported_states` keeps what a frame named: three heartbeats. A session its device still has is named again
 every 15 s, in whichever frame of the heartbeat; one it has no more goes after this time."""
-FRAME, BACK, MUTE = "frame", "back", "mute"
-"""The entries of `reported_states` beside the sessions, each a time of the hub: of the device's newest heartbeat frame;
-of the first frame after `SILENT_SECONDS` without one; and of the first connect since the newest frame, which the next
-frame takes away. A connect is no word of the device: its connection may end before a heartbeat, so it moves neither of
-the first two."""
+FRAME, BACK, UNSTEADY = "frame", "back", "unsteady"
+"""The entries of `reported_states` beside the sessions, each a time of the hub or null: of the device's newest
+heartbeat frame; of the first frame after `SILENT_SECONDS` without one; and since when its contact is unsteady: the
+first connect, or first frame after a silence, since its frames last came for `NAMED_KEPT_SECONDS` without a silence. A
+connect is no word of the device: its connection may end before a heartbeat, so it moves neither of the first two."""
 SILENT_SECONDS = 30
 """How long without a heartbeat frame a device counts as silent: two heartbeats."""
+AWAY_SECONDS = 300
+"""A connect this long after the last contact (a frame or a connect) begins the unsteady time anew: the device was away
+and not unsteady. The default of `AGENT_HUB_DEVICE_FAILOVER_SECONDS`, after which its sessions go to other devices."""
 KEPT_SESSIONS = 2_000
 """How many sessions `reported_states` and `worked_at` hold at most, the ones named last: two full frames (03-api.md
 section 6.2). A device names its sessions itself and the hub does not check them here, so without a bound a faulty one
@@ -130,12 +133,18 @@ def last_frame(row: str = "") -> str:
 # an entry without a time (of a hub of `develop` from before the times, never of a release) goes
 _NAMED = (
     _kept(
-        f"(reported_states - '{FRAME}' - '{BACK}' - '{MUTE}')",
+        f"(reported_states - '{FRAME}' - '{BACK}' - '{UNSTEADY}')",
         "CASE WHEN jsonb_typeof(e.value) = 'array' THEN (e.value ->> 1)::float8 END",
     )
-    + f" || jsonb_build_object('{FRAME}', %s::float8, '{BACK}', CASE WHEN {last_frame()} > %s"
-    f" THEN reported_states -> '{BACK}' ELSE to_jsonb(%s::float8) END)"
+    + f" || (SELECT jsonb_build_object('{FRAME}', n.at,"
+    f" '{BACK}', CASE WHEN {last_frame()} > n.at - {SILENT_SECONDS} THEN (reported_states ->> '{BACK}')::float8"
+    " ELSE n.at END,"
+    f" '{UNSTEADY}', CASE WHEN {last_frame()} > n.at - {SILENT_SECONDS} THEN"
+    f" CASE WHEN (reported_states ->> '{BACK}')::float8 > n.at - {NAMED_KEPT_SECONDS}"
+    f" THEN (reported_states ->> '{UNSTEADY}')::float8 END"
+    f" ELSE COALESCE((reported_states ->> '{UNSTEADY}')::float8, n.at) END) FROM (SELECT %s::float8 AS at) n)"
 )
+"""What a frame leaves in `reported_states`: the sessions, and its time as the three entries beside them take it."""
 _WORKED = _kept("worked_at", "e.value::float8")
 
 
@@ -228,8 +237,18 @@ def connect(
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
         " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
         " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported,"
-        " reported_states = EXCLUDED.reported_states || COALESCE(p.reported_states, '{}'::jsonb)",
-        (device_id, instance, now, now, runner is not None, Jsonb({MUTE: now.timestamp()})),
+        " reported_states = COALESCE(p.reported_states, '{}'::jsonb) || CASE"
+        f" WHEN p.last_heartbeat_at > %s AND p.reported_states ->> '{UNSTEADY}' IS NOT NULL THEN '{{}}'::jsonb"
+        " ELSE EXCLUDED.reported_states END",
+        (
+            device_id,
+            instance,
+            now,
+            now,
+            runner is not None,
+            Jsonb({UNSTEADY: now.timestamp()}),
+            now - timedelta(seconds=AWAY_SECONDS),
+        ),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))
     _audit(connection, "device.connect", device_id, now)
@@ -315,8 +334,6 @@ def heartbeat(
             Jsonb(named),
             at - NAMED_KEPT_SECONDS,
             KEPT_SESSIONS,
-            at,
-            at - SILENT_SECONDS,
             at,
             Jsonb(worked),
             at - WORKED_KEPT_SECONDS,

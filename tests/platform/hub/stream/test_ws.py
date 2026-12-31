@@ -247,7 +247,7 @@ def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) 
     assert client.hint() == HELLO
 
     def named() -> Any:
-        """The state of each session; the entries beside them (`presence.FRAME`, `BACK`, `MUTE`) are bare times."""
+        """The state of each session; the entries beside them (`presence.FRAME`, `BACK`, `UNSTEADY`) are bare times."""
         with hub.pool.connection() as connection:
             row = connection.execute(
                 "SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (key.principal.principal_id,)
