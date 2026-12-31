@@ -736,16 +736,6 @@ def reported(ops: Ops, session: str, workspace: str = "git", *, terminal: bool =
     return str(status)
 
 
-UNSAVED: dict[str, tuple[Callable[[Ops, str, str], object], str]] = {
-    "no_report": (lambda _ops, _task, _session: None, "files_unknown"),
-    "device_cannot_say": (lambda ops, _task, session: reported(ops, session, "unknown"), "files_unknown"),
-    "files": (lambda ops, _task, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
-    "terminal": (lambda ops, _task, session: reported(ops, session, terminal=True), "terminal_open"),
-    "no_pull": (lambda ops, _task, session: _unpublished(ops, session), "pull_missing"),
-    "helper": (lambda ops, task, session: _helper(ops, task, session), "files_unknown"),
-}
-
-
 def _unpublished(ops: Ops, session: str) -> None:
     """The session changed a repository and knows no pull request (`session.pr_missing`)."""
     assert reported(ops, session) == "ok"
@@ -763,6 +753,16 @@ def _helper(ops: Ops, task: str, session: str) -> None:
             "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) VALUES (%s, %s, %s, %s, %s)",
             *(child, seq, state, before, before),
         )
+
+
+UNSAVED: dict[str, tuple[Callable[[Ops, str, str], object], str]] = {
+    "no_report": (lambda _ops, _task, _session: None, "files_unknown"),
+    "device_cannot_say": (lambda ops, _task, session: reported(ops, session, "unknown"), "files_unknown"),
+    "files": (lambda ops, _task, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
+    "terminal": (lambda ops, _task, session: reported(ops, session, terminal=True), "terminal_open"),
+    "no_pull": (lambda ops, _task, session: _unpublished(ops, session), "pull_missing"),
+    "helper": (_helper, "files_unknown"),
+}
 
 
 @pytest.mark.parametrize(
@@ -1038,8 +1038,8 @@ def test_what_the_coordinator_mode_leaves_quiet_holds_no_task_of_ended_pull_requ
 
 def test_the_hub_and_the_device_agree_on_what_wakes_a_session() -> None:
     assert pending.WAKE_WINDOW.total_seconds() == wake.WINDOW_S
-    assert pending._NO_WAKE == ", ".join(f"'{name}'" for name in sorted(note.ASK))
-    assert pending._REFUSED == ", ".join(f"'{state}'" for state in wake.REFUSED)
+    assert ", ".join(f"'{name}'" for name in sorted(note.ASK)) == pending._NO_WAKE
+    assert ", ".join(f"'{state}'" for state in wake.REFUSED) == pending._REFUSED
 
 
 # ------------------------------------------------------------------------------------------ an event acts at once
