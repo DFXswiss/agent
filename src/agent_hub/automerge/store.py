@@ -1249,6 +1249,24 @@ def _write(
     return now
 
 
+def _stored(
+    connection: Connection,
+    link: Link,
+    before: State | None,
+    after: State | None,
+    *,
+    now: datetime,
+    prefetched: Prefetched,
+) -> datetime | None:
+    """`_write` of a decision, which notes whose link says something new (`Prefetched.renamed`)."""
+    said, says = (
+        None if state is None else (state.state, state.reason, state.class_reason) for state in (before, after)
+    )
+    if said != says:
+        prefetched.renamed.add((link.org_id, link.wg_id))
+    return _write(connection, (str(link.wg_id), link.epoch, link.tag), before, after, now)
+
+
 def _audit(
     connection: Connection,
     link: Link,
@@ -1369,6 +1387,9 @@ class Prefetched:
     """The Ready reads of the report's links whose state marks a head readied, and of its drafts (`readying.Looks`,
     registered by `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191,
     #1939)."""
+    renamed: set[tuple[UUID, UUID]] = field(default_factory=set)
+    """The organization and the workgroup of every link a decision of this round stored another state or reason of
+    (`_stored`): after its commit a report wakes the job that shows it (`contexts.linkstates.wake_to_tell`)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -2232,7 +2253,7 @@ def decide(
     tell = _handed_tell(decision, tell, reported=delivers, task_open=link.task_open)
     if _mark_told(decision, tell, delivers=delivers):
         link = replace(link, state=decision.state)
-    stamp = _write(connection, key, before, decision.state, now)
+    stamp = _stored(connection, link, before, decision.state, now=now, prefetched=prefetched)
     # a wait for the hand-over is remembered with what it rests on (`_settled`); a stamp of a write this transaction
     # rolls back matches no row read later (`name_wait` forgets it), so it only costs a full decision
     _settle(key, decision.state, stamp, link, prefetched.kept.get(key))

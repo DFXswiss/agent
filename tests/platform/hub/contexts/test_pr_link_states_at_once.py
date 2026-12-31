@@ -62,6 +62,7 @@ def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link and no page another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
     monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
+    monkeypatch.setattr(linkstates, "UNANNOUNCED", linkstates.Unannounced())
 
 
 def remove(checkpoints: Checkpoints, link: str) -> None:
@@ -830,6 +831,84 @@ def test_a_pass_tells_the_pages_of_a_stored_reason_nobody_asked_it_to_tell(
     desk.execute("UPDATE hub.auto_merge_state SET refusals = 1 WHERE tag = %s", link)
     assert link_pass(checkpoints) == 1  # the row changed, what the list says of the wait did not
     assert told() == before + 1
+
+
+@pytest.mark.parametrize(
+    ("wake", "lines"),
+    [
+        ("none", 1),
+        ("of nobody", 1),
+        ("before the pass", 0),
+        ("while the pass runs", 0),
+        ("after the pass", 0),
+        ("of a change of the links", 0),
+        ("before a pass that fails", 0),
+        ("none, and no decision", 0),
+    ],
+)
+def test_a_reason_no_wake_announced_is_logged_once_as_lost(
+    checkpoints: Checkpoints,
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    wake: str,
+    lines: int,
+) -> None:
+    """KONZEPT E-105: what the safety net finds is a defect of the event path. Red before: the page was told and no line
+    said that the wake was lost. A decision with its wake, early, late or while the pass runs, is told and not logged,
+    nor is a reason that changes without a decision; a wake that names no workgroup announces none."""
+    monkeypatch.setattr(linkstates, "wake_job", lambda _job: None)
+    task, _session = checkpoints.outbox.session()
+    link, desk, hub = linked(checkpoints, task, 1), checkpoints.outbox.desk, checkpoints.outbox.hub
+    tied(checkpoints, link)
+    merge_account(checkpoints)
+    auto_state(checkpoints, link, "waiting", "checks")
+    link_pass(checkpoints)
+    org, wg = UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg))
+    real = linkstates.refresh
+
+    def told() -> int:
+        return len([item for item in published.items() if item.frame == "pulls"])
+
+    def lost() -> list[str]:
+        return [text for text in caplog.messages if linkstates.LOST_METRIC in text]
+
+    def woken(connection: Any, *values: Any, **named: Any) -> Any:
+        found = real(connection, *values, **named)
+        linkstates.wake_to_tell([(org, wg)])
+        return found
+
+    def fails(*_values: Any, **_named: Any) -> Any:
+        raise RuntimeError("invented")
+
+    before = told()
+    if wake == "none, and no decision":
+        desk.execute("UPDATE hub.auto_merge_release SET enabled = false WHERE wg_id = %s", checkpoints.scene.wg)
+    else:
+        decided = "UPDATE hub.auto_merge_state SET reason = 'heavy_rows', updated_at = updated_at + interval '1 second'"
+        desk.execute(f"{decided} WHERE tag = %s", link)
+    if wake in ("before the pass", "before a pass that fails"):
+        linkstates.wake_to_tell([(org, wg)])
+    if wake == "of nobody":
+        linkstates.wake()
+    if wake == "of a change of the links":
+        linkstates.ASKED.add(wg, [(1, link)])
+    with monkeypatch.context() as patched:
+        if wake == "while the pass runs":
+            patched.setattr(linkstates, "refresh", woken)
+        if wake == "before a pass that fails":
+            patched.setattr(linkstates, "refresh", fails)
+        link_pass(checkpoints)
+    if wake == "after the pass":
+        linkstates.wake_to_tell([(org, wg)])
+    link_pass(checkpoints)
+    assert (told() > before, lost()) == (True, [])  # told at once; whether the wake is only late shows later
+    for _ in range(3):
+        hub.clock.advance(linkstates.ANNOUNCED_WITHIN.total_seconds())
+        link_pass(checkpoints)
+        assert len(lost()) == lines
+    assert all(f"wg={wg}:" in text for text in lost())
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])

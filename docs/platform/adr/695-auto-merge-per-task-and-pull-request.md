@@ -1224,8 +1224,11 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
 - After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake_to_tell`).
   The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
   While the rows of a workgroup cannot be stored, its frame waits for the first pass that stores them; the passes keep their interval, and no frame goes out meanwhile.
-  What is asked of the pass is memory of the process, so the stored row is the lasting mark: a pass that stores another state or reason than the row showed sends the frame also when nobody asked it, such as after a restart or for a device's report.
+  What is asked of the pass is memory of the process, so the stored row is the lasting mark: a pass that stores another state or reason than the row showed sends the frame also when nobody asked it, such as after a restart.
   A pass that changes no reason and was asked by nobody sends none.
+  A device's report that changes a reason wakes the job the same way, also when the head had the reason before.
+  That comparison is only a safety net ([KONZEPT E-105](../KONZEPT.md#e-105)): when a pass stores the reason of a decision and no wake names its workgroup within 60 seconds, the hub logs the loss once (`metric pr_link_states_reason_lost`, with the workgroup).
+  A late wake, a failed pass and a reason that changes without a decision, such as by a new head or the switch, are no loss (`agent_hub.contexts.linkstates`, "What the event path lost").
 - The hub's own pass writes one audit row per head and reason, also when the reason comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
   A device's report writes another row for a reason the head named before when it follows a refused or outdated attempt or a failed read of the head (`_repeats`): the audit then shows that the wait began again.
   A reason without facts of the head is audited whenever it or its detail changed, as before.

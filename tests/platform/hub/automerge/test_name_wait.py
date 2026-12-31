@@ -343,6 +343,29 @@ def test_a_ready_the_pass_keeps_is_pushed_when_the_link_shows_something_new(
     assert linkstates.TELL.take() == {(UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg)))}
 
 
+def test_a_report_that_changes_the_reason_wakes_the_job_also_for_a_reason_named_before(
+    checkpoints: Checkpoints, woken: list[str]
+) -> None:
+    """Red before: a reason the head had before is no event, so such a report woke nobody and only the timed pass showed
+    it. A report that changes nothing tells nobody."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    pages = {(UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg)))}
+    full(checkpoints, merge_item(facts(draft=True, **{**READ, **ROWS_OPEN})))
+    steps: list[tuple[str, dict[str, Any], str]] = [
+        ("review2", {"review2": "defects"}, OTHER_FACTS),
+        ("heavy_rows", ROWS_OPEN, THIRD_FACTS),
+    ]
+    for reason, changes, key in steps:
+        woken.clear()
+        linkstates.TELL.take()
+        found = facts(draft=True, facts_key=key, **{**READ, **changes})
+        assert full(checkpoints, merge_item(found))[0]["reason"] == reason
+        assert (woken, linkstates.TELL.take()) == ([linkstates.JOB], pages)
+        full(checkpoints, merge_item(found))
+        assert linkstates.TELL.take() == set()
+
+
 def test_a_kept_decision_shows_something_new_only_with_another_state_or_reason() -> None:
     answer = {"state": "waiting", "reason": "draft"}
     assert hubdecide._shows_new(None, answer)

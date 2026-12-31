@@ -112,16 +112,33 @@ until a pass of it took them; those of a failed pass of a workgroup are asked ag
 with it, the walk of the next one works out.
 
 **What the pages are told** (`TELL`, ADR-695, addendum of 2026-12-31): the lists show the auto-merge reason of these
-rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one without a request
-(`agent_hub.automerge.hubdecide`) wakes the pass with each organization and the workgroup of the link (`wake_to_tell`),
-and the pass that begins after it sends the frame `pulls` of the organization once, after the rows of the workgroup are
-stored. A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link
+rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one with a decision
+(`agent_hub.automerge.hubdecide`, a device's report `POST /v1/device/pr-watch`) wakes the pass with each
+organization and the workgroup of the link (`wake_to_tell`), and the pass that begins after it sends the frame `pulls`
+of the organization once, after the rows of the workgroup are stored. A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link
 is left to the next pass, leaves its own: they wait for the next pass without waking one, so a lasting error sends no
 frame, and the first pass that stores the rows sends one.
 That list is memory of the process, so the stored row is the lasting mark beside it: a pass that writes a row with
 another auto-merge state or reason than the row had (`_reason_shown`) tells the pages of its organization in the same
 frame, whoever changed it. So a restart loses no reason, and of two processes the one that stores the rows tells its
 own pages. A pass that changes no reason and was asked by nobody sends none.
+
+**What the event path lost** (`UNANNOUNCED`, KONZEPT E-105): for a decision that comparison is only a safety net, so
+what it finds without a wake is logged as a defect, `metric pr_link_states_reason_lost` with the workgroup, one line per
+workgroup and pass and no statement more. Logged is a reason a pass of this process stored from a decision written since
+the row was (`_decided_since`), when nobody announced the workgroup: not before the pass (`wake_to_tell`, `ASKED`), not
+while it ran and not within `ANNOUNCED_WITHIN` after it. So the line comes with the first pass after that time, also for
+a process that ended between a decision and its wake, whose successor finds the row. Not logged:
+
+- a wake that is late: a pass of the decisions commits link by link and wakes at its end;
+- the rows of a pass or workgroup that failed: their wake was taken, and what is left stays announced;
+- a reason that changes without a decision, by a new head, an end, the task, the switch or the account: it has no wake
+  that names a workgroup, and a bare `wake` announces no decision;
+- a loss in a workgroup another decision announced in that time, and one a process found less than `ANNOUNCED_WITHIN`
+  before its own end: both were told to the pages, and only the line is missing.
+
+A wake of another live process is not known here. While two run, a decision of the one whose row the other stores is
+logged as well.
 
 **What a rename left** (`pulls.linked.LEFT`): an end the old name put on another link's watch row that another
 transaction held at that moment. A pass takes it back first (`_retake`), without waiting for a row either, works those
@@ -216,6 +233,10 @@ SWITCHED = 500
 HOLD_WAIT_MS = 30
 """The longest a request waits for `hold` after its commit, a report for all its workgroups together (`store_report`):
 with the slowest report measured at the volume of the tests, 52 ms, it stays within 100 ms (ADR-1191)."""
+LOST_METRIC = "pr_link_states_reason_lost"
+ANNOUNCED_WITHIN = timedelta(seconds=60)
+"""How long after a pass stored the reason of a decision its wake may still come (module docstring, "What the event path
+lost"): a pass of the hub's decisions commits link by link and wakes this job once at its end."""
 WALK = 1000
 """The links of the walk a pass looks at again, and the most opened again it takes."""
 Held = tuple[str, datetime | None]
@@ -935,6 +956,17 @@ def _reason_shown(merge: Mapping[str, Any]) -> tuple[Any, ...]:
     return tuple(merge.get(name) for name in ("state", "reason", "class_reason"))
 
 
+def _decided_since(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    """Whether the hub stored a decision of the link between two views of its auto-merge (`updated_at` of the decision's
+    row). Without one the view changed with something else: a new head, an end, the task, the switch or the account."""
+    return after.get("updated_at") not in (None, before.get("updated_at"))
+
+
+News = dict[UUID, bool]
+"""The workgroups of which a pass stored another reason than the row showed, each with whether a decision stored since
+says it (`_decided_since`)."""
+
+
 def _keep(
     connection: Connection,
     wg: UUID,
@@ -942,7 +974,7 @@ def _keep(
     *,
     whole: bool,
     tasks: Iterable[UUID | None] = (),
-    news: set[UUID] | None = None,
+    news: News | None = None,
 ) -> int:
     """Write the rows of `groups` that changed and, when some did, the workgroup's figures and the totals of the tasks
     whose links they are or were, all under the caller's `hold`; the number of rows written. A pull request with a row
@@ -967,20 +999,22 @@ def _keep(
     if news is not None:
         merges = {(row[0], row[1]): row[5] for row in found if row[5]}
         shows = {key: json.loads(rows[key].shown or "{}").get("auto_merge") or {} for key in written if key in merges}
-        if any(_reason_shown(merges[key]) != _reason_shown(merge) for key, merge in shows.items()):
-            news.add(wg)
+        views = [(merges[key], view) for key, view in shows.items()]
+        other = [(old, new) for old, new in views if _reason_shown(old) != _reason_shown(new)]
+        if other:
+            news[wg] = any(_decided_since(old, new) for old, new in other)
     return len(written)
 
 
-def _write(connection: Connection, wg: UUID, groups: Sequence[Group], news: set[UUID] | None = None) -> int:
+def _write(connection: Connection, wg: UUID, groups: Sequence[Group], news: News | None = None) -> int:
     """`_keep` in a transaction of its own, for the job; `news` gets the workgroup after the commit."""
-    found: set[UUID] = set()
+    found: News = {}
     with connection.transaction():
         connection.execute(_DERIVED)
         hold(connection, wg)
         count = _keep(connection, wg, groups, whole=False, news=found)
-    if news is not None:
-        news |= found
+    if news is not None and found:
+        news[wg] = found[wg] or news.get(wg, False)
     return count
 
 
@@ -1185,6 +1219,52 @@ class Tell:
 TELL = Tell()
 
 
+class Unannounced:
+    """The workgroups of which a pass of this process stored the reason of a decision nobody had announced (module
+    docstring, "What the event path lost"), each with the time of that pass until it counts as lost."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._heard: set[UUID] = set()
+        self._found: dict[UUID, datetime] = {}
+
+    def begin(self) -> None:
+        """A pass begins: what is announced from now on it may have read already."""
+        with self._lock:
+            self._heard = set()
+
+    def hear(self, wgs: Iterable[UUID]) -> None:
+        """Changes of the workgroups `wgs` are announced now, also ones a pass found before."""
+        with self._lock:
+            for wg in wgs:
+                self._heard.add(wg)
+                self._found.pop(wg, None)
+
+    def judge(self, found: Iterable[UUID], now: datetime) -> list[UUID]:
+        """The pass that began last found `found` unannounced; the workgroups that count as lost now, each once."""
+        with self._lock:
+            for wg in found:
+                if wg not in self._heard:
+                    self._found.setdefault(wg, now)
+            lost = sorted(wg for wg, since in self._found.items() if now - since >= ANNOUNCED_WITHIN)
+            for wg in lost:
+                del self._found[wg]
+        return lost
+
+
+UNANNOUNCED = Unannounced()
+
+
+def _log_lost(found: Iterable[UUID], now: datetime) -> None:
+    """Log what the event path lost, one line per workgroup (`Unannounced.judge`)."""
+    for wg in UNANNOUNCED.judge(found, now):
+        LOG.warning(
+            "metric %s wg=%s: a pass stored the reason of a decision no wake announced, the event path lost it",
+            LOST_METRIC,
+            wg,
+        )
+
+
 def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], set[Key]], wait_ms: int) -> None:
     """`work` under `hold` in a transaction of its own, after the commit of the change of the links `keys` it stores; it
     holds no other lock while it waits, and waits for at most `wait_ms`. That change stands whatever happens here: the
@@ -1204,6 +1284,7 @@ def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connec
     except (psycopg.Error, PoolTimeout):
         LOG.exception("%s stores a change of workgroup %s: it could not be stored with it", JOB, wg)
     ASKED.add(wg, left)
+    UNANNOUNCED.hear([wg])
     wake()
 
 
@@ -1260,7 +1341,7 @@ def refresh(
     now: datetime,
     online: int,
     *,
-    news: set[UUID] | None = None,
+    news: News | None = None,
 ) -> tuple[int, dict[Key, str]]:
     """Work out the links `keys` of a workgroup with every link of their pull requests and write what changed with the
     workgroup's figures, `CHUNK` links at a time: the number of changed rows, and the links to settle. A pull request
@@ -1358,7 +1439,10 @@ class LinkStates:
             connection.commit()
             if not locked[0]:
                 return 0
+            UNANNOUNCED.begin()  # before what was announced is taken, so nothing announced falls between the two
             tell = TELL.take()  # before the reads: a reason stored after them is the next pass's to tell
+            announced = {wg for _org, wg in tell}
+            unheard: set[UUID] = set()
             try:
                 back = self._retake(connection)
                 walked = self._ended(connection)
@@ -1367,11 +1451,12 @@ class LinkStates:
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 asked = ASKED.take()  # after the statements above: what they fail with leaves the links asked for
+                announced |= set(asked)
                 failed: set[UUID] = set()
                 for wg in dict.fromkeys([*asked, *(row[0] for row in found), *walked]):
                     besides = asked.get(wg, []) + walked.get(wg, [])
                     try:
-                        changed += self._workgroup(context, connection, wg, besides, now, tell=tell)
+                        changed += self._workgroup(context, connection, wg, besides, now, tell=tell, unheard=unheard)
                     except Exception:
                         connection.rollback()
                         failed.add(wg)
@@ -1384,6 +1469,7 @@ class LinkStates:
                 tell = {(org, wg) for org, wg in tell if wg in failed}
             finally:
                 TELL.add(tell)  # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
+                _log_lost(unheard - announced, now)
                 connection.rollback()
                 advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
         return changed
@@ -1431,22 +1517,25 @@ class LinkStates:
         now: datetime,
         *,
         tell: set[tuple[UUID, UUID]],
+        unheard: set[UUID],
     ) -> int:
         """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a
         workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`). `tell` gets it with its
-        organization once a row it stored shows another reason, also when it fails after that."""
+        organization once a row it stored shows another reason, also when it fails after that, and `unheard` gets it
+        when a decision says that reason (`News`)."""
         found = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg,)).fetchone()
         if found is None:
             connection.commit()
             return 0
-        news: set[UUID] = set()
+        news: News = {}
         try:
             return self._pass(context, connection, wg, besides, now, news=news)
         finally:
             tell |= {(found[0], each) for each in news}
+            unheard |= {each for each, decided in news.items() if decided}
 
     def _pass(
-        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, *, news: set[UUID]
+        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, *, news: News
     ) -> int:
         """`_workgroup` for one that stands; `news` as `refresh`."""
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
@@ -1550,5 +1639,7 @@ def wake() -> None:
 def wake_to_tell(told: Iterable[tuple[UUID, UUID]]) -> None:
     """`wake` after a change the hub made without a request: the pass sends the frame `pulls` of the organizations of
     `told` once the rows of the workgroup named with each are stored (module docstring, "What the pages are told")."""
-    TELL.add(told)
+    pages = set(told)
+    TELL.add(pages)
+    UNANNOUNCED.hear(wg for _org, wg in pages)
     wake()
