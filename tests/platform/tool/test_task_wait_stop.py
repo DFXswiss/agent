@@ -114,6 +114,173 @@ def test_a_wait_in_front_of_the_continuation_holds_the_wait_as_well(
     assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": True}
 
 
+@pytest.mark.parametrize(
+    ("category", "reason", "fields"),
+    [
+        ("blocked", "quota_wait", {"wait_until": "2026-12-30T11:00:00.000Z"}),
+        ("needs_decision", "approval", {}),
+        ("blocked", "operation_refused", {}),
+    ],
+)
+def test_a_continuation_behind_a_record_that_outranks_it_holds_the_wait(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    category: str,
+    reason: str,
+    fields: dict[str, object],
+) -> None:
+    """The runner continues the refused turn at a time it scheduled, but the hub's record is one that outranks
+    `working/model_retry` (a quota wait, an operation that waits for a person) and carries no time of it: the hub
+    serves that time as the task's `retry_at`, so the stop still says that it continues, and the wait is held."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task)
+    record(hub, task, category, reason, **fields)
+    hub.tasks[task]["retry_at"] = RETRY_AT
+    queue(hub, task, [[]] * 8)
+    clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["timed_out"]) == ("idle", True)
+    assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": RETRY_AT, "continues": True}
+    assert tool.run("task", "show", "--task", task)[1]["stop"] == waited["stop"]
+
+
+def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, account: User) -> None:
+    """The record `model_retry` names the time itself and wins; without a record, with a null or with an answer of a
+    hub before the field the task's `retry_at` alone decides; a task that is not refused names no stop at all."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task)
+    answer = hub.tasks[task]
+    later = "2026-12-30T09:25:02.000Z"
+    record(hub, task, "working", "model_retry", wait_until=RETRY_AT)
+    answer["retry_at"] = later
+    assert tasks.provider_stop(answer) == {
+        "reason": "model_rate_limit",
+        "at": STOPPED_AT,
+        "retry_at": RETRY_AT,
+        "continues": True,
+    }
+    record(hub, task, "working", "model_retry")  # no time on the record: the task's time stands in
+    assert tasks.provider_stop(answer)["retry_at"] == later
+    answer["attention"] = None
+    assert tasks.provider_stop(answer)["retry_at"] == later
+    assert tasks.provider_stop(answer)["continues"] is True
+    for absent in (None, 180):
+        answer["retry_at"] = absent
+        assert tasks.provider_stop(answer) == {
+            "reason": "model_rate_limit",
+            "at": STOPPED_AT,
+            "retry_at": None,
+            "continues": False,
+        }
+    del answer["retry_at"]  # a hub before the field
+    assert tasks.provider_stop(answer)["continues"] is False
+    record(hub, task, "working", "github_wait")
+    assert tasks.provider_stop(answer)["continues"] is True
+    # a failed task without a model access never continues, whatever the answer carries
+    answer["task"] |= {"state": "failed", "state_reason": "model_access_unavailable"}
+    answer["retry_at"] = RETRY_AT
+    assert tasks.provider_stop(answer)["continues"] is False
+    answer["task"] |= {"state": "working", "state_reason": None}
+    assert tasks.provider_stop(answer) is None
+
+
+def _moves(*steps: tuple[str, str | None]) -> list[dict[str, object]]:
+    return [
+        {"seq": seq, "state": state, "reason": reason, "at": STOPPED_AT, "received_at": STOPPED_AT}
+        for seq, (state, reason) in enumerate(steps, start=1)
+    ]
+
+
+def test_main_refused_reads_the_row_of_the_main_session_first(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub keeps the stop on the session's row through a pause and a resume without a turn, so the row decides and
+    no transition is needed: a history whose refusal lies beyond the transitions the hub serves changes nothing."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task)
+    answer = hub.tasks[task]
+    item = answer["sessions"][0]
+    item["transitions"] = _moves(("suspended", None), ("resuming", None), ("idle", None))  # the refusal is cut off
+    assert tasks.main_refused(answer) is True
+    item["transitions"] = []
+    assert tasks.main_refused(answer) is True
+    del item["transitions"]
+    assert tasks.main_refused(answer) is True
+
+
+def test_main_refused_without_a_main_session(tool: Tool, hub: HubFake, account: User) -> None:
+    """No main session, one that is not among the served sessions, or sessions that are no list: nothing was refused."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task)
+    answer = hub.tasks[task]
+    main = answer["task"]["main_session_id"]
+    assert tasks.main_refused(answer) is True
+    answer["task"]["main_session_id"] = None
+    assert tasks.main_refused(answer) is False
+    answer["task"]["main_session_id"] = "01930099-0000-7000-8000-000000000099"
+    assert tasks.main_refused(answer) is False
+    answer["task"]["main_session_id"] = main
+    assert tasks.main_refused({**answer, "sessions": None}) is False
+    assert tasks.main_refused({**answer, "sessions": ["no row", {"session": None}]}) is False
+
+
+def test_main_refused_over_the_transitions_of_a_row_an_older_hub_wrote(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A row an older hub cleared at a resume without a turn: the newest served transition that is `working` or an
+    `idle` with a stop decides. A malformed entry is skipped, transitions that are no list count as none, and a plain
+    `idle`, a `suspended` and a `resuming` decide nothing."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task)
+    answer = hub.tasks[task]
+    item = answer["sessions"][0]
+    item["session"] |= {"state": "idle", "state_reason": None}
+    refusal = ("idle", "model_overloaded")
+    item["transitions"] = _moves(("working", None), refusal, ("suspended", None), ("resuming", None), ("idle", None))
+    assert tasks.main_refused(answer) is True
+    # malformed entries between the refusal and the end are skipped, not read as a turn
+    item["transitions"] = [*_moves(("working", None), refusal), None, "working", 7, {"state": 3}, {"reason": "x"}]
+    assert tasks.main_refused(answer) is True
+    # a newer turn ended the refusal, however it ended
+    item["transitions"] = _moves(refusal, ("working", None), ("idle", None))
+    assert tasks.main_refused(answer) is False
+    item["transitions"] = _moves(refusal, ("working", None))
+    assert tasks.main_refused(answer) is False
+    # an `idle` whose reason is no stop of the model provider, and no refusal at all
+    item["transitions"] = _moves(("working", None), ("idle", "turn_limit"), ("idle", None))
+    assert tasks.main_refused(answer) is False
+    item["transitions"] = _moves(("suspended", None), ("resuming", None), ("idle", None))
+    assert tasks.main_refused(answer) is False
+    for nothing in ([], None, "working", {"state": "idle", "reason": "model_overloaded"}):
+        item["transitions"] = nothing
+        assert tasks.main_refused(answer) is False
+
+
+def test_a_newer_turn_of_the_main_session_ends_its_refusal_while_a_subagent_holds_a_stop(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The main session's turn was refused once, then it worked again and ended that turn normally; the task still
+    names a stop, the one a subagent holds. The newer `working` cancels the older refusal of the main session, so the
+    wait is held for the final message of its last turn instead of returning the earlier text as the last one."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    write("session.hook", ACCEPTED)
+    stopped(hub, task)  # the task names the subagent's stop
+    answer = hub.tasks[task]
+    answer["sessions"][0]["session"] |= {"state": "idle", "state_reason": None}
+    answer["sessions"][0]["transitions"] = _moves(
+        ("working", None), ("idle", "model_rate_limit"), ("working", None), ("idle", None)
+    )
+    assert tasks.main_refused(answer) is False
+    record(hub, task, "blocked", "model_refused")
+    queue(hub, task, [[]] * 8)
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["answer"], waited["timed_out"]) == ("idle", "Earlier answer", True)
+    assert clock.sleeps > 0
+    assert waited["stop"]["continues"] is False
+
+
 def test_a_continuation_that_is_due_holds_the_wait(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

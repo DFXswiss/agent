@@ -24,4 +24,15 @@ All changes are additive (ADR-027 section 3).
 
 ## CLI
 - `task show` and `task wait` carry the new field `stop`: null, or `{reason, at, retry_at, continues}`.
-- `continues` is true while the attention record of the refused task is of the category `working`, with `retry_at` only for the reason `model_retry`.
+- `continues` is true while the attention record of the refused task is of the category `working`, or while the hub serves a `retry_at` for the task.
+- `retry_at` is the `wait_until` of a record `working/model_retry`, and else the `retry_at` of the task.
+
+## Follow-up: the continuation behind another record, and the stop a session row keeps
+- New optional field `retry_at` of `api/task-get.response.json`: a time or null.
+  It is the earliest future time at which the runner continues a live session of the task by itself, whichever attention record wins: a record `blocked/quota_wait` or a blocking operation outranks `working/model_retry` and carried no time of it.
+  The hub's clock decides what is future, and the field counts every session of the task, also beyond the 100 the answer serves.
+  A hub before this change sends no such field, and a reader takes its absence as null.
+- A session row keeps the stop reason of its `state_reason` when the session returns to `idle` without a reason and without a turn in between (a suspension and its resume).
+  A transition to `working` ends it.
+  The rows of `transitions` stay as the runner reported them.
+- No field changes its type, and no value is new.
