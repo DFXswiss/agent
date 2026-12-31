@@ -41,7 +41,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside_merge, outside_read, outside_ready, outside_write, store
+from agent_hub.records import outside_read, outside_ready, outside_write, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
@@ -411,7 +411,7 @@ def shown(ops: Ops) -> tuple[Any, Any] | None:
     with ops.hub.pool.connection() as connection:
         row = store.outside_of(connection, org, REPO.lower(), NUMBER)
         assert row is not None
-        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+        hold = row.api(holds=True)["hold"]
     return None if hold is None else (hold["reason"], hold["merged_by"])
 
 

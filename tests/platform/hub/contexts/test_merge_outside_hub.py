@@ -188,7 +188,7 @@ def shown(ops: Ops) -> tuple[Any, Any] | None:
     with ops.hub.pool.connection() as connection:
         row = store.outside_of(connection, org, REPO.lower(), NUMBER)
         assert row is not None
-        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+        hold = row.api(holds=True)["hold"]
     return None if hold is None else (hold["reason"], hold["merged_by"])
 
 

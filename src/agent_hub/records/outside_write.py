@@ -43,8 +43,9 @@ deciding on its repository after the claim (`live.SCOPE_UNKNOWN`, ADR-2842): it 
 whose outcome a stopped hub never recorded is settled by a later pass after `STUCK` (`SETTLE`): `claimed` becomes
 `UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes `revert_failed`. A session's new Ready
 never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
-Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED` and `OUTCOME` (the row by its
-primary key).
+Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED`, `OWNERS`, `OUTCOME` and
+`REFUSED_BY` (the row by its primary key), and `outside_hold.MOVED` at the end of a row's transactions, whose hold is
+announced after the commit.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.prflow import live, store
-from agent_hub.records import outside, outside_merge, outside_read, outside_ready
+from agent_hub.records import outside, outside_hold, outside_merge, outside_read, outside_ready
 from agent_hub.records import store as records
 
 LOG = logging.getLogger("agent_hub.records")
@@ -117,21 +118,38 @@ REVERT = "revert_"
 """The start of the code of a refused way back to draft (`_reverted`): `refused:revert_<code>`."""
 REVERT_REFUSED = "revert_refused"
 """The reason such a refusal is audited with: GitHub marked a newer head ready, and the writer could not put the pull
-request back to draft. It is no refused Ready, so the page does not name it as one (`records.store.OUTSIDE_PULL`)."""
+request back to draft. It is no refused Ready, so the page does not name it as one (`outside_hold`)."""
 AUDIT = "pr.merge_held"
 OWNERS: LiteralString = "SELECT org_id, wg_id, task_id, repo, number FROM hub.pull_record_pull WHERE id = %s"
-"""Whose pull request a row is, by its primary key."""
+"""Whose pull request a row is, by its primary key: read in the claim of a write (`owner_of`), so its refusal is
+audited for the one it was sent for, whatever the row names by then."""
+REFUSED_BY: LiteralString = "UPDATE hub.pull_record_pull SET refused_by = %s WHERE id = %s"
+"""Who can merge after the refusal the row keeps, by its primary key."""
+
+
+def owner_of(connection: Any, row_id: Any) -> tuple[Any, ...]:
+    """The organization, workgroup, task, repository and number of the held row (`OWNERS`)."""
+    return tuple(connection.execute(OWNERS, (row_id,)).fetchone())
 
 
 def settle(
-    connection: Any, statement: LiteralString, row: tuple[Any, Any], outcome: str | None, hold: str, now: datetime
+    connection: Any,
+    statement: LiteralString,
+    row: tuple[Any, Any],
+    outcome: str | None,
+    hold: str,
+    now: datetime,
+    *,
+    owner: tuple[Any, ...],
 ) -> None:
     """Keep `outcome` of the write of `row` (the row's `id` and the key of the write) with `statement` (`OUTCOME`, here
     or of `outside_light`), as the first statements of its transaction. A refusal (`refused:<code>`) is audited with it
     as `pr.merge_held` on the pull request, with the reason `<hold>:<code>` (`records.store.READY_REFUSED`,
     `LIGHT_REFUSED`) or `revert_refused:<code>`: once per write, which is never sent again, so a repository the App may
-    not write to is named instead of tried again; nothing when the row no longer waits for this write. The page shows
-    the hold (`records.store.OUTSIDE_PULL`) with the same one who can merge (`outside_merge.merger_at`).
+    not write to is named instead of tried again. `owner` is the one the write was claimed for (`owner_of`), so a
+    refusal is audited also when the row meanwhile waits for another write; only the row then keeps nothing of it. The
+    row keeps the same one who can merge (`outside_merge.merger_at`, `REFUSED_BY`), and its trigger the hold the page
+    shows (`outside_hold`).
 
     For a refusal the audit lock comes before the row: a registration holds the audit lock when it writes the row, so
     the other order could end in a deadlock that loses the refusal."""
@@ -141,11 +159,11 @@ def settle(
     code = outcome.removeprefix(REFUSED)
     if code.startswith(REVERT):
         hold, code = REVERT_REFUSED, code.removeprefix(REVERT)
-    org, wg, task, repo, number = connection.execute(OWNERS, row[:1]).fetchone()
-    merged_by = outside_merge.merger_at(connection, org, repo, number, f"held:{hold}")
+    org, wg, task, repo, number = owner
+    merged_by = outside_merge.merger_at(connection, org, repo, number, f"held:{hold}") or "person"
     wait_audit_lock(connection)
-    if not connection.execute(statement, (outcome, now, *row)).rowcount:
-        return
+    if connection.execute(statement, (outcome, now, *row)).rowcount:
+        connection.execute(REFUSED_BY, (merged_by, row[0]))
     append_audit(
         connection,
         AuditRow(
@@ -158,7 +176,7 @@ def settle(
             task_id=task,
             target_kind="pull_record_pull",
             target_id=str(row[0]),
-            detail={"number": int(number), "reason": f"{hold}:{code}"[:59], "merged_by": merged_by or "person"},
+            detail={"number": int(number), "reason": f"{hold}:{code}"[:59], "merged_by": merged_by},
         ),
     )
 
@@ -261,13 +279,15 @@ def _carried_out(write: live.Write, writer: live.OrgWriters) -> str:
 def _one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str:
     """Steps 1 to 3 of the module docstring for one waiting Ready; the name it is counted by."""
     try:
-        with transaction(pool) as connection:
+        with outside_hold.announced(pool) as connection:
             outcome, write = _claim(connection, pending, now, writer)
+            owner = () if write is None else owner_of(connection, pending[0])
         if write is not None:
             outcome = _carried_out(write, writer)
-            with transaction(pool) as connection:  # `DEFERRED` has no outcome: a later pass takes the row again
+            key = (pending[0], pending[1])
+            with outside_hold.announced(pool) as connection:  # `DEFERRED` has no outcome: a later pass takes it again
                 kept = None if outcome == DEFERRED else outcome
-                settle(connection, OUTCOME, (pending[0], pending[1]), kept, records.READY_REFUSED, now)
+                settle(connection, OUTCOME, key, kept, records.READY_REFUSED, now, owner=owner)
     except Exception:  # one Ready's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_write row=%s failed", pending[0])
         outcome = "error"
@@ -319,12 +339,14 @@ def _compare_claim(
 def _compare_one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str:
     """Step 4 for one comparison; the name it is counted by. `REVERTING` is never run again, as a claim."""
     try:
-        with transaction(pool) as connection:
+        with outside_hold.announced(pool) as connection:
             outcome, write = _compare_claim(connection, pending, now, writer)
+            owner = () if write is None else owner_of(connection, pending[0])
         if write is not None:
             outcome = _reverted(write, write.head_sha, writer)
-            with transaction(pool) as connection:
-                settle(connection, OUTCOME, (pending[0], pending[1]), outcome, records.READY_REFUSED, now)
+            key = (pending[0], pending[1])
+            with outside_hold.announced(pool) as connection:
+                settle(connection, OUTCOME, key, outcome, records.READY_REFUSED, now, owner=owner)
     except Exception:  # one comparison's failure is logged and never stops the others
         LOG.exception("records.outside_write compare row=%s failed", pending[0])
         outcome = "error"

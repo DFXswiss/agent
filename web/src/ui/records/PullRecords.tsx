@@ -30,7 +30,8 @@
 // does not merge its head and who can (`HoldView`), while the hub's answer names a hold. Off, such a pull request reads
 // "not kept" as before.
 // It is calm: while the page is visible it reads the head's records again every `FRESH_MS`; a change (a new record, a
-// new head or a new stored decision) does not move the page but shows one line that offers to show it. With only
+// new head or a new stored decision) does not move the page but shows one line that offers to show it. Only the hub's
+// hold of the head outside the core repositories follows by itself, with the live frame `pulls`. With only
 // `task_todos` on, the section is named for the to-dos of the linked tasks alone.
 //
 // Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words (`blockerWords`:
@@ -41,7 +42,7 @@
 // sub-page (`TodoList`).
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/records';
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
@@ -85,6 +86,7 @@ import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
+import { usePullChanges } from '../hooks/usePullChanges';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
@@ -166,8 +168,8 @@ type Load =
   | { readonly kind: 'ready'; readonly view: PullView };
 
 /** What tells two reads of the head apart: the head, the records at it and the stored decision (its verdict, its
- *  blockers and when it was assessed) or the hub's hold outside the core repositories, so a new assessment without a
- *  push or a record is offered as well. */
+ *  blockers and when it was assessed), so a new assessment without a push or a record is offered as well. The hub's hold
+ *  outside the core repositories is no offer: the page shows it at once (`holding`). */
 const signature = (view: PullView): string =>
   JSON.stringify([
     view.headSha,
@@ -176,8 +178,14 @@ const signature = (view: PullView): string =>
     view.decision === null
       ? null
       : [view.decision.verdict, view.decision.blockers, view.decision.blockers_total, view.decision.assessed_at],
-    view.hold === null ? null : [view.hold.reason, view.hold.merged_by],
   ]);
+
+/** What the page shows with the hold of a newer read of the same head: why the hub does not merge it is a state, no
+ *  record, so a new or ended hold is shown without a click. */
+const holding = (load: Load, view: PullView): Load =>
+  load.kind === 'ready' && load.view.headSha === view.headSha
+    ? { kind: 'ready', view: { ...load.view, hold: view.hold } }
+    : load;
 
 /** The read of the pull request with its head records, and the newer read the page offers without applying it. */
 function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => string | null, on: boolean) {
@@ -218,27 +226,41 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
     };
   }, [on, read, attempt]);
   const shown = load.kind === 'ready' ? signature(load.view) : null;
+  const active = on && visible && shown !== null;
+  // the reads since the page shows what it shows: another one, or a hidden page, drops their answers
+  const turns = useRef({ started: 0, answered: 0 });
+  const again = useCallback(() => {
+    const reads = turns.current;
+    reads.started += 1;
+    const turn = reads.started;
+    void read().then((value) => {
+      // a failed read keeps the page as it is, and an answer a later read overtook says nothing any more; only a
+      // change is offered, and an offer goes once the hub is back at what the page shows
+      if (reads !== turns.current || turn < reads.answered || value.kind !== 'ready') return;
+      reads.answered = turn;
+      setLoad((now) => holding(now, value.view));
+      setFresh(signature(value.view) === shown ? null : value.view);
+    });
+  }, [read, shown]);
   useEffect(() => {
-    if (!on || !visible || shown === null) return undefined;
-    let live = true;
-    let started = 0;
-    let answered = 0;
-    const timer = window.setInterval(() => {
-      started += 1;
-      const turn = started;
-      void read().then((value) => {
-        // a failed read keeps the page as it is, and an answer a later read overtook says nothing any more; only a
-        // change is offered, and an offer goes once the hub is back at what the page shows
-        if (!live || turn < answered || value.kind !== 'ready') return;
-        answered = turn;
-        setFresh(signature(value.view) === shown ? null : value.view);
-      });
-    }, FRESH_MS);
+    if (!active) return undefined;
+    const timer = window.setInterval(again, FRESH_MS);
     return () => {
-      live = false;
+      turns.current = { started: 0, answered: 0 };
       window.clearInterval(timer);
     };
-  }, [on, visible, shown, read]);
+  }, [active, again]);
+  // outside the core repositories the page reads again as soon as the hub says that a pull request changed, and after a
+  // reconnect, whose lost frames are not replayed (KONZEPT E-105); what came while it was hidden or still loading, once
+  // it is shown
+  const outside = load.kind === 'ready' && load.view.outside;
+  const changed = `${usePullChanges(org)} ${useStore((state) => state.connection.round, app.store)}`;
+  const followed = useRef(changed);
+  useEffect(() => {
+    if (!active || !outside || changed === followed.current) return;
+    followed.current = changed;
+    again();
+  }, [active, outside, changed, again]);
   // an offer differs from what the page shows: it is set only then, and dropped whenever the page shows another read
   // (`apply`, `retry`, the read of the first effect) or a later read finds what the page shows; the line that applies
   // it stands only while there is one
