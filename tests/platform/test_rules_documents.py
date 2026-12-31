@@ -101,7 +101,8 @@ def test_every_rules_pull_request_needs_the_release_of_an_admin_of_the_repositor
     assert "Every later push ends it, also one that only takes the base branch in" in release
     assert "A release never counts for another pull request, another repository or another head." in release
     assert "The admin may give the release through an AI agent" in release
-    assert "`agent-platform pr release-rules --repo <owner>/<name> --pr <n>`" in release
+    assert "`agent-platform pr release-rules --repo <owner>/<name> --pr <n> --head <sha>`" in release
+    assert "The hub accepts it only from a person whose own GitHub account is an admin of that repository." in release
     assert "`github.release_rules`" in release
 
 
