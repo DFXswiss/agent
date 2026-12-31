@@ -133,7 +133,7 @@ While the hub leads (ADR-4700), a review that has no device yet is named `review
 job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); one the session started itself holds
 the first job for `REVIEW_WAIT` at most while it waits (`store.Subagent.unread_until`); a review whose subagent a limit
 refused (`Facts.review_refused`) is ordered again after a growing time, named `review_refused` until then, and counts as
-no try.
+no try. A Review 1 left over after its result holds nothing of Review 2, also while it waits (`_waits_device`).
 
 **An interrupted job** (test (c) of 2026-12-23): a step's own job that was delivered to a session that is gone
 (`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
@@ -2096,7 +2096,7 @@ def _unfit(facts: Facts, state: State, reviews: Mapping[int, Review | None], now
     began = _began(state) if kept else state.running_since if state.running == run else None
     if began is not None and (review is None or review.at < began):
         # as in `_review`: a subagent that waits for a device has the run as well, and its time begins with its turn
-        within = facts.review_waits or now - _run_from(facts, began) <= REVIEW_WAIT
+        within = _waits_device(facts, run) or now - _run_from(facts, run, began) <= REVIEW_WAIT
         if within and not _run_ended(facts, run, began, now, _refusals(state)):
             return None
     return None if _review_running(facts, state, run, now) or (run == 1 and _authored(facts, state, now)) else run
@@ -2140,6 +2140,20 @@ def _of_run(facts: Facts, run: int, created: datetime | None) -> datetime | None
     if created is None or (run == 2 and facts.review1 is not None and created <= facts.review1.at):
         return None
     return created
+
+
+def _newest_of_run(facts: Facts, run: int) -> bool:
+    """The review `Facts.review_waits` and `Facts.review_began` speak of can be review run `run` (`_of_run`): the newest
+    one tied to this pull request (`Facts.reviewing_since`), else the newest that runs (`Facts.helper_busy_since`).
+    True as well while the hub does not lead, or knows no creation of it."""
+    created = facts.reviewing_since or facts.helper_busy_since
+    return not facts.leads or created is None or _of_run(facts, run, created) is not None
+
+
+def _waits_device(facts: Facts, run: int) -> bool:
+    """The review that can be review run `run` waits for a device (`Facts.review_waits`). A Review 1 left over after its
+    result may never get one, and holds nothing of Review 2."""
+    return facts.review_waits and _newest_of_run(facts, run)
 
 
 def _rows_over(facts: Facts, state: State) -> bool:
@@ -2878,9 +2892,9 @@ def _review(
         return _first_review(facts, state, run, now, make_id, reviews=reviews)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
-    if not fresh_invalid and facts.review_waits:
+    if not fresh_invalid and _waits_device(facts, run):
         return _waiting(state, (REVIEW_WAITS_DEVICE, None, ()))  # its `REVIEW_WAIT` begins with its first turn
-    started, refusals = _run_from(facts, began), _refusals(state)
+    started, refusals = _run_from(facts, run, began), _refusals(state)
     # a limit refused the subagent, so no review ran: no try, and the job comes again after a growing wait
     refused = not fresh_invalid and facts.review_refused is not None and facts.review_refused >= began
     if not fresh_invalid and now - started <= REVIEW_WAIT and not _run_ended(facts, run, began, now, refusals):
@@ -2904,10 +2918,16 @@ def _refusals(state: State) -> int:
     return order.rested if order is not None and order.kind in (REVIEW_1, REVIEW_2) else 0
 
 
-def _run_from(facts: Facts, began: datetime) -> datetime:
-    """From when `REVIEW_WAIT` counts: the step's start or delivery `began`, or the later time the review subagent that
-    runs began to work (`Facts.review_began`), which may have waited for a device before."""
-    return max(began, facts.review_began or began)
+def _run_from(facts: Facts, run: int, began: datetime) -> datetime:
+    """From when `REVIEW_WAIT` counts for run `run`: the step's start or delivery `began`, or the later time the review
+    subagent that runs began to work (`_first_turn`), which may have waited for a device before."""
+    return max(began, _first_turn(facts, run) or began)
+
+
+def _first_turn(facts: Facts, run: int) -> datetime | None:
+    """`Facts.review_began`, if that review can be review run `run` (`_newest_of_run`), else None: a Review 1 left over
+    after its result, which got its device only then, moves no time of Review 2."""
+    return facts.review_began if _newest_of_run(facts, run) else None
 
 
 def _held_from(facts: Facts, run: int, since: datetime) -> datetime:
@@ -2915,11 +2935,11 @@ def _held_from(facts: Facts, run: int, since: datetime) -> datetime:
     (`_review_running`): while the hub leads, from that review's own start - its creation, or its first turn after a
     wait for a device -, whether that was before or after the step began. Else as for a delivered job (`_run_from`)."""
     if not facts.leads:
-        return _run_from(facts, since)
+        return _run_from(facts, run, since)
     created = (_of_run(facts, run, facts.reviewing_since), _own_review(facts, run))
     if created == (None, None):
         return since
-    return max(at for at in (*created, facts.review_began) if at is not None)
+    return max(at for at in (*created, _first_turn(facts, run)) if at is not None)
 
 
 def _run_ended(facts: Facts, run: int, began: datetime, now: datetime, refusals: int) -> bool:
@@ -2942,7 +2962,7 @@ def _run_open(facts: Facts, run: int) -> bool:
 def _run_until(facts: Facts, run: int, began: datetime, refusals: int) -> datetime:
     """Until when `_review` waits for run `run` of a job delivered at `began` while the facts stay as they are."""
     if _run_open(facts, run):
-        return _run_from(facts, began) + REVIEW_WAIT
+        return _run_from(facts, run, began) + REVIEW_WAIT
     return review_again_at(began, facts.helper_quiet_since, refusals)
 
 
@@ -2954,14 +2974,14 @@ def _review_running(facts: Facts, state: State, run: int, now: datetime) -> bool
     only a review it ties to this pull request holds the job (`Facts.reviewing_since`), or one the session started
     itself since the push of the head, also before the hub saw the head (`_own_review`); neither is a Review 2 when it
     is older than the result of Review 1 (`_of_run`). One that waits for a device holds it without that bound
-    (`Facts.review_waits`). One the session started itself is tied to no head by a job, so while it waits the facts name
+    (`_waits_device`). One the session started itself is tied to no head by a job, so while it waits the facts name
     it for `REVIEW_WAIT` after its creation at most (`store.Subagent.unread_until`)."""
     busy = _of_run(facts, run, facts.reviewing_since) if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
     runs = (busy is not None and busy >= since) or _own_review(facts, run) is not None
     if not (facts.helpers_read and runs):
         return False
-    return facts.review_waits or now - _held_from(facts, run, since) <= REVIEW_WAIT
+    return _waits_device(facts, run) or now - _held_from(facts, run, since) <= REVIEW_WAIT
 
 
 def _first_review(
@@ -2974,9 +2994,10 @@ def _first_review(
     if unknown is not None:
         return unknown
     if _review_running(facts, state, run, now):
-        reason = REVIEW_WAITS_DEVICE if facts.review_waits else REVIEW_RUNNING
+        waits = _waits_device(facts, run)
+        reason = REVIEW_WAITS_DEVICE if waits else REVIEW_RUNNING
         started = _held_from(facts, run, cast(datetime, state.since))
-        late = started + REVIEW_WAIT if started != state.since and not facts.review_waits else None
+        late = started + REVIEW_WAIT if started != state.since and not waits else None
         return replace(_waiting(state, (reason, None, ()), late), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)

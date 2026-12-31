@@ -43,6 +43,7 @@ There is no feature switch.
 3. **A review that waits for a device is named `review_waits_device`.**
    No second one is ordered while it waits, and its four hours (`REVIEW_WAIT`) begin with its first turn.
    One the session started itself is tied to no head by a job, so it holds the first job for at most four hours after its creation while it waits (ADR-3486 point 10).
+   One created before the result of Review 1 is no Review 2: it holds neither Review 2 nor the job for migrations in its place, however long it waits.
 4. **A review a limit refused is no try.**
    The job comes again after 15, 30, 60 and then every 120 minutes, and the number of tries stays.
    Until then the wait is named `review_refused`, never as a review that runs.

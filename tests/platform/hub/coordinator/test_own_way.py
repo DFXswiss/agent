@@ -265,6 +265,53 @@ def test_a_review_1_that_runs_on_keeps_no_ended_review_2_waiting() -> None:
         assert machine._run_until(waits, 2, cases.NOW, 0) == cases.NOW + machine.REVIEW_WAIT
 
 
+def _left_over(**changes: object) -> machine.Facts:
+    """Review 1 is clean, and a second Review 1 created before that result still waits for a device."""
+    before = cases.NOW - MINUTE
+    waits: dict[str, object] = {"helper_busy_since": before, "reviewing_since": before, "review_began": before}
+    base: dict[str, object] = {"review1": cases.clean(1), "ci": "success", "helpers_read": True, "review_waits": True}
+    return led(**{**base, **waits, **changes})
+
+
+def test_a_left_over_review_1_without_a_device_holds_no_refused_review_2() -> None:
+    """Two Review 1 subagents were there, one gave the clean result, and a limit refused the subagent of Review 2. Red
+    on the old state: `review_waits_device` without an end, until the left over one got a device or was stopped."""
+    given = cases.delivered(cases.step(_left_over(), machine.State()))
+    assert (order_of(given).kind, given.tries) == ("review_2", 1)
+    refused = _left_over(review_refused=cases.NOW)
+    held = cases.step(refused, given, MINUTE)
+    assert (held.wait_reason, held.wait_until) == ("review_refused", cases.NOW + machine.REVIEW_IDLE)
+    again = cases.step(refused, held, machine.REVIEW_IDLE + MINUTE)
+    assert order_of(again).id != order_of(given).id
+    assert (order_of(again).kind, order_of(again).rested, again.tries) == ("review_2", 1, 1)
+    # a review created after the result may be that Review 2: it holds the second start while it waits
+    after = cases.NOW + MINUTE
+    newer = replace(refused, helper_busy_since=after, reviewing_since=after, review_began=after, review_refused=None)
+    kept = cases.step(newer, given, machine.REVIEW_WAIT + 2 * MINUTE)
+    assert (order_of(kept).id, kept.wait_reason) == (order_of(given).id, "review_waits_device")
+
+
+def test_a_left_over_review_1_without_a_device_does_not_hold_the_job_for_migrations() -> None:
+    """The job for migrations comes in place of Review 2 once that run ended, or after its four hours while an operation
+    of the task keeps the run open. Red on the old state: beside such an operation it had no end."""
+    given = cases.delivered(cases.step(_left_over(), machine.State()))
+    unfit = _left_over(unfit=True, review_refused=cases.NOW)
+    for facts, bound in ((unfit, machine.REVIEW_IDLE), (replace(unfit, operating=True), machine.REVIEW_WAIT)):
+        assert order_of(cases.step(facts, given, bound - MINUTE)).id == order_of(given).id
+        job = order_of(cases.step(facts, given, bound + MINUTE))
+        assert (job.reason, job.run) == (machine.MIGRATIONS, 2)
+
+
+def test_a_left_over_review_1_that_got_its_device_late_moves_no_time_of_review_2() -> None:
+    """An operation of the task keeps the run open. Red on the old state: its four hours counted from the first turn of
+    the Review 1 left over."""
+    given = cases.delivered(cases.step(_left_over(), machine.State()))
+    late = _left_over(review_waits=False, review_began=cases.NOW + 60 * MINUTE, operating=True)
+    assert machine._run_until(late, 2, cases.NOW, 0) == cases.NOW + machine.REVIEW_WAIT
+    second = cases.step(late, given, machine.REVIEW_WAIT + MINUTE)
+    assert (order_of(second).kind, second.tries) == ("review_2", 2)
+
+
 @pytest.mark.parametrize(
     ("field", "minutes"),
     [
