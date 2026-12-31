@@ -153,6 +153,12 @@ def test_the_rows_of_a_list_with_the_maxima_are_those_without_them() -> None:
     )
 
 
+@pytest.mark.parametrize("header", [TIME_HEADER, "endpoint,duration_ms,measured_at\n"])
+def test_a_row_with_a_maximum_below_a_header_without_it_is_unreadable(header: str) -> None:
+    text = header + "GET /a,0,0,,500,\nGET /b,0,0,\nGET /c,0,0\n"
+    assert lists.parse(TIMES, text) == (Row("GET /a", UNREADABLE), Row("GET /b", NEVER), Row("GET /c", NEVER))
+
+
 def test_an_entry_renews_a_row_of_a_list_with_the_maxima() -> None:
     """An entry names no maximum: the row keeps the one of the file, and a row only an entry has gets none."""
     text = FULL_HEADER + "GET /a,0,0,,900,It waits.\n"

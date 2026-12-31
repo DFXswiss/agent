@@ -232,9 +232,10 @@ def _ignored(text: str) -> tuple[datetime | None, bool]:
     return found, found is None
 
 
-def _row(name: str, fields: Sequence[str]) -> Row:
+def _row(name: str, fields: Sequence[str], columns: int) -> Row:
+    """The row of a line below a header of so many `columns`: one with a maximum stands only below a header with it."""
     entry, width = fields[0], len(FORMS[name].header)
-    if len(fields) not in map(len, _columns(name)):
+    if len(fields) not in map(len, _columns(name)) or len(fields) > max(columns, width):
         return Row(entry, UNREADABLE)
     values = fields[1 : width - 1]
     found = _test(entry, values) if name == TESTS else _measurement(entry, values)
@@ -248,7 +249,8 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
     count = 0
     try:
         reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-        if tuple(next(reader, ())) not in _columns(name):
+        header = tuple(next(reader, ()))
+        if header not in _columns(name):
             raise ListUnreadable
         for fields in reader:
             if not fields:
@@ -259,7 +261,7 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
             entry = fields[0]
             if not storable(entry) or not 1 <= len(entry.encode()) <= MAX_ENTRY_BYTES:
                 raise ListUnreadable
-            found[entry] = Row(entry, UNREADABLE) if entry in found else _row(name, fields)
+            found[entry] = Row(entry, UNREADABLE) if entry in found else _row(name, fields, len(header))
     except csv.Error:
         raise ListUnreadable from None
     return tuple(found.values())

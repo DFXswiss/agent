@@ -40,6 +40,7 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): be
 7. A file that is no text, or has another header, a row without a name or with one over 1,024 bytes, or more than 5,000 rows, is refused as a whole, and the rows of the last file stay.
    It is read again only once the file changes, also after a release that would accept it, unless a migration of that release clears the mark (`20261231035700_response_times_read_again` for the lists of response times).
    The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub reads past them and keeps neither.
+   A row with them below a header without them is unreadable.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.
    The next reconciliation names the files again.
 
