@@ -303,7 +303,7 @@ PULLS_UNFINISHED: Outcome = (BLOCKED, "pulls_unfinished")
 person unfinished, and which the hub's wake did not get going; it comes before the merge: such a pull request is not
 ready to be merged. It also holds once the guard of open pull requests used up its wakes for one of the task's (ADR-1517
 section 10)."""
-LIMIT_ENDS = frozenset({MERGE[1], "pull_hub_merge", "pull_person"})
+NO_AGENT_STEP = frozenset({MERGE[1], "pull_hub_merge", "pull_person"})
 """What the pull requests of a task lack once the used-up wakes of the guard of open pull requests say nothing any more
 (ADR-1517 section 10): no agent has the next step, so the record names who has it instead of `pulls_unfinished`."""
 MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
@@ -641,7 +641,7 @@ class Inputs:
     of 2026-12-12, rule 6, `agent_hub.contexts.watch.tasks_untold`)."""
     pulls_unfinished: bool = False
     """The guard of open pull requests used up its wakes for one of the task's and an agent still has the next step
-    (`agent_hub.openpulls.wakes.limited`, `LIMIT_ENDS`), or
+    (`agent_hub.openpulls.wakes.limited`, `NO_AGENT_STEP`), or
     the task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6)."""
 

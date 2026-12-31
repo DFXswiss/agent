@@ -18,7 +18,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
-from agent_hub.attention.derive import LIMIT_ENDS
+from agent_hub.attention.derive import NO_AGENT_STEP
 from agent_hub.automerge import ignores
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -72,14 +72,9 @@ def _idle(ops: Ops) -> Scene:
     ended = _now(ops)
     task, session = ops.session()
     ops.desk.transition(session, "idle")
-    repo = _pull(ops, task)
-    ops.desk.execute(
-        "UPDATE hub.core_pull_task SET at = %s WHERE repo_id = %s AND task_id = %s",
-        ended - timedelta(hours=1),
-        repo,
-        task,
-    )
-    return Scene(task, session, repo, ended)
+    scene = Scene(task, session, _pull(ops, task, role=None), ended)
+    _head(ops, scene, "created", ended - timedelta(hours=1))
+    return scene
 
 
 def _shown(ops: Ops, scene: Scene, *blockers: str, actor: str = "session", kind: str = "idle") -> None:
@@ -104,16 +99,17 @@ def _moved(ops: Ops, scene: Scene, *blockers: str) -> None:
     _shown(ops, scene, *blockers)
 
 
-def _pushed(ops: Ops, scene: Scene, at: datetime) -> None:
-    """The link of the task's own push at `at`."""
+def _head(ops: Ops, scene: Scene, role: str, at: datetime) -> None:
+    """The link of the task's own operation that gave the pull request its head at `at`."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
-        " VALUES (%s, %s, %s, %s, %s, 'pushed', 'operation', %s, %s)",
+        " VALUES (%s, %s, %s, %s, %s, %s, 'operation', %s, %s)",
         str(uuid7()),
         ops.desk.org,
         scene.repo,
         NUMBER,
         scene.task,
+        role,
         str(uuid7()),
         at,
     )
@@ -288,7 +284,7 @@ def test_progress_starts_the_wakes_anew(ops: Ops, change: str) -> None:
     assert _sweep(ops, at) == {"limit": 1}
     later = at + timedelta(minutes=1)
     if change == "push":
-        _pushed(ops, scene, later)
+        _head(ops, scene, "pushed", later)
         _moved(ops, scene, "draft", "review1_missing")
     elif change == "person":
         _typed(ops, scene, later)
@@ -313,7 +309,7 @@ def test_the_record_ends_with_the_pull_request(ops: Ops) -> None:
 
 
 def test_the_record_ends_only_with_a_step_no_agent_has() -> None:
-    assert all(attention_jobs._differs("pulls_unfinished", lack) for lack in LIMIT_ENDS)
+    assert all(attention_jobs._differs("pulls_unfinished", lack) for lack in NO_AGENT_STEP)
     assert not attention_jobs._differs("pulls_unfinished", "pull_review_missing")
     assert not attention_jobs._differs("pulls_unfinished", None)
     assert attention_jobs._differs("idle", "pull_review_missing")

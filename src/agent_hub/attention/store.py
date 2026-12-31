@@ -60,9 +60,9 @@ from agent_hub.attention.derive import (
     CLOSED,
     DONE,
     GITHUB_WAIT,
-    LIMIT_ENDS,
     MODEL_REFUSED,
     MODEL_RETRY,
+    NO_AGENT_STEP,
     OCCASIONS,
     QUESTION_TYPES,
     QUOTA_CHOICE,
@@ -513,7 +513,7 @@ def _read(
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
     )
-    if pulls_unfinished == LIMIT and pull in LIMIT_ENDS:  # no agent has the next step any more
+    if pulls_unfinished == LIMIT and pull in NO_AGENT_STEP:  # no agent has the next step any more
         inputs = replace(inputs, pulls_unfinished=False)
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 

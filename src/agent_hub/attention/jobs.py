@@ -38,9 +38,9 @@ from agent_hub.attention import pulls, store
 from agent_hub.attention.derive import (
     GITHUB_WAIT,
     IDLE,
-    LIMIT_ENDS,
     MERGE,
     MODEL_RETRY,
+    NO_AGENT_STEP,
     PULL_LACKS,
     PULLS_UNFINISHED,
 )
@@ -118,8 +118,8 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 def _differs(reason: str, lack: str | None) -> bool:
     """The record's reason no longer says what the pull requests of its task lack; `pulls_unfinished` holds until no
-    agent has the next step any more (`LIMIT_ENDS`)."""
-    return lack in LIMIT_ENDS if reason == PULLS_UNFINISHED[1] else (lack or IDLE) != reason
+    agent has the next step any more (`NO_AGENT_STEP`)."""
+    return lack in NO_AGENT_STEP if reason == PULLS_UNFINISHED[1] else (lack or IDLE) != reason
 
 
 def recheck(context: Any) -> int:
