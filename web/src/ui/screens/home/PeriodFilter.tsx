@@ -34,7 +34,7 @@ interface Props {
 }
 
 interface MenuProps extends Props {
-  readonly root: RefObject<HTMLDivElement | null>;
+  readonly root: RefObject<HTMLDivElement>;
   readonly open: boolean;
   readonly setOpen: (open: boolean) => void;
 }
