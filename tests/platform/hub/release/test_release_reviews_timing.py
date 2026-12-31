@@ -5,8 +5,8 @@ recorded").
 Volume: `REVIEWS` reviews, `EARLIER` of them ended ones of the measured pull request at earlier heads and the others
 finished ones of other release pull requests; `GRANTS` merge grants of other persons; the person has a grant in
 `PLACES` further workgroups, which share `TARGETS` deploy targets, all but the bound one retired (`start_in`); the
-running review whose state the page reads has `SUBAGENTS` subagents and `OPERATIONS` operations, beside `ELSEWHERE` operations of
-other tasks.
+running review whose state the page reads has `SUBAGENTS` subagents and `OPERATIONS` operations, beside
+`ELSEWHERE` operations of other tasks.
 
 Measured, `CALLS` times each after `WARM`: `GET /v1/orgs/{org}/release-reviews` while both reviews run, and
 `POST /v1/tasks` with `release_review`, alternating a start after a replaced review and one that itself replaces a
