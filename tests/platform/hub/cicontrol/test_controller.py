@@ -452,7 +452,13 @@ def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
     def line(device: str, reason: str) -> str:
         return f"- {device[:8]}…{device[-4:]}: {reason}"
 
-    scene.desk.execute("UPDATE hub.device SET placement_paused_at = %s WHERE id = %s", scene.hub.clock(), other)
+    scene.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        scene.hub.clock(),
+        uuid7(),
+        other,
+    )
     scene.review()
     jobs.plan(scene.context)
     asked = f"{scene.hub.clock():%H:%M} UTC"
@@ -462,7 +468,11 @@ def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
     assert head == f"no room for a 1-core CI VM on any of 2 devices at {judged}; waits since {asked}"
     assert set(below.splitlines()) == {line(first, "not enough free memory"), line(other, "closed for new work")}
     assert said(scene, in_line(scene)[1]).startswith("behind an earlier check of the queue")
-    scene.desk.execute("UPDATE hub.device SET placement_paused_at = NULL WHERE id = %s", other)
+    scene.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = NULL, placement_paused_by = NULL,"
+        " placement_pause_reason = NULL WHERE id = %s",
+        other,
+    )
     scene.desk.offline(scene.desk.scene.other_device)
     writes = len(scene.github.sent)
     assert round_after(60) == text
