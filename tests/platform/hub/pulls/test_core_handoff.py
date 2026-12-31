@@ -914,6 +914,40 @@ def test_an_old_row_github_leaves_out_hides_no_failure_beside_a_run_apart(
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
 
 
+@pytest.mark.parametrize("passed_in", ["CI", ""])
+@pytest.mark.parametrize("beside", ["none", "apart", "later"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_every_run_github_names_counts_whatever_stands_beside(
+    writer: Connection, kind: str, beside: str, passed_in: str
+) -> None:
+    """Review 1 of #4628: GitHub names the failure of 40 without a workflow and the pass of 41 in `CI`, or two Apps' runs
+    of one name without one; an unrelated run that stood apart or came after the request let the pass hide the
+    failure."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    if beside == "apart":
+        stored_check(writer, repo, (derive.apart(50), "other", "success", 50))
+    if beside == "later":
+        stored_check(writer, repo, ("", "other", "success", 50))
+        writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW + timedelta(seconds=1),))
+    failed = graphql.Check("check_run", "lint", "", "completed", "failure", 40, None, None)
+    passed = graphql.Check("check_run", "lint", passed_in, "completed", "success", 41, None, None)
+    read_head(writer, repo, kind, ident=30, also=(failed, passed))
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 2 + (beside != "none")})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_run_from_after_the_request_supersedes_what_github_named(writer: Connection, kind: str) -> None:
+    """The other side of the test above: the re-run 42 came after GitHub was asked, which names 40 as failed."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 42, "success", VENDOR, at=1200, later=1)
+    read_head(writer, repo, kind, ident=40, conclusion="failure")
+    assert stored_ci(writer, kind) == ("success", {"success": 1})
+
+
 @pytest.mark.parametrize("beside", ["Nightly", "apart"])
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_newer_run_of_another_workflow_opens_no_row_to_an_older_run(
@@ -1218,18 +1252,18 @@ def test_a_listed_branch_at_the_head_of_a_pull_request_counts_what_the_reader_co
 
 
 def test_a_read_from_the_rows_leaves_out_what_a_heavy_check_left(writer: Connection) -> None:
-    """The reader counts the stored rows beside a run that stands apart, for a pull request without the leftovers and
-    for a branch with them, as it counts GitHub's answer."""
+    """Beside a run that stands apart and that GitHub leaves out the reader counts the statuses of its answer, for a pull
+    request without the leftovers and for a branch with them."""
     repo = listed(writer)
     opened(writer)
     writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
     kept_facts(writer, repo, 12, ["agent/coverage"])
-    stored_check(writer, repo, ("", "agent/coverage", "error", 2), "status")
-    deliver(writer, 2, 41, "success", TORN, at=1200)
-    read_head(writer, repo, "pull")
-    assert stored_ci(writer, "pull") == ("success", {"success": 1})
-    read_head(writer, repo, "branch")
-    assert stored_ci(writer, "branch") == ("failure", {"error": 1, "success": 1})
+    left = graphql.Check("status", "agent/coverage", "", "completed", "error", 2, None, None)
+    deliver(writer, 2, 40, "success", TORN, at=1200)
+    read_head(writer, repo, "pull", also=(left,))
+    assert stored_ci(writer, "pull") == ("success", {"success": 2})
+    read_head(writer, repo, "branch", also=(left,))
+    assert stored_ci(writer, "branch") == ("failure", {"error": 1, "success": 2})
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(

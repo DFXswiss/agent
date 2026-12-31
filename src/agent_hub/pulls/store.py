@@ -226,10 +226,11 @@ def _write_checks(
     newer state of a run (`_newest`) or a newer run of the name, whose row then stays. A run that stands apart ends
     before that by the mirror, unless the answer names it unfinished (`end_apart`).
 
-    The CI is that of `checks` (`_ci`). Beside a run that stands apart, and where such a newer run stays, it is that of
-    the rows (`rollup`): GitHub's list holds one run of a name and workflow, so a run that stands apart may take the
-    place of a failure (`_displaced`). A row of an earlier read that the answer leaves out for no such reason counts no
-    more. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
+    The CI is that of `checks` (`_ci`), and beside them count the rows of three kinds of runs the answer leaves out
+    (`rollup`): one that stands apart, such a newer run, which supersedes the older ones of the answer, and one whose
+    place in GitHub's list - it holds one run of a name and workflow - a run that stands apart has taken
+    (`_displaced`). A row of an earlier read that the answer leaves out for no such reason counts no more. For the pull
+    request `number` what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
@@ -303,14 +304,15 @@ def _write_checks(
             ),
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
-    if apart or later:
-        counted = {*keys, *apart, *later, *(row[6] for row, places in unnamed if _displaced(row[6], places, apart))}
-        found_rows = head_rows(connection, repo.id, head_sha)
-        kept = [row for row in found_rows if row.kind != "check_run" or row.github_id in counted]
-        heavy = _heavy(connection, repo, head_sha, number, [(row.kind, row.name) for row in kept])
-        return changed, *rollup(kept, heavy)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    return changed, *_ci(checks, heavy)
+    displaced = {row[6] for row, places in unnamed if _displaced(row[6], places, apart)}
+    beside = {*apart, *later, *displaced} - keys.keys()
+    if not beside:
+        return changed, *_ci(checks, heavy)
+    found_rows = head_rows(connection, repo.id, head_sha)
+    kept = [row for row in found_rows if row.kind == "check_run" and row.github_id in beside]
+    named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
+    return changed, *rollup(kept, heavy, named)
 
 
 def _compete(one: str, other: str) -> bool:

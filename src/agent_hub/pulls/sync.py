@@ -103,11 +103,16 @@ def head_rows(connection: Any, repo_id: UUID, head_sha: str) -> list[derive.Chec
     return [derive.CheckRow(*row) for row in found]
 
 
-def rollup(rows: Sequence[derive.CheckRow], heavy: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
-    """The CI rollup of `rows`, only the newest run of a name counted (`derive.counted_results`), the hub's own statuses
-    and those of the contexts `heavy` left out (`derive.counts_as_check`)."""
-    counted = (row for row in rows if derive.counts_as_check(row.kind, row.name, heavy))
-    return derive.rollup(derive.counted_results(counted))
+def rollup(
+    rows: Sequence[derive.CheckRow], heavy: frozenset[str] = frozenset(), answer: Sequence[derive.CheckRow] = ()
+) -> tuple[str, dict[str, int]]:
+    """The CI rollup of `rows` and the checks of GitHub's `answer`, only the newest run of a name counted
+    (`derive.counted_results`), the hub's own statuses and those of the contexts `heavy` left out
+    (`derive.counts_as_check`)."""
+    counted, named = (
+        [row for row in found if derive.counts_as_check(row.kind, row.name, heavy)] for found in (rows, answer)
+    )
+    return derive.rollup(derive.counted_results(counted, named))
 
 
 def pull_ci(
