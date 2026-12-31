@@ -422,8 +422,8 @@ class Heard:
         device's contact became unsteady, so it hides a session it lost no longer than late reports do."""
         if found is None:
             return cls()
-        # `before` by the key the word stands under, not by its time: a connect takes its time before the row's lock, so a
-        # frame of the connection before it may be stored with a later one
+        # `before` by the key the word stands under, not by its time: a connect takes its time before the row's lock, so
+        # a frame of the connection before it may be stored with a later one
         said, worked, before, frame, back, unsteady = found
         at = now.timestamp()
         quiet = frame is None or frame <= at - SILENT_SECONDS
