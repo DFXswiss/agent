@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import time
 from collections.abc import Collection, Iterable, Mapping
@@ -53,7 +54,7 @@ So are the jobs of the coordinator (ADR-1417 section 5): the hub does not list e
 and a pull request gets no further job before its last one is delivered. Every other kind is forgotten with its listing,
 as before; one the hub lists again is reported `delivered` from the runner's store (`taken`)."""
 COVERS_KEPT = frozenset({"coordinator"})
-"""The kinds whose hand-over keeps the notice's `covers` with its platform prompt (`notice_covers`, `_SENDING`): one
+"""The kinds whose hand-over keeps the notice's `covers` with its platform prompt (`notice_covers`, `_keeping`): one
 prompt holds several jobs, and a second hand-over of one starts a second review or fix (#4699)."""
 PENDING_S = 900.0
 """How long a notice waits, by the rest of its session added up over its turns, for a registered prompt that holds one
@@ -144,6 +145,10 @@ class Wait:
             self.rested += now - self.since
         self.since = now if resting else None
         return self.rested
+
+    def left(self, now: float) -> float:
+        """The seconds until the wait ends if the session goes on resting; without an end while it works."""
+        return math.inf if self.since is None else PENDING_S - self.rested - (now - self.since)
 
 
 @dataclass
@@ -304,7 +309,8 @@ async def hand(context: Any, notice: Notice) -> str:
     with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong
     continuation, only a missed one (the limit of a session started before the runner's upgrade).
 
-    A kind of `COVERS_KEPT` keeps what its prompt holds before the registration is sent (`_SENDING`, `taken`)."""
+    A kind of `COVERS_KEPT` keeps what its prompt holds before the registration is sent and corrects it by the guest's
+    answer (`_keeping`, `taken`)."""
     extra: dict[str, Any] = {}  # `still` only for `IDLE_ONLY`: the other kinds' hand-over is as before
     carried: list[bool] = []
     if notice.kind in IDLE_ONLY:
@@ -331,13 +337,7 @@ async def hand(context: Any, notice: Notice) -> str:
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
         return HELD
     elif notice.kind in COVERS_KEPT:
-
-        async def sending(conn: Any) -> None:
-            values = {"covers": list(notice.covers), "prompt": notice.prompt_id, "session": notice.session_id}
-            await conn.execute(_SENDING, values)
-            memory(context).waits.pop(notice.prompt_id, None)  # the guest gets it anew: so does a wait for it
-
-        extra["sending"] = sending
+        extra.update(_keeping(context, notice))
     line = speaker.check(speaker.PLATFORM + notice.line)
     handed = await drivers.deliver(
         context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind], **extra
@@ -347,6 +347,39 @@ async def hand(context: Any, notice: Notice) -> str:
             await unbind(context, notice)
         return HELD
     return REGISTERED if carried else DELIVERED
+
+
+def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
+    """What `drivers.deliver` calls so the runner keeps which jobs the prompt at the guest holds (`COVERS_KEPT`). The
+    guest never replaces the text of a prompt ID (`agent_guest.prompts.PromptRegistry.register`), so its answer tells
+    which text it holds:
+
+    - `2xx`: the one of this registration, so exactly the notice's jobs.
+    - `state_conflict`: it accepted that same text before, or its session is not active: nothing new is known.
+    - Any other refusal, as `id_conflict` for another text than the one it holds: nothing of this registration, so
+      what was kept before stays.
+
+    Until the answer, and when it is lost, the guest may hold an earlier text or this one: only the jobs both name are
+    kept (`sending`), so a job the session may not have got is handed again, never lost. A job only one of them names
+    can then be done twice (ADR-3486, consequences)."""
+    covers = list(notice.covers)
+    earlier: list[list[str] | None] = []
+
+    async def sending(conn: Any) -> None:
+        memory(context).waits.pop(notice.prompt_id, None)  # the guest gets it anew: so does a wait for it
+        row = await (await conn.execute(_KEPT, (notice.prompt_id, notice.session_id))).fetchone()
+        if row is None:
+            return  # accepted already: what it holds is known
+        earlier.append(row[0])
+        both = covers if row[0] is None else [item for item in row[0] if item in covers]
+        await conn.execute(_KEEP, (both, notice.prompt_id, notice.session_id))
+
+    async def answered(conn: Any, refusal: str | None) -> None:
+        if earlier and refusal != "state_conflict":
+            held = covers if refusal is None else earlier[0]
+            await conn.execute(_KEEP, (held, notice.prompt_id, notice.session_id))
+
+    return {"sending": sending, "answered": answered}
 
 
 _last_attempt_ms: list[int] = [0]
@@ -498,15 +531,15 @@ _BOUND_LISTED = (
 (`bound`; the primary key, at most the 100 notices of one listing, `contracts/api/device-notices.response.json`)."""
 _FIRST = ("-infinity", "00000000-0000-0000-0000-000000000000")
 """Where the first page starts (`Memory.bound_after` None): before every platform prompt."""
-_SENDING = (
-    "UPDATE runner.platform_prompt SET notice_covers = CASE WHEN notice_covers IS NULL THEN %(covers)s::uuid[]"
-    " ELSE ARRAY(SELECT item FROM unnest(notice_covers) item WHERE item = ANY(%(covers)s::uuid[])) END"
-    " WHERE prompt_id = %(prompt)s AND session_id = %(session)s AND accepted_at IS NULL"
+_KEPT = (
+    "SELECT notice_covers::text[] FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
+    " AND accepted_at IS NULL FOR UPDATE"
 )
-"""What the prompt about to be registered holds (`hand`; the primary key). The guest may hold the text of an earlier
-registration whose answer was lost, so of two lists only what both name stays: a job the session may not have got is
-handed again, never lost. A job only one of them names is therefore held back by nothing (`pending`), and the session
-can do it twice (ADR-3486, consequences): holding it would only delay that, since the acceptance names no list."""
+"""The jobs kept with the prompt about to be registered while the guest has not accepted it (`_keeping`; the primary
+key)."""
+_KEEP = "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[] WHERE prompt_id = %s AND session_id = %s"
+"""The jobs the prompt holds (`_keeping`; the primary key), also when its acceptance was stored before the guest's
+answer to the registration."""
 _TAKEN = (
     "SELECT true, notice_covers::text[] FROM runner.platform_prompt WHERE prompt_id = %(prompt)s"
     " AND session_id = %(session)s AND accepted_at IS NOT NULL"
@@ -637,7 +670,9 @@ async def pending(context: Any, notice: Notice) -> bool:
     """Whether the notice waits because another prompt that holds one of its jobs was registered, and the runner has
     read neither its acceptance nor its refusal: the hub names the jobs anew once the oldest of that prompt ended, and
     after a restart of the daemon nothing else tells that the guest may hold them. Handed under a second prompt ID the
-    session would do a job twice. The notice's own prompt holds nothing up: the guest takes one prompt ID once.
+    session would do a job twice. The notice's own prompt holds nothing up: the guest takes one prompt ID once. A new
+    job of the notice waits with it: the hub's text holds all its jobs, and the device writes none (ADR-3486,
+    consequences).
 
     It waits as long as the session works, since a prompt waits at the guest for the end of the turn without limit, and
     `PENDING_S` of rest in all (`Memory.waits`): the rests between its turns add up, so a busy session holds its jobs no
@@ -670,7 +705,9 @@ def _wait(context: Any, notice: Notice, prompt: str) -> Wait:
 
 def observed(context: Any, session: records.LocalSession, decided: str | None) -> None:
     """The guest reported on the session (`session_state`): its waits learn whether it rests, and end with the session
-    or with the prompt `decided` that the guest accepted or refused."""
+    or with the prompt `decided` that the guest accepted or refused. A session that begins to rest wakes the loop, which
+    then sleeps no longer than to the end of the wait (`_pause`); its fetch reads the state after the journal's commit,
+    as `pending` waits for the lock of the session's row."""
     kept = getattr(context, ATTRIBUTE, None)
     if not isinstance(kept, Memory):
         return
@@ -679,8 +716,11 @@ def observed(context: Any, session: records.LocalSession, decided: str | None) -
             continue
         if prompt == decided or session.state in records.FINAL:
             del kept.waits[prompt]
-        else:
-            wait.seen(session.state in RESTING, _now())
+            continue
+        resting = session.state in RESTING
+        if resting and wait.since is None:
+            wake(context)
+        wait.seen(resting, _now())
 
 
 def _now() -> float:
@@ -876,12 +916,21 @@ def wake(context: Any) -> None:
     _wake(context).set()
 
 
+def _pause(context: Any) -> float:
+    """The seconds the loop sleeps without a `wake`: to the end of the first wait of a resting session (`pending`), at
+    most the tick. A wait that ended already shortens nothing: its notice was handed, or is not listed now."""
+    now = _now()
+    left = [wait.left(now) for wait in memory(context).waits.values()]
+    return min([events.TICK_S, *(seconds for seconds in left if seconds > 0)])
+
+
 async def run(context: Any) -> None:
-    """The loop of the daemon task `notices`: a fetch with every `wake`, and for a lost one with the conflict watch's
-    tick (`events.TICK_S`). A failing fetch is logged and the loop goes on."""
+    """The loop of the daemon task `notices`: a fetch with every `wake`, at the end of a wait for another prompt
+    (`_pause`), and for a lost wake with the conflict watch's tick (`events.TICK_S`). A failing fetch is logged and the
+    loop goes on."""
     woken = _wake(context)
     while not context.stopping.is_set():
-        await events.until(context, woken, events.TICK_S)
+        await events.until(context, woken, _pause(context))
         woken.clear()
         try:
             await run_once(context)

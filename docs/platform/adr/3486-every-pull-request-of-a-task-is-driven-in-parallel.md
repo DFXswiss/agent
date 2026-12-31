@@ -82,9 +82,15 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
   The guest can lose a registered prompt without a word, as at a suspension, so that wait ends after 15 minutes of rest of the session (`PENDING_S`), added up over its turns, and the job is handed again.
   The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
-- Limit: when the answer to a registration is lost and the same prompt is registered again with another list, the guest holds one of the two texts, and the runner cannot tell which.
-  Only the jobs both lists name are then held back and reported; a job only one of them names is handed again, so the session can do it twice.
-  Holding it as well would only delay that, because the acceptance does not name the text either; to report it could lose a job the session never got.
+  The wait ends to the second: the fetch sleeps no longer than to the end of the first such wait (`agent_runner.notices.delivery._pause`).
+- The same prompt can be registered again with another list, when the answer to its first registration was lost.
+  The guest never replaces a registered text, so its answer tells which one it holds, and the runner keeps the jobs of that text (`agent_runner.notices.delivery._keeping`).
+  With `2xx` it holds the new text; with `id_conflict` it still holds the earlier one.
+- Limit: while no such answer tells it - the one to the repeated registration is lost as well, or is `state_conflict` - the runner keeps only the jobs both lists name.
+  A job only one of them names is then handed again, so the session can do it twice; to report it could lose a job the session never got.
+- A new job in one prompt with a job that waits for an earlier prompt waits with it, without a limit of its own while the session works.
+  The hub writes one text for all jobs of a session and the device writes none ([KONZEPT E-88](../KONZEPT.md#e-88)), so the device cannot hand the new job alone, and the whole text would bring the held job twice.
+  A prompt per job is rejected below; the earlier prompt already waits at the guest for the end of the same turn, so the new job loses the time until that prompt is accepted, refused or lost.
 
 - A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
 - Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.

@@ -23,6 +23,7 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
+from agent_runner.github import events
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.notices import delivery, session_state, tasks
 from agent_runner.sessions import records
@@ -57,8 +58,9 @@ def _listed(kind: str) -> list[Any]:
 
 
 def _jobs(*jobs: str, prompt: str = PROMPT) -> list[Any]:
-    """The listing of one prompt with these jobs of the coordinator, named after the first one."""
-    return [{**JOB, "id": jobs[0], "prompt_id": prompt, "covers": list(jobs)}]
+    """The listing of one prompt with these jobs of the coordinator, named after the first one; its text names them, as
+    the hub's does (`agent_hub.coordinator.texts`)."""
+    return [{**JOB, "id": jobs[0], "prompt_id": prompt, "covers": list(jobs), "text": " ".join((TEXT, *jobs))}]
 
 
 def _reported(found: Any) -> list[tuple[str, list[str]]]:
@@ -70,14 +72,16 @@ def _outcomes(found: Any) -> list[str]:
 
 
 class Once(Env):
-    """The guest takes a prompt once: a registration of a prompt its session accepted is `409 state_conflict`
+    """The guest takes a prompt once and never replaces its text: a registration with another text is `409
+    id_conflict`, one of a prompt its session accepted `409 state_conflict`, in this order
     (`agent_guest.prompts.PromptRegistry.register`). `answers` False: it takes the registration, and its answer is
-    lost."""
+    lost; with `failure` the registration never reaches it."""
 
     def __init__(self, pool: AsyncConnectionPool[Any], *, answers: bool = True) -> None:
         super().__init__(pool)
         self.answers = answers
         self.refused = 0
+        self.held: dict[str, str] = {}
 
     async def client(self, row: Any) -> Any:
         guest = await super().client(row)
@@ -89,10 +93,12 @@ class Once(Env):
                     "SELECT accepted_at FROM runner.platform_prompt WHERE prompt_id = %s", (prompt_id,)
                 )
                 stored = await cursor.fetchone()
-            if stored is not None and stored[0] is not None:
+            other = self.failure is None and self.held.get(prompt_id, text) != text
+            if other or (stored is not None and stored[0] is not None):
                 self.refused += 1
-                raise GuestRefused("prompts", 409, "state_conflict")
+                raise GuestRefused("prompts", 409, "id_conflict" if other else "state_conflict")
             await take(session_id, prompt_id, text, line)
+            self.held[prompt_id] = text
             if not self.answers:
                 raise GuestUnreachable("prompts")
 
@@ -245,7 +251,7 @@ def test_a_job_is_found_in_its_prompt_when_the_oldest_job_of_that_prompt_ended(
 
 def test_a_job_the_guest_may_never_have_got_is_handed_again(store_dsn: str, rig: Any, hub: Any) -> None:
     """#4699: the answer of the first registration was lost, and the guest refused the second one, whose prompt held
-    one job more: the session took the first, so the further job is not reported."""
+    one job more (`id_conflict`): the session took the first, so the further job is not reported."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Once(pool, answers=False)
@@ -254,31 +260,131 @@ def test_a_job_the_guest_may_never_have_got_is_handed_again(store_dsn: str, rig:
         await _idle(pool)
         ctx = _context()
         assert await delivery.run_once(ctx) == 1
-        env.failure = GuestRefused("prompts", 409, "state_conflict")
         assert await delivery.run_once(ctx) == 1
         await _ended(pool)
         assert await delivery.run_once(_context()) == 1
-        assert _reported(found)[-1] == ("delivered", [KEY])
+        assert (_reported(found)[-1], env.refused) == (("delivered", [KEY]), 1)
 
     _run(store_dsn, body)
 
 
-def test_a_job_only_the_first_of_two_lists_named_is_handed_again(store_dsn: str, rig: Any, hub: Any) -> None:
-    """The limit ADR-3486 states: the answer of the first registration was lost and the second one named one job less.
-    The guest holds one of the two texts and nobody can tell which, so that job is not held back."""
+UNSENT = GuestUnreachable("prompts")
+INACTIVE = GuestRefused("prompts", 409, "state_conflict")
+UNKNOWN = GuestRefused("prompts", 404, "not_found")
+"""What becomes of a registration: lost on the way there, or refused by a session that is not active or not known."""
+
+
+@pytest.mark.parametrize(
+    ("tries", "kept"),
+    [
+        # the answer to the first registration was lost, and the guest answers the second one
+        ([("lost", (KEY, LATE)), (None, (KEY,))], [KEY, LATE]),  # `id_conflict`: it still holds the first text
+        ([("lost", (KEY,)), (None, (KEY, LATE))], [KEY]),
+        ([(UNSENT, (KEY, LATE)), (None, (KEY,))], [KEY]),  # `2xx`: the first one never reached it
+        ([(UNSENT, (KEY,)), (None, (KEY, LATE))], [KEY, LATE]),
+        # nothing tells which text it holds: only what both lists name
+        ([("lost", (KEY, LATE)), (UNSENT, (KEY,))], [KEY]),
+        ([("lost", (KEY,)), (UNSENT, (KEY, LATE))], [KEY]),
+        ([("lost", (KEY, LATE)), (INACTIVE, (KEY,))], [KEY]),
+        # refused at the first try: the prompt holds nothing
+        ([(UNKNOWN, (KEY, LATE))], None),
+    ],
+)
+def test_the_guest_s_answer_tells_which_jobs_its_prompt_holds(
+    store_dsn: str, rig: Any, tries: list[tuple[Any, tuple[str, ...]]], kept: list[str] | None
+) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        for fate, jobs in tries:
+            env.answers, env.failure = fate != "lost", fate if isinstance(fate, Exception) else None
+            notice = delivery.notice_of(_jobs(*jobs)[0])
+            assert notice is not None
+            await delivery.hand(_context(), notice)
+        async with pool.connection() as conn:
+            query = "SELECT notice_covers::text[] FROM runner.platform_prompt WHERE prompt_id = %s"
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (kept,)
+
+    _run(store_dsn, body)
+
+
+def test_a_job_of_the_text_the_guest_still_holds_is_never_handed_twice(store_dsn: str, rig: Any, hub: Any) -> None:
+    """The answer of the first registration was lost, and the second one named one job less: the guest answers
+    `id_conflict`, so the job only the first list named waits for the prompt and is reported once it is accepted."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Once(pool, answers=False)
         rig(Locking(env))
-        found = hub([_jobs(KEY, LATE), _jobs(KEY), _jobs(LATE, prompt=LATE)], [{"state": "open"}, TAKEN, TAKEN])
+        late = _jobs(LATE, prompt=LATE)
+        found = hub([_jobs(KEY, LATE), _jobs(KEY), late, late], [{"state": "open"}, {"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        for _fetch in range(3):
+            assert await delivery.run_once(ctx) == 1
+        assert _reported(found) == [("held", [KEY, LATE]), ("held", [KEY])]
+        await _ended(pool)
+        assert await delivery.run_once(ctx) == 1
+        assert _reported(found)[2:] == [("delivered", [LATE])]
+        assert (len(env.prompts), env.refused) == (1, 1)
+
+    _run(store_dsn, body)
+
+
+def test_a_job_is_handed_again_when_no_answer_tells_which_text_the_guest_holds(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """The limit ADR-3486 states: the answer to the second registration is lost as well, so a job only one of the two
+    lists named is not held back."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        listings = [_jobs(KEY, LATE), _jobs(KEY), _jobs(LATE, prompt=LATE)]
+        found = hub(listings, [{"state": "open"}, {"state": "open"}, TAKEN])
         await _idle(pool)
         ctx = _context()
         assert await delivery.run_once(ctx) == 1
-        env.answers = True
+        env.failure = UNSENT
         assert await delivery.run_once(ctx) == 1
+        env.answers, env.failure = True, None
         assert await delivery.run_once(ctx) == 1
-        assert _reported(found) == [("held", [KEY, LATE]), ("delivered", [KEY]), ("delivered", [LATE])]
-        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, PROMPT, LATE]
+        assert _reported(found)[2:] == [("delivered", [LATE])]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+
+    _run(store_dsn, body)
+
+
+def test_the_loop_fetches_at_the_end_of_the_wait(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a wake the loop sleeps the tick, but never past the end of the wait: the job is handed right then."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        clock = [1000.0]
+        slept: list[float] = []
+        monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+        whole, rest = divmod(delivery.PENDING_S, events.TICK_S)
+        expected = [events.TICK_S] * (int(whole) + 1) + [rest]  # the first one before the wait begins
+        later = _jobs(LATE, prompt=LATE)
+        hub([_jobs(KEY, LATE), *[later] * len(expected)], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        ctx = SimpleNamespace(log=io.StringIO(), stopping=asyncio.Event())
+
+        async def sleep(seconds: float) -> None:
+            assert len(env.prompts) == 1  # not handed before the last sleep ended
+            slept.append(seconds)
+            clock[0] += seconds
+            if len(slept) == len(expected):
+                ctx.stopping.set()
+
+        ctx.host = SimpleNamespace(sleep=sleep)
+        await delivery.run(ctx)
+        assert slept == expected
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
 
     _run(store_dsn, body)
 

@@ -13,6 +13,7 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
+from agent_runner.github import events
 from agent_runner.notices import delivery, session_state, tasks
 from agent_runner.sessions import records
 from agent_runner.sessions.extensions import state_observers
@@ -88,6 +89,31 @@ def test_a_wait_ends_with_its_prompt_and_with_its_session() -> None:
         ended: Any = SimpleNamespace(id=MAIN, state="stopped")
         delivery.observed(ctx, ended, None)
         assert set(waits) == {OTHER}
+
+    asyncio.run(body())
+
+
+def test_the_loop_sleeps_to_the_end_of_the_first_wait_of_a_session_that_rests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wait whose session works has no end yet; it wakes the loop once that session rests, and only then."""
+    clock = [1000.0]
+    monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+
+    async def body() -> None:
+        ctx = _context()
+        assert delivery._pause(ctx) == events.TICK_S
+        waits = delivery.memory(ctx).waits
+        waits[PROMPT] = delivery.Wait(MAIN, rested=delivery.PENDING_S - 5)
+        assert delivery._pause(ctx) == events.TICK_S
+        woken = delivery._wake(ctx)
+        rests: Any = SimpleNamespace(id=MAIN, state="idle")
+        delivery.observed(ctx, rests, None)
+        assert (delivery._pause(ctx), woken.is_set()) == (5, True)
+        woken.clear()
+        clock[0] += 2
+        delivery.observed(ctx, rests, None)
+        assert (delivery._pause(ctx), woken.is_set()) == (3, False)
+        clock[0] += 3
+        assert delivery._pause(ctx) == events.TICK_S  # ended: it never makes the loop spin
 
     asyncio.run(body())
 
