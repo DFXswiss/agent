@@ -7,7 +7,7 @@ infrastructure - no CI VM (`workvm_unavailable`, `upstream_error`, `device_short
 `timeout`), a VM that was lost (`vm_lost`), the transfer or start in the VM (`transfer_failed`, `start_failed`), a
 runner restart (`runner_restarted`) - runs again by a schedule the hub decides and sends.
 A running check outlives a restart of the runner (ADR-1929, amendment of 2026-12-30); one that could not be handed over ends `runner_restarted`, and a light one runs again however often that happens (`uncounted`).
-A heavy check never runs again by itself: the hub sends no schedule for one (`heavy`) since the owner's rule of 2026-12-30 (ADR-1929, last amendment), only a person's new command does it (ADR-902), also for one the release rule `staging` -> `main` started by itself (ADR-1929).
+A heavy check never runs again by itself: the hub sends no schedule for one (`heavy`) since the owner's rule of 2026-12-30 (ADR-1929, last amendment), and since ADR-4552 no heavy check runs in the CI at all, on a person's command neither (last section).
 The controller on the pool device only carries the schedule out
 (KONZEPT E-76, ADR-820 section 4: "the retry schedule of an operation as a field", "the thresholds as fields of the
 device's desired state").
@@ -76,6 +76,8 @@ device's desired state").
   its end, under its next key (the escape hatch of ADR-889).
 
 ## A person's new command after an `error`
+
+What this section says of a heavy check has no case left since ADR-4552 (last section).
 
 Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR-889) now also runs a check again
 whose run on that head ended `error` or `cancelled` when a new comment names it - never a light check that ended `failure` or

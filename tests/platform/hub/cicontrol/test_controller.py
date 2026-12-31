@@ -18,7 +18,7 @@ from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun
-from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
+from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
 from tests.platform.hub.merging.support import HEAD
 from tests.platform.hub.tasks.support import audit_rows
@@ -573,7 +573,7 @@ def test_a_hub_that_takes_over_a_release_runs_and_awaits_no_heavy_check(scene: S
     assert scene.carry() == ["checks", "format"]
     scene.turn()
     assert set(scene.checks()) == {"checks", "format"}
-    assert {context for context, _state, _text in scene.github.posted} == {"agent/checks", "agent/format", "agent/ci"}
+    assert {run.name for run in scene.github.runs.values()} == {"agent/checks", "agent/format", "agent/ci"}
     assert scene.github.last() == ("success", "2 of 2 passed")
 
 
@@ -637,5 +637,5 @@ def test_heads_without_a_change_never_hide_the_status_of_another_one(
 
 
 def test_without_the_app_of_dfx_agent_the_hub_leads_nothing(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(GitHub, "available", lambda _self: False)
+    monkeypatch.setattr(statuses.WRITER[0], "available", lambda: False)
     assert not jobs.leads(scene.context)

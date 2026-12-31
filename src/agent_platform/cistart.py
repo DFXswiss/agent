@@ -68,6 +68,7 @@ REASONS = (
     "not_open",
     "not_the_head",
     "review1_missing",
+    "unknown_check",
     "duplicate",
 )
 """Why the hub refuses a start with `409 conflict` (`agent_hub.cistart.store.HUB_REASONS`)."""

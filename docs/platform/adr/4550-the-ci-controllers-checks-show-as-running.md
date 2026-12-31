@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30).
+Status: Accepted (2026-12-30), amended on 2026-12-31 (the last section, which replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -50,7 +50,6 @@ It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-379
    That a run is asked for is written before the request is sent.
    After a request without an answer the controller reads its App's runs of that name first and takes up what it finds, so it never creates a second run blindly.
    Without the file, as after its loss, the App's runs on a commit are read once and the unfinished ones of the names reported there are ended.
-   Since #4658 neither read is made for a commit that only starts of [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) concern: a new run says the end there, and what the lost request may have made is ended once the head is followed again.
 5. **Every check run is ended by the controller that wrote it** (the tables below).
    The hub's sweep of displays leaves out every name that begins with `agent/`.
    What a device's controller left behind when it stopped, the hub ends once it leads.
@@ -139,7 +138,7 @@ The hub reads the controller's checks from check runs, from statuses or from bot
    Of a status and a run the newer one decides where their times lie more than 60 seconds apart; else the one further from passing does.
    A list that does not read, or that contradicts the mirror on an ended run, counts none: the head waits and is judged again.
    A run the mirror shows as `queued` and GitHub as `in_progress` is no contradiction, since GitHub reports that change to nobody.
-4. **`agent/migrations`** (`automerge/rules/checks.py`, `automerge/rules/migrations.py`, `web/src/core/pulls/checks.ts`) counts in either form; where both stand, the worse one.
+4. **`agent/migrations`** (`automerge/rules/checks.py`, `automerge/rules/migrations.py`) counts in either form; where both stand, the worse one.
    One case is different: a `success` of the App posted more than 60 seconds after an unfinished run began wins over that run, as a controller that stopped leaves it.
    A run that ended is never lifted.
 5. **Of two runs of one name the higher ID stays** (`pulls/handoff.py`, `pulls/graphql.py`), so an earlier run that ends late replaces no newer one that runs.
@@ -177,3 +176,44 @@ The hub reads the controller's checks from check runs, from statuses or from bot
 - `run.display` for the hub's controller: it writes what no gate reads, and a right for both could give a display the name of a verdict.
 - The hub's sweep of displays as the closer of these runs: it does not know who leads, so it would end runs a device's controller still reports.
 - One last status "see the check run" at the change of the setting: as `success` it is a false green, as `pending` it stays for ever.
+
+## Amendment (2026-12-31, #4629)
+
+The review of #4550 found that the controller of a device read GitHub for its own check runs ([E-93](../KONZEPT.md#e-93)), that the hub published a start only every five seconds ([E-105](../KONZEPT.md#e-105)), and that a run nobody continues could hold a head for good.
+
+1. **The controller of a device asks the hub, never GitHub** (points 4 and 7 of the decision).
+   `GET /v1/device/github-mirror/{owner}/{name}/ci-reports?head_sha=<sha>` answers what the App reported on a commit, from the mirror of GitHub's deliveries: its check runs, its statuses and `current`.
+   - What is named there GitHub has.
+     What is not named is missing at GitHub only while `current` is true: no delivery waits, none of the last hour is known as lost, the ledger was compared with GitHub's list within 90 seconds, and no list is cut.
+   - After a creation without an answer the controller creates nothing and asks every 10 seconds.
+     It takes up the run once the record names it.
+     It creates one again only when a record that is current, asked for at least 2 minutes after the request, does not name it.
+   - Where the hub cannot tell - an older hub, a repository it does not mirror, a hub that does not answer - the controller waits 10 minutes and then creates the run once, as [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 3 does.
+     It keeps looking for the first one for a day and ends it when it appears, so at most one of the two stays without an end, and only where no record ever names it.
+   - After the loss of its file the controller ends the unfinished runs the record names on the open heads.
+     In the mode `statuses` it does not look for them; the reading in point 4 covers a head such a run stands on.
+   - Its other reads of GitHub, such as the open pull requests, the reviews, the definitions and the archives, are not part of this decision and stay.
+2. **A start and an end reach GitHub by the event** (point 9).
+   The report of a device that a check started or ended wakes `cicontrol.statuses` in the process that took it.
+   A start somebody orders and a change of a pull request wake `cicontrol.plan`, which wakes `cicontrol.statuses` once it changed something.
+   The passes of 5 seconds stay as the net for an event that was lost.
+   - A check that started and ended before its start was shown gets two writes: its run is created `in_progress` with the time it really started, and then completed.
+   - It is never shown by its end alone.
+     While the budget of the hub's writes has no room, GitHub shows the state before; then both writes follow.
+   - A run that a fault of the platform cut before its start was written shows only the words of the next one.
+3. **A check the definition no longer names ends as `neutral`** with "no check of this head any more: the definition does not name it".
+   `neutral` is no failure for GitHub and never stands for a check that has to pass: the aggregate `agent/ci` is refused with it, and it carries the digest of the current definition.
+   `ci.checks` may write `agent/migrations` for one purpose only: to end a run a device's controller left, as `neutral`.
+   An ended head waits up to a minute for the new definition before its last word goes out.
+4. **A newer verified result of the App decides in every reader** (`automerge/hubfacts.py`, `_counting`).
+   The lists all judgements of a head are made from leave out a run of the App that ended `neutral`, and a run of the App that did not pass while a `success` of the App's own account, posted more than 60 seconds later under the same name, stands.
+   - A run that failed is compared by the time it ended.
+     One without a result, unfinished or `cancelled`, is compared by the time it began, since a controller may end a replaced run much later.
+   - This replaces "a run that ended is never lifted" for `agent/migrations`: the status is the newer word of the same App, and the hub judges the migrations itself beside it.
+   - The aggregate keeps its own rule, and a run or a status of anybody else lifts nothing.
+   - Going back to `statuses`, the controller keeps the check run of a commit that has one up to date beside the status, instead of ending it as `cancelled`.
+5. **The page shows the hub's judgement of the migrations** and judges no check itself.
+   The route of a pull request answers `migrations`, taken from the kept facts of the head.
+   Before, the page trusted every newer green status of that name, whoever posted it.
+   Where the hub cannot judge a migration itself (a cut list of files, too many new ones, a declaration that does not fit), a green check counts for the merge only when the App posted it (`rules/migrations.py`, `proven`).
+   A head without a migration shows no migration check.

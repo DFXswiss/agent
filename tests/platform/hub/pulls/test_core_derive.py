@@ -152,3 +152,13 @@ def test_the_hub_s_own_statuses_are_no_check(name: str) -> None:
     assert (state, counts) == ("none", {})
     found = derive.derive(replace(READY, ci=state), "develop")
     assert (found.pull_class, found.merge_ready) == ("waiting", False)
+
+
+def test_the_status_of_a_heavy_check_is_no_check() -> None:
+    """ADR-4552: only a status of a context the base's definition names heavy; any other one and a check run count."""
+    heavy = frozenset({"agent/coverage"})
+    assert not derive.counts_as_check("status", "agent/coverage", heavy)
+    assert derive.counts_as_check("status", "agent/coverage")
+    assert derive.counts_as_check("check_run", "agent/coverage", heavy)
+    for name in ("agent/format", "agent/ci", "heavy test rows"):
+        assert derive.counts_as_check("status", name, heavy)

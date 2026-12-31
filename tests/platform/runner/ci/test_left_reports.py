@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci.controller import LEDGER
+from agent_runner.ci.github import GIVEN_UP_S
 from agent_runner.ci.link import LinkDown
 
 from .kit import SHA
@@ -24,11 +25,14 @@ from .test_starts_controller import DRAFT, KEY, OTHER, Hub, StartsLink, _end_lin
 
 MODES = ("statuses", "check_runs", "both")
 SCHEDULE: dict[str, Any] = {"attempts": 3, "backoff_s": [0], "reasons": ["vm_lost"]}
+BEHIND_S = 60.0
+"""How long a delivery of GitHub takes to the hub's record: a creation without an answer is awaited that long."""
 
 
 class Left:
     """The label `ci` queued the check, an admin's start alone ordered it, and it ended in an error while the runner
-    named no retry schedule. GitHub made the check run that says so, and its answer was lost. Then the label went."""
+    named no retry schedule. GitHub made the check run that says so, its answer was lost, and the hub's record does not
+    name it yet (`Place.asked`). Then the label went."""
 
     def __init__(self, tmp_path: Path, reports: str) -> None:
         self.scene = scene = Scene(tmp_path, reports)
@@ -44,7 +48,8 @@ class Left:
         link.fail["retry"] = [LinkDown("x")] * 500
         self.ticks(1)
         _end_lint(link, "error", reason="vm_lost")
-        scene.lost = ["POST", "GET"] * 50  # the look for it before the label goes gets no answer either
+        scene.record.delay = BEHIND_S
+        scene.lost = ["POST"] * 50
         self.ticks(1)
         scene.lost = []
         asked = {key[2] for key, place in scene.app.runs.places.items() if place.asked}
@@ -91,10 +96,10 @@ def _said(left: Left, *modes: str) -> None:
 @pytest.mark.parametrize("after", MODES)
 @pytest.mark.parametrize("before", MODES)
 def test_a_left_decision_reads_nothing_at_github(tmp_path: Path, before: str, after: str) -> None:
-    """Review 2 of #4658 at `17e738b9`: with check runs, the report of the end looked for the check run whose creation
-    had no answer, a read for a start of ADR-4463. A new run says the end instead. The setting of `reports` may change
-    with the restart, and another restart comes before the decision and after it. Once the poll follows the head again,
-    the run the lost answer belongs to is found and ended."""
+    """Review 2 of #4658 at `17e738b9`: with check runs, the report of the end looked at GitHub for the check run whose
+    creation had no answer, a read for a start of ADR-4463. The hub's record says it, and until it can the end waits in
+    the ledger. The setting of `reports` may change with the restart, and another restart comes before the decision,
+    while its end waits and after it. No check run of the head stays unfinished."""
     left = Left(tmp_path, before)
     scene = left.scene
     scene.double.journal.clear()
@@ -103,22 +108,50 @@ def test_a_left_decision_reads_nothing_at_github(tmp_path: Path, before: str, af
     assert left.waiting() == ["lint"]
     left.restart(after)
     left.decide()
-    left.ticks(3)
+    left.ticks(1)
+    if after == "check_runs" and before != "statuses":
+        assert left.waiting() == ["lint"]  # the record does not tell yet
+    left.restart(after)
+    left.ticks(8)
     _said(left, before, after)
-    if after != "statuses":
+    if after == "check_runs":
         assert "vm_lost" in scene.runs(LINT)[-1][1]
         assert scene.runs(ALL)[-1][1] == "not passed: lint (error)"
     left.restart(after)
     left.ticks(2)
     _said(left, before, after)
+    assert [name for _sha, name, _phase in scene.unfinished() if name in (LINT, ALL)] == []
     assert (left.read(), KEY in scene.control.heads) == ([], False)
     scene.open = [replace(DRAFT, labels=("ci",))]
     left.ticks(4)
     assert KEY in scene.control.heads
     assert [name for _sha, name, _phase in scene.unfinished() if name == LINT] == []
-    if after != "statuses":
-        assert scene.runs(LINT)[-1][0] == "cancelled"
     assert _started(left.link) == [(7, SHA, "lint")]
+
+
+def test_a_left_decision_ends_while_the_hub_cannot_tell(tmp_path: Path) -> None:
+    """A hub whose record says nothing of the repository: after `GIVEN_UP_S` the check run before the lost creation says
+    the end, and the decision is over. The run GitHub made stays `queued` until the record names it, and ends then."""
+    left = Left(tmp_path, "check_runs")
+    scene, since = left.scene, left.scene.time
+    scene.double.journal.clear()
+    scene.record.kept = False
+    left.restart("check_runs")
+    left.decide()
+    while scene.time < since + GIVEN_UP_S - 10:
+        left.ticks(1)
+        assert left.waiting() == ["lint"]
+    left.restart("check_runs")
+    left.ticks(2)
+    assert (left.waiting(), scene.runs(ALL)[-1][0]) == ([], "cancelled")
+    said, lost = scene.runs(LINT)[-2:]
+    assert (said[0], "vm_lost" in said[1], lost[0]) == ("cancelled", True, "queued")
+    assert [name for _sha, name, _phase in scene.unfinished() if name in (LINT, ALL)] == [LINT]
+    scene.record.kept = True
+    left.ticks(2)
+    assert [name for _sha, name, _phase in scene.unfinished() if name in (LINT, ALL)] == []
+    _said(left, "check_runs")
+    assert left.read() == []
 
 
 @pytest.mark.parametrize("mode", ["check_runs", "both"])
@@ -126,9 +159,10 @@ def test_an_end_github_did_not_take_reads_nothing_when_it_is_sent_again(tmp_path
     left = Left(tmp_path, mode)
     scene = left.scene
     scene.double.journal.clear()
+    scene.record.delay = 0.0
     left.restart(mode)
     left.decide()
-    scene.double.faults["check_runs"] = [(502, {})] * 200
+    scene.double.faults |= {call: [(502, {})] * 200 for call in ("check_run", "check_runs")}
     left.ticks(2)
     assert left.waiting() == ["lint"]
     left.restart(mode)
@@ -148,11 +182,11 @@ def test_a_left_head_that_goes_reads_nothing(tmp_path: Path, mode: str, how: str
     scene.double.journal.clear()
     scene.open = [] if how == "closed" else [replace(DRAFT, head_sha=NEW)]
     left.restart(mode)
-    left.ticks(3)
+    left.ticks(8)
     left.restart(mode)
     left.ticks(2)
     assert {scene.runs(name)[-1][0] for name in (LINT, ALL)} == {"cancelled"}
-    assert (left.waiting(), left.read()) == ([], [])
+    assert (scene.unfinished(), left.waiting(), left.read()) == ([], [], [])
 
 
 def test_a_lost_file_of_the_check_runs_reads_nothing_for_a_left_decision(tmp_path: Path) -> None:
@@ -162,12 +196,10 @@ def test_a_lost_file_of_the_check_runs_reads_nothing_for_a_left_decision(tmp_pat
     scene.book.unlink()
     left.restart("check_runs")
     left.decide()
-    left.ticks(3)
+    left.ticks(10)
     _said(left, "check_runs")
+    assert [name for _sha, name, _phase in scene.unfinished() if name in (LINT, ALL)] == []
     assert left.read() == []
-    scene.open = [replace(DRAFT, labels=("ci",))]
-    left.ticks(4)
-    assert [name for _sha, name, _phase in scene.unfinished() if name == LINT] == []
 
 
 @pytest.mark.parametrize("statuses", ["checks", "aggregate"])

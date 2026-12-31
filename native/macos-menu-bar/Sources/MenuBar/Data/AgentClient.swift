@@ -30,14 +30,15 @@ struct AgentClient: AgentReading {
     static let singleTitles = 9
 
     private let run: @Sendable ([String]) async throws -> Data
-    // A long order of the hours must never occupy a summary, counter or list slot.
-    private let tokenRun: @Sendable ([String]) async throws -> Data
+    // Without a slot: a long order of the hours must never occupy one of a summary, counter or list, and the check of the
+    // pairing, whose answer the others wait for, must never wait for one.
+    private let direct: @Sendable ([String]) async throws -> Data
     private let sleep: @Sendable (Int) async throws -> Void
 
     init(run: @escaping @Sendable ([String]) async throws -> Data = { try await AgentCommand().run($0) },
          sleep: @escaping @Sendable (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         let slots = CommandSlots()
-        tokenRun = run
+        direct = run
         self.run = { arguments in
             await slots.enter()
             do {
@@ -55,7 +56,7 @@ struct AgentClient: AgentReading {
 
     func fetchPairing() async throws -> String {
         struct Agent: Decodable { let agentId: String }
-        return try await read(["api", "GET", "/v1/agent/me"], decode: Envelope<Agent>.decode).agentId
+        return try await read(["api", "GET", "/v1/agent/me"], using: direct, decode: Envelope<Agent>.decode).agentId
     }
 
     // MARK: The subscriptions
@@ -71,7 +72,7 @@ struct AgentClient: AgentReading {
         // The hours of a zone such as UTC+05:30 begin between two full hours; the hub takes steps of five minutes.
         let minute = Int(days.first.timeIntervalSince1970 / 300) * 5 % 60
         let endpoint = "/v1/me/subscriptions/usage/hours?since=\(HubTime.query(days.first))&minute=\(minute)"
-        let response = try await ordered(endpoint, using: tokenRun, decode: TokenUseResponse.decode) {
+        let response = try await ordered(endpoint, using: direct, decode: TokenUseResponse.decode) {
             $0.answer.hours == nil ? $0.answer.order?.id ?? "" : nil
         }
         return try response.tokenUse()
@@ -285,8 +286,9 @@ struct AgentClient: AgentReading {
         }
     }
 
-    private func read<Response>(_ arguments: [String], decode: (Data) throws -> Response) async throws -> Response {
-        let data = try await run(arguments)
+    private func read<Response>(_ arguments: [String], using other: (@Sendable ([String]) async throws -> Data)? = nil,
+                                decode: (Data) throws -> Response) async throws -> Response {
+        let data = try await (other ?? run)(arguments)
         do {
             return try decode(data)
         } catch {

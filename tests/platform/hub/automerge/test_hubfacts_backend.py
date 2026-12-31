@@ -22,12 +22,13 @@ from uuid import uuid4
 
 import pytest
 
-from agent_hub.automerge import check_details, heldchecks, hubfacts, ignores, mirrored, standing, unchanged
+from agent_hub.automerge import check_details, heldchecks, hubfacts, ignores, mirrored, readied, standing, unchanged
 from agent_hub.automerge.rules import checks, database_notice, gate
 from agent_hub.coordinator import light as platform_light
 from agent_hub.dfx_app import identity
 from agent_hub.ghmirror import ci
 from agent_hub.mergepolicy.tree import FOUND
+from agent_hub.pulls import leftovers
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.ci import definition as device_definition
 from agent_runner.ci.area import Area
@@ -338,16 +339,66 @@ def left_behind(state: str, context: str = "agent/coverage") -> Answers:
     return listing(read, [posted("success", digest=digest)])
 
 
+APP: dict[str, Any] = {"id": identity.load().app_id, "slug": identity.load().slug}
+"""The App the CI controller posts its check runs as."""
+
+
+def also_as_runs(read: Answers, state: str, context: str = "agent/coverage", app: Any = APP) -> Answers:
+    """`read` where the controller reports check runs beside its statuses (`reports` `both`): the green ones as its own
+    and `context` in `state` as a run of `app`."""
+    digest = gate.version_of(WITH_HEAVY.encode("utf-8"))
+
+    def run(ident: int, name: str, state: str, app: Any) -> dict[str, Any]:
+        going, conclusion = state == "pending", {"error": "cancelled"}.get(state, state)
+        found = run_(name, conclusion, status="in_progress" if going else "completed", ident=ident)
+        return {**found, "conclusion": None if going else conclusion, "app": app, "external_id": digest}
+
+    runs = [run(20 + index, name, "success", APP) for index, name in enumerate(GREEN)]
+    runs.append(run(30, context, state, app))
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
+    read.answers[f"/repos/{JUDGED}/check-runs/30/annotations"] = []  # asked of a failed run that counts
+    return read
+
+
+@pytest.mark.parametrize("reports", ["statuses", "both"])
 @pytest.mark.parametrize("word", ["clean", "unstable"])
 @pytest.mark.parametrize("state", ["error", "failure", "pending", "success"])
-def test_a_status_of_a_heavy_check_neither_passes_nor_holds_a_head(rules: JudgedRules, state: str, word: str) -> None:
+def test_what_a_heavy_check_left_neither_passes_nor_holds_a_head(
+    rules: JudgedRules, state: str, word: str, reports: str
+) -> None:
     """ADR-4552: no heavy check runs in the CI, so what an earlier controller left there does not count, neither in the
-    state of the checks nor through GitHub's word `unstable`, which counts every status."""
+    state of the checks nor through GitHub's word `unstable`, which counts every status and check run. Red before with
+    `both`: the old check run held the head beside a green aggregate (Review 2 of #4552)."""
     read = left_behind(state)
+    if reports == "both":
+        also_as_runs(read, state)
     read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
     facts = build(read)
     assert checks_of(facts) == ("success", False, False, False)
     assert facts["mergeable"] is True
+    assert facts[leftovers.KEY] == ["agent/coverage"]  # what the stored CI and the constraints leave out by
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+@pytest.mark.parametrize(
+    "app",
+    [{"id": 777, "slug": "other-ci"}, {"id": 777, "slug": APP["slug"]}, None],
+    ids=["another App", "another ID", "no App"],
+)
+def test_another_app_s_run_of_a_heavy_name_still_holds_a_head(rules: JudgedRules, app: Any, state: str) -> None:
+    """Only a run of the controller's own App is a leftover, also beside its status of that name."""
+    read = also_as_runs(left_behind("error"), state, app=app)
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == (state, False)
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+def test_the_controller_s_run_of_a_light_check_still_holds_a_head(rules: JudgedRules, state: str) -> None:
+    read = also_as_runs(left_behind("error"), state, "agent/other")
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == (state, False)
 
 
 @pytest.mark.parametrize("state", ["failure", "pending"])
@@ -362,7 +413,9 @@ def test_a_heavy_status_counts_where_the_definition_does_not_read(rules: JudgedR
     """Which checks are heavy is then unknown, so nothing is left out."""
     read = left_behind("failure")
     read.files[gate.PATH] = "{"
-    assert build(read)["checks"] == "failure"
+    facts = build(read)
+    assert facts["checks"] == "failure"
+    assert leftovers.KEY not in facts
 
 
 DEFINITIONS = (
@@ -497,6 +550,30 @@ def test_a_changed_definition_of_the_base_builds_again() -> None:
     held = mirrored_with(mirror_status(77))
     assert covered(held, {"develop": MOVED}) == [None, {}]
     assert not seen_of(held).same("inputs", held, {"develop": MOVED}, LATER)
+
+
+@pytest.mark.parametrize(
+    ("tip", "proven", "found"),
+    [
+        (TIP, TIP, [{"develop": TIP}, {"develop": TIP}]),
+        (MOVED, TIP, [None, None]),
+        (TIP, None, [None, None]),
+        (None, TIP, []),
+    ],
+    ids=["the proven tip", "a tip not proven", "no proven tip", "the tip not read"],
+)
+def test_the_names_of_the_heavy_checks_stand_on_the_base_s_proven_tip(
+    tip: str | None, proven: str | None, found: list[dict[str, str] | None]
+) -> None:
+    """The digest of the definition and the names of its heavy checks are read at one tip, so both reads stand together
+    and hold no build back from being remembered after the base moved on."""
+    noted = Noted(finished())
+    asyncio.run(hubfacts._definition(noted, JUDGED, tip))
+    asyncio.run(hubfacts._heavy(noted, JUDGED, tip))
+    tips = {} if proven is None else {"develop": proven}
+    job = cast(hubfacts._Job, SimpleNamespace(held=mirrored_with(mirror_status(77)), tips=tips))
+    read = cast(hubfacts.AppRead, None)
+    assert [hubfacts._covers(read, ask, job, "develop", None) for ask in noted.asks] == found
 
 
 def test_the_definition_stands_on_the_base_only_in_a_repository_the_platform_checks() -> None:
@@ -687,7 +764,6 @@ def test_the_list_agrees_only_with_the_same_newest_status(
 # -- the aggregate as a check run of the platform's App (ADR-871 section 10, the setting `reports`) --------------------
 
 
-APP: dict[str, Any] = {"id": identity.load().app_id, "slug": identity.load().slug}
 OTHER_APP = {"id": APP["id"] + 1, "slug": "other-app"}
 EARLIER = "0123456789ab"
 AT, SOON, LONG_AFTER = "2026-12-15T10:00:00Z", "2026-12-15T10:00:20Z", "2026-12-15T11:00:00Z"
@@ -1003,7 +1079,9 @@ def given(rules: JudgedRules, monkeypatch: pytest.MonkeyPatch) -> Given:
     """The statuses `agent/migrations` each build hands to `rules.migrations.state`."""
     given: Given = []
 
-    async def state(_read: Any, _repo: str, _base: str, statuses: list[dict[str, Any]], _files: Any) -> str:
+    async def state(
+        _read: Any, _repo: str, _base: str, statuses: list[dict[str, Any]], _files: Any, *, proven: Any
+    ) -> str:
         given.append([status for status in statuses if status["context"] == hubfacts.MIGRATIONS])
         return "success"
 
@@ -1035,8 +1113,13 @@ def test_the_migration_check_counts_as_a_check_run_as_well(given: Given) -> None
         (migration_run(None), "success", None, LOGIN, None, "pending"),
         (migration_run(None), "success", LONG_AFTER, "someone-else", None, "pending"),
         (migration_run(None), "success", LONG_AFTER, None, None, "pending"),
-        (migration_run("failure"), "success", LONG_AFTER, LOGIN, None, "failure"),
-        (migration_run("cancelled"), "success", LONG_AFTER, LOGIN, None, "failure"),
+        (migration_run("failure"), "success", LONG_AFTER, LOGIN, None, "success"),
+        (migration_run("failure"), "success", SOON, LOGIN, None, "failure"),
+        (migration_run("failure", at=LONG_AFTER), "success", AT, LOGIN, None, "failure"),
+        (migration_run("failure"), "success", LONG_AFTER, "someone-else", None, "failure"),
+        (migration_run("cancelled"), "success", LONG_AFTER, LOGIN, None, "success"),
+        (migration_run("cancelled"), "success", SOON, LOGIN, None, "failure"),
+        (migration_run("neutral"), "success", SOON, LOGIN, None, "success"),
         (migration_run(None), "failure", LONG_AFTER, LOGIN, None, "failure"),
         (migration_run(None), "pending", LONG_AFTER, LOGIN, None, "pending"),
         (migration_run(None), "success", LONG_AFTER, LOGIN, [migration_run("failure")], "pending"),
@@ -1047,23 +1130,80 @@ def test_the_migration_check_counts_as_a_check_run_as_well(given: Given) -> None
     ids=[
         "a leftover running one", "a leftover queued one", "within a minute", "an older status",
         "a run without a time", "a status without a time", "another account's status", "a status of nobody",
-        "a failed run is never lifted", "nor one without a result", "a newer failed status", "a newer waiting status",
+        "an older failed run", "failed within a minute", "a newer failed run", "failed beside another account's status",
+        "an older cancelled run", "cancelled within a minute", "a run left without a verdict",
+        "a newer failed status", "a newer waiting status",
         "the run failed meanwhile", "a newer run", "the list names no run", "a run of no App",
     ],
 )  # fmt: skip
-def test_a_green_status_of_the_migrations_outlives_only_an_unfinished_older_run(
+def test_a_green_status_of_the_migrations_outlives_only_an_older_run_in_every_judgement(
     given: Given, *, run: dict[str, Any], state: str, at: str | None, login: Any, full: Any, counted: str
 ) -> None:
     """ADR-4550: a device's controller that stopped may leave its check run unfinished, and the hub then writes the
-    status. Whatever is not proven keeps the worse of the two, so no head passes that did not before."""
+    status. Whatever is not proven keeps the worse of the two. Red on the old state: the judgement of the migrations
+    passed, but the run still held the head in the state of all its checks."""
     status = posted_at(state, at, login=login, context=hubfacts.MIGRATIONS, ident=90)
     read = Reported([reported("success"), run], [])
     read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = [status]
     combined = read.answers[f"/repos/{JUDGED}/commits/{HEAD}/status"]
     combined["statuses"].append({"context": hubfacts.MIGRATIONS, "state": state, "id": 90})
     read.migrations = full
-    build(read)
+    facts = build(read, triage=True)
     assert [[status["state"] for status in found] for found in given] == [[counted]]
+    assert (facts["checks"], facts["triage"]["checks"]) == (counted, counted)
+    # the migrations are the hub's own judgement, so they are never named as a check that still runs
+    assert (facts["red_checks"], checks.RUNNING in facts) == (counted == "failure", False)
+
+
+def beside(run: dict[str, Any], state: str, at: str, *, login: str = LOGIN) -> Reported:
+    """A finished head with the check run and a status of its name; GitHub's word is `unstable`, as beside a check run
+    that did not pass."""
+    read = Reported([reported("success"), run], [])
+    path = f"/repos/{JUDGED}/commits/{HEAD}"
+    read.answers[f"{path}/statuses"] = [posted_at(state, at, login=login, context=run["name"], ident=91)]
+    read.answers[f"{path}/status"]["statuses"].append({"context": run["name"], "state": state, "id": 91})
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    return read
+
+
+@pytest.mark.parametrize(
+    ("run", "state", "at", "login", "counted"),
+    [
+        (check_run("cancelled"), "success", LONG_AFTER, LOGIN, "success"),
+        (check_run(None), "success", LONG_AFTER, LOGIN, "success"),
+        (check_run("failure"), "success", LONG_AFTER, LOGIN, "success"),
+        (check_run("cancelled"), "failure", LONG_AFTER, LOGIN, "failure"),
+        (check_run("cancelled"), "pending", LONG_AFTER, LOGIN, "failure"),
+        (check_run("cancelled"), "success", LONG_AFTER, "someone-else", "failure"),
+        (check_run("cancelled", at=LONG_AFTER), "success", AT, LOGIN, "failure"),
+        (check_run("failure"), "success", SOON, LOGIN, "failure"),
+        (check_run("cancelled", app=OTHER_APP), "success", LONG_AFTER, LOGIN, "failure"),
+    ],
+    ids=[
+        "cancelled", "unfinished", "failed", "a failed status", "no result yet", "another account's status",
+        "an older status", "within a minute", "a run of another App",
+    ],
+)  # fmt: skip
+def test_after_a_change_to_statuses_the_newer_result_of_the_app_decides_the_merge(
+    rules: JudgedRules, *, run: dict[str, Any], state: str, at: str, login: str, counted: str
+) -> None:
+    """A check run the change left behind held the head beside the green status for good. The final facts name the
+    newer verified result, for the merge state GitHub calls `unstable` as well, and nothing else lifts a red run."""
+    facts = build(beside(run, state, at, login=login), triage=True)
+    assert (facts["checks"], facts["triage"]["checks"], facts["red_checks"]) == (counted, counted, counted != "success")
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+def test_a_check_the_definition_no_longer_names_holds_no_head(rules: JudgedRules, word: str) -> None:
+    """The controller ends its newest check run `neutral`. One of another App with that end stays a check."""
+    read = Reported([reported("success"), check_run("neutral")], [])
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    facts = build(read)
+    assert (facts["checks"], facts["red_checks"], read.asked_checks) == ("success", False, [])
+    foreign = build(Reported([reported("success"), check_run("neutral", app=OTHER_APP)], []))
+    assert foreign["checks"] == "failure"
+    # nor does it replace the aggregate, which has to pass under the current definition
+    assert build(Reported([check_run("neutral")], []))["checks"] == "pending"
 
 
 def test_only_an_unfinished_run_beside_a_green_status_costs_the_two_lists(given: Given) -> None:
@@ -1071,6 +1211,48 @@ def test_only_an_unfinished_run_beside_a_green_status_costs_the_two_lists(given:
         read = Reported([reported("success"), *runs], [])
         build(read)
         assert read.asked_migrations == 0
+
+
+@pytest.mark.parametrize(
+    ("runs", "statuses", "own"),
+    [
+        ([migration_run("success")], [], True),
+        ([migration_run("failure")], [("success", LOGIN)], False),
+        ([migration_run("failure"), migration_run("success", ident=601)], [], True),
+        ([migration_run("success", app=OTHER_APP)], [], False),
+        ([], [("success", LOGIN)], True),
+        ([], [("failure", LOGIN)], False),
+        ([], [("success", "someone-else")], False),
+        ([], [("success", "someone-else"), ("failure", LOGIN)], False),
+        ([], [("success", None)], False),
+        ([], None, False),
+    ],
+    ids=[
+        "the App's run", "its failed run beside a green status", "its newer run", "a run of another App",
+        "its status", "its failed status", "another account's status", "another account's above its failed one",
+        "a status of nobody", "a list that does not read",
+    ],
+)  # fmt: skip
+def test_only_the_app_itself_proves_a_green_check_of_the_migrations(
+    rules: JudgedRules, *, runs: list[dict[str, Any]], statuses: list[tuple[str, str | None]] | None, own: bool
+) -> None:
+    """Where the hub cannot judge a migration the word of the check decides, and anybody who may write to the
+    repository can post one of that name (`rules.migrations`, `proven`)."""
+    read = Reported(runs, [])
+    path = f"/repos/{JUDGED}/commits/{HEAD}/statuses"
+    read.answers[path] = [
+        posted_at(state, AT, login=login, context=hubfacts.MIGRATIONS, ident=90 - number)
+        for number, (state, login) in enumerate(statuses or [])
+    ]
+    if statuses is None:
+        read.answers[path] = GitHubAppError("unavailable", 502)
+
+    async def proven() -> bool:
+        listed = await hubfacts.check_lists(read, JUDGED, HEAD)
+        assert listed is not None
+        return await hubfacts._own_success(read, JUDGED, HEAD, hubfacts.MIGRATIONS, listed[0])
+
+    assert asyncio.run(proven()) is own
 
 
 # -- the definition at the tip of the base branch (finding 2 of Review 2 of #3884, #4579) ----------------------------
@@ -1085,8 +1267,8 @@ class AtSha(Answers):
     """The world whose `.agent/ci.json` differs by the ref it is read at (`by_ref`) and whose last read of the pull
     request (`fresh`) shows `change`; it records the refs the definition was read at and how the last read was asked.
     The base branch is at `tips` one read after the other, the last one for good; by default at `TIP` first and then
-    where `change` moved GitHub's recorded base, if it did. `tip_reads` counts them. After the read at the tip each
-    build reads the names of the heavy checks at the recorded base `TIP` (`hubfacts._heavy`), so `refs` names it too."""
+    where `change` moved GitHub's recorded base, if it did. `tip_reads` counts them. Each build reads the file at the
+    tip twice, for its digest and for the names of the heavy checks (`hubfacts._heavy`), so `refs` names it twice."""
 
     def __init__(
         self,
@@ -1151,7 +1333,62 @@ def test_a_definition_changed_on_the_base_counts_though_github_names_the_old_bas
     read = stamped_by(B_DEFINITION, {TIP: A_DEFINITION, MOVED: B_DEFINITION}, tips=(MOVED,))
     facts, faults = built_with_faults(read)
     assert (facts["checks"], facts["light_missing"], held(facts), faults) == ("success", False, [], [])
-    assert read.refs == [MOVED, TIP]
+    assert read.refs == [MOVED, MOVED]
+
+
+ALL_LIGHT = WITH_HEAVY.replace('"heavy"', '"light"')
+"""`WITH_HEAVY` once its check `coverage` is a light one."""
+
+
+def kind_changed(before: str, after: str, state: str = "failure") -> AtSha:
+    """A head with a status `agent/coverage` in `state` whose base moved from the definition `before`, at which GitHub
+    still records it, to `after`, under which the controller stamped its green aggregate."""
+    read = left_behind(state)
+    digest = gate.version_of(after.encode("utf-8"))
+    listing(read, [posted("success", digest=digest)])
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    return AtSha(read, {TIP: before, MOVED: after}, tips=(MOVED,))
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+def test_a_check_made_light_after_the_recorded_base_counts(rules: JudgedRules, state: str) -> None:
+    """Review 2 of #4599: the controller runs the check by the definition at the tip, so its red or open status holds
+    the head, and the facts name it heavy no more, so the hub takes its start. Red before: the names were read at
+    GitHub's `base.sha`, the status was left out and the start refused."""
+    facts = build(kind_changed(WITH_HEAVY, ALL_LIGHT, state))
+    assert (facts["checks"], facts["mergeable"]) == (state, False)
+    assert leftovers.KEY not in facts
+
+
+def test_a_check_made_heavy_after_the_recorded_base_no_longer_counts(rules: JudgedRules) -> None:
+    """The other side: the check never runs again, so what it left holds nothing, and the hub refuses its start by the
+    names in the facts."""
+    facts = build(kind_changed(ALL_LIGHT, WITH_HEAVY))
+    assert (facts["checks"], facts["red_checks"], facts["mergeable"]) == ("success", False, True)
+    assert facts[leftovers.KEY] == ["agent/coverage"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "merges"),
+    [(WITH_HEAVY, ALL_LIGHT, False), (ALL_LIGHT, WITH_HEAVY, True)],
+    ids=["made light", "made heavy"],
+)
+def test_a_ready_takes_the_heavy_checks_at_the_proven_tip(before: str, after: str, merges: bool) -> None:
+    """The facts of a draft carried over its Ready judge GitHub's word `unstable` by the tip the build stood on."""
+
+    class Again(AtSha):
+        async def again(self, path: str) -> Any:
+            return await self.get(path)
+
+    given = kind_changed(before, after)
+    read = Again(given, given.by_ref)
+    answer = read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]
+    tips = (("develop", MOVED),)
+    drafted = readied.Drafted("", readied.digest(answer), "develop", tips, frozenset(), None, built_at=NOW)
+    job = cast(hubfacts._Job, SimpleNamespace(pull=SimpleNamespace(full_name=JUDGED, number=NUMBER)))
+    found = asyncio.run(hubfacts._ready_answer(cast(hubfacts.AppRead, read), job, drafted))
+    assert found == (merges, MERGE)
+    assert read.refs == [MOVED]
 
 
 def test_an_aggregate_of_the_old_definition_does_not_count_though_github_names_the_old_base(
@@ -1178,7 +1415,7 @@ def test_a_definition_that_changes_during_the_build_moves_it_though_github_names
 
 @pytest.mark.parametrize(
     ("tips", "refs"),
-    [((MOVED,), [MOVED, TIP]), ((TIP, MOVED), [TIP, TIP, MOVED])],
+    [((MOVED,), [MOVED, MOVED]), ((TIP, MOVED), [TIP, TIP, MOVED])],
     ids=["before the build", "during the build"],
 )
 def test_a_base_that_moved_without_a_change_of_the_definition_changes_nothing(
@@ -1205,12 +1442,11 @@ def test_a_base_without_the_file_counts_the_digest_of_none(rules: JudgedRules) -
 )
 def test_a_tip_that_does_not_read_holds_the_head_as_unread(rules: JudgedRules, tip: object) -> None:
     """Without the tip nothing says under which definition the aggregate must stand: the head is held, and the build is
-    built again soon (`UNREAD`). The one read at GitHub's `base.sha` names the heavy checks (`hubfacts._heavy`); it
-    never stands in for the definition at the tip."""
+    built again soon (`UNREAD`). Nothing is read at GitHub's `base.sha` in its place, so no check is known as heavy."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION}, tips=(tip,))
     facts, faults = built_with_faults(read)
     assert (facts["checks"], held(facts)) == ("pending", [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]])
-    assert (faults, read.refs, read.tip_reads) == ([hubfacts.UNREAD], [TIP], 1)
+    assert (faults, read.refs, read.tip_reads) == ([hubfacts.UNREAD], [], 1)
 
 
 def test_a_tip_that_no_longer_reads_at_the_last_read_moves_the_build(rules: JudgedRules) -> None:
@@ -1608,7 +1844,7 @@ def test_an_answer_that_names_no_base_sha_changes_nothing_of_the_definition(rule
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION})
     read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"].update(base_at(None))
     assert build(read)["checks"] == "success"
-    assert read.refs == [TIP]
+    assert read.refs == [TIP, TIP]
 
 
 @pytest.mark.parametrize("figure", hubfacts.JUDGED_FIGURES)

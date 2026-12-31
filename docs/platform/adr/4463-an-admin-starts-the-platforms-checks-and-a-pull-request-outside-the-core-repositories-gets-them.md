@@ -162,8 +162,7 @@ Every call of the controller at GitHub (`src/agent_runner/ci/github.py`) and wha
 | `ahead`, `open_release` | every poll, per release rule | the same |
 | `series`, `listing`, `changes`, `blob`, `released` | every poll, the migration numbers | the same |
 | `app_slug`, `token` | by the clock | the same |
-| `status`, `check_run` | a write: the result of a check; after a creation without an answer the App's check runs are read first | the results of its checks; nothing is read on a head nobody follows |
-| `tidy_runs` | the statuses of each new head once, and its check runs after the file was lost | nothing on a head nobody follows |
+| `status`, `check_run`, `tidy_runs` | writes: the result of a check; what stands at GitHub the hub's record says ([ADR-4550](4550-the-ci-controllers-checks-show-as-running.md)) | the results of its checks |
 
 After a restart the gate reads the Review 1 of a followed head once more, with or without such a start.
 Where such a start left no check held, the gate counts the Review 1 instead of the tick and begins with the next poll, as without the start.
@@ -172,14 +171,12 @@ Where that check had ended in an error whose retry still waited for the hub's sc
 Once the schedule is known, or after the five minutes every such decision waits, the check ends with its own error, on its status and on `agent/ci`.
 A check that a restart of the runner cut waits for the schedule without that limit, as everywhere.
 It is not run again: a run needs the head followed, which is a read, and a new start runs it.
-However the results reach GitHub, nothing is read for that end, nor for the end of such a head that closed or was replaced (`Controller._spare_reads`, `AppGitHub.leave_unread`):
+However the results reach GitHub, nothing is read there for that end, nor for the end of such a head that closed or was replaced:
 
-- Where the creation of a check run had no answer, a new run says the end instead of a look for the first one, and it counts as the newest of its name.
-- Where nobody read which commit statuses stand on the commit, the end goes out as a status as well.
+- Where the creation of a check run had no answer, the check run says the end once the hub's record tells what became of that creation, or after the 10 minutes ADR-4550 names, also over a further restart.
+  With `reports` at `check_runs` the ledger keeps the decision until then; in the other two settings the commit status says the end at once.
 - Where `statuses` changed meanwhile, the statuses the earlier setting left `pending` get the end too, the aggregate as well as the one of the check.
 
-The file of the check runs names such commits, so a further restart reads nothing either.
-Once the poll follows the head for another reason, the reports read again and end what the lost creation may have left.
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.
 The facts read are those without the start, and the transfers those of an ordinary start of the same checks.
 
@@ -431,8 +428,8 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
     The same holds without a hypervisor on a system without `CLOCK_BOOTTIME` whose host was suspended.
     A wall clock behind the start is noticed; one set back by less than the start's true age is not.
   - The clocks of the hub and of the device run apart by more than the 0.2 % of `CLOCK_DRIFT`.
-- A check run whose creation had no answer, on a head nobody follows, may stay unfinished beside the newer one that says the end.
-  Every reader takes the newest; the older one ends once the head is followed again, else GitHub gives it up after 14 days.
+- Where the hub's record cannot tell for 10 minutes what became of a check run asked for, the end goes to the check run before it.
+  One GitHub made all the same stays `queued` until the record names it, and is ended then (ADR-4550, amendment, point 1).
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.
@@ -465,7 +462,6 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 - Count the age by the hub's wall clock alone, as #4562 did: that clock set back by some seconds let a start given before a closure run.
 - Count the noted moment by the monotonic clock everywhere: on Linux it stands still while the host is suspended, and a wall clock set right afterwards then hid that time.
 - Trust the noted clock also while the wall clock is behind the start: where the noted one had stood still, the age was too low.
-- Look for the check run of a creation without an answer before the end of a head nobody follows is posted: a read for such a start alone.
 - Keep the hub's boot and its boot clock in the row of the start: a migration that gains only the starts of the last poll before a restart of the hub.
   A hub on another host, or one that booted, has no use for them.
 - Take the time of the database: that is a wall clock as well, and PostgreSQL offers no other one.

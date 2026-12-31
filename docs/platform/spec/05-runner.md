@@ -4151,6 +4151,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   the owner's sessions may run on another device), poll `ANTHROPIC_USAGE_URL` every 900 s (`Authorization: Bearer`, `anthropic-beta:
   oauth-2025-04-20`, 8 s timeout, no redirects; 429 → wait `max(retry-after, 300 s)`); parse with
   `agent_cli.usage.windows_snapshot`; outbox `quota`.
+  That a changed quota reaches the user by the timer of this poll is a defect against [E-105](../KONZEPT.md#e-105): that the provider sends no event is not shown here, and no decision of the owner under point 7 is recorded here; the same holds for the other quota and spend polls of §10.6.
   Only one device polls per owner: among the online devices that can open the credential the one with the newest
   runner, among equals the one with the smallest ID (ADR-1027 §2).
   Since ADR-538 step P2 only the central executors that take the measurement are candidates, by the smallest ID, for
@@ -4928,6 +4929,7 @@ It opens the App record `dfx-agent` of an organization the person is an active m
 It then asks the hub every 10 seconds, for at most 10 minutes, whether it may write (`POST /v1/device/requests/{id}/release-review`, [03-api.md](03-api.md) §6.1), and compares the approvals the hub keeps with the App's bot account.
 Every answer before a write must name the SHA-256 of the text in the body as `release`; another, a missing or a malformed value ends the request `review_invalid` without a write, so the pull request and the commit written are those of the release whose passkey approval the hub verified.
 Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub about the pull request; the answer to the question is used for 10 seconds and the write ends after 30, the opening of the record and the App's token included.
+That the executor, when its first question does not settle it, learns the hub's answer and the kept approval by asking again on a timer is a defect against [E-105](../KONZEPT.md#e-105).
 The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.
 Such a review is `given`, whatever the hub answers afterwards, except for an account that may not push (`review_no_access`).
 It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and every runner of the release announces the feature `github.release_review`, which the hub uses only for a central executor.
@@ -5686,6 +5688,7 @@ Pipeline for every `request_operation`:
    unchanged the access is checked again at most every 30 s (an installation, an approval or an authorisation at
    GitHub reaches the runner only through a new check); a new credential is checked at once; a changed reason or step
    is announced again.
+   That an access granted at GitHub, with the credential unchanged, ends the hold by such a timed check and not by the event is a defect against [E-105](../KONZEPT.md#e-105).
    At `until` it is rejected with the timeout text followed by the step.
    A credential GitHub refused is remembered by its record
    version (`held_credential`): the pre-check asks GitHub again only when a new version arrives.
@@ -7706,6 +7709,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well.
+   That a message reaches the chat by the timer of these passes and does not start one itself is a defect against [E-105](../KONZEPT.md#e-105).
    Only the fixed answer of a pass that found nothing (`mirror.NOTHING_NEW`, ADR-2807) goes to no chat.
    A chat
    gets the messages written from its `linked_at` on.

@@ -2889,6 +2889,7 @@ The tab exists for every agent program that runs in a terminal, so for the first
 `core/tasks/combination.ts`), and bears the name of the program the task runs; so do its header, its start line and the
 link of the orchestrator's page.
 Only a task of the third program has no such tab and opens the chat.
+The client reads the program from the task row (`agent_program`, which the hub sends for every task, 03-api.md §4.6.8; `programOf`) and assumes none: for a row of an older hub without it the program of the task's `combination` counts, and a task with neither has the tab under the neutral name "Agent program" and no program's logo.
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text").
@@ -4400,8 +4401,9 @@ The page states no number of the nights, because the hub names none ([E-101](../
   A row whose release action turns out not to be the user's takes no space.
   That view of the sub-page reads the grants and the user's own acts (`GET /v1/orgs/{org}/person-acts`, `ui/personacts/useOwnPlaces.ts`) and no link.
   It lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with a search over the names of organization and workgroup, and says that there is none only when both reads of every organization succeeded.
+  While a read of an organization failed it says "Not every organization could be searched right now.", without a number, because the page counts nothing itself ([E-101](../KONZEPT.md#e-101)).
   An organization that answers `404` shows nothing.
-  The page reads all of them again at once on every live frame `pulls` of one of them, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page follow the same frame.
+  The page reads all of them again at once on every live frame `pulls` of one of them, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page and of the section "With your GitHub account" (`ui/personacts/PersonActs.tsx`) follow the same frame, also after a `404`.
   It also reads all of them after a reconnect and when it becomes visible again.
   Every 30 seconds while visible it reads only the organizations that did not answer `404`, and of the own acts only those whose read failed: a new release comes by the frame alone, so no timer hides a lost one.
   Several organizations that keep the release are told apart by their name.

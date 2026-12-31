@@ -21,10 +21,23 @@ from agent_runner.ci import aggregate
 from agent_runner.ci.check_runs import FILE, Book, Place, Word
 from agent_runner.ci.controller import RUN_ENDED, Controller
 from agent_runner.ci.definition import STAMP, stamped
-from agent_runner.ci.github import REPLACED, AppGitHub, Commands, GitHubUnavailable, Order, Pull
+from agent_runner.ci.github import (
+    GIVEN_UP_S,
+    LATE_S,
+    REMOVED,
+    REPLACED,
+    SETTLED_S,
+    AppGitHub,
+    Commands,
+    GitHubUnavailable,
+    Order,
+    Pull,
+)
 from agent_runner.ci.repos import Repository
+from agent_runner.github import migration_numbers
 
 from .kit import REPO, SHA, config, config_data
+from .record import Record
 from .test_again import DRAFT, SCHEDULE, ScheduleLink
 from .test_controller import DEFINITION, NEW, FakeGitHub, FakeLink, _controller, _tick
 from .test_starts_controller import OTHER, Hub, StartsLink, rerun
@@ -59,6 +72,7 @@ class Scene:
         self.lost: list[str] = []
         """Methods whose next answer never arrives although GitHub did what was asked."""
         self.time = 100.0
+        self.record = Record(self.double, lambda: NOW + self.time)
         self.start(reports)
 
     @property
@@ -69,6 +83,7 @@ class Scene:
         status, headers, body = self.double.handle(
             request.method, request.url.path, dict(request.headers), request.url.query.decode(), request.content
         )
+        self.record.saw(request.method, request.url.path, request.content, status)
         if "/check-runs" in request.url.path and request.method in self.lost:
             self.lost.remove(request.method)
             raise httpx.ReadError("the connection broke")
@@ -91,6 +106,7 @@ class Scene:
             runs=Book.at(self.book, logs.append),
             log=logs.append,
             failed=lambda call: control.metrics.github.update([call]),
+            reports=self.record.read,
         )
         self.github = RealReports(self.tmp_path / "spool", self.app)
         self.github.open = self.open
@@ -126,6 +142,10 @@ class Scene:
     def statuses(self, name: str, sha: str = SHA) -> list[str]:
         return [body["state"] for _repo, at, body in self.double.statuses if (at, body["context"]) == (sha, name)]
 
+    def reads(self) -> list[str]:
+        """What was read at GitHub of the check runs and statuses of a commit: nothing, ever (KONZEPT E-93)."""
+        return [path for method, path in self.double.journal if method == "GET" and "/commits/" in path]
+
     def finish(self) -> None:
         """Both checks that run pass."""
         for check_id, result in list(self.link.results.items()):
@@ -156,8 +176,12 @@ def test_a_head_shows_waiting_running_and_ended_with_the_texts_of_its_statuses(t
     scene.tick()
     scene.tick()
     assert len(scene.double.run_writes) == 13  # nothing is written twice
-    reads = [path for method, path in scene.double.journal if method == "GET" and f"/commits/{SHA}/" in path]
-    assert len(reads) == 2  # once per head: its statuses, and its check runs as no earlier start left a book
+    for _ in range(14):
+        scene.tick()
+    asked = len(scene.record.asked)
+    scene.tick()
+    assert len(scene.record.asked) == asked  # the head is known: the hub is asked no more
+    assert scene.reads() == []
 
 
 def test_a_check_run_again_after_runner_restarted_waits_and_runs_in_runs_of_its_own(tmp_path: Path) -> None:
@@ -406,6 +430,47 @@ def test_a_lost_book_ends_the_runs_it_knew(tmp_path: Path) -> None:
     scene.tick()
     assert len(scene.unfinished()) == 3  # the runs of this start alone
     assert scene.runs(UNIT)[-2:] == [("cancelled", REPLACED), ("in_progress", "running")]
+    assert scene.reads() == []
+
+
+def test_a_lost_book_ends_the_runs_the_record_names_later(tmp_path: Path) -> None:
+    """The hub is a minute behind: it is asked again until nothing an earlier start wrote can be under way, also over
+    another restart, and what this start ended itself meanwhile is not ended twice."""
+    scene = Scene(tmp_path)
+    scene.record.delay = 60.0
+    scene.tick()
+    scene.book.unlink()
+    scene.start()
+    scene.tick()
+    assert len(scene.unfinished()) == 6  # nobody knows the runs of the start before yet
+    scene.start()
+    for _ in range(8):
+        scene.tick()
+    assert len(scene.unfinished()) == 3
+    writes = len(scene.double.run_writes)
+    for _ in range(12):
+        scene.tick()
+    assert len(scene.double.run_writes) == writes
+    scene.finish()
+    scene.tick()
+    assert (scene.unfinished(), scene.reads()) == ([], [])
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+def test_a_lost_book_ends_the_run_of_a_check_the_definition_no_longer_has(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.book.unlink()
+    scene.github.files["develop"] = json.dumps(
+        {"checks": [{"name": "unit", "kind": "light", "command": "true", "cpus": 4}]}
+    ).encode()
+    files = scene.github.files
+    scene.start()
+    scene.github.files = files
+    scene.tick()
+    scene.tick()
+    assert scene.runs(LINT)[-1][0] in ("neutral", "cancelled")
+    assert {name for _sha, name, _phase in scene.unfinished()} == {UNIT, ALL}
 
 
 @pytest.mark.parametrize("restart", [False, True])
@@ -422,15 +487,138 @@ def test_a_creation_without_an_answer_is_looked_for_and_not_repeated(tmp_path: P
     scene.tick()
     scene.finish()
     scene.tick()
-    assert scene.unfinished() == []
+    assert (scene.unfinished(), scene.reads()) == ([], [])
 
 
-def test_a_creation_that_never_arrived_is_sent_again(tmp_path: Path) -> None:
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_creation_is_awaited_while_the_hub_is_behind(tmp_path: Path, restart: bool) -> None:
+    """GitHub made the runs, no answer came, and the hub learns of them a minute later: until then the controller asks
+    again and creates nothing, so GitHub shows the runs as they were made."""
+    scene = Scene(tmp_path)
+    scene.record.delay = 60.0
+    scene.lost = ["POST"] * 3
+    scene.poll()
+    if restart:
+        scene.start()
+    for _ in range(5):
+        scene.tick()
+        assert scene.runs(UNIT) == [("queued", "queued")]
+        assert len(scene.double.check_runs) == 3
+    for _ in range(3):
+        scene.tick()
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("in_progress", "running")]
+    scene.finish()
+    scene.tick()
+    assert (scene.unfinished(), scene.reads()) == ([], [])
+
+
+def test_a_creation_that_never_arrived_is_sent_again_once_that_is_proven(tmp_path: Path) -> None:
     scene = Scene(tmp_path)
     scene.double.faults["check_runs"] = [(502, {})] * 3
     scene.poll()
+    since = scene.time
+    while scene.time < since + SETTLED_S - 10:
+        scene.tick()
+        assert scene.double.check_runs == {}
+    scene.tick()
+    assert [name for _sha, name, _phase in scene.unfinished()] == [UNIT, LINT, ALL]
+    assert {place.unsure for place in scene.app.runs.places.values()} == {None}
+    assert scene.reads() == []
+
+
+@pytest.mark.parametrize("why", ["down", "kept", "current"])
+def test_while_the_hub_cannot_tell_a_creation_is_repeated_once_after_the_bound(tmp_path: Path, why: str) -> None:
+    """No answer, a hub that does not know the route, or a mirror that is not current: the controller's own note of what
+    it sent decides after `GIVEN_UP_S`. The first runs did arrive, so once the hub can tell again they are ended, and
+    none of the App's runs stays unfinished."""
+    scene = Scene(tmp_path)
+    setattr(scene.record, why, why == "down")
+    scene.lost = ["POST"] * 3
+    scene.record.lose = True
+    scene.poll()
+    scene.record.lose = False
+    since = scene.time
+    while scene.time < since + GIVEN_UP_S - 10:
+        scene.tick()
+        assert len(scene.double.check_runs) == 3
+    scene.tick()
+    assert len(scene.double.check_runs) == 6
+    assert scene.logs.count("ci.check_run_given_up") == 3
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == [(SHA, name, "queued") for name in (UNIT, LINT, ALL)]
+    # the hub can tell again, and it learnt of the first runs late
+    setattr(scene.record, why, why != "down")
+    late = [
+        {"sha": SHA, "id": number, "name": scene.double.check_runs[number]["name"], "status": "queued"}
+        for number in (1, 2, 3)
+    ]
+    scene.record.told = [*((NOW + since, {**fact, "conclusion": None}) for fact in late), *scene.record.told]
+    scene.tick()
+    assert scene.unfinished() == []
+    scene.tick()
+    assert {place.unsure for place in scene.app.runs.places.values()} == {None}
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+    assert scene.reads() == []
+
+
+def test_a_given_up_run_is_looked_for_for_a_day_at_most(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.record.kept = False
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.poll()
+    scene.tick(after=GIVEN_UP_S)
+    assert None not in {place.unsure for place in scene.app.runs.places.values()}
+    scene.tick(after=LATE_S)
+    assert {place.unsure for place in scene.app.runs.places.values()} == {None}
+
+
+def test_an_older_result_never_stands_for_the_one_that_was_sent(tmp_path: Path) -> None:
+    """The book is lost, an earlier start had `unit` pass, and the creation of its failure gets no answer: the green run
+    in the hub's record is not the one that was sent, neither by its time nor by its result."""
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+
+    def report(state: str) -> None:
+        asyncio.run(scene.app.status(repository, SHA, state=state, context=UNIT, description=state))
+
+    report("success")
+    scene.book.unlink()
+    scene.start()
+    scene.time += 30
+    scene.double.faults["check_runs"] = [(502, {})]
+    with pytest.raises(GitHubUnavailable):
+        report("failure")
+    scene.time += 20
+    report("failure")  # the record names the green one, younger than `SKEW_S`: it is no failure, so another run says it
+    assert scene.runs(UNIT) == [("success", "success"), ("failure", "failure")]
+
+
+def test_a_report_in_both_forms_is_not_repeated_while_the_hub_is_awaited(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, reports="both")
+    scene.record.delay = 60.0
+    scene.lost = ["POST"] * 3
+    scene.poll()
+    for _ in range(8):
+        scene.tick()
+    assert scene.statuses(UNIT) == ["pending"] * 2  # queued and running
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    assert len(scene.unfinished()) == 3
+
+
+def test_a_book_from_before_the_time_was_kept_waits_from_now_on(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.poll()
+    data = json.loads(scene.book.read_text(encoding="utf-8"))
+    for entry in data["places"]:
+        del entry["asked_at"], entry["sent"]
+    scene.book.write_text(json.dumps(data), encoding="utf-8")
+    scene.time += SETTLED_S
+    scene.start()
+    scene.tick()
     assert scene.double.check_runs == {}
-    scene.tick(poll=False)
+    scene.tick(after=SETTLED_S)
     assert [name for _sha, name, _phase in scene.unfinished()] == [UNIT, LINT, ALL]
 
 
@@ -483,7 +671,7 @@ def test_a_changed_definition_ends_the_runs_of_the_earlier_one(tmp_path: Path) -
         {"checks": [{"name": "unit", "kind": "light", "command": "true", "cpus": 4}]}
     ).encode()
     scene.tick()
-    assert scene.runs(LINT)[-1][0] == "cancelled"  # the new definition has no such check
+    assert scene.runs(LINT)[-1] == ("neutral", REMOVED)  # the new definition has no such check
     scene.finish()
     scene.tick()
     assert scene.unfinished() == []
@@ -551,19 +739,80 @@ def test_the_change_to_check_runs_ends_the_pending_status_of_a_closed_head(tmp_p
     assert {scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)} == {"error"}
 
 
-def test_the_change_back_to_statuses_ends_the_runs_before_the_status_is_posted(tmp_path: Path) -> None:
+def test_the_change_back_to_statuses_leaves_no_check_run_that_contradicts_them(tmp_path: Path) -> None:
+    """A cancelled check run could never be taken back, and it held the head beside the green status for good. So a name
+    that has a check run on the commit gets its word there as well, up to its end and when it runs again."""
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.link.finish("ck-000000000002", "failed")
+    scene.tick()
+    assert scene.runs(LINT)[-1][0] == "failure"
+    scene.start("statuses")
+    scene.tick()
+    assert scene.statuses(UNIT)[-1] == "pending"
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    scene.finish()
+    scene.tick()
+    repository = scene.control.config.repositories[0]
+    asyncio.run(scene.app.status(repository, SHA, state="success", context=LINT, description="passed"))  # run again
+    for name in (UNIT, LINT):
+        assert (scene.statuses(name)[-1], scene.runs(name)[-1][0]) == ("success", "success")
+    assert scene.unfinished() == []
+    scene.open = [Pull(7, NEW, "develop")]
+    scene.tick()
+    assert scene.statuses(UNIT, NEW)[-1] == "pending"
+    assert scene.runs(UNIT, NEW) == []  # a new head has no check run: statuses only
+
+
+def test_after_the_change_back_to_statuses_a_closed_head_leaves_no_run_unfinished(tmp_path: Path) -> None:
     scene = Scene(tmp_path)
     scene.tick()
     scene.start("statuses")
-    scene.double.journal.clear()
+    scene.open = []
+    scene.tick()
     scene.tick()
     assert scene.unfinished() == []
-    writes = [method for method, path in scene.double.journal if "check-runs/" in path or "/statuses/" in path]
-    assert writes[:2] == ["PATCH", "POST"]
-    assert scene.statuses(UNIT)[-1] == "pending"
-    scene.finish()
+
+
+@pytest.mark.parametrize("ended", [None, "failed"])
+@pytest.mark.parametrize("reports", ["check_runs", "statuses"])
+def test_a_check_the_definition_no_longer_names_holds_no_head(tmp_path: Path, ended: str | None, reports: str) -> None:
+    """Its newest check run would stay `cancelled`, or red, and nothing would ever replace it: it becomes `neutral`."""
+    scene = Scene(tmp_path)
     scene.tick()
-    assert scene.statuses(UNIT)[-1] == "success"
+    if ended is not None:
+        scene.link.finish("ck-000000000002", ended)
+        scene.tick()
+    files = scene.github.files
+    files["develop"] = json.dumps(
+        {"checks": [{"name": "unit", "kind": "light", "command": "true", "cpus": 4}]}
+    ).encode()
+    scene.start(reports)
+    scene.github.files = files
+    scene.tick()
+    scene.tick()
+    assert scene.runs(LINT)[-1] == ("neutral", REMOVED)
+    writes = len(scene.double.run_writes)
+    scene.tick()
+    assert len(scene.double.run_writes) == writes  # said once
+    assert "neutral" not in {found for name in (UNIT, ALL) for found, _text in scene.runs(name)}
+    repository = scene.control.config.repositories[0]
+    asyncio.run(scene.app.status(repository, SHA, state="success", context=LINT, description="passed"))
+    assert scene.runs(LINT)[-1][0] == "success"  # it came back: the newer run counts
+    with pytest.raises(ValueError, match=ALL):
+        asyncio.run(scene.app.retire_run(repository, SHA, ALL))
+
+
+def test_the_migration_check_is_no_removed_one(tmp_path: Path) -> None:
+    """No definition names it; its own gate reports it."""
+    scene = Scene(tmp_path)
+    scene.tick()
+    repository = scene.control.config.repositories[0]
+    asyncio.run(
+        scene.app.status(repository, SHA, state="failure", context=migration_numbers.CONTEXT, description="taken")
+    )
+    scene.tick()
+    assert scene.runs(migration_numbers.CONTEXT) == [("failure", "taken")]
 
 
 def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> None:
@@ -574,7 +823,7 @@ def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> N
     assert scene.statuses(ALL) == ["pending", "pending", "success"]  # waiting, running, ended
     assert scene.runs(ALL)[-1] == ("success", "2 of 2 passed")
     assert scene.unfinished() == []
-    assert not any(path.endswith(f"/commits/{SHA}/statuses") for _method, path in scene.double.journal)
+    assert (scene.record.asked, scene.reads()) == ([], [])
 
 
 # -- the book ------------------------------------------------------------------------------------------------------
@@ -583,9 +832,8 @@ def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> N
 def _book(tmp_path: Path, log: Callable[[str], None]) -> Book:
     book = Book.at(tmp_path / FILE, log)
     word = Word("pending", stamped("0123456789ab", "running"), "https://agent.test/t/1")
-    book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], True, True)
+    book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], True, word, NOW, NOW - 5)
     book.standing[(REPO, SHA)] = {UNIT: word}
-    book.unread = {(REPO, SHA)}
     book.save()
     return book
 
@@ -594,10 +842,9 @@ def test_the_book_reads_back_what_it_wrote(tmp_path: Path) -> None:
     logs: list[str] = []
     written = _book(tmp_path, logs.append)
     read = Book.at(tmp_path / FILE, logs.append)
-    assert (read.places, read.standing, read.found) == (written.places, written.standing, True)
-    assert read.unread == written.unread == {(REPO, SHA)}
+    assert (read.places, read.standing) == (written.places, written.standing)
     assert (tmp_path / FILE).stat().st_mode & 0o777 == 0o600
-    assert not Book.at(tmp_path / "none.json", logs.append).found
+    assert Book.at(tmp_path / "none.json", logs.append).places == {}
     assert logs == []
 
 
@@ -606,7 +853,7 @@ def test_a_book_that_does_not_read_is_empty_and_said_so(tmp_path: Path, text: st
     (tmp_path / FILE).write_text(text, encoding="utf-8")
     logs: list[str] = []
     book = Book.at(tmp_path / FILE, logs.append)
-    assert (book.places, book.found) == ({}, False)
+    assert book.places == {}
     assert logs[0].startswith("ci.check_runs_unreadable error=")
 
 
@@ -627,10 +874,8 @@ def test_an_entry_that_does_not_fit_is_left_out(tmp_path: Path, change: dict[str
     data = json.loads((tmp_path / FILE).read_text(encoding="utf-8"))
     data["places"] += [{**data["places"][0], "at": [REPO, NEW, UNIT], **change}, 5]
     data["standing"] += [5, [REPO, 1, {}], [REPO, NEW, {UNIT: ["pending"]}]]
-    data["unread"] += [5, [REPO], [REPO, 1]]
     (tmp_path / FILE).write_text(json.dumps(data), encoding="utf-8")
     book = Book.at(tmp_path / FILE, print)
-    assert book.unread == {(REPO, SHA)}
     assert list(book.places) == [(REPO, SHA, UNIT)]
     assert book.standing[(REPO, NEW)] == {}
 
