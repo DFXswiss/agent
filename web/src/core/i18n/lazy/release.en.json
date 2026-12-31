@@ -161,7 +161,7 @@
   "lock.fork": "The pull request comes from a fork, and the hub releases none of those.",
   "lock.merge_method": "GitHub allows no merge method on main that the hub uses.",
   "lock.release_blocked": "Another merge rule holds the pull request; no exception lifts it.",
-  "lock.merge_criteria": "The hub holds no valid copy of this workgroup's merge criteria, so it merges nothing; save the merge criteria again in the workgroup's settings.",
+  "lock.merge_criteria": "The hub holds no valid copy of this workgroup's merge criteria, so it merges nothing. Publish them again on the workgroup's settings page or with agent-platform wg settings publish; if they are disputed, save the settings again.",
   "lock.branch_protected": "This workgroup protects main, so the hub does not merge into it.",
   "lock.merge_verdicts_unread": "This workgroup asks for passed verdicts, which the hub cannot read, so it does not merge.",
   "lock.separate_duties_unread": "This workgroup asks for separate duties, which the hub cannot prove, so it does not merge.",

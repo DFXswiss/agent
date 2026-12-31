@@ -1,7 +1,8 @@
 // Workgroup settings screen in jsdom (06-web.md section 8.1): defaults, editing with line errors, saving as a
 // `settings.workgroup` event, following newer settings while unchanged, the concurrent-edit warning (show newer /
-// save anyway), readers without controls, unknown workgroups and failed loads or saves.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+// save anyway), readers without controls, unknown workgroups and failed loads or saves. Whether the hub holds the merge
+// rules of the newest settings: never "saved" while it does not, publishing them again, and the warning on opening.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -34,6 +35,8 @@ function settingsEvent(
   };
 }
 
+const constraintsOf = (t: TaskWorld, wg = t.wg) => `/v1/workgroups/${wg}/merge-constraints`;
+
 function serve(t: TaskWorld, events: unknown[] = []) {
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events, next_after: null }));
   let seq = 40;
@@ -42,6 +45,8 @@ function serve(t: TaskWorld, events: unknown[] = []) {
     seq += 1;
     return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: seq }] };
   });
+  t.client.on(`GET ${constraintsOf(t)}`, () => ({ constraints: null, newest_seq: seq, state: 'current' }));
+  t.client.on(`PUT ${constraintsOf(t)}`, () => ({}));
 }
 
 const open = (t: TaskWorld, wg = t.wg) => mount(t, routes as never, `/o/${t.org}/w/${wg}/settings`);
@@ -246,5 +251,250 @@ describe('workgroup settings', () => {
     open(t);
     expect(await screen.findByTestId('wg-settings.load-failed')).toHaveTextContent('Service unavailable');
     await waitFor(() => expect(screen.queryByTestId('wg-settings.loading')).toBeNull());
+  });
+});
+
+describe('the merge rules of the workgroup at the hub', () => {
+  const notice = () => screen.findByTestId('wg-settings.constraints');
+  const publishButton = () => screen.getByTestId('wg-settings.constraints.publish');
+  const puts = (t: TaskWorld) => t.client.of(`PUT ${constraintsOf(t)}`);
+  const refuse = (t: TaskWorld, reason: string) =>
+    t.client.on(`PUT ${constraintsOf(t)}`, () => {
+      throw new HubError('conflict', 409, { reason });
+    });
+  const answer = (t: TaskWorld, body: unknown, wg = t.wg) => t.client.on(`GET ${constraintsOf(t, wg)}`, () => body);
+  /** The hub's answer for the settings event at `newest` without kept constraints of it. */
+  const stale = (newest: number) => ({ constraints: null, newest_seq: newest, state: 'stale' });
+  /** The own event of a save reaches the store, as the reader stores it in the app. */
+  const storing = (t: TaskWorld) =>
+    t.context.ingest.mockImplementation(async (_org, _scope, items: { scope_seq: number; event: unknown }[]) => {
+      for (const { scope_seq: seq, event } of items) {
+        const { header } = event as { header: Record<string, unknown> };
+        const entry = settingsEvent(t, seq, SAVED);
+        act(() => putEvents(t.store, t.wg, [{ ...entry, header, event: event as EventEntry['event'] }]));
+      }
+    });
+
+  it('shows no warning while the hub holds the newest ones', async () => {
+    const t = await taskWorld();
+    serve(t);
+    open(t);
+    await screen.findByTestId('wg-settings.form');
+    await waitFor(() => expect(t.client.of(`GET ${constraintsOf(t)}`)).toHaveLength(1));
+    expect(screen.queryByTestId('wg-settings.constraints')).toBeNull();
+  });
+
+  it('does not say saved when they were not published, and publishes them again without a new event', async () => {
+    const t = await taskWorld();
+    serve(t);
+    storing(t);
+    putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+    open(t);
+    fireEvent.change(await screen.findByTestId('wg-settings.repositories'), { target: { value: 'dfx/agent' } });
+    t.client.on(`PUT ${constraintsOf(t)}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    answer(t, stale(41));
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    const shown = await notice();
+    expect(shown).toHaveAttribute('role', 'alert');
+    expect(shown).toHaveTextContent(
+      'The settings were stored, but the hub merges nothing for this workgroup until their merge rules are published. Reason: No access',
+    );
+    expect(screen.queryByTestId('wg-settings.saved')).toBeNull();
+    // the outcome of a save stands in the form, beside its button
+    expect(screen.getByTestId('wg-settings.form')).toContainElement(shown);
+    await waitFor(() => expect(screen.getByTestId('wg-settings.save')).toBeEnabled());
+    t.client.on(`PUT ${constraintsOf(t)}`, () => ({}));
+    fireEvent.click(publishButton());
+    expect(await screen.findByTestId('wg-settings.constraints.published')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.constraints')).toBeNull();
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    const bodies = puts(t).map((call) => call.body);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual(bodies[0]);
+    expect(bodies[1]).toMatchObject({ scope_seq: 41, protected_branches: ['main'] });
+  });
+
+  it('says saved when a failure on the way passed', async () => {
+    const t = await taskWorld();
+    serve(t);
+    open(t);
+    await screen.findByTestId('wg-settings.form');
+    let asked = 0;
+    t.client.on(`PUT ${constraintsOf(t)}`, () => {
+      asked += 1;
+      if (asked === 1) throw new HubError('unavailable', 0);
+      return {};
+    });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await screen.findByTestId('wg-settings.saved', {}, { timeout: 3000 })).toBeVisible();
+    expect(asked).toBe(2);
+    expect(screen.queryByTestId('wg-settings.constraints')).toBeNull();
+  });
+
+  it('says they are published when only the answer of the publication was lost', async () => {
+    const t = await taskWorld();
+    serve(t);
+    open(t);
+    await screen.findByTestId('wg-settings.form');
+    // the hub took the publication, but no answer that verifies arrived: the state says what holds
+    t.client.on(`PUT ${constraintsOf(t)}`, () => {
+      throw new HubError('signature_invalid', 502);
+    });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await screen.findByTestId('wg-settings.constraints.published')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.constraints')).toBeNull();
+  });
+
+  it('asks for a new save in a dispute, which publishing again cannot settle', async () => {
+    const t = await taskWorld();
+    serve(t);
+    open(t);
+    await screen.findByTestId('wg-settings.form');
+    refuse(t, 'constraints_mismatch');
+    answer(t, { constraints: null, newest_seq: 41, state: 'disputed' });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await notice()).toHaveTextContent('Publishing again does not help: save the settings again.');
+    await waitFor(() => expect(screen.getByTestId('wg-settings.save')).toBeEnabled());
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.saved')).toBeNull();
+    // the new save settles it
+    t.client.on(`PUT ${constraintsOf(t)}`, () => ({}));
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await screen.findByTestId('wg-settings.saved')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.constraints')).toBeNull();
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
+
+  it('loads the newer settings when the hub holds newer ones', async () => {
+    const t = await taskWorld();
+    serve(t);
+    open(t);
+    fireEvent.change(await screen.findByTestId('wg-settings.repositories'), { target: { value: 'mine/repo' } });
+    refuse(t, 'settings_stale');
+    answer(t, stale(42));
+    const theirs = settingsEvent(t, 42, { ...SAVED, repositories: ['their/repo'] }, '2026-11-21T12:30:00.000Z');
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      act(() => putEvents(t.store, t.wg, [theirs]));
+      return { events: [], next_after: null };
+    });
+    fireEvent.click(screen.getByTestId('wg-settings.save'));
+    expect(await screen.findByTestId('wg-settings.constraints.superseded')).toHaveTextContent(
+      'The newest settings were loaded again.',
+    );
+    await waitFor(() => expect(screen.getByTestId('wg-settings.repositories')).toHaveValue('their/repo'));
+    expect(screen.queryByTestId('wg-settings.saved')).toBeNull();
+    expect(await screen.findByTestId('wg-settings.constraints.state')).toHaveTextContent('newest settings');
+    // publishing again publishes those of the newer event; only its author may
+    refuse(t, 'not_settings_author');
+    fireEvent.click(publishButton());
+    await waitFor(() =>
+      expect(screen.getByTestId('wg-settings.constraints')).toHaveTextContent('Another person saved these settings'),
+    );
+    expect(puts(t).at(-1)!.body).toMatchObject({ scope_seq: 42, event_id: 's42' });
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+  });
+
+  it('warns of stale ones as soon as the page opens and publishes them again', async () => {
+    for (const body of [stale(5), { constraints: { scope_seq: 4, disputed: false }, newest_seq: 5 }]) {
+      const t = await taskWorld();
+      serve(t);
+      answer(t, body);
+      putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+      open(t);
+      const shown = await notice();
+      expect(shown).toHaveAttribute('data-state', 'stale');
+      expect(shown).toHaveTextContent('Publish them again here or with the command agent-platform wg settings publish.');
+      expect(publishButton()).toHaveTextContent('Publish the merge rules again');
+      fireEvent.click(publishButton());
+      expect(await screen.findByTestId('wg-settings.constraints.published')).toBeVisible();
+      expect(puts(t).map((call) => call.body)).toEqual([expect.objectContaining({ scope_seq: 5, event_id: 's5' })]);
+      expect(t.client.of('POST /v1/events')).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it('says why publishing again failed and keeps the button for another try', async () => {
+    const t = await taskWorld();
+    serve(t);
+    answer(t, stale(5));
+    putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+    open(t);
+    await notice();
+    t.client.on(`PUT ${constraintsOf(t)}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(publishButton());
+    expect(await screen.findByTestId('wg-settings.constraints.failed')).toHaveTextContent(
+      'The merge rules could not be published, and the hub merges nothing for this workgroup until they are. Reason: No access',
+    );
+    await waitFor(() => expect(publishButton()).toBeEnabled());
+  });
+
+  it('warns of a dispute without a button, and offers the defaults of a workgroup without settings', async () => {
+    const t = await taskWorld();
+    serve(t);
+    answer(t, { constraints: { scope_seq: 5, disputed: true }, newest_seq: 5 });
+    putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+    open(t);
+    expect(await notice()).toHaveAttribute('data-state', 'disputed');
+    expect(await notice()).toHaveTextContent('Save the settings again to settle it.');
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    cleanup();
+    const s = await taskWorld();
+    serve(s);
+    answer(s, { constraints: null, newest_seq: 0 });
+    open(s);
+    expect(await notice()).toHaveAttribute('data-state', 'unpublished');
+    expect(publishButton()).toHaveTextContent('Publish the default merge rules');
+    fireEvent.click(publishButton());
+    expect(await screen.findByTestId('wg-settings.constraints.published')).toBeVisible();
+    expect(puts(s).map((call) => call.body)).toEqual([
+      expect.objectContaining({ scope_seq: 0, event_id: null, protected_branches: [] }),
+    ]);
+  });
+
+  it('shows a reader the warning without a control', async () => {
+    const t = await taskWorld({ member: true });
+    const readerWg = '0190f000-0000-7000-8000-00000000000e';
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg: readerWg, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg: readerWg, access: 'read' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    t.client.on(`GET /v1/scopes/${readerWg}/events`, () => ({ events: [], next_after: null }));
+    answer(t, stale(3), readerWg);
+    open(t, readerWg);
+    expect(await notice()).toHaveTextContent('This needs a person with write access to the workgroup.');
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+  });
+
+  it('says when the state cannot be read and reads it again', async () => {
+    const t = await taskWorld();
+    serve(t);
+    t.client.on(`GET ${constraintsOf(t)}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    open(t);
+    expect(await screen.findByTestId('wg-settings.constraints.unread')).toHaveTextContent('Service unavailable');
+    answer(t, { constraints: null, newest_seq: 0, state: 'current' });
+    fireEvent.click(screen.getByTestId('wg-settings.constraints.read-again'));
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints')).toBeNull());
+  });
+
+  it('reads the state again after newer settings arrived', async () => {
+    const t = await taskWorld();
+    serve(t);
+    putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+    open(t);
+    await screen.findByTestId('wg-settings.form');
+    answer(t, stale(6));
+    act(() => putEvents(t.store, t.wg, [settingsEvent(t, 6, SAVED)]));
+    expect(screen.queryByTestId('wg-settings.constraints')).toBeNull();
+    expect(await screen.findByTestId('wg-settings.constraints', {}, { timeout: 4000 })).toHaveAttribute(
+      'data-state',
+      'stale',
+    );
   });
 });
