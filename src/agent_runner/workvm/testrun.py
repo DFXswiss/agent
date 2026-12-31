@@ -485,7 +485,8 @@ class Active:
     """The operations of this device that wait for the run: its own and every one that joined it (`TestRuns.runs`).
     Empty for the run of another device, whose attempt the hub sees itself."""
     runs: bool = False
-    """The command runs in a VM of this device."""
+    """The command runs: in a VM of this device, or on the target of a placed run as the hub last said
+    (`_follow_placed`)."""
 
 
 @dataclass(frozen=True)
@@ -614,11 +615,13 @@ class TestRuns:
             return _told(result, lost, note=await self._doubt(ctx, unproven), ordered=False)
         return _told(result, lost, note=ANEW if await self._ran_anew(ctx, result) else "")
 
-    async def runs(self, active: Active) -> None:
-        """The run's command runs in its VM now: say so for every operation that waits for the run."""
-        active.runs = True
+    async def runs(self, active: Active, *, now: bool = True, seen: str | None = None) -> None:
+        """The run's command runs in its VM `now`, or no longer: say so for every operation that waits for the run but
+        `seen`, whose attempt the hub sees itself. One that joins meanwhile gets the word as it joins (`_execute`)."""
+        active.runs = now
         for operation_id in tuple(active.operations):
-            await self._say(operation_id, test_vm.RUNNING)
+            if operation_id != seen:
+                await self._say(operation_id, test_vm.RUNNING if now else test_vm.WAITING)
 
     async def _say(self, operation_id: str, word: str) -> None:
         if self.report is not None:
@@ -1426,7 +1429,13 @@ class TestRuns:
                     "UPDATE runner.test_run SET placement_id = %s WHERE run_id = %s", (placement, run_id)
                 )
 
-        source.placed, source.wait_said = attempt, self.workvms.deps.wait_said
+        async def runs(now: bool) -> None:
+            """The hub sees the attempt of the run's own operation, and nothing of an operation that joined the run:
+            that one gets the word here, with each change."""
+            if active.runs != now:
+                await self.runs(active, now=now, seen=run.operation_id)
+
+        source.placed, source.runs, source.wait_said = attempt, runs, self.workvms.deps.wait_said
 
         async def record(result: Mapping[str, Any]) -> None:
             """The target's result, recorded durably on this device before the target may drop its copy (`T`); to its

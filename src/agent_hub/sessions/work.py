@@ -18,9 +18,10 @@ The meaning of each live session is stored with it (`hub.session.meaning`, `chan
 - `subagent.request` is no part of its own: the session it made says whether the subagent waits or works.
 - An operation the runner carries out itself (`MACHINE`) is part of the turn while its session is in one, and is not
   listed beside it: a turn with many short operations writes the task no more often for them.
-- A test without an attempt the hub placed runs on the device of its session, whose runner names in `operation.test_vm`
-  whether the test waits for its VM or its command runs there. A runner that names neither leaves the test unknown
-  (`TEST_UNREPORTED`), never waiting and never working.
+- An attempt the hub placed that has not started yet waits for its VM, whatever the runner says or does not say.
+- A test without an attempt the hub placed runs on the device of its session, or joined the run of another operation;
+  the runner names in `operation.test_vm` whether that run waits for its VM or its command runs there. A runner that
+  names neither leaves the test unknown (`TEST_UNREPORTED`), never waiting and never working.
 - A wait time that has passed counts as no wait for GitHub and for a continued turn (`github_wait_until`,
   `retry_wait_until`): a runner restarted during such a wait never reports its end. The hold of a session's model
   requests (`wait_until`) goes on past its time: that is when the hub or the runner looks again, and only a report or
@@ -322,8 +323,9 @@ def _interrupted(alias: str) -> str:
 def parts_sql(task: str) -> str:
     """SQL, two columns of JSON arrays (NULL for none) of the task whose ID is the SQL expression `task`: its live
     sessions that are more than at rest, and its newest operations that have not ended. The literal states let the
-    planner read the partial indexes `session_task_live` and `operation_task_running`; an attempt of a test is read by
-    `run_placement_operation_started`."""
+    planner read the partial indexes `session_task_live` and `operation_task_running`; the attempt of a test that
+    started is read by `run_placement_operation_started`, and one that still waits for its start by
+    `run_placement_operation_live`. Both are unique per operation, so an operation stays one row."""
     return (
         "(SELECT jsonb_agg(jsonb_build_array(s.id, s.state, s.device_id IS NOT NULL, s.created_at,"
         f" CASE WHEN {_interrupted('s')} THEN s.interrupted_at END, d.offline_since,"
@@ -340,12 +342,14 @@ def parts_sql(task: str) -> str:
         " OR s.github_wait_until IS NOT NULL OR s.retry_wait_until IS NOT NULL"
         f" OR s.state_reason = 'model_quota_exhausted' OR {_interrupted('s')})),"
         " (SELECT jsonb_agg(jsonb_build_array(o.id, o.session_id, o.type, o.state, o.created_at, r.state,"
-        " r.github_wait_until, d.offline_since, p.state, v.offline_since, o.test_vm))"
+        " r.github_wait_until, d.offline_since, p.state, v.offline_since, o.test_vm, w.id IS NOT NULL))"
         f" FROM (SELECT id, session_id, type, state, created_at, test_vm FROM hub.operation WHERE task_id = {task}"
         f" AND state IN ('accepted', 'executing') ORDER BY created_at DESC, id DESC LIMIT {OPERATIONS_MAX}) o"
         " JOIN hub.session r ON r.id = o.session_id LEFT JOIN hub.device d ON d.id = r.device_id"
         " LEFT JOIN hub.run_placement p ON p.operation_id = o.id AND p.started_at IS NOT NULL"
         " LEFT JOIN hub.device v ON v.id = p.target"
+        " LEFT JOIN hub.run_placement w ON w.operation_id = o.id AND w.state IN ('placed','accepted','running')"
+        " AND w.started_at IS NULL"
         f" WHERE r.state NOT IN ('stopped', 'failed') AND NOT {_interrupted('r')} AND d.retired_at IS NULL)"
     )
 
@@ -410,17 +414,17 @@ def _operation(  # noqa: PLR0911 - one answer per row of the table of ADR-4759 s
     if kind == PLACED:
         if state == "executing" and row[10] == VM_RUNNING:
             return True, None  # also after an earlier attempt the hub placed: the runner takes the word back itself
-        kind = _test(state, attempt, row[10])
+        kind = _test(state, attempt, row[10], placed=row[11])
     return False, Wait(kind, created, None, session, operation)
 
 
-def _test(state: str, attempt: str | None, said: str | None) -> str:
+def _test(state: str, attempt: str | None, said: str | None, *, placed: bool) -> str:
     """Why a test that does not work does not: an attempt that started and ended leaves the operation waiting for its
-    result; without one the runner says that the test waits for its VM, and what an older one does not say is
-    unknown."""
+    result; one the hub `placed` and that did not start yet waits for its VM. Without either the runner says that the
+    test waits for its VM, and what an older one does not say is unknown."""
     if attempt is not None:
         return OPERATION
-    return TEST_VM if state == "accepted" or said == VM_WAITING else TEST_UNREPORTED
+    return TEST_VM if placed or state == "accepted" or said == VM_WAITING else TEST_UNREPORTED
 
 
 def parts(

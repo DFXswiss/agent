@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.attention.derive import CATEGORIES, PULL_LACKS
+from agent_hub.attention.derive import CATEGORIES, PULL_LACKS, QUIET_WAITS
 from agent_hub.audit.chain import AuditHeld
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -85,14 +85,23 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
         for category, (_order, reasons) in CATEGORIES.items()
         for reason in reasons
     }
-    assert {kind for (category, _reason), kind in found.items() if category == "working"} == {None}
-    assert {kind for (category, _reason), kind in found.items() if category == "blocked"} == {"failed", "stopped"}
+    # work, a wait that ends by itself and a state the hub cannot know are no event, whatever their state word
+    # (ADR-4759): the waits for the model provider are shown as paused
+    quiet = {key for key in found if key[0] in {"working", "pending", "unknown"}}
+    assert quiet >= {("pending", reason) for reason in ("model_retry", "quota_wait", "urgency_hold")}
+    assert {key: found[key] for key in quiet} == dict.fromkeys(quiet)
+    # the wait for the wake of an agent is the only quiet part of `blocked` (ADR-4685)
+    assert {found[key] for key in QUIET_WAITS} == {None}
+    loud = {kind for key, kind in found.items() if key[0] == "blocked" and key not in QUIET_WAITS}
+    assert loud == {"failed", "stopped"}
+    assert found["blocked", "urgency_hold"] == "stopped"
     assert (found["needs_decision", "question"], found["needs_decision", "approval"]) == ("question", "question")
     assert (found["needs_decision", "merge"], found["done", "closed"]) == ("idle", "stopped")
     assert (found["blocked", "session_failed"], found["blocked", "quota_wait"]) == ("failed", "stopped")
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
-    # every reason but the start of a task and the work itself wakes, also one that is added later
-    assert {key for key, kind in found.items() if kind is None and key[0] != "working"} == {("done", "unstarted")}
+    # every other reason but the start of a task wakes, also one that is added later
+    silent = {key for key, kind in found.items() if kind is None}
+    assert silent - quiet == {("done", "unstarted"), *QUIET_WAITS}
 
 
 # --- the schedule ---

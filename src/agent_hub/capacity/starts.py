@@ -2006,6 +2006,8 @@ def _under_lock(
             # the target learns of its attempt at once, not with its next periodic reconcile: the hint goes out after
             # the commit (`Effects.flush` of the route), as the report and the cancel hint the other device
             effects.hint(answer["device_id"], "reconcile", {})
+            # the test now waits for the VM of this attempt, which a runner of before ADR-4759 never says
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return answer
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         ended = _unoffered_placed(db, device, req, now, key)

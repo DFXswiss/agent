@@ -229,6 +229,8 @@ class Source:
     follow_poll: float = FOLLOW_POLL
     placed: Callable[[str, str], Awaitable[None]] | None = None
     """Called with the run ID and the attempt once the hub placed it (the run's row keeps it for a restart)."""
+    runs: Callable[[bool], Awaitable[None]] | None = None
+    """Told with every answer that names the attempt whether its command runs on the target now, as the hub says."""
     wait_said: Callable[[str, str | None, float], None] = _nobody_told
     """Told why the operation's run waits for a device (`why_unplaced`) after each such answer, and None once it waits
     no more (`agent_runner.workvm.manager.Deps.wait_said`)."""
@@ -381,6 +383,8 @@ class Source:
             if self.placed is not None:
                 await self.placed(run_id, placement)
         follow.begun = follow.begun or state in ("running", "ended")
+        if self.runs is not None:
+            await self.runs(state == "running")
         if state == "accepted":
             # the hub says the attempt waits for its workspace: offered on every such answer, also after a target's
             # `S` - a target that restarted and lost it asks again (its daemon carries an attempt once,

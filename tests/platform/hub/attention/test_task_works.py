@@ -22,6 +22,7 @@ from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
 from agent_hub.sessions.work import STOP_REPORT_WAIT
 from agent_hub.stream import presence
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.orgs.support import new_id
 
 
 def _state(situation: Situation, task: str) -> tuple[str, str | None]:
@@ -139,6 +140,48 @@ def test_a_test_whose_runner_reports_nothing_is_unknown_and_no_other_operation_n
     other, _answer = situation.ops.decide(session, "github.comment")
     ((_seq, status, error),) = situation.ops.step(other, "executing", test_vm="running")
     assert (status, error) == ("rejected", "request_invalid")
+
+
+def test_a_test_the_hub_placed_waits_for_its_vm_until_it_starts(situation: Situation, bound: None) -> None:
+    """The hub knows of its own attempt that it waits, also under a runner that reports nothing."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "test.run")
+    requested = _requested(situation, operation)
+    situation.ops.step(operation, "executing")
+    situation.step(session, "idle")
+    assert _state(situation, task) == ("unknown", "test_unreported")
+    now, device, attempt = situation.hub.clock(), situation.scene.device.id, new_id()
+    until = now + timedelta(minutes=2)
+    situation.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at, expires_at,"
+        " retry_at, operation_id) VALUES (%s, %s, 'fedcba9876543210', 2, 4096, 'run', %s, %s, %s, %s)",
+        *(session, device, now, until, now, operation),
+    )
+    situation.desk.execute(
+        "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus,"
+        " memory_mib, disk_mib, state, created_at, expires_at) SELECT %s, w.seq, w.operation_id, w.session_id, %s,"
+        " w.caller, w.caller, 2, 4096, 30720, 'placed', %s, %s FROM hub.work_start w WHERE w.operation_id = %s",
+        *(attempt, task, now, until, operation),
+    )
+    signals.emit("run.placement", task_id=task)
+    notification_signals.wait()
+    assert (_state(situation, task), _waits(situation, task)) == (("pending", "test_vm"), [("test_vm", requested)])
+    # the start makes it work, and an attempt that ended after its start leaves the test waiting for its result
+    move = "UPDATE hub.run_placement SET state = %s, started_at = %s, ended_at = %s WHERE id = %s"
+    situation.desk.execute(move, "running", now, None, attempt)
+    signals.emit("run.placement", task_id=task)
+    notification_signals.wait()
+    assert (_state(situation, task), _waits(situation, task)) == (("working", None), [])
+    situation.desk.execute(move, "ended", now, now, attempt)
+    signals.emit("run.placement", task_id=task)
+    notification_signals.wait()
+    assert _waits(situation, task) == [("operation", requested)]
+    # an attempt that ended before its start is no wait the hub can name
+    situation.desk.execute(move, "refused", None, now, attempt)
+    signals.emit("run.placement", task_id=task)
+    notification_signals.wait()
+    assert _state(situation, task) == ("unknown", "test_unreported")
 
 
 def test_an_operation_of_an_ended_session_wakes_nobody(situation: Situation) -> None:

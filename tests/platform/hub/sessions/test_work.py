@@ -75,6 +75,7 @@ def _operation(
     attempt: str | None = None,
     target_offline: datetime | None = None,
     test_vm: str | None = None,
+    placed: bool = False,
 ) -> list[Any]:
     """An operation as the second column of `work.parts_sql` names it."""
     return [
@@ -89,6 +90,7 @@ def _operation(
         attempt,
         _iso(target_offline),
         test_vm,
+        placed,
     ]
 
 
@@ -233,6 +235,10 @@ def test_the_meaning_of_an_operation_of_each_type(op_type: str, state: str) -> N
         (_operation("test.run", test_vm="running"), True, None, None),
         (_operation("test.run", test_vm="running", session="working"), True, None, None),
         (_operation("test.run", test_vm="running", offline=SINCE), False, "device_silent", SINCE),
+        # an attempt the hub placed that has not started waits for its VM, also under a runner that says nothing
+        (_operation("test.run", placed=True), False, "test_vm", CREATED),
+        (_operation("test.run", placed=True, test_vm="waiting"), False, "test_vm", CREATED),
+        (_operation("test.run", placed=True, offline=SINCE), False, "device_silent", SINCE),
         # an earlier attempt the hub placed ended, and the runner carries the next one out itself
         (_operation("test.run", attempt="ended", test_vm="running"), True, None, None),
         (_operation("test.run", attempt="running", test_vm="waiting"), True, None, None),

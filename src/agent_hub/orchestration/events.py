@@ -25,7 +25,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS
-from agent_hub.attention.derive import QUIET_WAITS, WORKING, agent_state
+from agent_hub.attention.derive import PENDING, QUIET_WAITS, UNKNOWN, WORKING, agent_state
 from agent_hub.sessions.derive import ACTIVE_TASK_SQL
 
 Connection = psycopg.Connection[Any]
@@ -42,6 +42,8 @@ _OF_STATE: Mapping[str, str] = {
 }
 """The event of the state word of a record (`attention.derive.AGENT_STATES`); a task that starts, works or was never
 started has none."""
+QUIET = frozenset({WORKING, PENDING, UNKNOWN})
+"""The categories whose records are no event (`kind_of`)."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
@@ -51,9 +53,10 @@ then a pass by the schedule brings it, since each takes `EVENTS_MAX` of them."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
-    """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon, and so does
-    the wait for the wake of an agent (`attention.derive.QUIET_WAITS`)."""
-    if category == WORKING or (category, reason) in QUIET_WAITS:
+    """The event a new occasion of a record is, None for none. A task that works, that waits and goes on by itself or
+    whose state the hub cannot know (ADR-4759 section 5) is none, whatever its state word, and neither is the wait for
+    the wake of an agent (`attention.derive.QUIET_WAITS`)."""
+    if category in QUIET or (category, reason) in QUIET_WAITS:
         return None
     return _OF_STATE.get(agent_state(category, reason))
 
