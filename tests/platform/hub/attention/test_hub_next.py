@@ -87,6 +87,11 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         (Attention("done", "pull_checks_red"), "idle", {"prompt_waits": True, "pull_open": True}, "continues"),
         (Attention("done", "idle"), "idle", {"prompt_waits": True, "silent_since": AT}, "unknown"),
         (Attention("done", "idle"), "idle", {"closes": True}, "continues"),
+        # an operation of a resting task runs on a silent device; who has the pull request is known all the same
+        (Attention("done", "idle"), "idle", {"silent_since": AT}, "unknown"),
+        (Attention("done", "pull_checks_red"), "idle", {"silent_since": AT, "pull_open": True}, "unknown"),
+        (Attention("done", "pull_hub_merge"), "idle", {"silent_since": AT, "pull_open": True}, "merges"),
+        (Attention("done", "pull_person"), "idle", {"silent_since": AT, "pull_open": True}, "person"),
         (Attention("done", "unstarted"), "idle", {}, "nothing"),
         (Attention("done", "closed"), "closed", {}, None),
     ],

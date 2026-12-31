@@ -1013,6 +1013,8 @@ def _at_rest(inputs: Inputs, record: Attention) -> str:
     named = NEXT_OF_PULL.get(record.reason)
     if named is not None:
         return named
+    if inputs.silent_since is not None:  # an operation, a prompt or a wake of it depends on a device nobody hears
+        return HUB_UNKNOWN
     if inputs.prompt_waits or inputs.closes:
-        return HUB_CONTINUES if inputs.silent_since is None else HUB_UNKNOWN
+        return HUB_CONTINUES
     return HUB_WATCHES if inputs.pull_open else HUB_NOTHING
