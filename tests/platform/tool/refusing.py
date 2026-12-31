@@ -9,19 +9,22 @@
 - `World` is the account the commands run on: a person's paired agent with a private organization and an organization
   with a workgroup, a second member, a device, tasks and what the commands name. `World.run` runs one command on the
   world as it was built: the fake's state and the computer's files are put back before every run, so no command changes
-  what the next one finds, and a wait costs no time (`Clock`).
+  what the next one finds, and a wait costs no time (`Clock`). A command that needs more than this account names, such as
+  an owed rotation, gets it from its preparation (`World.prepared`, `refusal_preparations.py`).
 """
 
 from __future__ import annotations
 
 import collections
+import contextlib
 import copy
 import dataclasses
+import io
 import json
 import shutil
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
@@ -157,6 +160,20 @@ class Snapshot:
                 found.extend(content)
 
 
+class Start(NamedTuple):
+    """The state a run starts from: the fake's, and the files of both computers below `files`."""
+
+    snapshot: Snapshot
+    files: Path
+
+
+class Terminal(io.StringIO):
+    """A standard input on which a person answers."""
+
+    def isatty(self) -> bool:
+        return True
+
+
 @dataclasses.dataclass
 class Run:
     code: int
@@ -180,23 +197,54 @@ class World:
         pair_user(self.second_tool, fake, self.bob)
         self.kept = root / "kept"
         self.values: dict[str, str] = {}
+        self.terminal = False
+        """The standard input of the runs says that it is a terminal."""
 
     def keep(self) -> None:
         """The world is built: from here on every run starts from this state."""
-        shutil.copytree(self.tool.root, self.kept)
-        self.snapshot = Snapshot(self.fake)
-        assert any(found is self.fake.__dict__ for found, _content in self.snapshot.held), FAKES
+        self.start = self._start("built")
+        assert any(found is self.fake.__dict__ for found, _content in self.start.snapshot.held), FAKES
+
+    def _start(self, name: str) -> Start:
+        """The state of now as the start of the next runs."""
+        files = self.kept / name
+        for tool in (self.tool, self.second_tool):
+            shutil.copytree(tool.root, files / tool.root.name)
+        return Start(Snapshot(self.fake), files)
 
     def _put_back(self) -> None:
-        self.snapshot.restore()
-        shutil.rmtree(self.tool.root)
-        shutil.copytree(self.kept, self.tool.root)
+        self.start.snapshot.restore()
+        for tool in (self.tool, self.second_tool):
+            shutil.rmtree(tool.root)
+            shutil.copytree(self.start.files / tool.root.name, tool.root)
         self.clock.ahead = 0.0
+
+    @contextlib.contextmanager
+    def prepared(self, preparation: Callable[[World], dict[str, str]] | None) -> Iterator[None]:
+        """The runs within start from the world with what `preparation` adds to it, whose answer joins `values`; the
+        world is as it was built afterwards."""
+        if preparation is None:
+            yield
+            return
+        built, values = self.start, self.values
+        self._put_back()
+        self.wire.begin(None)
+        try:
+            self.values = {**values, **preparation(self)}
+            self.start = self._start("prepared")
+            yield
+        finally:
+            self.start, self.values, self.terminal = built, values, False
+            shutil.rmtree(self.kept / "prepared", ignore_errors=True)
+            self._put_back()
 
     def run(self, argv: list[str], stdin: str = "", fault: Fault | None = None) -> Run:
         self._put_back()
         self.wire.begin(fault)
-        code, document = self.tool.run(*argv, stdin=stdin)
+        with pytest.MonkeyPatch.context() as patch:
+            if self.terminal:
+                patch.setattr(io, "StringIO", Terminal)
+            code, document = self.tool.run(*argv, stdin=stdin)
         return Run(code, document, self.wire.writes, self.wire.refused, self.wire.missing)
 
     def refusals(self, argv: list[str], stdin: str = "", status: int = 403, code: str = "forbidden") -> Iterator[Run]:

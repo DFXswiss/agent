@@ -7,10 +7,13 @@ Every command of the argparse tree stands in exactly one of the three tables of 
 - `WRITES`: the command with minimal arguments. It runs on the prepared account (`refusing.World`) once as it is, which
   has to write something, and then once per write with that write refused, as `403 forbidden` and as `409 conflict`:
   every one of these runs ends with a non-zero exit code and `ok: false`, and names what was refused. The command need
-  not succeed as a whole: where the hub fake lacks the route of a write, the command is tested up to that write.
+  not succeed as a whole: where the hub fake lacks the route of a write, the command is tested up to that write. A
+  command that needs an object of its own has a preparation (`refusal_preparations.py`), and `SEVERAL` names how many
+  writes a command that sends several has to reach, so none of them drops out of the runs unseen.
 - `READS`: the command with arguments that let it read. It writes nothing.
-- `ELSEWHERE`: a command that needs a browser, a terminal or a part of this computer, or an object the hub fake does not
-  have, with the reason. The source guard and the ledger of `cli.execute` hold for it all the same.
+- `ELSEWHERE`: a command that needs a browser or a part of this computer, or that sends one write about an object the
+  hub fake does not have, with the reason and the suites that cover it. The source guard and the ledger of `cli.execute`
+  hold for it all the same.
 
 These runs take too long for the light checks (`PLANNED_SECONDS` of `test_light_consistency.py`): they are part of the
 suite of the tool.
@@ -27,6 +30,7 @@ import pytest
 from . import refusal_cases as cases
 from . import refusing
 from .hubfake import HubFake
+from .refusal_preparations import PREPARED
 
 REFUSALS = ((403, "forbidden"), (409, "conflict"))
 UNNAMED = {"internal", "invalid_argument"}
@@ -73,16 +77,18 @@ def hidden(run: refusing.Run, code: str) -> str | None:
 
 @pytest.mark.parametrize("command", sorted(cases.WRITES))
 def test_a_refused_write_is_no_success(world: refusing.World, command: str) -> None:
-    argv, stdin = arguments(world, command, cases.WRITES[command])
-    whole = world.run(argv, stdin)
-    assert whole.writes, (command, "writes nothing", whole.document)
-    wrong = [
-        (status, run.refused, problem, run.document)
-        for status, code in REFUSALS
-        for run in world.refusals(argv, stdin, status, code)
-        if (problem := hidden(run, code)) is not None
-        and (command, status, run.refused[0] if run.refused else "") not in cases.SETTLED
-    ]
+    with world.prepared(PREPARED.get(command)):
+        argv, stdin = arguments(world, command, cases.WRITES[command])
+        whole = world.run(argv, stdin)
+        assert whole.writes, (command, "writes nothing", whole.document)
+        assert len(whole.writes) >= cases.SEVERAL.get(command, 1), (command, whole.writes, whole.document)
+        wrong = [
+            (status, run.refused, problem, run.document)
+            for status, code in REFUSALS
+            for run in world.refusals(argv, stdin, status, code)
+            if (problem := hidden(run, code)) is not None
+            and (command, status, run.refused[0] if run.refused else "") not in cases.SETTLED
+        ]
     assert wrong == []
 
 

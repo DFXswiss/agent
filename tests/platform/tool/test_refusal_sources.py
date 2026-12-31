@@ -476,6 +476,25 @@ def test_every_command_of_the_tool_is_in_one_of_the_tables() -> None:
     assert all(len(reason) > 20 for reason in cases.ELSEWHERE.values())
 
 
+def test_a_command_the_guard_does_not_run_names_the_suites_that_do() -> None:
+    """A suite counts when it is one of the tool's and writes every word of the command as one of its own texts."""
+    suites = {path.stem: path for path in Path(__file__).parent.rglob("test_*.py")}
+    wrong = []
+    for command, reason in cases.ELSEWHERE.items():
+        named = re.findall(r"\btest_\w+", reason)
+        missing = [name for name in named if name not in suites]
+        texts = [suites[name].read_text(encoding="utf-8") for name in named if name in suites]
+        words = [re.compile(rf"[\"' ]{re.escape(word)}[\"' ]") for word in command.split()]
+        if missing or not any(all(word.search(text) for word in words) for text in texts):
+            wrong.append((command, named, missing))
+    assert wrong == []
+
+
+def test_a_command_that_sends_several_writes_is_run_by_the_guard() -> None:
+    assert set(cases.SEVERAL) - set(cases.WRITES) == set()
+    assert min(cases.SEVERAL.values()) > 1
+
+
 # --- the patterns are found ---
 
 
