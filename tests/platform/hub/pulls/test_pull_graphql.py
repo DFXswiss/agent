@@ -439,7 +439,10 @@ class Model:
         self.listed, self.beyond = pages
 
     def write(self, checks: Sequence[Check]) -> None:
-        self.rows.update({(check.kind, check.workflow, check.name): check for check in checks})
+        """The rows of an answer, as `store._write_checks` leaves them: a run stands in one row, the one it names."""
+        named = {check.github_id: check.workflow for check in checks}
+        kept = {key: run for key, run in self.rows.items() if named.get(run.github_id, run.workflow) == run.workflow}
+        self.rows = kept | {(check.kind, check.workflow, check.name): check for check in checks}
 
     def given(self) -> str:
         """The CI a full read stores of GitHub's answer."""
@@ -471,7 +474,7 @@ class Model:
         """The full reads of eight reconciliations; one that neither reads nor writes is followed by its like alone."""
         count = 0
         for _ in range(8):
-            before = dict(self.rows)
+            before = self.rows
             read = self.reconcile(found)
             count += read
             if not read and self.rows == before:
@@ -480,8 +483,7 @@ class Model:
 
     def play(self, found: reader.Reader) -> tuple[int, int]:
         """The reads of eight reconciliations, and those of develop's rule alone from the same rows."""
-        twin = copy.copy(self)
-        twin.rows = dict(self.rows)
+        twin = copy.copy(self)  # `write` replaces the rows, so the two share none
         return self.reads(found), twin.reads(None)
 
 

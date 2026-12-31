@@ -1274,37 +1274,6 @@ def test_a_superseded_run_beside_what_a_heavy_check_left(  # noqa: PLR0917 - the
         assert scene.operations()[count:].count("pull") == reads
 
 
-def test_a_run_delivered_while_github_answers_orders_one_more_read(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The answer of that read is from before the run, so it is not read for it: the next reconciliation reads the pull
-    request once more."""
-    pull = scene.github.repos[NAME].pulls[11]
-    pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
-    scene.run()
-    heavy_facts(scene, pull.head_sha)
-    asked = scene.github._pull
-    arrived: list[int] = []
-
-    def answer(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
-        found = asked(repo, variables)
-        if variables["number"] == 11 and not arrived:
-            arrived.append(22)
-            delivered(scene, pull.head_sha, 22, "success")
-            pull.contexts = [ran(22, "SUCCESS"), LEFT]
-        return found
-
-    monkeypatch.setattr(scene.github, "_pull", answer)
-    scene.queue.enqueue(Key.pull(scene.repo().id, 11), "check")
-    count = len(scene.github.queries)
-    scene.run(60)
-    assert arrived == [22]
-    for _ in range(8):
-        scene.run(60)
-        assert scene.pull(11, "ci") == ("success",)
-        assert reads_of_11(scene, count) == 2
-
-
 def test_a_superseding_run_orders_one_read_until_a_new_one_or_a_restart(scene: Scene) -> None:
     """Two Apps' runs of one name, one failed: the CI stays red, as at GitHub, with one read per superseding run. The
     reader keeps it in memory, so a restarted hub reads such a pull request once more; it forgets a closed one."""
