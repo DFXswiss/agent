@@ -1303,7 +1303,7 @@ def _taken(
     if sha is not None:
         return _merged(pool, clock, taken, sha)
     if reason is not None:
-        return _out_of_queue(pool, clock, taken, writer, reason, held)
+        return _out_of_queue(pool, clock, taken, writer, reason, held=held)
     left = cast(tuple[Any, ...], _left_queue(pool, clock, taken))  # the claim was taken just now in this pass
     return _run(pool, clock, left, assessor, writer)
 
@@ -1314,6 +1314,7 @@ def _out_of_queue(
     row: tuple[Any, ...],
     writer: Writer,
     reason: str,
+    *,
     held: str | None,
 ) -> str:
     """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has

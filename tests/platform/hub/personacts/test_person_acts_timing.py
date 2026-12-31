@@ -349,7 +349,8 @@ SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(fir
     _seed(checkpoints, owner, migrated_db, acts.device, more=FACTS + ";" + more)
     quiet(migrated_db, "hub.core_pull_facts", "hub.rules_release")
     owner.execute(
-        "UPDATE hub.core_pull_facts SET facts = facts || '{\"rules_files\": \"only\"}' WHERE number = %s", (NUMBER,)
+        "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'only') WHERE number = %s",
+        (NUMBER,),
     )
     timer = _timer(checkpoints, monkeypatch)
     # written out: `scripts/measure_response_time.py` finds the test by it

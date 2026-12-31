@@ -519,7 +519,7 @@ class RegistrationRequest(Strict):
     rules_release: rulesops.RulesRelease | None = None
     """For a `github.release_rules` that passed the local checks: the pull request and the head the person released
     (ADR-4767, `agent_hub.personacts.rulesops`)."""
-    pull_page:pullpage.PullPageFacts | None = None
+    pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
     switch `pull_page_link` is on (`agent_hub.operations.pullpage`)."""
@@ -947,10 +947,11 @@ def _replay(
     accepted = decision[0] == "accepted"
     body.update(_captured_again(connection, request, session, accepted=accepted, switches=switches))
     # ADR-889: the start of a repeated `ci.rerun` as it stands now; nothing is ordered again
-    body.update(ci_operations.again(connection, request.type, session.wg_id, operation, now, accepted=accepted))
     # ADR-4767: the release a repeated `github.release_rules` stored; nothing is released again
-    asking = UUID(request.session_id)
-    body.update(rulesops.again(connection, request.type, request.rules_release, asking, accepted=accepted))
+    body.update(
+        ci_operations.again(connection, request.type, session.wg_id, operation, now, accepted=accepted)
+        | rulesops.again(connection, request.type, request.rules_release, UUID(request.session_id), accepted=accepted)
+    )
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)

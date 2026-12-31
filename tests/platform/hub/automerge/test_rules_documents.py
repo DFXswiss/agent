@@ -20,7 +20,7 @@ import pytest
 from agent_hub.automerge import conditions, owners, rulesrelease
 from agent_hub.automerge.conditions import Conditions, dispatch_wanted, first_missing, ready_wanted
 from agent_hub.automerge.rules.paths import rules_document, rules_files
-from tests.platform.hub.automerge.test_conditions import NONE, NOW, PASSING, broken, missing
+from tests.platform.hub.automerge.test_conditions import NONE, NOW, broken, missing
 
 PACKAGES = (
     "agent_hub.automerge",

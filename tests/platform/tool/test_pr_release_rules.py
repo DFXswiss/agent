@@ -94,18 +94,22 @@ def test_the_tool_waits_for_the_read_of_the_right_and_ends(tool: Tool, releases:
 
 
 @pytest.mark.parametrize(
-    ("named", "proven", "outcome", "asked"),
-    [(None, False, "account_unknown", 1), (object(), False, "account_unconfirmed", 1), (object(), True, None, 2)],
+    ("account", "expected"),
+    [
+        ((None, False), ("account_unknown", 1)),
+        ((object(), False), ("account_unconfirmed", 1)),
+        ((object(), True), (None, 2)),
+    ],
 )
 def test_an_account_the_hub_does_not_know_is_named_and_confirmed_first(
     tool: Tool,
     releases: Releases,
     monkeypatch: pytest.MonkeyPatch,
-    named: object | None,
-    proven: bool,
-    outcome: str | None,
-    asked: int,
+    account: tuple[object | None, bool],
+    expected: tuple[str | None, int],
 ) -> None:
+    named, proven = account
+    outcome, asked = expected
     monkeypatch.setattr(personacts, "name_account", lambda account: named)
     monkeypatch.setattr(personacts, "prove", lambda account: proven)
     releases.steps = ["account_unknown", ""]
@@ -117,10 +121,12 @@ def test_an_account_the_hub_does_not_know_is_named_and_confirmed_first(
 def test_an_answer_for_another_head_or_of_another_form_is_no_release(
     tool: Tool, scene: Scene, releases: Releases
 ) -> None:
-    for release in ({"head_sha": "b" * 40, "released_at": TIME}, {"head_sha": HEAD}, None):
-        scene.hub.hooks[("POST", releases.path)] = lambda body, req, release=release: (200, {"release": release})
+    answers: list[Any] = [{"head_sha": "b" * 40, "released_at": TIME}, {"head_sha": HEAD}, None]
+    scene.hub.hooks[("POST", releases.path)] = lambda body, req: (200, {"release": answers[0]})
+    while answers:
         code, found = tool.run(*ASKED)
-        assert (code != 0, found["reason"]) == (True, "response_invalid"), release
+        assert (code != 0, found["reason"]) == (True, "response_invalid"), answers[0]
+        answers.pop(0)
 
 
 @pytest.mark.parametrize(
