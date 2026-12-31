@@ -558,6 +558,33 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         assert {item["number"]: item["next"] for item in read(desk, actor=caller)["pulls"]} == actors
 
 
+def test_a_failing_decision_is_shown_and_an_unreadable_state_stops_no_other_row(desk: Desk, seed: Seed) -> None:
+    """ADR-1417 addendum "One failing pull request stops no other": the row names the class of the error from the third
+    failure in a row on. Red before for the unreadable state: a job whose session is no ID ended the whole pass."""
+    world = work_world(desk, seed)
+    before = works(desk)
+
+    def keep(path: str, value: Json) -> None:
+        seed.run(
+            "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, %(path)s::text[], %(value)s::jsonb)"
+            " WHERE task_id = %(task)s",
+            {"path": path, "value": json.dumps(value), "task": world["led"]},
+        )
+
+    entry = {"count": 3, "error": "QueryCanceled", "since": format_time(seed.now)}
+    keep("{failed}", {"example-org/app#8": entry, "example-org/app#1": {**entry, "count": 2}})
+    keep("{others,example-org/app#2,order}", {"id": "no ID", "kind": "review_1", "session_id": "no ID"})
+    found = works(desk)
+    assert (found[8]["kind"], found[8]["step"], found[8]["unknown"]) == ("idle", "step_failed", "QueryCanceled")
+    assert found[8]["since"] == format_time(seed.now)
+    assert {item["number"]: item["next"] for item in read(desk)["pulls"]}[8] == "hub"
+    assert {number: found[number] for number in (1, 3, 4, 6, 7)} == {n: before[n] for n in (1, 3, 4, 6, 7)}
+    keep("{failed}", {"*": entry})  # what all pull requests of the task share fails: every one it leads shows it
+    found = works(desk)
+    assert {number: found[number]["step"] for number in (1, 2, 8)} == dict.fromkeys((1, 2, 8), "step_failed")
+    assert found[4] == before[4]
+
+
 def test_a_review_with_defects_is_no_wait_for_a_person(desk: Desk, seed: Seed) -> None:
     """Defect 8 (ADR-1516 section 13): a pull request the machine does not lead has a wait for a person and Review 1
     found defects. Red before: the stored step was `person_wait`, beside the state `review`, though the wait holds only
