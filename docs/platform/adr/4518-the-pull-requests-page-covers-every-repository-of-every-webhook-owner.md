@@ -209,6 +209,24 @@ The slowest single run of each statement on a test VM with two cores, in the run
 A request counts and names no repository outside the figures any more: it reads the one row the job stored.
 The statements that name repositories carry a limit of 500 or 1,000 rows, as the contracts bound their lists, and the totals come from the stored row.
 
+The two requests that carry these lists are also measured whole, at the hub as [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) measures a request, not only by their statements.
+`tests/platform/hub/pulls/routes/test_covered_pulls_timing.py::test_the_counts_and_the_states_as_whole_requests_with_every_list_at_its_bound` asks `GET /v1/orgs/{org}/pulls/open-counts` and every page of `GET /v1/orgs/{org}/pulls/states` 20 times each, as an admin, who gets the names, and as a member, who gets the numbers alone.
+The volume is 150 counted repositories with 1,000 open and 30,000 ended pull requests, and beside them the repositories outside the figures.
+The figure of a request is the one the hub logs for it, and each cell holds the slowest single request and, after the stroke, the slowest single statement behind it, on a test VM with two cores on 2026-12-31:
+
+| Request | Actor | Before, run `tr-526195b6fc22` | After, run `tr-c54b9196ce71` |
+| --- | --- | --- | --- |
+| `open-counts` | admin | 27.8 ms / 2.0 ms | 6.8 ms / 0.5 ms |
+| `open-counts` | member | 17.0 ms / 2.1 ms | 3.0 ms / 0.3 ms |
+| `states`, each page | admin | 31.9 ms / 3.5 ms | 11.4 ms / 2.8 ms |
+| `states`, each page | member | 61.8 ms / 37.6 ms | 11.7 ms / 1.9 ms |
+
+Before is `develop` at `87c28f01`, where a request counted and named the repositories itself; after is the stored row.
+Before is measured with 500 repositories the hub cannot read and 1,000 pending ones, the most its answer could name: with more of them it named every one, and the answer broke its own contract of at most 500 names.
+After is measured with 600 and 1,100 of them, so both lists of the admin's answer stand at their bounds of 500 and 1,000 names.
+The slowest statement of the member's `states` before is the read of the session, in a test whose longest pause of the collector was 51.3 ms; it is no statement of the lists.
+Every single request and statement stays within the maximum of its endpoint, 500 ms, and no maximum is raised.
+
 ## Consequences
 
 - The page and the command show pull requests nobody registered, with their full state.
