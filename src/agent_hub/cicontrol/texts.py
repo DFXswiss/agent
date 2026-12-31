@@ -148,15 +148,15 @@ def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> s
     elif why == "queue":
         said = "behind an earlier check of the queue"
     elif why == "busy":
-        said = "no device judged now: other placements of the hub went first"
+        said = "no device judged now: other work of the hub went first"
     else:
         said = "in the queue for the next round of placements"
     return f"{said}; waits since {_at(asked_at)}"
 
 
 def devices(waits: Mapping[str, Any] | None) -> str:
-    """One line for each reason that keeps devices from taking the check, with every device it holds for; empty without a
-    judgement. Every reason is named: where the IDs do not fit, the rest of them is counted under its reason."""
+    """One line for each reason that keeps devices from taking the check, with every device it holds for; empty without
+    a judgement. Every reason is named: where the IDs do not fit, the rest of them is counted under its reason."""
     if waits is None or waits.get("why") != "room":
         return ""
     found: dict[str, list[str]] = {}

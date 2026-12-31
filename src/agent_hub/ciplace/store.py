@@ -15,9 +15,10 @@ the state, the reason, times and counts, never a line of the output.
 **Why one of them waits** (`waits`, migration `20261231140000_ci_placement_waits`): the job keeps it with the row, and
 its check run says it (`agent_hub.cicontrol.texts`). `room`: every device was judged and none may take it, with the
 first point each one fails on (`Judged.short`). `queue`: it stands behind an earlier check and was not judged. `busy`:
-no step of the job got the placement lock, so no device was judged either. Null: no round kept a reason yet. Only `room`
-says anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
-refuses the check again and again would otherwise change the words of its check run with every turn.
+no step of the job got its locks (the placement lock, or a row another transaction holds), so no judgement of the
+devices was kept either. Null: no round kept a reason yet. Only `room` says anything about the devices. A placement
+keeps a `room` judgement with its time and drops the others: a device that refuses the check again and again would
+otherwise change the words of its check run with every turn.
 
 **Who may ask** (`_owned`): the controller's device for a session of a workgroup it is assigned to whose pull request a
 session registered (`hub.pr_link`) - the same condition under which the hub admits the CI VM of that session on a

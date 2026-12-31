@@ -432,7 +432,7 @@ def test_a_check_no_round_judged_never_says_that_there_is_no_room(
     assert said(scene, first) == f"in the queue for the next round of placements; waits since {since}"
     with lock_held(migrated_db, occupancy.LOCK):
         assert rounds.run(scene.context) == 0
-    assert said(scene, first) == f"no device judged now: other placements of the hub went first; waits since {since}"
+    assert said(scene, first) == f"no device judged now: other work of the hub went first; waits since {since}"
     assert said(scene, second) == f"behind an earlier check of the queue; waits since {since}"
     assert rounds.run(scene.context) == 2
     assert said(scene, first) == "queued"
