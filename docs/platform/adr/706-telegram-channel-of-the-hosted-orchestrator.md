@@ -397,7 +397,7 @@ The legacy
   The 60 passes of `HOLD_S` (5 s, `inbound.MAX_HOLDS`) match the hub's
   bound of an undelivered prompt (`failover.watchdog.PROMPT_SECONDS`, 300 s): a text does not wait without a word longer than a
   prompt of the web would wait for an idle or suspended main session.
-  That bound is when the web marks a prompt as not delivered; the watchdog's next attempt follows later by what the reports of the session's device run behind, 30 minutes at most (`watchdog.report_lag`, `LAG_CAP_SECONDS`).
+  That bound is when the web marks a prompt as not delivered; the watchdog's next attempt follows later, by what the reports of the session's device run behind and longer still where the device's heartbeat shows that the prompt was taken (`failover.watchdog.report_lag` and `Judged.prompt_behind`, with their bounds in [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
   An unknown outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
   a restart) is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so the text
   arrives at most once (but for the residual risk above); after 60 such passes it is kept like any other message.
