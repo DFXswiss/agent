@@ -283,6 +283,8 @@ TABLES = {
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
     # 20261227132219_workvm_placement_end (ML-18): the ends of placements without a VM row, until the hub took them
     "workvm_placement_end": ["placement", "reason", "given_up_at"],
+    # 20261231221100_workvm_unheard: the failures of a work VM its session did not get, for the next call
+    "workvm_unheard": ["workvm_id", "kind", "message", "failed_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
     "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
