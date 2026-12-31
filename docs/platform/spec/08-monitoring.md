@@ -274,7 +274,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
    with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
    The task `vm-class` asks the same way when the hub names another class of the device (reason `vm_class`,
    `runner.vm_class changed`), and the reconcile step `decisions` when the hub's decisions change (reason
-   `decisions`, `runner.decisions changed`); those restarts are planned and raise no alert until three of them came
+   `decisions`; `runner.decisions changed` names the leaves, and idle times alone ask for no restart); those restarts are planned and raise no alert until three of them came
    within an hour (§5, `agent-runner-self-check-failed`).
    While that
    bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
