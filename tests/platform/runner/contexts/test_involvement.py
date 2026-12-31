@@ -1282,12 +1282,15 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
         third = [seen(1, "a", 5), seen(1, "b", 7), seen(1, "a", 5), seen(1, "c", 9), push("a", 5)]
         third_begun = [seen(1, "a", 5), seen(1, "b", 7), push("c", 9), seen(1, "a", 5), seen(1, "c", 9)]
         # Review 1 of #4598 at 1ab81b29: a recorded closing stays with the creation's group, for the pull request may
-        # have been reopened unseen; the reads' group takes the push, as on develop
+        # have been reopened unseen; the reads' group takes the push, as on develop. The same rows as `merged_half` but
+        # the outcome: without the creation of `a` the rows name no two pull requests, form one group, and the closing
+        # before the push shuts it, on develop too
         closed_half: list[Step] = [
+            (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),
             seen(1, "b", 7),
             (CREATE, {"head": "b"}, {"number": 1, "id": 2001, "existing": True}, None),
             seen(1, "b", 7),
-            ("closed", {"of": 1}, {}, None),
+            ("closed", {"of": 2}, {}, None),
             push("b", 7),
         ]
         assert (await answer("owner/case-merged-half", "b", 7, merged_half))[0] is None

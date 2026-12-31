@@ -1471,6 +1471,14 @@ def _kept_rows(rng: random.Random, history: History, pull: Opened, taken: set[in
         if rng.random() < 0.85:
             row = Kept(_free(taken, at), pull.task, UPDATE, "succeeded", pull, {**named, "state": state}, {})
             history.rows.append(row)
+    _read_rows(rng, history, pull, taken)
+
+
+def _read_rows(rng: random.Random, history: History, pull: Opened, taken: set[int]) -> None:
+    """The reads of `pull` (`_kept_rows`): up to one as an issue and two as a pull request, with and without the state
+    and the ID of its head's repository, by either task, and a merge preparation while it is open in four of ten."""
+    named = {"repo": history.repo, "number": pull.number}
+    opened, died = pull.spans[0][0], _died(history, pull)
     result: dict[str, Any]
     for _read in range(rng.randint(0, 1)):
         at = _free(taken, rng.randint(opened, died - 1))
@@ -1700,7 +1708,7 @@ async def _compared(conn: AsyncConnection[Any], histories: list[History], start:
             seen = f"{history.repo} at {push}: right {_named(true)}; develop {_named(old)}; rule {_named(head)}"
             if true is not None and old == true and head != true:
                 failures.append("develop right, the rule not: " + seen)
-            if head is not None and head != true and head != old:
+            if head is not None and head not in (true, old):
                 failures.append("a wrong link develop did not give: " + seen)
             if own is None and head is not None and head != true and old_own is not None:
                 failures.append("another task's wrong pull request where develop's own rows gave one: " + seen)

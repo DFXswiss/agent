@@ -1071,10 +1071,11 @@ def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
     names its branch and no other, no other ID of a pull request and no other ID of the head's repository than the
     creation's group names (the creation or a row joined with it), that was not over before the creation and that
     began before the merge was recorded (a group that begins only after it is a newer pull request of the number, also
-    where the creation's group names no ID of the head's repository to tell them apart). A creation stored without the ID of its head's repository between reads
-    that name one makes two groups of one pull request (`_joined`), and only the creation's group knew its merge, so the
-    other one took the pushes after it; no link is better than a wrong one. The outcome reaches it as a copy of the
-    creation that names no fact and opens nothing (`existing`), so it proves no branch, no name and no ID there."""
+    where the creation's group names no ID of the head's repository to tell them apart). A creation stored without the
+    ID of its head's repository between reads that name one makes two groups of one pull request (`_joined`), and only
+    the creation's group knew its merge, so the other one took the pushes after it; no link is better than a wrong
+    one. The merge reaches it as a copy of the creation that names no fact and opens nothing (`existing`), so it proves
+    no branch, no name and no ID there."""
     for span in spans:
         group = [_facts(row) for row in span[3] or []]
         pull_ids = {fact[0] for fact in group} - {None}
