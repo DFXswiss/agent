@@ -124,10 +124,11 @@ subagent - its turn ended without an answer, or no subagent was started at all -
 `REVIEW_WAIT` would (`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run
 open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with the reason `review_running` while a
 subagent created since the step began still runs, or, while the hub leads, a review the session started itself since the
-newest push (`_own_review`), at most `REVIEW_WAIT` (`_review_running`), so a review started on another order is not
-started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
-again the same way: the review job tells the session to give its subagent the run once more, or a new one when the hub
-ended it after its verdict (`texts.REVIEW_LOOP`, `given`), and a run that ends without a result is started again.
+newest push (`_own_review`), at most `REVIEW_WAIT` (`_review_running`), which counts from that review's own start while
+the hub leads (`_held_from`), so a review started on another order is not started twice. A defect fixed without a new
+head (only in the pull request's text) is reviewed again the same way: the review job tells the session to give its
+subagent the run once more, or a new one when the hub ended it after its verdict (`texts.REVIEW_LOOP`, `given`), and a
+run that ends without a result is started again.
 While the hub leads (ADR-4700), a review that has no device yet is named `review_waits_device` and holds both its first
 job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); one the session started itself holds
 the first job for `REVIEW_WAIT` at most while it waits (`store.Subagent.unread_until`); a review whose subagent a limit
@@ -2094,7 +2095,7 @@ def _unfit(facts: Facts, state: State, reviews: Mapping[int, Review | None], now
     if began is not None and (review is None or review.at < began):
         # as in `_review`: a subagent that waits for a device has the run as well, and its time begins with its turn
         within = facts.review_waits or now - _run_from(facts, began) <= REVIEW_WAIT
-        if within and not _run_ended(facts, began, now, _refusals(state)):
+        if within and not _run_ended(facts, run, began, now, _refusals(state)):
             return None
     return None if _review_running(facts, state, run, now) or (run == 1 and _authored(facts, state, now)) else run
 
@@ -2689,7 +2690,7 @@ def _job_ends(facts: Facts, state: State, run: int, now: datetime) -> list[datet
     began = _began(state) if given else state.running_since if state.running == run else None
     if began is None:
         return _held_until(facts, state, run, now)
-    until = _run_until(facts, began, _refusals(state))
+    until = _run_until(facts, run, began, _refusals(state))
     return [until, *(_merge_until(facts, state) if state.tries < REVIEW_TRIES else [])]
 
 
@@ -2714,7 +2715,7 @@ def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[dat
         return ends
     since = cast(datetime, state.since)
     if _review_running(facts, state, run, now):
-        ends.append(_run_from(facts, since) + REVIEW_WAIT)
+        ends.append(_held_from(facts, run, since) + REVIEW_WAIT)
     if run == 1 and _authored(facts, state, now):
         ends.append(since + AUTHOR_WAIT)
     paused = _paused(facts, state, run, now)
@@ -2880,11 +2881,11 @@ def _review(
     started, refusals = _run_from(facts, began), _refusals(state)
     # a limit refused the subagent, so no review ran: no try, and the job comes again after a growing wait
     refused = not fresh_invalid and facts.review_refused is not None and facts.review_refused >= began
-    if not fresh_invalid and now - started <= REVIEW_WAIT and not _run_ended(facts, began, now, refusals):
+    if not fresh_invalid and now - started <= REVIEW_WAIT and not _run_ended(facts, run, began, now, refusals):
         # the machine waits for the review's result, whose job is the reason: a re-run that has shown is no reason now
         why, until = NO_WHY, started + REVIEW_WAIT if started > began else None
-        if refused and facts.leads and not _run_open(facts):
-            why, until = (REVIEW_REFUSED, None, ()), _run_until(facts, began, refusals)
+        if refused and facts.leads and not _run_open(facts, run):
+            why, until = (REVIEW_REFUSED, None, ()), _run_until(facts, run, began, refusals)
         return _waiting(state, why, until)
     if state.tries >= REVIEW_TRIES and not refused:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
@@ -2907,44 +2908,58 @@ def _run_from(facts: Facts, began: datetime) -> datetime:
     return max(began, facts.review_began or began)
 
 
-def _run_ended(facts: Facts, began: datetime, now: datetime, refusals: int) -> bool:
-    """The review run of a delivered job ended without a result (module docstring, "A review that runs or ended"): the
-    hub read the task's subagents, none of them runs, and `REVIEW_IDLE` passed since the job's delivery and since the
-    newest state change of the task's main session or of a subagent - a subagent whose turn ended without an answer
-    (the GitHub quota), or none started at all (a failed start). The session's turn has ended too: the machine decides
-    only then (`decide`). An operation of the task that has not ended keeps the run open (`Facts.operating`): the
-    platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
-    return not _run_open(facts) and now > review_again_at(began, facts.helper_quiet_since, refusals)
+def _held_from(facts: Facts, run: int, since: datetime) -> datetime:
+    """From when `REVIEW_WAIT` counts for the review that holds the first job of run `run` in the step begun at `since`
+    (`_review_running`): while the hub leads, from that review's own start - its creation, or its first turn after a
+    wait for a device -, whether that was before or after the step began. Else as for a delivered job (`_run_from`)."""
+    if not facts.leads:
+        return _run_from(facts, since)
+    created = (_of_run(facts, run, facts.reviewing_since), _own_review(facts, run))
+    if created == (None, None):
+        return since
+    return max(at for at in (*created, facts.review_began) if at is not None)
 
 
-def _run_open(facts: Facts) -> bool:
-    """Work that may be the review run goes on, or the hub did not read whether it does (`_run_ended`)."""
-    return not facts.helpers_read or facts.helper_busy_since is not None or facts.operating
+def _run_ended(facts: Facts, run: int, began: datetime, now: datetime, refusals: int) -> bool:
+    """The review run `run` of a delivered job ended without a result (module docstring, "A review that runs or ended"):
+    the hub read the task's subagents, none that may be this run works (`_run_open`), and `REVIEW_IDLE` passed since the
+    job's delivery and since the newest state change of the task's main session or of a subagent - a subagent whose turn
+    ended without an answer (the GitHub quota), or none started at all (a failed start). The session's turn has ended
+    too: the machine decides only then (`decide`). An operation of the task that has not ended keeps the run open
+    (`Facts.operating`): the platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
+    return not _run_open(facts, run) and now > review_again_at(began, facts.helper_quiet_since, refusals)
 
 
-def _run_until(facts: Facts, began: datetime, refusals: int) -> datetime:
-    """Until when `_review` waits for the run of a job delivered at `began` while the facts stay as they are."""
-    if _run_open(facts):
+def _run_open(facts: Facts, run: int) -> bool:
+    """Work that may be the review run `run` goes on, or the hub did not read whether it does (`_run_ended`). While the
+    hub leads, a Review 1 that runs on after its result is no Review 2 (`_of_run`)."""
+    busy = _of_run(facts, run, facts.helper_busy_since) if facts.leads else facts.helper_busy_since
+    return not facts.helpers_read or busy is not None or facts.operating
+
+
+def _run_until(facts: Facts, run: int, began: datetime, refusals: int) -> datetime:
+    """Until when `_review` waits for run `run` of a job delivered at `began` while the facts stay as they are."""
+    if _run_open(facts, run):
         return _run_from(facts, began) + REVIEW_WAIT
     return review_again_at(began, facts.helper_quiet_since, refusals)
 
 
 def _review_running(facts: Facts, state: State, run: int, now: datetime) -> bool:
     """A review of the head may run already (module docstring, "A review that runs or ended"): a subagent of the task
-    created since the step began still runs, within `REVIEW_WAIT` of the step's start - so the first job of a run does
-    not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
-    ran on another order). While the hub leads only a review it ties to this pull request holds the job
-    (`Facts.reviewing_since`), or one the session started itself since the push of the head, also before the hub saw the
-    head (`_own_review`); neither is a Review 2 when it is older than the result of Review 1 (`_of_run`). One that waits
-    for a device holds it without that bound (`Facts.review_waits`). One the session started itself is tied to no head
-    by a job, so while it waits the facts name it for `REVIEW_WAIT` after its creation at most
-    (`store.Subagent.unread_until`)."""
+    created since the step began still runs, within `REVIEW_WAIT` of the step's start, or, while the hub leads, of the
+    review's own start (`_held_from`) - so the first job of a run does not start the run a second time (test (a) of
+    2026-12-23: the hub's `review_2` job came while the review it ordered ran on another order). While the hub leads
+    only a review it ties to this pull request holds the job (`Facts.reviewing_since`), or one the session started
+    itself since the push of the head, also before the hub saw the head (`_own_review`); neither is a Review 2 when it
+    is older than the result of Review 1 (`_of_run`). One that waits for a device holds it without that bound
+    (`Facts.review_waits`). One the session started itself is tied to no head by a job, so while it waits the facts name
+    it for `REVIEW_WAIT` after its creation at most (`store.Subagent.unread_until`)."""
     busy = _of_run(facts, run, facts.reviewing_since) if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
     runs = (busy is not None and busy >= since) or _own_review(facts, run) is not None
     if not (facts.helpers_read and runs):
         return False
-    return facts.review_waits or now - _run_from(facts, since) <= REVIEW_WAIT
+    return facts.review_waits or now - _held_from(facts, run, since) <= REVIEW_WAIT
 
 
 def _first_review(
@@ -2958,8 +2973,8 @@ def _first_review(
         return unknown
     if _review_running(facts, state, run, now):
         reason = REVIEW_WAITS_DEVICE if facts.review_waits else REVIEW_RUNNING
-        started = _run_from(facts, cast(datetime, state.since))
-        late = started + REVIEW_WAIT if started > cast(datetime, state.since) and not facts.review_waits else None
+        started = _held_from(facts, run, cast(datetime, state.since))
+        late = started + REVIEW_WAIT if started != state.since and not facts.review_waits else None
         return replace(_waiting(state, (reason, None, ()), late), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)

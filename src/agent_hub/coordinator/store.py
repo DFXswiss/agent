@@ -3158,7 +3158,9 @@ def delivered(
     work: one that ran before the job was ordered, or one a person began, also when that turn is over by the report
     (`_into_turn`; never for a job that waited for its end, `Order.waited`). Else the job began the turn
     (`machine.State.taken`), and `begun` in the audit row says that the hub knew that turn before the report: no turn of
-    the job is still to come (`agent_hub.earlystop.store.handed_job`)."""
+    the job is still to come (`agent_hub.earlystop.store.handed_job`). It says so as well when that turn was another one
+    the platform began after the order, for example a continuation, and the job's own is not known yet: the hub cannot
+    tell the two apart."""
     from agent_hub.sessions.prompts import PLATFORM_TURN  # noqa: PLC0415 - only a delivery needs the prompts
 
     row = connection.execute(ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()

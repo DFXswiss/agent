@@ -126,7 +126,7 @@
       "minimum": 1
     },
     "begun": {
-      "description": "ADR-1417: only on a device's row of a job it handed over, never beside mid - the hub knew the turn the job began before the device reported the hand-over, so no turn of the job is still to come",
+      "description": "ADR-1417: only on a device's row of a job it handed over, never beside mid - the hub knew the turn the job began before the device reported the hand-over, so no turn of the job is still to come; also set when another turn the platform began, for example a continuation, began after the job was ordered and the hub does not know the job's own turn yet: it cannot tell the two apart, so that turn may still come",
       "type": "boolean",
       "enum": [
         true

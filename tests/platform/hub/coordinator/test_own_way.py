@@ -246,6 +246,50 @@ def test_a_review_1_that_runs_on_after_its_result_holds_no_review_2() -> None:
         assert (second.order, second.wait_reason, second.held_run) == (None, "review_running", 2)
 
 
+def test_a_review_1_that_runs_on_keeps_no_ended_review_2_waiting() -> None:
+    """The subagent of a delivered Review 2 ended without a result while that of Review 1 runs on after its verdict. Red
+    on the old state: it counted as the Review 2 that runs, so the second start came after four hours."""
+    first = led(review1=cases.clean(1), ci="success", helpers_read=True)
+    given = cases.delivered(cases.step(first, machine.State()))
+    assert (order_of(given).kind, given.tries) == ("review_2", 1)
+    ended = cases.NOW + MINUTE
+    runs_on = replace(first, helper_busy_since=cases.NOW - MINUTE, helper_quiet_since=ended)
+    assert machine._run_until(runs_on, 2, cases.NOW, 0) == ended + machine.REVIEW_IDLE
+    again = machine.REVIEW_IDLE + 2 * MINUTE
+    assert order_of(cases.step(runs_on, given, again - MINUTE)).id == order_of(given).id
+    second = cases.step(runs_on, given, again)
+    assert (order_of(second).kind, second.tries) == ("review_2", 2)
+    # a review created after the verdict may be that Review 2, and without the lead every running subagent counts
+    for waits in (replace(runs_on, helper_busy_since=ended), replace(runs_on, leads=False)):
+        assert order_of(cases.step(waits, given, again)).id == order_of(given).id
+        assert machine._run_until(waits, 2, cases.NOW, 0) == cases.NOW + machine.REVIEW_WAIT
+
+
+@pytest.mark.parametrize(
+    ("field", "minutes"),
+    [
+        ("own_review_since", -10),  # only one the session started itself may be older than the step
+        ("own_review_since", 0),
+        ("own_review_since", 120),
+        ("reviewing_since", 0),
+        ("reviewing_since", 120),
+    ],
+)
+def test_a_review_holds_the_first_job_four_hours_from_its_own_start(field: str, minutes: int) -> None:
+    """The start of the step moves that end in neither direction, and the job that then comes names the review as one
+    that hangs. Red on the old state: four hours from the start of the step, whenever the review began."""
+    start = cases.NOW + minutes * MINUTE
+    observed = machine.State(step=machine.OBSERVE, repo=cases.REPO, number=7, head=cases.HEAD, since=cases.NOW)
+    runs = led(**{"helpers_read": True, "helper_busy_since": start, field: start})
+    end = start + machine.REVIEW_WAIT
+    held = cases.step(runs, observed, end - cases.NOW)
+    assert (held.order, held.wait_reason) == (None, "review_running")
+    assert held.wait_until == (end if minutes else None)
+    job = order_of(cases.step(runs, held, end + MINUTE - cases.NOW))
+    assert job.kind == "review_1"
+    assert start < job.at - texts.REVIEW_HANGS
+
+
 def test_a_withdrawn_second_start_still_counts_the_first_one() -> None:
     first = cases.step(led(helpers_read=True), machine.State())
     at = machine.REVIEW_WAIT + MINUTE

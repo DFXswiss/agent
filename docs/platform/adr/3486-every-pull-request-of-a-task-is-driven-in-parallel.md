@@ -98,6 +98,8 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     After that the hub orders its own review, whose text says that it replaces the one that waits.
     A review that works from a bundle and records no read of the pull request is not replaced for that: the job that comes after the 15 minutes is answered by it.
     One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
+    These four hours count from the start of that review and not from the start of the head's step (`machine._held_from`): from its creation, or from its first turn when it waited for a device.
+    A Review 1 that runs on after its result also keeps no delivered Review 2 job waiting: when the subagent of Review 2 ended without a result, the job comes again after 15 minutes (`machine._run_ended`).
 
 ## Amendment of 2026-12-31: three waits instead of three useless jobs
 

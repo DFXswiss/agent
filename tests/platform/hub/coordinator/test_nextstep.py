@@ -1699,7 +1699,8 @@ def test_the_first_job_of_review_2_waits_in_the_step_of_review_1(leads: bool) ->
     led = Pull(found.head, hub=leads)
     shows = derive(led, kept.value, task.tied(kept, key, works), later, given=session(), around=around)
     assert (shows.kind, shows.step, shows.by, shows.id) == ("running", "review_running", "review", REVIEW)
-    assert shows.until == cases.NOW + machine.REVIEW_WAIT
+    # where the hub leads, the four hours count from the start of the review, else from the start of the step
+    assert shows.until == (began if leads else cases.NOW) + machine.REVIEW_WAIT
     nobody = derive(led, kept.value, None, later, given=session())
     assert (nobody.kind, nobody.step) == ("idle", "review_running")
     # the wait for Review 1 itself, and the job once it is given, name no held run
