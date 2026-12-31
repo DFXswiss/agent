@@ -111,10 +111,9 @@ def decide(connection: Connection, operation_type: str, facts: RerunFacts | None
     """The reason of the refusal of check H4d (module docstring), None when the registration passes it."""
     if operation_type != TYPE or facts is None:
         return None
-    if catalog.heavy(facts.repo, facts.workflow):
-        return HEAVY_WORKFLOW
-    if facts.own:
-        return None
+    heavy = catalog.heavy(facts.repo, facts.workflow)
+    if heavy or facts.own:
+        return HEAVY_WORKFLOW if heavy else None
     reason = _by_facts(facts)
     if reason is not None or facts.event is None or facts.branch is None:
         return reason or UNKNOWN
