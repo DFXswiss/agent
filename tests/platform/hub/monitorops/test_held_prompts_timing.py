@@ -67,6 +67,14 @@ OPERATIONS_SQL = (
     " WHERE s.device_id = %(device)s AND (s.id = %(session)s OR s.state_reason = 'model_quota_exhausted')"
 )
 """The operations of the measured session, one a second back from now, and of every paused session of its device."""
+REPORTED_AGO, LATE = timedelta(seconds=10), timedelta(seconds=20)
+REPORTS_SQL = (
+    "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+    " SELECT s.id, 1, 'suspended', %(at)s, %(received)s, s.device_id FROM hub.session s"
+    " WHERE s.device_id = %(device)s AND s.state_reason = 'model_quota_exhausted' AND s.id <> %(session)s"
+)
+"""The transition the device reported for each paused session, `REPORTED_AGO` ago and `LATE` after its device time, so
+`LAG_SQL` reads the newest report of every open session of the device and finds a delay."""
 
 
 class _Decided(Exception):
@@ -113,23 +121,33 @@ def _volume(ops: Ops, owner: psycopg.Connection[Any], seeded: str, session: str)
 
 
 def _operations(ops: Ops, owner: psycopg.Connection[Any], session: str) -> None:
-    """The operations of the measured session and of the paused sessions of its device (module docstring)."""
+    """The operations of the measured session and of the paused sessions of its device, and the late report of each
+    paused session (module docstring). All of it goes through the test's own connection: it is the test's SQL, no
+    statement of the hub (`tests/platform/hub/statement_budget.py`)."""
     device = str(ops.desk.session(session)["device_id"])
-    values = {
-        "now": ops.desk.hub.app.state.hub.clock(),
-        "session": session,
-        "device": device,
-        "own": OWN_OPERATIONS,
-        "each": EACH_OPERATIONS,
-    }
+    now = ops.desk.hub.app.state.hub.clock()
+    values = {"now": now, "session": session, "device": device, "own": OWN_OPERATIONS, "each": EACH_OPERATIONS}
     owner.execute(OPERATIONS_SQL, values)
+    received = now - REPORTED_AGO
+    # the trigger that keeps each session's order has its own test
+    owner.execute("ALTER TABLE hub.session_transition DISABLE TRIGGER session_transition_active_at")
+    owner.execute(REPORTS_SQL, {"at": received - LATE, "received": received, "device": device, "session": session})
+    owner.execute("ALTER TABLE hub.session_transition ENABLE ALWAYS TRIGGER session_transition_active_at")
     owner.execute("ANALYZE hub.operation")
-    [(own,)] = ops.desk.rows("SELECT count(*) FROM hub.operation WHERE session_id = %s", session)
-    [(others,)] = ops.desk.rows(
-        "SELECT count(*) FROM hub.operation WHERE device_id = %s AND session_id <> %s", device, session
-    )
-    assert own >= OWN_OPERATIONS
-    assert others >= PAUSED * EACH_OPERATIONS
+    owner.execute("ANALYZE hub.session_transition")
+    counted = owner.execute(
+        "SELECT count(*) FILTER (WHERE session_id = %(session)s), count(*) FILTER (WHERE session_id <> %(session)s)"
+        " FROM hub.operation WHERE device_id = %(device)s",
+        {"session": session, "device": device},
+    ).fetchone()
+    assert counted is not None
+    assert counted[0] >= OWN_OPERATIONS
+    assert counted[1] >= PAUSED * EACH_OPERATIONS
+    reported = owner.execute(
+        "SELECT count(*) FROM hub.session_transition WHERE received_at = %s AND reported_by = %s", (received, device)
+    ).fetchone()
+    assert reported is not None
+    assert reported[0] >= PAUSED
 
 
 @pytest.mark.timing
@@ -205,9 +223,9 @@ def test_the_statements_of_the_watchdog_stay_below_100_ms(
         found = watchdog.worked_since(connection, UUID(session), "vm_ready", since, now)
         assert since < found <= now
 
-    def lag(connection: Any) -> timedelta:
-        """The delay of the reports of a device with `PAUSED` open sessions."""
-        return watchdog.report_lag(connection, device, now)
+    def lag(connection: Any) -> None:
+        """The delay of the reports of a device with `PAUSED` open sessions, each with a late report."""
+        assert watchdog.report_lag(connection, device, now) == LATE
 
     statements: dict[str, Callable[[Any], Any]] = {
         "watchdog _WATCHED (candidates)": watched,
