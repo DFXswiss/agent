@@ -162,7 +162,7 @@ Every call of the controller at GitHub (`src/agent_runner/ci/github.py`) and wha
 | `ahead`, `open_release` | every poll, per release rule | the same |
 | `series`, `listing`, `changes`, `blob`, `released` | every poll, the migration numbers | the same |
 | `app_slug`, `token` | by the clock | the same |
-| `status`, `check_run`, `tidy_runs` | writes: the result of a check; what stands at GitHub the hub's record says ([ADR-4550](4550-the-ci-controllers-checks-show-as-running.md)) | the results of its checks |
+| `status`, `check_run`, `tidy_runs` | writes: the result of a check; what stands at GitHub the hub's record says (ADR-4550) | the results of its checks |
 
 After a restart the gate reads the Review 1 of a followed head once more, with or without such a start.
 Where such a start left no check held, the gate counts the Review 1 instead of the tick and begins with the next poll, as without the start.
