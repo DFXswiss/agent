@@ -14,6 +14,8 @@ two hub calls ADR-1153 adds to or changes answer every single request within the
   history of `VOLUME_TASKS` further tasks (`VOLUME`: 200,000 sessions, 1,000,000 session transitions, operations,
   events and audit rows, every task's transitions and attention record) and each completing task's own history
   (`OWN`).
+- `POST /v1/device/pr-outcomes` for merges the hub booked from the watch, reported at the stored time without read
+  review facts: a page of `MAX_ITEMS` items of open or of closed tasks, each kept once (`obligations.confirmed`).
 - `POST /v1/device/pr-outcomes` for links the hub booked from its own state (ADR-1316 P8, second slice): a page of
   `MAX_ITEMS` merged items each of whose links has the hub's booking, counted per day instead of written.
 
@@ -848,6 +850,94 @@ def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_the_ma
     assert first <= BOUND_MS, f"the first page of {COMPLETING[-1]} tasks took {first:.1f} ms"
     slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
     assert not slow, f"pages over {BOUND_MS} ms (tasks per page): {slow}"
+
+
+CONFIRMING_PAGES = 3
+"""First reports of each kind of page of merges the hub had booked (open or closed tasks, facts unread or none)."""
+
+
+@pytest.mark.timing
+def test_a_page_that_confirms_merges_the_hub_booked_answers_within_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """A page of `MAX_ITEMS` merged items whose every merge the hub booked before (`WATCHED`), each with the very time
+    its link has and with review facts that are not read or, as an older device, none: the report is kept once per link
+    (`obligations.confirmed`) - for open tasks and for closed ones, which are locked for that row
+    (`completion._quiet`) -, at the volume of the first test of this file. Every page is measured once, the first
+    request of the hub app included, then each page again, which adds nothing."""
+    scene = checkpoints.scene
+    per_task = completion.MAX_ITEMS // REPORT_TASKS
+    kinds = [(closed, unread) for closed in (False, True) for unread in (True, False)]
+    order = kinds * CONFIRMING_PAGES
+    own = [checkpoints.outbox.session() for _ in range(len(order) * REPORT_TASKS)]
+    seed(checkpoints, owner, [task for task, _session in own])
+    numbers = range(len(order) * completion.MAX_ITEMS)
+    tags = [f"c{number:041d}A" for number in numbers]
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT %s, 1, t, k, s, now()"
+        " FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) AS u(t, k, s)",
+        (
+            scene.wg,
+            tags,
+            [own[number // per_task][0] for number in numbers],
+            [own[number // per_task][1] for number in numbers],
+        ),
+    )
+    for statement in WATCHED.split(";\n"):
+        if statement.strip():
+            owner.execute(statement, {"wg": scene.wg, "tags": tags})
+    same_time = "UPDATE hub.pr_link SET outcome_at = %s WHERE wg_id = %s AND tag = ANY(%s)"
+    owner.execute(same_time, (MERGED_AT, scene.wg, tags))
+    ended = [
+        task
+        for index, (closed, _unread) in enumerate(order)
+        for task, _session in own[index * REPORT_TASKS : (index + 1) * REPORT_TASKS]
+        if closed
+    ]
+    owner.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = ANY(%s::uuid[])", (ended,))
+    quiet(migrated_db, *SEEDED)
+    warm(checkpoints)
+    client = checkpoints.client()
+
+    def post(index: int) -> float:
+        """The report of one page; its time in ms."""
+        closed, unread = order[index]
+        facts = {"reviews": {"review1": "unread", "review2": "unread"}} if unread else {}
+        start = index * completion.MAX_ITEMS
+        body = {
+            "items": [
+                {
+                    "session_id": own[number // per_task][1],
+                    "epoch": 1,
+                    "tag": tags[number],
+                    "outcome": "merged",
+                    "at": MERGED_AT,
+                    **facts,
+                }
+                for number in range(start, start + completion.MAX_ITEMS)
+            ]
+        }
+        response, took = timed(lambda: client.post("/v1/device/pr-outcomes", json=body, extensions=NOT_CONTRACT))
+        assert response.status_code == 200, response.text
+        states = {item["task"]["state"] for item in response.json()["items"]}
+        assert states == {"closed" if closed else "open"}
+        return took
+
+    first: dict[tuple[bool, bool], list[float]] = {kind: [] for kind in kinds}
+    again: dict[tuple[bool, bool], list[float]] = {kind: [] for kind in kinds}
+    for found in (first, again):
+        for index, kind in enumerate(order):
+            found[kind].append(post(index))
+        kept = owner.execute(
+            "SELECT count(*), count(*) FILTER (WHERE seq = 2), count(review1) FROM hub.merge_review"
+            " WHERE wg_id = %s AND tag = ANY(%s)",
+            (scene.wg, tags),
+        ).fetchone()
+        assert kept == (2 * len(tags), len(tags), 0)  # one second row without words per link, also after the repetition
+    # the figures of a pull request's text
+    print(f"confirmed merges, ms per page by (closed, unread): first {first}, repeated {again}")
+    slow = [took for found in (first, again) for times in found.values() for took in times if took > BOUND_MS]
+    assert not slow, f"pages over {BOUND_MS} ms: {slow}"
 
 
 BOOKED = """

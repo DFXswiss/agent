@@ -26,6 +26,7 @@ from agent_hub.mergepolicy import constraints, engine
 from agent_hub.mergepolicy.inputs import GATE_ASKED, KEY
 from agent_hub.merging import executor
 from agent_hub.merging.policy import FACTS_PENDING, REVIEW_PENDING, Assessment, Pinned
+from agent_hub.pulls import derive
 from agent_hub.release import exception, gate
 from agent_hub.release import facts as release_facts
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -956,6 +957,23 @@ def test_the_checks_are_listed_by_name_with_their_worst_state() -> None:
         ("ci / d", "passed", 5),
         ("done", "passed", None),
     ]
+
+
+@pytest.mark.parametrize("workflow", ["", "ci"])
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_run_whose_app_contradicts_itself_hides_no_failure_and_is_not_hidden(doubted: int, workflow: str) -> None:
+    """Review 1 of #4560: of two runs of one name the page named the newer alone, so the failure of 40 had no name."""
+    ended = {40: "failure", 41: "success"}
+    flows = dict.fromkeys(ended, workflow) | {doubted: derive.apart(doubted)}
+    rows = [_row("build", ended[ident], id=ident, workflow=flows[ident]) for ident in ended]
+    names = {ident: exception.label(flows[ident], "build") for ident in ended}
+    for order in (rows, rows[::-1]):
+        assert [(item.name, item.state, item.run) for item in exception.listed(order)] == [
+            (names[40], "failed", 40),
+            (names[41], "passed", 41),
+        ]
+    alone = [row for row in rows if row[6] == doubted]
+    assert [item.run for item in exception.listed(alone)] == [doubted]
 
 
 IGNORED: dict[str, Any] = {"runs": [21], "suites": [31], "red_checks": False}

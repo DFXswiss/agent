@@ -97,6 +97,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_open_list",  # ADR-1516 section 5
         "read.org.pull_open_all",  # ADR-1516 section 10
         "read.org.pull_overview",  # ADR-1516
+        "read.org.pull_states",  # the stored state of every open pull request (`agent_hub.pulls.states`)
         "read.org.pull_records",  # pull request records (`agent_hub.records.routes`)
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516

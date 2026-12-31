@@ -1,0 +1,26 @@
+{
+  "repos": [
+    {
+      "repo": "example-org/site",
+      "open": null
+    }
+  ],
+  "total": null,
+  "uncounted": 1,
+  "figures": null,
+  "counted_at": null,
+  "unreadable_total": 1,
+  "unreadable": [
+    {
+      "name": "example-org/old",
+      "reason": "archived"
+    }
+  ],
+  "pending_total": 1,
+  "pending": [
+    {
+      "name": "a/b",
+      "reason": "archived"
+    }
+  ]
+}

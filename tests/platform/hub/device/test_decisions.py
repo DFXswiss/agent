@@ -241,6 +241,21 @@ def test_the_guest_changes_of_the_models_come_from_the_catalog_and_need_no_state
     assert model_decisions.FIELDS[model_decisions.GUEST_CHANGES] is model_decisions.guest_changes
 
 
+def test_the_idle_times_of_session_vms_give_way_while_sessions_wait_for_room() -> None:
+    """A longer stored time is cut to `PRESSURE_IDLE_SECONDS`, a shorter one stays, and the other idle times are not
+    touched (that the hub knows of the waiting sessions: `tests/platform/hub/failover/test_replaced_start.py`)."""
+    stored = {"idle.session_s": 1800, "idle.vm_s": 120, "idle.workvm_s": 600}
+
+    def named(*, waits: bool) -> object:
+        request = decisions.DecisionRequest(cast(Any, None), stored, "platform", None, waits=waits)
+        return decisions.FIELDS["idle"](request)
+
+    assert named(waits=False) == {"session_s": 1800, "vm_s": 120, "workvm_s": 600}
+    assert named(waits=True) == {"session_s": decisions.PRESSURE_IDLE_SECONDS, "vm_s": 120, "workvm_s": 600}
+    for name in decisions.GIVES_WAY:
+        decisions.check(f"idle.{name}", decisions.PRESSURE_IDLE_SECONDS)  # within the bounds a device takes
+
+
 def test_compose_of_an_unknown_device_names_nothing(fleet: Fleet) -> None:
     """A device the hub does not know (removed between the request's check and the read) gets no decisions."""
     with fleet.hub.pool.connection() as connection:

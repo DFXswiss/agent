@@ -162,6 +162,7 @@ def test_no_snapshot_is_an_honest_empty_history(desk: Desk) -> None:
         "absent": 0,
         "stale": False,
         "points": [],
+        "coverage": [],
     }
     # a stranger reads nothing; a malformed window or person is refused
     assert desk.scene.stranger.browser.get(path(desk), extensions=NOT_CONTRACT).status_code == 404
@@ -327,6 +328,12 @@ def setting(desk: Desk, *repos: str) -> None:
     assert response.status_code == 200, response.text
 
 
+def unlist(desk: Desk, *repos: str) -> None:
+    """The core repositories leave the list: one that only leaves the setting stays on the page (`shown.setting`)."""
+    for repo in repos:
+        desk.fleet.rows("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s RETURNING id", now(desk), repo)
+
+
 def moved(desk: Desk, scene: Any, change: str) -> int:
     """`change` after the figures were settled, 4 and complete; the open pull requests of the setting after it."""
     if change == "opened":
@@ -336,6 +343,7 @@ def moved(desk: Desk, scene: Any, change: str) -> int:
         set_state(desk, scene.app, 1, "closed")
         return 3
     if change == "removed":
+        unlist(desk, scene.docs)
         setting(desk, "example-org/app")
         return 3
     if change == "read_failed":
@@ -343,6 +351,8 @@ def moved(desk: Desk, scene: Any, change: str) -> int:
         return 3
     lib = scene.seed.repo("example-org/lib", read_at=now(desk), reconciled_at=now(desk))
     scene.seed.pull(lib, 1)
+    if change == "replaced":
+        unlist(desk, scene.docs)
     names = {"added": ("example-org/app", "example-org/docs"), "replaced": ("example-org/app",)}[change]
     setting(desk, *names, "example-org/lib")
     return 5 if change == "added" else 4
@@ -447,8 +457,9 @@ def test_a_persons_figures_and_the_ages_are_those_of_the_moment_of_the_snapshot(
 
 
 def test_a_setting_that_was_emptied_after_the_check_has_no_snapshot(desk: Desk) -> None:
-    scene_of(desk)
+    scene = scene_of(desk)
     setting(desk)
+    unlist(desk, scene.app, scene.docs)
     last_minute(desk)
     assert (job(desk), rows(desk)) == (0, [])
 

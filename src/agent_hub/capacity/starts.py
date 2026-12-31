@@ -183,8 +183,7 @@ from agent_hub.runplace import relay as runrelay
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler import settings as scheduler_settings
-from agent_hub.scheduler.core import Candidate, Capacity, judge, order
-from agent_hub.scheduler.health import FAILING_THRESHOLD
+from agent_hub.scheduler.core import Candidate, Capacity, failing_last, judge
 from agent_hub.sessions import work_cap
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -831,26 +830,22 @@ def _carried(db: room.Connection, operation: UUID, seq: int, now: datetime) -> d
 
 def run_open(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """Of `candidates`, devices that may take a placed run by everything asked before (`_admit_run`), those a decision
-    weighs: online, at the minimum runner version, not an unpaid platform device, with a fresh load score, and without
-    repeated start failures while another one has none (point 8 of `scheduler.core`). So a device that may not take the
-    run must not be among `candidates`: it would push out one that may. Never the points of a new session - its room, a
-    class that offers its size (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys
-    - which a test VM does not need (ADR-1774 section 1)."""
-    found = [
+    weighs: online, at the minimum runner version, not an unpaid platform device and with a fresh load score. One with
+    repeated start failures is weighed as well, after every other one (`_run_ranked`). Never the points of a new
+    session - its room, a class that offers its size (`load.candidates` with `run`), its workgroup's refusal, its
+    subscription, model or keys - which a test VM does not need (ADR-1774 section 1)."""
+    return [
         item
         for item in candidates
         if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
     ]
-    sound = [item for item in found if item.start_failures < FAILING_THRESHOLD]
-    return sound or found
 
 
 def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed run (`run_open`) in the order of a decision (ADR-1452, `scheduler.core.order`), from the
-    devices that hold the test VM's disk and CPU and offer its size (`_admit_run`)."""
-    rows = [(item.load.score, item, item.fit()) for item in run_open(candidates, now) if item.load is not None]
-    weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
-    return [item for _score, item, _fit in order(rows, weights, strain=False)]
+    devices that hold the test VM's disk and CPU and offer its size (`_admit_run`); those with repeated start failures
+    last (`failing_last`, point 8 of `scheduler.core`)."""
+    return failing_last(run_open(candidates, now))
 
 
 def run_classes(cpus: int, declared: Declared | None) -> tuple[str, ...]:

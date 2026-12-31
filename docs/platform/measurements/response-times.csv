@@ -1185,6 +1185,8 @@ GET /v1/orgs/{org}/pulls/open-history,5.1,2026-12-26T10:18:44.751Z,,500,
 
 GET /v1/orgs/{org}/pulls/open-list,2.0,2026-12-26T11:02:47.165Z,,500,
 
+GET /v1/orgs/{org}/pulls/states,0,0,,500,
+
 GET /v1/orgs/{org}/pulls/summary,11.7,2026-12-26T15:56:33.322Z,,500,
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},21.5,2026-12-26T22:08:52.308Z,,500,

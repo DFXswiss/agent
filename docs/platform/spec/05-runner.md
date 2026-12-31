@@ -594,6 +594,7 @@ Steps (each idempotent):
 - Outbox per `03-api.md` §6.1: items written in the same local transaction as the state change they describe;
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048);
   a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`).
+  After a push the hub stored only in part (`acked_through` below its last item, no `reseal`), the next batch holds four times the stored items, at least 32; once the hub stored such a full batch completely, the next one holds up to 500 again (ADR-048, amendment).
   Outbox content is kept as plaintext encrypted with
   the storage key; events are sealed at the first push attempt and the sealed bytes are reused for every retry,
   re-sealed only after `status:"reseal"` (`04-crypto.md` §5.12).
@@ -1391,6 +1392,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 ### 3.5 Lifecycle rules
 
 - Idle stop: no session in `working|idle|prompt_delivering|…` for `decisions.idle.vm_s` → `limactl stop`.
+  The hub names a shorter `idle.session_s` and `idle.vm_s` while other sessions wait for room (ADR-4588); the runner reads both at each use.
 - Workgroup unassigned (also by `device_unassign_org`), workgroup archived, org removed this device, device
   decertified: stop sessions (`stopping` reason `unassigned`), `limactl delete -f` of every VM of the workgroup, delete scope keys of that workgroup after rotation is
   observed or immediately when removed from the org.

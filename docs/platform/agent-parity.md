@@ -1090,7 +1090,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `merge cancel --wg`
   - State: done
 - Action: ci-start
-  - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
+  - Screen: screens/github-pull (the section "Start checks": a member with write rights starts named light checks of the head the hub keeps, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
   - Command: `pr ci-start --head --check --wg --rerun --past-review`
   - State: done
 - Action: ci-rerun
@@ -1519,7 +1519,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`, `api GET /v1/orgs/{org}/pulls/states`
   - State: done
 - Action: github-owner
   - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over their maximum, and what each repository ignores; live; ADR-2895, ADR-3234)
@@ -2098,6 +2098,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pulls/open-all`
   - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/states`
+  - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/github/{owner}`
   - Actions: github-owner
 - Route: `GET /v1/orgs/{org}/github/{owner}/entries`
@@ -2618,7 +2620,7 @@ persons.
   - Way without a person: `member list --org` (the user IDs of the other members to write to; ADR-1050)
   - Kind: built
 - Step: next:ci_start_action_off
-  - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
+  - Way without a person: `pr ci-start --head --check` once the platform switches it on for this hub (per environment, no setting of the account); until then a light check starts again only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
   - Kind: outside
 - Step: next:ci_start_session
   - Way without a person: `pr ci-start --head` (a local agent of the user or the user's hosted orchestrator, outside a session), `pr ci-start --head --past-review` (those of an admin, past a missing Review 1); the agent of a task's session runs ended checks again with its operation ci.rerun (ADR-4463)

@@ -657,9 +657,21 @@ def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, targe
             (device, now, now, both),
         )
         connection.execute("UPDATE hub.device_presence SET inbox_drained = %s WHERE device_id = %s", (both[1:], device))
+        # the session states of its heartbeat name sessions of both orgs as well; a deletion keeps the whole row
+        connection.execute(
+            "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, 'working')"
+            " WHERE device_id = %s",
+            (str(other_wg), device),
+        )
+        connection.execute("DELETE FROM hub.device_presence WHERE device_id = %s", (device,))
+        connection.execute(
+            "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, 'working')"
+            " WHERE device_id = %s",
+            (str(other_wg), device),
+        )
     kept = estate.rows(
         "SELECT old_values -> 'inbox_drained' FROM hub.row_history WHERE table_name = 'device_presence'"
-        " AND row_key ->> 'device_id' = %s ORDER BY id DESC LIMIT 1",
+        " AND op = 'update' AND old_values ? 'inbox_drained' AND row_key ->> 'device_id' = %s ORDER BY id DESC LIMIT 1",
         device,
     )
     assert kept == [([str(wg) for wg in both],)]  # the hub keeps them
@@ -675,6 +687,8 @@ def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, targe
         assert history
         assert all(row["inbox_drained"] is None for row in presence)
         assert all("inbox_drained" not in row["old_values"] for row in history)
+        assert all(row["reported_states"] is None for row in presence)
+        assert all("reported_states" not in row["old_values"] for row in history)
         assert not any(str(wg) in json.dumps(presence + history) for wg in both)
     assert run(target, files).startswith("restored ")
 

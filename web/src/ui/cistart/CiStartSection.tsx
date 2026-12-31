@@ -1,13 +1,13 @@
-// "Heavy checks" of one pull request (docs/platform/pull-request-records.md, "The comments end";
+// "Start checks" of one pull request (docs/platform/pull-request-records.md, "The comments end";
 // `core/cistart/api.ts`): shown on the page of the pull request for each workgroup that links it, named with that
 // workgroup, only while the hub has the switch `ci_start_action` on.
 //
 // - The head as the hub's own reader keeps it (`core/merges/api.ts` `loadTarget`); nothing is read from GitHub.
-// - A person with write access to the workgroup starts checks of exactly that head: every heavy check of the base's
-//   `.agent/ci.json`, or the names typed (space separated), light or heavy, as the comment `/agent-ci run <head sha>
-//   [<check> ...]` does. The hub checks the rights, the head, the open pull request and the head's Review 1 again and
+// - A person with write access to the workgroup starts light checks of exactly that head: the names typed (space
+//   separated, at least one), as the comment `/agent-ci run <head sha> <check> ...` does; a heavy check never runs in
+//   the CI (ADR-4552). The hub checks the rights, the head, the open pull request and the head's Review 1 again and
 //   answers at once; a refusal is said in words with its code on request. Without write access the section says why
-//   and offers no control.
+//   and offers no control. A start of before the rule that named no check shows as every heavy check.
 // - The newest `SHOWN_HERE` starts of the pull request in the workgroup (a calm overview, ADR-796): their state in
 //   words - as the hub reads an open one also `not_the_head`, `not_open` or `expired` - and the reason of a refused one
 //   (the controller's `unknown_check`), read again on "Read again" and after a new start; "Show all {n}" with the hub's
@@ -51,10 +51,10 @@ type Load<T> =
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'failed'; readonly code: string };
 
-/** The typed names, split at spaces; null when one does not fit or there are too many. */
+/** The typed names, split at spaces; null when there is none, one does not fit or there are too many. */
 function namesOf(text: string): string[] | null {
   const names = [...new Set(text.split(/\s+/).filter((name) => name !== ''))];
-  return names.length <= CHECKS_MAX && names.every((name) => CHECK_NAME.test(name)) ? names : null;
+  return names.length > 0 && names.length <= CHECKS_MAX && names.every((name) => CHECK_NAME.test(name)) ? names : null;
 }
 
 function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
@@ -212,7 +212,6 @@ export function CiStartSection({
                 className={FIELD}
                 value={names}
                 onChange={(event) => setNames(event.target.value)}
-                placeholder={t('ci.start.every')}
                 data-testid="ci.start.names"
               />
             </label>
