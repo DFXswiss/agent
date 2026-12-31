@@ -43,6 +43,7 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
+   A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one;
 5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
@@ -112,6 +113,9 @@ from agent_hub.sessions.rows import as_json
 Connection = psycopg.Connection[Any]
 FRAME = "attention"
 SIGNAL = "task.attention"
+TIMED = "attention.timed"
+"""The signal of a record that waits until a time from now on (`github_wait`, `model_retry`), without identifiers: the
+record is derived again when that time has passed (`agent_hub.attention.signals.follow_times`)."""
 ROW_FIELDS = (
     "task_id",
     "category",
@@ -228,7 +232,9 @@ _RUNS = (
     # every test the hub places has its ticket from the first moment it queues (`hub.work_start`)
     " COALESCE(bool_or(n.type = 'test.run' AND n.state = 'executing' AND LEAST(h.offline_since, h.retired_at) IS NULL"
     " AND (SELECT k.seq FROM hub.work_start k WHERE k.operation_id = n.id ORDER BY k.operation_id LIMIT 1) IS NULL),"
-    " false) AS run_untold"
+    " false) AS run_untold,"
+    # a test no machine runs: its ticket waits, or nobody asked for its place yet because it is only accepted
+    " COALESCE(bool_or(n.type = 'test.run' AND p.id IS NULL), false) AS test_waits"
     # the newest running operations in the order of `operation_task_running`, then only lookups by primary keys
     " FROM (SELECT o.id, o.type, o.state, o.session_id FROM hub.operation o WHERE o.task_id = t.id"
     f" AND o.state IN ({RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 50) n"
@@ -238,7 +244,8 @@ _RUNS = (
     " LEFT JOIN hub.device g ON g.id = p.target"
 )
 """Of the task's running operations: whether one is machine work that runs (`Inputs.machine_runs`), since when a device
-one of them depends on is silent, and whether one is a test the hub was never asked to place (`Inputs.run_untold`)."""
+one of them depends on is silent, whether one is a test the hub was never asked to place (`Inputs.run_untold`), and
+whether one is a test no machine runs (`Inputs.test_waits`)."""
 _SESSIONS = (
     "SELECT depth, state, state_reason, wait_until, github_wait_until, retry_wait_until,"
     f" {INTERRUPTED_SQL} AS interrupted,"
@@ -319,7 +326,8 @@ _INPUTS = (
     # ADR-4783: what of the task works now, the silent device it depends on, and what the hub does with a resting one
     " s.turn_runs, s.silent_since, u.machine_runs, u.silent_since,"
     " CASE WHEN t.state = 'idle' AND m.state NOT IN ('stopped', 'failed') THEN {untaken} ELSE false END,"
-    " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END, u.run_untold"
+    " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END, u.run_untold,"
+    " u.test_waits, s.subagent_starts"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -327,6 +335,7 @@ _INPUTS = (
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
     # a subagent works or is on its way to work (ADR-4581, as `agent_hub.sessions.derive.works_sql` counts it)
     f" COALESCE(bool_or(depth > 0 AND state IN ({ON_ITS_WAY})), false) AS subagent_working,"
+    f" COALESCE(bool_or(depth > 0 AND state IN ({ON_ITS_WAY}) AND state <> 'working'), false) AS subagent_starts,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
     " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
     # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait
@@ -603,6 +612,7 @@ def _read(
     pulls_unfinished, order_waits, step_of, created_at = row[25:29]
     wake_undelivered, wake_since, main_silent, unheard_since = row[29:33]
     turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[34:41]
+    test_waits, subagent_starts = row[41:43]
     woken = state == "idle" and wake_since is not None
     silences = [session_silent, operation_silent, main_silent if prompt_waits or woken else None]
     inputs = Inputs(
@@ -645,6 +655,8 @@ def _read(
         prompt_waits=bool(prompt_waits),
         closes=bool(closes),
         run_untold=bool(run_untold),
+        test_waits=bool(test_waits),
+        subagent_starts=bool(subagent_starts),
     )
     if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
         inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
@@ -980,6 +992,9 @@ def refresh_all(
     woken: list[tuple[UUID, str]] = []
     for task_id, (current, stored, new, read) in changed.items():
         effects.org_frame(stored.org_id, FRAME, records.get(task_id) or {}, wg_id=stored.wg_id)
+        timed = stored.reason in (GITHUB_WAIT[1], MODEL_RETRY[1])
+        if timed and stored.wait_until is not None and stored.wait_until != current.wait_until:
+            effects.signal(TIMED)
         # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
         fresh = not new or stored.since >= now
         event = events.kind_of(stored.category, stored.reason)

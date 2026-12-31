@@ -43,7 +43,9 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         (Attention("working", "working"), "working", {"turn_runs": True, "pull_open": True}, "works"),
         (Attention("working", "subagents"), "working", {"turn_runs": True}, "works"),
         (Attention("working", "operation"), "working", {"machine_runs": True}, "works"),
-        # a task that only waits for a test machine or for a subagent's start: no work
+        # a task that only waits for a test machine, a subagent's start or something else: no work
+        (Attention("working", "test_wait"), "working", {"test_waits": True}, "continues"),
+        (Attention("working", "subagent_wait"), "working", {"subagent_starts": True}, "continues"),
         (Attention("working", "operation"), "working", {}, "continues"),
         (Attention("working", "subagents"), "working", {}, "continues"),
         # its device is silent: nobody knows whether it goes on
@@ -162,8 +164,8 @@ def test_every_reason_also_a_later_one_has_a_next_step_the_contract_lists() -> N
 
 
 def test_the_reasons_that_name_no_cause_say_that_a_task_rests_or_works() -> None:
-    """A wait names its cause; what says that something works hides it once nothing does (a helper that only waits, a
-    test that waits for its machine)."""
+    """A wait names its cause, also the one for a test machine or a helper's start; what says that something works hides
+    it once nothing does (a helper that waits for model quota, an operation that waits for a check)."""
     says_work = {"working", "operation", "subagents"}
     assert UNNAMED_REASONS & set(CATEGORIES["working"][1]) == says_work
     assert set(CATEGORIES["done"][1]) > UNNAMED_REASONS - says_work
@@ -241,7 +243,14 @@ def test_a_reason_begins_with_itself(before: tuple[str, str, str], after: Attent
 
 @pytest.mark.parametrize(
     ("reason", "task_state"),
-    [("queued", "scheduling"), ("starting", "starting"), ("operation", "working"), ("subagents", "working")],
+    [
+        ("queued", "scheduling"),
+        ("starting", "starting"),
+        ("operation", "working"),
+        ("subagents", "working"),
+        ("test_wait", "working"),
+        ("subagent_wait", "working"),
+    ],
 )
 def test_a_wait_and_the_work_around_it_each_begin_with_themselves(reason: str, task_state: str) -> None:
     """KONZEPT E-106, all inside the category `working`: the wait after work begins now, and so does the work after the
@@ -320,11 +329,19 @@ def test_a_test_the_hub_cannot_see_is_neither_work_nor_a_standstill() -> None:
 
 
 @pytest.mark.parametrize("reason", ["subagents", "operation"])
-def test_a_helper_or_a_test_that_only_waits_begins_a_cause_without_a_name(reason: str) -> None:
+def test_a_reason_that_says_that_something_works_begins_a_cause_without_a_name(reason: str) -> None:
     """A named wait before it is another cause: the record says that the helper or the operation works."""
     named = replace(STORED, reason="queued", hub_next="continues", stands_since=STARTED, cause_since=STARTED)
     found = _store(named, Attention("working", reason), task_state="working")
     assert (found.stands_since, found.cause_since) == (STARTED, AT)
+
+
+@pytest.mark.parametrize("reason", ["test_wait", "subagent_wait"])
+def test_the_wait_for_a_test_machine_or_a_helper_names_the_cause(reason: str) -> None:
+    """After another named wait it is the same standstill."""
+    named = replace(STORED, reason="queued", hub_next="continues", stands_since=STARTED, cause_since=STARTED)
+    found = _store(named, Attention("working", reason), task_state="working")
+    assert (found.since, found.stands_since, found.cause_since) == (AT, STARTED, STARTED)
 
 
 @pytest.mark.parametrize(

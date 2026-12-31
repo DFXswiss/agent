@@ -41,6 +41,8 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - Something of the task works while a turn of one of its sessions runs on a device that is not silent, or while an operation of it is machine work that runs: a test whose computer runs it, or an operation that waits for nothing itself.
 - An operation whose execution is a wait is no work: a test that waits for its machine, the start of a subagent or of a work VM, a wait for a check or a mail (`agent_hub.attention.store.WAITING_TYPES`).
   While a turn runs beside such an operation the reason is `working` or `subagents`, not `operation`: it names what runs.
+- Two reasons of the category `working` name what a task waits for of which nothing works and no device is silent: `test_wait`, a test in the hub's queue for a machine, and `subagent_wait`, a subagent that waits for its start or resumes.
+  A task that waits for both names the test.
 - A device is silent while it is offline or retired.
   A task that would go on says `unknown` while a device it depends on is silent, since the time the device went silent.
   So does a resting task with an open operation on a silent device: nobody hears its end.
@@ -86,7 +88,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - The job `attention.standstill` runs every minute, outside every request.
 - It counts an open task of which nothing has worked for ten minutes and which has open work, once per cause (`cause_since`), as the audit row `task.standstill {reason, named, open, stood_s}` of the task.
 - `named` is false for the reasons that do not say why a task stands (`UNNAMED_REASONS`); the target is that no such row is written.
-  `idle`, `pull_late_silent`, `pull_undecided` and `pull_unread` say only that it rests; `working`, `operation` and `subagents` say that something works while nothing does, for example of a helper that waits for its start or for model quota, or of a test that waits for its machine.
+  `idle`, `pull_late_silent`, `pull_undecided` and `pull_unread` say only that it rests; `working`, `operation` and `subagents` say that something works while nothing does, for example of a helper whose turn waits for model quota or of an operation that waits for a check.
   A task of which something works has one of these three as well, but it stands nowhere (`stands_since` is null) and is never counted.
 - A cause begins again only when the reason starts or stops to say why the task stands: a second named reason after the first is the same standstill, and a rest without a reason after a named one is counted when it has lasted ten minutes itself.
 - `stood_s` is the age of the whole standstill.
@@ -100,7 +102,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 - The open work must be ten minutes old itself, so new work of a task that rested for days is no standstill at once.
 - A prompt is taken by the rule of the delivery: each turn and each refusal of the agent's program takes the oldest one, so of two prompts sent during a turn the second waits until a second turn takes it.
-- A task that waits for a place, GitHub's quota or a continuation counts as named, one whose test waits for its machine as unnamed; one that asks a person while something of it works does not count.
+- A task that waits for a place, a test machine, the start of a subagent, GitHub's quota or a continuation counts as named; one that asks a person while something of it works does not count.
 - The search holds no lock and reads the standing records by a partial index; what it found is read again by its key under the audit lock, each task in a short transaction of its own.
   A task that met a held lock comes first in the next pass, which follows within seconds (`agent_hub.jobs.turns`); a task whose step fails is logged and holds back no other.
 - One pass derives at most 100 records and counts at most 100 standstills (`PER_PASS`), and the job runs again one second later while some are left: the first pass after a deployment finds every resting task.
@@ -109,9 +111,18 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 ### 6. Records nobody writes to
 
-- A placed test that begins or ends (signal `run.moved`) and a device that goes away, returns or is retired (`device.presence`, `device.retired`) write to no task, so the record follows their signal at once ([E-105](../KONZEPT.md#e-105), `agent_hub.attention.signals`).
-  The work runs after the commit on the notification worker: it looks without a lock, refreshes only the records that would change, each in its own transaction, and waits at most 80 ms for the audit lock; a lock held longer hands the rest to `attention.recheck`, which is woken a second later.
-- The job `attention.recheck` is the safety net for a signal that was lost, logs each pass that still had to correct a record, and lets no failing task hold back another.
+- Some changes write to no task, so the record follows their signal at once ([E-105](../KONZEPT.md#e-105), `agent_hub.attention.signals`).
+
+| Change | Signal |
+| --- | --- |
+| a placed test begins to queue, begins to run or ends | `run.moved` |
+| a device goes away, returns or is retired | `device.presence`, `device.retired` |
+| the devices of a workgroup change while a task waits for a place | `log.appended`, `device.retired` |
+| the time of a wait passes | `attention.timed`, which wakes the job `attention.waits` |
+
+- `attention.waits` derives the records whose time has passed and begins again when the next one passes, so no wait outlives its time until some later pass.
+- The work of a signal runs after the commit on the notification worker: it looks without a lock, refreshes only the records that would change, each in its own transaction, and waits at most 80 ms for the audit lock; a lock held longer hands the rest to `attention.recheck`, which is woken a second later.
+- The job `attention.recheck` is only the safety net for a signal that was lost: it logs every record it still had to correct as a lost event (`corrected`), and it lets no failing task hold back another.
   It derives, once a minute, the records whose next step a device decides: those that go on by themselves or whose device is silent, those of a running operation, and those of a working task with a session on a silent device.
   It also derives a record that names a question, a stop or a wait while something works beside it, and one of a standstill whose task has a running operation or a session with a turn: `stands_since` changes there without a write.
 - The job `attention.standstill` derives an open record that has no next step, or one its category and reason never have (`NEXT_STEPS`, beside the derivation): it comes from before this change, or from a hub of the release before during a rolling start.
@@ -119,13 +130,12 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 ## Consequences
 
 - A change that adds a reason which names no cause adds it to `UNNAMED_REASONS`; every other reason counts as named.
-- A task that only waits for a test machine or for the start of a subagent, or whose device is silent, says so with `hub_next`, `stands_since` and its beginning, but its category, state word and list stay `working`.
+- A task that only waits for a test machine or for the start of a subagent, or whose device is silent, says so with its reason or `hub_next`, `stands_since` and its beginning, but its category, state word and list stay `working`.
   The state table of the code pull request of E-106 (#4759) moves these; both merge in either order, and the states it adds get their next step by the rules above.
 - A client of before this change shows a wait in `blocked` with the general words of that category, since it does not know the reason there.
 - A prompt the hub hands out a second time after its device failed is not seen as waiting; its session starts by itself.
 - Of a task with more than ten waiting prompts the ten newest are looked at, and of one with more than fifty open pull requests the fifty oldest.
-- A record follows its device and its test by their signal.
-  What has no signal follows within a minute: the ticket a test gets when it begins to queue, a started test whose source never asks after it again, the end of a wait's time, and a change of the workgroup's devices while a task waits for a place.
+- A record follows its device, its test and the clock by their signal; a started test whose computer vanishes follows the signal of that computer.
 
 ## Not chosen
 

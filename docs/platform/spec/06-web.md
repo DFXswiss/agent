@@ -1740,6 +1740,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - English: Agent is working
     - Deutsch: Agent arbeitet
     - When (the hub's record): `working/working`, `working/operation`, `working/subagents`, and `working/github_wait` or `working/model_retry` (something of the task works beside the wait, ADR-4783)
+    - When (the hub's record): also `working/test_wait` ("Waiting for a test machine" / "Wartet auf eine Testmaschine") and `working/subagent_wait` ("Waiting for a helper to start" / "Wartet auf den Start eines Helfers"), while nothing of the task works (ADR-4783).
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich

@@ -490,7 +490,8 @@ async def work_start(context: Context, principal: ActiveDevice, body: starts.Req
         ),
     )
     effects.flush()
-    if body.kind == "run" and (body.action == "close" or result.get("placement_state") in runplace.ENDED):
+    ended = body.action == "close" or result.get("placement_state") in runplace.ENDED
+    if body.kind == "run" and (body.began or ended):
         signals.emit(runplace.MOVED, session_id=body.session_id)  # the record of its task follows (ADR-4783)
     later.after(context, device, body, result)
     return result

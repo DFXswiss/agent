@@ -1286,6 +1286,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `main_session.state` is the state of the main session alone (`idle` after its turn, also while the task still works for a subagent or an operation); never read it as the task's state.
 - `agent_state` is the one word a person reads on the task's card, and `agent_reason` the reason of the attention record behind it.
 - A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
+- While nothing of a `working` task works, `agent_reason` `test_wait` says that its test waits for a test machine and `subagent_wait` that a subagent waits for its start; both go on by themselves.
 - `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.

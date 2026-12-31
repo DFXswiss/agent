@@ -5295,7 +5295,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
     It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
     Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
-    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation, unless it only waits beside a running turn, and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
+    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation, unless it only waits beside a running turn; a test that waits for its machine and a subagent that only starts or resumes have reasons of their own, `test_wait` and `subagent_wait`, but in the category `working` too.
     The category `working` also holds the reasons `queued` and `starting`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
     The overview `working`, shown as "Running", counts both (`OVERVIEW`).
     The state word is "starting" for `queued` and `starting`, but `working` for a waiting operation and a starting subagent (`AGENT_STATES`).
@@ -5308,7 +5308,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The following sections of the specification describe this built state and are corrected together with the code.
     [spec/02-data-model.md](spec/02-data-model.md) section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
     [spec/03-api.md](spec/03-api.md) names `working/queued` for a session without a device in section 4.6.2.
-    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation` and `working/subagents` while they only wait, and builds `starting` on the records `working/queued` and `working/starting`.
+    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation` while it only waits, to `working/test_wait` and to `working/subagent_wait`, and builds `starting` on the records `working/queued` and `working/starting`.
     A count in production shows the extent (2026-12-31, around 09:00 UTC).
     The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
     For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.

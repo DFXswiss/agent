@@ -461,7 +461,11 @@ SPEC_ATTENTION = {
         " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
         " github_wait model_retry",  # ADR-4783: while nothing of the task works beside the wait
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
+    "working": (
+        "since_desc",
+        "queued starting working operation subagents github_wait model_retry"  # HOT-52, FIX-02
+        " test_wait subagent_wait",  # ADR-4783: what the task waits for while nothing of it works
+    ),
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted

@@ -318,6 +318,8 @@ class Request(BaseModel):
     _grant: datetime | None = PrivateAttr(None)
     """Of a refusal the hub kept because the ticket's row was held (`later.left`): the grant it gives back, by its
     `hub.work_start.granted_at`, which only a new grant changes, never a renewal. Never part of a request."""
+    _opened: bool = PrivateAttr(False)
+    """Whether this request opened its ticket (`opened`). Never part of a request."""
 
     @model_validator(mode="after")
     def _unready_poll(self) -> Request:
@@ -357,6 +359,11 @@ class Request(BaseModel):
     def kept(self) -> bool:
         """Whether this is a kept refusal, bound to one grant."""
         return self._grant is not None
+
+    @property
+    def began(self) -> bool:
+        """Whether this request opened its ticket: from now on the hub knows that its start waits."""
+        return self._opened
 
     def polling(self) -> Request:
         """The same start as a poll."""
@@ -1257,6 +1264,7 @@ def opened(
     row = db.execute(
         OPEN_SQL, (*key, req.cpus, need, disk_need, now, now + LEASE, now, req.operation_id, reason, req.vault)
     ).fetchone()
+    req._opened = row is not None
     return None if row is None else int(row[0])
 
 

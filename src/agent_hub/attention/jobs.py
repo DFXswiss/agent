@@ -37,9 +37,14 @@ Both parts look first without a lock (`store.moved`, `completion.report_holds`) 
 a task they would change, each wait for it bounded and a refused one repeated soon (`agent_hub.jobs.turns`, ADR-4716
 section 7). A task whose look or refresh fails is logged and holds back no other.
 
-The job is the safety net of the events: a device that comes or goes and a placed test that begins or ends refresh the
-records at once (`agent_hub.attention.signals`, KONZEPT E-105). It logs the records it still had to correct
-(`corrected`); the waits whose time passed (`_TIMED`) and the pull requests are its regular work and are not among them.
+The job is the safety net of the events: a device that comes, goes or is assigned, a placed test that queues, begins or
+ends, and the end of a wait's time refresh the records at once (`agent_hub.attention.signals`, KONZEPT E-105). Each
+record it still had to correct is a lost event, which it logs (`corrected`); only the pull requests are its regular work
+and are not among them.
+
+`attention.waits` derives the records whose `wait_until` has passed. It is woken when a record begins to wait and begins
+again when the next time passes, so its interval only finds what a restart of the hub lost
+(`agent_hub.attention.signals.follow_times`).
 
 `attention.standstill` counts the tasks that stand still with open work (`agent_hub.attention.standstill`, ADR-4783).
 """
@@ -52,12 +57,10 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub.attention import pulls, standstill, store
+from agent_hub.attention import pulls, signals, standstill, store
 from agent_hub.attention.derive import (
-    GITHUB_WAIT,
     IDLE,
     MERGE,
-    MODEL_RETRY,
     NO_AGENT_STEP,
     PULL_LACKS,
     PULLS_UNFINISHED,
@@ -111,8 +114,6 @@ def backfill(context: Any) -> int:
             return total
 
 
-_TIMED = "SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
-"""The waits whose time has passed: only this job finds them, so they are its regular work and no correction."""
 _RECHECK = (
     "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling'"
     # each part is a query of its own: joined by OR the planner asks the records and sessions of every task there is
@@ -192,12 +193,11 @@ def recheck(context: Any) -> int:
     corrected: list[UUID] = []
     with context.pool.connection() as connection:
         with connection.transaction():
-            params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
-            timed = [task_id for (task_id,) in connection.execute(_TIMED, params).fetchall()]
+            params = {"timed": signals.TIMED_REASONS, "now": context.clock()}
+            timed = [task_id for (task_id,) in connection.execute(signals.TIMES_PASSED, params).fetchall()]
             others = [task_id for (task_id,) in connection.execute(_RECHECK, {"told": list(TOLD)}).fetchall()]
         lacking = _moved(connection, context.clock())
-        regular = {*timed, *lacking}
-        found = [*regular, *(task_id for task_id in others if task_id not in regular)]
+        found = [*lacking, *(task_id for task_id in dict.fromkeys([*timed, *others]) if task_id not in lacking)]
         due: list[UUID] = []
         for start in range(0, len(found), BATCH):
             due += _due(connection, found[start : start + BATCH], context, lacking)
@@ -208,7 +208,7 @@ def recheck(context: Any) -> int:
                     with connection.transaction():
                         bound(connection, wait_ms)
                         changed = store.refresh(connection, task_id, context.clock(), effects, pull_known=lacking)
-                    if changed and task_id not in regular:
+                    if changed and task_id not in lacking:
                         corrected.append(task_id)
                     effects.flush()
     if corrected:
@@ -258,5 +258,6 @@ def _reports(context: Any) -> int:
 JOBS = (
     Job("attention.backfill", INTERVAL_SECONDS, backfill, initial_delay_seconds=5.0),
     Job("attention.recheck", INTERVAL_SECONDS, recheck, initial_delay_seconds=30.0, wakeable=True),
+    Job(signals.WAITS, signals.WAITS_INTERVAL_S, signals.follow_times, initial_delay_seconds=10.0, wakeable=True),
     Job(standstill.JOB, INTERVAL_SECONDS, standstill.count, initial_delay_seconds=45.0, wakeable=True),
 )

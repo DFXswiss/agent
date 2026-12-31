@@ -98,8 +98,8 @@ NO_LEASE = datetime.min.replace(tzinfo=UTC)
 LIVE = ("placed", "accepted", "running")
 ENDED = ("ended", "refused", "lost", "cancelled")
 MOVED = "run.moved"
-"""The internal signal (`session_id`) after the commit in which a session's attempt began to run or ended: the record of
-its task follows (`agent_hub.attention.signals`)."""
+"""The internal signal (`session_id`) after the commit in which a session's test began to queue (its ticket opened), its
+attempt began to run or ended: the record of its task follows (`agent_hub.attention.signals`)."""
 OUTCOMES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
 EVENTS = frozenset({"accepted", "refused", "alive", "started", "ended"})
 REASON_LOST = "device_lost"

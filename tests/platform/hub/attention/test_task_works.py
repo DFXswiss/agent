@@ -39,10 +39,10 @@ def test_a_task_with_a_working_subagent_and_an_ended_main_session_is_not_idle(si
     child = answer["child_session_id"]
     situation.scene.sessions[child] = (task, situation.desk.wg)
     situation.ops.finish(operation)
-    # the main session ends its turn while its subagent has not begun to work: the task works on
+    # the main session ends its turn while its subagent has not begun to work: the task waits for its start (ADR-4783)
     situation.step(session, "idle")
     assert _state(situation, task) == ("working", None)
-    assert situation.kind(task) == ("working", "subagents")
+    assert situation.kind(task) == ("working", "subagent_wait")
     situation.step(child, "working")
     assert _state(situation, task) == ("working", None)
     assert (situation.kind(task), _word(situation, task)) == (("working", "subagents"), "working")

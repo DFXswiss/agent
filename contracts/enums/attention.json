@@ -52,7 +52,9 @@
         "operation",
         "subagents",
         "github_wait",
-        "model_retry"
+        "model_retry",
+        "test_wait",
+        "subagent_wait"
       ]
     },
     {

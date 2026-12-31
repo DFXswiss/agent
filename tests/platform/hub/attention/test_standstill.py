@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +15,7 @@ import pytest
 
 from agent_hub import signals
 from agent_hub.attention import jobs, standstill, store
+from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import CATEGORIES, HUB_NEXT, NEXT_STEPS, UNNAMED_REASONS
 from agent_hub.audit import chain
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -213,6 +214,87 @@ def test_the_record_follows_the_begin_and_the_end_of_its_test_by_their_signal(
     assert "corrected" not in caplog.text
 
 
+def test_the_record_follows_the_ticket_of_its_test_by_the_signal(situation: Situation, bound: None) -> None:
+    """The test the hub could not see begins to queue: from now on the record names the wait, without a job."""
+    task, session = situation.working()
+    operation = _test_run(situation, session)
+    situation.step(session, "idle")
+    assert (situation.kind(task), _stored(situation, task)) == (("working", "operation"), "unknown")
+    situation.hub.clock.advance(5)
+    _ticket(situation, operation)
+    signals.emit(MOVED, session_id=UUID(session))
+    notification_signals.wait()
+    assert (situation.kind(task), _stored(situation, task)) == (("working", "test_wait"), "continues")
+    assert _stands(situation, task) == situation.hub.clock()
+
+
+@pytest.mark.parametrize("signal", ["log.appended", "device.retired"])
+def test_a_task_that_waits_for_a_place_follows_the_devices_by_their_signal(
+    situation: Situation, bound: None, signal: str
+) -> None:
+    """The assignment of a device ends, or the device is retired: the waiting task needs a person from then on."""
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task = situation.insert_task(wg, owner, state="scheduling")
+    situation.refresh(task)
+    assert situation.kind(task) == ("working", "queued")
+    if signal == "log.appended":
+        situation.desk.execute("UPDATE hub.wg_device SET unassigned_seq = 1 WHERE wg_id = %s", wg)
+        signals.emit(signal, org_id=UUID(situation.desk.org), seq=1)
+    else:
+        situation.desk.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'",
+            situation.hub.clock(),
+            owner,
+        )
+        signals.emit(signal, device_id=UUID(situation.scene.device.id))
+    notification_signals.wait()
+    assert situation.kind(task) == ("needs_decision", "device_missing")
+
+
+def test_a_wait_ends_with_its_time_and_not_with_a_pass_of_the_recheck(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record that begins to wait wakes the job of the times, which derives it when the time has passed and wakes
+    itself for the next one."""
+    context = situation.hub.app.state.hub
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(attention_signals, "wake", lambda name, after=0.0: woken.append((name, after)))
+    waits = []
+    for seconds in (20, 45, 600):
+        task, session = situation.working()
+        situation.step(session, "idle")
+        until = situation.hub.clock() + timedelta(seconds=seconds)
+        situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, session)
+        situation.refresh(task)
+        assert situation.kind(task) == ("blocked", "model_retry")
+        waits.append((task, until))
+    assert woken == [("attention.waits", 0.0)] * 3
+    woken.clear()
+    first, second, last = waits
+
+    def left(until: datetime) -> list[tuple[str, float]]:
+        return [("attention.waits", (until - situation.hub.clock()).total_seconds())]
+
+    assert attention_signals.follow_times(context) == 0
+    assert woken == left(first[1])
+    situation.hub.clock.advance((first[1] - situation.hub.clock()).total_seconds())
+    woken.clear()
+    assert attention_signals.follow_times(context) == 1
+    assert (situation.kind(first[0]), situation.kind(second[0])) == (("done", "idle"), ("blocked", "model_retry"))
+    assert woken == left(second[1])
+    situation.hub.clock.advance((second[1] - situation.hub.clock()).total_seconds())
+    woken.clear()
+    assert attention_signals.follow_times(context) == 1
+    assert woken == []  # the last one lies behind the next pass of the job, which finds it in time
+    assert situation.kind(last[0]) == ("blocked", "model_retry")
+
+
+def test_the_job_of_the_times_is_discovered() -> None:
+    [found] = [job for job in concat_sequences(JOBS) if job.name == attention_signals.WAITS]
+    assert found.run is attention_signals.follow_times
+    assert found.wakeable
+
+
 @pytest.mark.parametrize("what", ["turn", "helper starts", "prompt", "test elsewhere"])
 def test_the_record_follows_a_device_that_goes_silent_and_returns_by_its_signal(
     situation: Situation, bound: None, what: str
@@ -324,15 +406,15 @@ def test_a_test_the_runner_carries_out_alone_is_unknown_and_not_counted(situatio
     assert (_stored(situation, task), _stands(situation, task)) == ("continues", situation.hub.clock())
 
 
-def test_a_helper_that_only_waits_is_a_standstill_without_a_reason(situation: Situation) -> None:
+def test_a_helper_that_waits_for_its_start_names_the_standstill(situation: Situation) -> None:
     task, session = situation.working()
     _open_todo(situation, task)
     _helper(situation, session)
     situation.step(session, "idle")
-    assert (situation.kind(task), _stored(situation, task)) == (("working", "subagents"), "continues")
+    assert (situation.kind(task), _stored(situation, task)) == (("working", "subagent_wait"), "continues")
     situation.hub.clock.advance(601)
     assert _run(situation) == 1
-    assert [(row["reason"], row["named"]) for row in _details(situation)] == [("subagents", False)]
+    assert [(row["reason"], row["named"]) for row in _details(situation)] == [("subagent_wait", True)]
 
 
 @pytest.mark.parametrize("step", ["derive", "count"])
@@ -559,8 +641,8 @@ def test_an_open_obligation_of_a_merge_is_open_work(situation: Situation) -> Non
 
 
 def test_a_wait_is_counted_also_while_the_task_state_says_working(situation: Situation) -> None:
-    """A wait for GitHub's quota, which the record names, and a task whose operation only waits for a test machine,
-    whose record says that the operation runs: both stand still, the second one without a named reason."""
+    """A wait for GitHub's quota and one for a test machine, each named by its record, and an operation nobody carries
+    out yet, whose record says that it runs: all stand still, only the last one without a named reason."""
     task, session = situation.working()
     _open_todo(situation, task)
     until = situation.hub.clock() + timedelta(hours=1)
@@ -574,12 +656,19 @@ def test_a_wait_is_counted_also_while_the_task_state_says_working(situation: Sit
     # its turn still runs, and the record names that
     assert (situation.kind(queued), _stored(situation, queued)) == (("working", "working"), "works")
     situation.step(other, "idle")
-    assert (situation.kind(queued), _stored(situation, queued)) == (("working", "operation"), "continues")
+    assert (situation.kind(queued), _stored(situation, queued)) == (("working", "test_wait"), "continues")
+    unnamed, third = situation.working()
+    _open_todo(situation, unnamed)
+    situation.hub.clock.advance(1)
+    situation.ops.decide(third, "github.comment")
+    situation.step(third, "idle")
+    assert (situation.kind(unnamed), _stored(situation, unnamed)) == (("working", "operation"), "continues")
     situation.hub.clock.advance(601)
-    assert _run(situation) == 2
+    assert _run(situation) == 3
     assert sorted((row["reason"], row["named"], row["open"]) for row in _details(situation)) == [
         ("github_wait", True, "todo"),
         ("operation", False, "todo"),
+        ("test_wait", True, "todo"),
     ]
 
 

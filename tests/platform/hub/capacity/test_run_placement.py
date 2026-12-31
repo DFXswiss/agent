@@ -532,14 +532,18 @@ def test_each_report_of_the_target_answers_from_the_attempts_state(scene: Moves)
 def test_the_begin_and_every_end_of_a_run_are_announced_with_its_session(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`run.moved` (ADR-4783), after the commit: the record of the task follows the start and the end of its test. A
-    report that only renews and a poll of a living attempt announce nothing."""
+    """`run.moved` (ADR-4783), after the commit: the record of the task follows its test from the first poll, which
+    opens the ticket, over the start to the end. A report that only renews and a poll of a living attempt announce
+    nothing."""
     told: list[tuple[str, str]] = []
     emit = signals.emit
 
     def heard(name: str, **ids: Any) -> int:
         if name == store.MOVED:
-            told.append((str(ids["session_id"]), attempts(scene, str(ids["session_id"]))[-1][1]))
+            session = str(ids["session_id"])
+            assert scene.desk.rows("SELECT 1 FROM hub.work_start WHERE session_id = %s", session) == [(1,)]
+            found = attempts(scene, session)
+            told.append((session, found[-1][1] if found else "queued"))
         return emit(name, **ids)
 
     monkeypatch.setattr(signals, "emit", heard)
@@ -551,7 +555,8 @@ def test_the_begin_and_every_end_of_a_run_are_announced_with_its_session(
     target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
     target.post(REPORT, json={"placement_id": pid, "event": "alive"})
     poll(scene, session, op)
-    assert told == []
+    assert told == [(session, "queued")]
+    told.clear()
     target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "c" * 32})
     assert told == [(session, "running")]
     target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"})
@@ -562,7 +567,7 @@ def test_the_begin_and_every_end_of_a_run_are_announced_with_its_session(
     second = poll(scene, other, operation(scene, other)).json()
     cancel = {"placement_id": second["placement_id"], "reason": "operation_ended"}
     assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "cancelled"}
-    assert told[3:] == [(other, "cancelled")]
+    assert told[3:] == [(other, "queued"), (other, "cancelled")]
 
 
 def test_an_attempt_of_an_operation_started_under_another_attempt_never_starts(scene: Moves) -> None:

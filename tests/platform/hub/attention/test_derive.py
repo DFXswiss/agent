@@ -662,6 +662,26 @@ def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> No
     assert derive.agent_state("working", "subagents") == "working"
 
 
+def test_a_task_of_which_nothing_works_names_the_test_or_the_subagent_it_waits_for() -> None:
+    """ADR-4783: first the test, then the subagent; what works is named before both, and while a device is silent or a
+    test cannot be seen the record promises neither wait."""
+    test = {"main_state": "idle", "operation_running": True, "test_waits": True}
+    helper = {"main_state": "idle", "subagent_working": True, "subagent_starts": True}
+    assert derive.derive(_inputs("working", **test)) == Attention("working", "test_wait")
+    assert derive.derive(_inputs("working", **helper)) == Attention("working", "subagent_wait")
+    # the open request of the subagent is an operation too, and it waits for the same start
+    assert derive.derive(_inputs("working", **helper, operation_running=True)).reason == "subagent_wait"
+    assert derive.derive(_inputs("working", **{**helper, **test})).reason == "test_wait"
+    assert derive.derive(_inputs("working", **test, machine_runs=True)).reason == "operation"
+    assert derive.derive(_inputs("working", **test, turn_runs=True, main_working=True)).reason == "working"
+    assert derive.derive(_inputs("working", **helper, turn_runs=True)).reason == "subagents"
+    silent = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
+    assert derive.derive(_inputs("working", **test, silent_since=silent)).reason == "operation"
+    assert derive.derive(_inputs("working", **helper, silent_since=silent)).reason == "subagents"
+    assert derive.derive(_inputs("working", **test, run_untold=True)).reason == "operation"
+    assert not {"test_wait", "subagent_wait"} & derive.UNNAMED_REASONS
+
+
 def test_a_session_that_stands_still_until_its_continuation_is_paused_not_working() -> None:
     """P1 of 2026-12-22: tasks stopped by a `429` showed `working` while nothing ran until a person pushed them; the
     task's state word says `paused` while the platform's continuation of the turn is due."""

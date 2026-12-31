@@ -72,6 +72,8 @@
   "reason.working": "Arbeitet",
   "reason.operation": "Führt eine Aktion aus",
   "reason.subagents": "Helfer arbeiten",
+  "reason.test_wait": "Wartet auf eine Testmaschine",
+  "reason.subagent_wait": "Wartet auf den Start eines Helfers",
   "reason.quota_wait": "Wartet auf Modellkontingent",
   "reason.quota_wait.at": "Wartet auf Modellkontingent – weiter um {time}",
   "reason.skills_unavailable": "Die Skills der Organisation ließen sich nicht laden – die Admins sind benachrichtigt",

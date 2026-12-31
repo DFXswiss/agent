@@ -1,9 +1,9 @@
 """U-HUB-attention (timing, ADR-1191 sections 2 and 6): the statements the count of the standstills added (ADR-4783)
 answer within `BOUND` in every single run and read no table that grows with the platform's history by a sequential scan:
 the search and the confirmation of `agent_hub.attention.standstill`, its look for records without a next step, the
-searches of `attention.recheck`, the search of the records that follow a device (`agent_hub.attention.signals`) with
-every live session of the scene on that device, and the attention inputs of idle tasks, which now ask whether a prompt
-waits and whether the hub is about to book the task.
+searches of `attention.recheck` and `attention.waits`, the searches of the records that follow a device or an
+organization (`agent_hub.attention.signals`) with every live session of the scene on that device, and the attention
+inputs of idle tasks, which now ask whether a prompt waits and whether the hub is about to book the task.
 
 The scene (`seed`) has `TASKS` tasks with their sessions, prompts, turns and pull requests. One in ten is open and
 stands still for an hour; `COUNTED` of these have an open to-do. The others have no open work, so the search looks at
@@ -27,7 +27,6 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import jobs, standstill, store
 from agent_hub.attention import signals as attention_signals
-from agent_hub.attention.derive import GITHUB_WAIT, MODEL_RETRY
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -147,14 +146,17 @@ def statements(connection: psycopg.Connection[Any], now: datetime) -> dict[str, 
             (jobs.BATCH,),
         ).fetchall()
     ]
-    timed = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": now}
-    [(device,)] = connection.execute("SELECT id FROM hub.device").fetchall()
+    timed = {"timed": attention_signals.TIMED_REASONS, "now": now}
+    [(device, org)] = connection.execute("SELECT id, owner_org FROM hub.device").fetchall()
     return {
         "standstill search": (standstill._FOUND, counting),
         "standstill confirmation": (standstill._CONFIRMED, {**counting, "task": found[0]}),
         "records without a next step": (standstill._UNDERIVED, None),
         "recheck search": (jobs._RECHECK, {"told": list(jobs.TOLD)}),
-        "waits whose time passed": (jobs._TIMED, timed),
+        "waits whose time passed": (attention_signals.TIMES_PASSED, timed),
+        "next time of a wait": (attention_signals.NEXT_TIME, timed),
+        "waiting tasks of an organization": (attention_signals.WAITING_OF_ORG, {"id": org}),
+        "waiting tasks of a device": (attention_signals.WAITING_OF_DEVICE, {"id": device}),
         # every live session of the scene is on this one device, beside those that ended there
         "records of a device": (attention_signals.DEVICE_RECORDS, {"device": device, "now": now}),
         "inputs of one idle task": store._inputs_query(idle[:1], now),

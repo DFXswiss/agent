@@ -63,7 +63,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
 5. task `starting` → `working/starting`; task `working` (ADR-4581: a session of it works, a subagent of it starts or
-   an operation of a live session of it runs, `agent_hub.sessions.derive.works_sql`) → an operation of the task
+   an operation of a live session of it runs, `agent_hub.sessions.derive.works_sql`) → while nothing of it works and no
+   device it depends on is silent, a test in the queue for a machine → `working/test_wait`, else a subagent that waits
+   for its start or resumes → `working/subagent_wait` (ADR-4783); otherwise an operation of the task
    `accepted` or `executing` → `working/operation` - unless it only waits while a turn runs, which the record then
    names (ADR-4783) -, no session of depth 0 `working` but a subagent `working` or on its way to work →
    `working/subagents`, else `working/working`;
@@ -216,7 +218,17 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
         ),
         WORKING: (
             DESCENDING,
-            ("queued", "starting", "working", "operation", "subagents", "github_wait", "model_retry"),
+            (
+                "queued",
+                "starting",
+                "working",
+                "operation",
+                "subagents",
+                "github_wait",
+                "model_retry",
+                "test_wait",
+                "subagent_wait",
+            ),
         ),
         DONE: (DESCENDING, ("idle", "closed", "unstarted", *PULL_LACKS)),
     }
@@ -376,6 +388,10 @@ occasion of theirs notifies a person (`agent_hub.attention.store`), wakes an orc
 (`agent_hub.orchestration.events`) or closes the task (`agent_hub.tasks.completion`)."""
 PAUSED_REASONS = (QUOTA_WAIT[1], URGENCY_HOLD[1], *sorted(reason for _category, reason in QUIET_WAITS))
 """The `blocked` reasons of a task that goes on by itself: the situation and the state word `paused`."""
+TEST_WAIT: Outcome = (WORKING, "test_wait")
+"""Rule 5 (ADR-4783): nothing of the task works, and a test of it waits in the hub's queue for a machine."""
+SUBAGENT_WAIT: Outcome = (WORKING, "subagent_wait")
+"""Rule 5 (ADR-4783): nothing of the task works, and a subagent of it waits for its start or resumes."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -550,9 +566,10 @@ UNNAMED_REASONS = frozenset(
 )
 """The reasons that do not say why a task stands still (ADR-4783): with open work such a record is a standstill without
 a named reason. `working`, `operation` and `subagents` say that something works, so of a task of which nothing does they
-hide the cause (a helper that only waits for its start or for model quota, a test that waits for its machine); of a task
-of which something works they name it, and it stands nowhere (`Inputs.works`). A reason a later release adds counts as
-named unless it stands here."""
+hide the cause (a helper whose turn waits for model quota, an operation that waits for a check); a test that waits for
+its machine and a helper that waits for its start have a reason of their own (`TEST_WAIT`, `SUBAGENT_WAIT`). Of a task
+of which something works these three name it, and it stands nowhere (`Inputs.works`). A reason a later release adds
+counts as named unless it stands here."""
 
 
 def agent_state(category: str, reason: str) -> str:
@@ -747,6 +764,10 @@ class Inputs:
     run_untold: bool = False
     """A test of the task is `executing` and the hub never got a ticket for its place (`hub.work_start`): its runner
     carries it out by itself, so nobody can tell whether it waits or runs."""
+    test_waits: bool = False
+    """A test of the task is accepted or in the hub's queue, and no machine runs it."""
+    subagent_starts: bool = False
+    """A subagent of the task waits for its start, starts or resumes."""
 
     @property
     def works(self) -> bool:
@@ -797,6 +818,13 @@ def _last_turn(inputs: Inputs) -> Attention | None:
 
 
 def _working(inputs: Inputs) -> Attention:
+    """Rule 5 of a task `working`. While nothing of it works and nobody is silent, the record names what it waits for:
+    first the test, then the subagent."""
+    if not inputs.works and not inputs.run_untold and inputs.silent_since is None:
+        if inputs.test_waits:
+            return Attention(*TEST_WAIT)
+        if inputs.subagent_starts:
+            return Attention(*SUBAGENT_WAIT)
     if inputs.operation_running and (inputs.machine_runs or not inputs.turn_runs):
         return Attention(WORKING, "operation")
     if not inputs.main_working and inputs.subagent_working:
