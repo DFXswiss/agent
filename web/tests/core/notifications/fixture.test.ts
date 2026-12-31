@@ -41,6 +41,7 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['model.switched', 'notifications.text.model.switched', `/o/${O}/t/${T}`],
   ['agent.account_change', 'notifications.text.agent.passkey_removed', '/settings'],
   ['agent.account_change', 'notifications.text.agent.agent_paired_remote', '/settings'],
+  ['agent.account_change', 'notifications.text.agent.agent_act', '/settings'],
   ['operator.request', 'notifications.text.operator.credit_exhausted', '/settings'],
   ['support.release', 'notifications.text.support.release.read', `/o/${O}/w/${W}/settings`],
   ['support.release', 'notifications.text.support.release.revoke', `/o/${O}/w/${W}/settings`],

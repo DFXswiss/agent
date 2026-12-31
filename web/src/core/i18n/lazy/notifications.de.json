@@ -33,6 +33,7 @@
   "text.agent.invite_created": "Agent „{agent}“ hat eine Einladung erstellt",
   "text.agent.device_request": "Agent „{agent}“ hat eine Anfrage an ein Ausführungsgerät gesendet",
   "text.agent.agent_paired_remote": "Ein KI-Agent auf einem anderen Computer („{agent}“) wurde einer deiner Orchestratoren",
+  "text.agent.agent_act": "Agent „{agent}“ hat mit seinem eigenen Schlüssel etwas bestätigt, das sonst deinen Passkey braucht",
   "text.agent.unknown": "Agent „{agent}“ hat dein Konto geändert",
   "unnamed.agent": "unbekannt",
   "text.task.attention": "Task „{task}“ braucht deine Aufmerksamkeit",

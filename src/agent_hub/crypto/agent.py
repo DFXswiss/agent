@@ -69,6 +69,12 @@ The main orchestrator on platform hardware (ADR-082 sections 6 and 9.8, 11-agent
   the task owner's identity over the sealed handover `ct` (b64u); the runner checks it under the owner's key from its
   verified log before it passes the handover into the VM.
 
+An act an agent proves with its own key (ADR-4880):
+
+- `act_text`: `P || "agent-act\\0" || canonical({"act", "agent", "challenge", "content", "expires", "person", "target",
+  "v"})`, signed by an agent with full access where its person makes a gesture. `challenge` is the hub's, for one use;
+  `content` is the SHA-256 of what the act does exactly.
+
 The hub uses only `verify_pop`, `verify_text`, `verify_cert`, `claim_hash` and the format checks; sealing and opening
 belong to the browser and the agent tool (this module is the reference for the vectors).
 """
@@ -77,6 +83,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import unicodedata
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -113,6 +120,7 @@ LABEL_AGENT_ACCOUNT = b"agent-account\x00"
 LABEL_AGENT_RECOVER = b"agent-recover\x00"
 LABEL_AGENT_CERT = b"agent-cert\x00"
 LABEL_AGENT_USER = b"agent-user\x00"
+LABEL_AGENT_ACT = b"agent-act\x00"
 LABEL_ORCHESTRATOR_KEY = b"orchestrator-key\x00"
 LABEL_ORCHESTRATOR_HANDOVER = b"orchestrator-handover\x00"
 CERT_VERSION = 2
@@ -125,6 +133,11 @@ ACCESS_SESSION = "session"
 ACCESS = (ACCESS_FULL, ACCESS_SESSION)
 """The kinds of access a certificate of `CERT_VERSION_ACCESS` names."""
 MAX_GEN = 2**31 - 1
+ACT_VERSION = 1
+"""The version inside the statement of an act an agent proves with its own key (`act_text`, ADR-4880)."""
+CONTENT_BYTES = 32
+_ACT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_ACT_TARGET = re.compile(r"[!-~]{1,256}")
 SIGNATURE_BYTES = 64
 _PUB_KEYS = frozenset({"kem", "sig"})
 _USER_KEYS = frozenset({"cert", "kem", "sig"})
@@ -589,3 +602,26 @@ def orchestrator_handover_text(ct: object, pairing_id: object, session_id: objec
         "session": fields.uuid(session_id),
     }
     return P + LABEL_ORCHESTRATOR_HANDOVER + canonical(signed)
+
+
+def act_text(
+    *, act: object, agent_id: object, challenge: bytes, content: bytes, expires: object, person: object, target: object
+) -> bytes:
+    """The statement an agent with full access signs with its own key where a person makes a gesture (ADR-4880): the
+    act, its target, the SHA-256 of what it does exactly, the person, the agent, the hub's challenge and its end
+    (`header_invalid` for a malformed field)."""
+    if not isinstance(act, str) or _ACT_NAME.fullmatch(act) is None:
+        fail("header_invalid")
+    if not isinstance(target, str) or _ACT_TARGET.fullmatch(target) is None:
+        fail("header_invalid")
+    signed = {
+        "act": act,
+        "agent": fields.uuid(agent_id),
+        "challenge": b64u_encode(require_bytes(challenge, CHALLENGE_BYTES)),
+        "content": b64u_encode(require_bytes(content, CONTENT_BYTES)),
+        "expires": fields.time(expires),
+        "person": fields.uuid(person),
+        "target": target,
+        "v": ACT_VERSION,
+    }
+    return P + LABEL_AGENT_ACT + canonical(signed)

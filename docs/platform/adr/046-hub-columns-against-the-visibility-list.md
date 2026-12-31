@@ -63,7 +63,7 @@ Status: Accepted (2026-11-22)
     - `cost_*`, `charge_cover`, `credit_origin`, `referral*`, `subscription_tier_*`, `unheld_cost_hour` → **billing**.
     - `org_unique_name`, `org_current_name`, `org_access_totals`, `list_total`, `list_total_due` → **logs**: the public name an admin chose for the links of the organization (ADR-2813), and totals.
     - `push_key`, `push_subscription` → **notifications**: the hub's push key and the address of a browser's push service (ADR-456).
-    - `orchestrator_*` → **mainagents**; `mailbox_write`, `subscription_address*`, `org_rotation_record` → **credentials**; `step_confirmation` → **auth**.
+    - `orchestrator_*` → **mainagents**; `mailbox_write`, `subscription_address*`, `org_rotation_record` → **credentials**; `step_confirmation`, `agent_proof` → **auth**.
     - `automation_*` → **automations** (ADR-906 section 8); `board`, `board_column`, `board_column_status` → **workflows** (ADR-906 section 3).
     - `subscription_transfer`, `subscription_transfer_item` → **credentials**: a job that moves subscriptions between a person and an organization (ADR-1892); `subscription_transfer.filter` is the filter of the job as text in the clear, such as a mail domain.
     - `topic_move`, `topic_move_scan` → **workflows**: the move of a topic's tasks to another workflow.

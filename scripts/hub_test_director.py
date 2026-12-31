@@ -180,6 +180,7 @@ FEATURES = (
     "log.trust",
     "log.capacity",
     "log.agents_alongside",
+    "log.agent_access",
     "vm.choice",
     "github.identities",
     "subscriptions",

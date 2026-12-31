@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["agent_id", "uuid"],
+    ["user_id", "uuid"],
+    ["act", "text"],
+    ["target", "text"],
+    ["content_sha256", "bytea"],
+    ["challenge", "bytea"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["signed_at", "timestamp with time zone"],
+    ["signature", "text"],
+    ["acted_at", "timestamp with time zone"],
+    ["voided_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": ["the agent's own proofs in place of a passkey (ADR-4880, migration 20261231210000_agent_proof)"],
+    "writer": ["signed, acted on or voided, never deleted (E-66, migration 20261231210000_agent_proof)"]
+  }
+}

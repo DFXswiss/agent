@@ -43,13 +43,15 @@
 //   device that executes an orchestrator session over the fingerprint of the keys the session drew (ADR-082 §6.2).
 // - `orchestratorHandoverText`: `P || "orchestrator-handover\0" || canonical({"ct","pairing","session"})`, signed by
 //   the task owner's identity over the handover sealed to that session (`signText`, ADR-082 §9.8).
+// - `actText`: `P || "agent-act\0" || canonical({"act","agent","challenge","content","expires","person","target",
+//   "v"})`, signed by an agent with full access where its person makes a gesture (ADR-4880).
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, equalBytes } from '../encoding/bytes';
 import { bodyJson, canonical, parseJson } from '../encoding/json';
 import * as aead from './aead';
 import { bundlePlaintext, parseBundlePlaintext } from './bundle';
 import { CryptoError, type ErrorCode, fail } from './errors';
-import { b64uBytes, requireInt, requireKeys, uuid } from './fields';
+import { b64uBytes, requireInt, requireKeys, time, uuid } from './fields';
 import * as hpke from './hpke';
 import { hkdf, hkdfAesKey } from './kdf';
 import {
@@ -603,6 +605,39 @@ export function orchestratorHandoverText(ct: unknown, pairingId: unknown, sessio
   b64uDecode(ct);
   const fields = { ct: ct as string, pairing: uuid(pairingId), session: uuid(sessionId) };
   return concat(L.label(L.LABEL_ORCHESTRATOR_HANDOVER), canonical(fields));
+}
+
+/** The version inside the statement of an act an agent proves with its own key (ADR-4880). */
+export const ACT_VERSION = 1;
+const CONTENT_BYTES = 32;
+const ACT_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+const ACT_TARGET = /^[!-~]{1,256}$/;
+
+/** The fields of `actText`; `content` is the SHA-256 of what the act does exactly. */
+export interface ActFields {
+  readonly act: string;
+  readonly agentId: string;
+  readonly challenge: Uint8Array;
+  readonly content: Uint8Array;
+  readonly expires: string;
+  readonly person: string;
+  readonly target: string;
+}
+
+/** The statement an agent with full access signs with its own key where a person makes a gesture. */
+export function actText(f: ActFields): Uint8Array<ArrayBuffer> {
+  if (!ACT_NAME.test(f.act) || !ACT_TARGET.test(f.target)) fail('header_invalid');
+  const fields = {
+    act: f.act,
+    agent: uuid(f.agentId),
+    challenge: b64uEncode(requireRaw(f.challenge, CHALLENGE_BYTES)),
+    content: b64uEncode(requireRaw(f.content, CONTENT_BYTES)),
+    expires: time(f.expires),
+    person: uuid(f.person),
+    target: f.target,
+    v: ACT_VERSION,
+  };
+  return concat(L.label(L.LABEL_AGENT_ACT), canonical(fields));
 }
 
 /** The b64u Ed25519 signature of `key` over `text`. */
