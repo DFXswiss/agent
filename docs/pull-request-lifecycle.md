@@ -359,7 +359,7 @@ A bug fix or a switched feature is declared in the pull request's text (`Auto-me
 A rules pull request declares no class; the hub merges it on an admin's release of exactly its head ([Rules documents](a38.md#rules-documents)).
 Finished means, on exactly its current head: [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need) without an open merge blocker, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
 Those reviews name exactly that head; every check run and status of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails.
-A pull request that changes a rules document is finished for the merge only when it changes nothing else and an admin of the repository released exactly that head ([Rules documents](a38.md#rules-documents)); Ready does not wait for the release.
+A pull request that changes a rules document is finished for the merge only when it changes no file that is no rules document and an admin of the repository released exactly that head ([Rules documents](a38.md#rules-documents)); Ready does not wait for the release.
 The one exception to the head they name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the reviews name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
 A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
@@ -424,7 +424,7 @@ While it is off, the rules above hold as written.
 - **A pull request that changes a rules document waits for its release**, whichever way the hub was asked ([Rules documents](a38.md#rules-documents)).
   It waits `rules_release` until an admin of the repository releases exactly its head, and a new head needs a new release.
   With the release the hub merges it once every other condition holds, without a class or a merge order: the release lifts `not_admin` and `not_eligible` for that head and nothing else.
-  One that also changes any other file waits `rules_mixed` until it is split.
+  One that also changes a file that is no rules document waits `rules_mixed` until it is split.
 - **No merge ends in silence.**
   A refused or failed merge is told to the pull request's task with its reason, and the hub tries again on the next change that can fulfil the condition.
 
