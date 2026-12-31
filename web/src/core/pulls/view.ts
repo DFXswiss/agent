@@ -17,8 +17,8 @@
 //   read never replaces it: one that found an open link merged or closed, and any one of an unknown link, counts as no
 //   read, whichever view asked for it (`contradicts`);
 // - an end the live frame `pr_watch` brought after the row was loaded (`PullWatch.live`) shows at once over the state
-//   the row was loaded with (`open`, `unknown` or the other end), until the hub's next row of the link replaces both. It
-//   is no derivation: the hub stored this end and sent it later than the row, and the frame carries no stored state. An end
+//   the row was loaded with (`open` or `unknown`, and a merge also over `closed`; a stored merge is final), until the
+//   hub's next row of the link replaces both. It is no derivation: the hub stored this end and sent it later than the row, and the frame carries no stored state. An end
 //   the row was loaded with is no newer than its stored state, so a pull request opened again stays open;
 // - a link whose address does not open shows the same stored state and reason, without a link to GitHub, and is never
 //   read;
@@ -138,9 +138,9 @@ export function displayOf(
   // the hub's stored state wins: an answer that says something else counts as none
   const other = asked?.status === 'ready' && contradicts(asked.state, ended, stored);
   const status = other ? null : asked;
-  // the hub's newest word: an end that arrived after the row and says something else than its stored state
-  if (kept?.live === true && (ended === null ? stored !== null : kept.state !== ended.outcome))
-    return keptOf(kept, true, url, asked?.status === 'failed' ? asked.code : null);
+  // the hub's newest word: an end that arrived after the row; over a stored end only a merge, which is final
+  const newer = ended === null ? stored !== null : ended.outcome === 'closed' && kept?.state === 'merged';
+  if (kept?.live === true && newer) return keptOf(kept, true, url, asked?.status === 'failed' ? asked.code : null);
   // only a read that runs (another view may have asked for it) shows in place of a stored end or of the hub's word that
   // it knows no state; the merge state kept beside either never does
   if (status?.status === 'checking' && (ended !== null || stored?.state === 'unknown')) return { kind: 'checking' };

@@ -4005,7 +4005,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   A superseded answer counts as none, so a link opened again shows "Open" also while the platform still keeps its end.
   An ended link shows its stored end also over a superseded answer of that same end.
   The merge state kept beside a stored end or an unknown state never shows, also not while a read runs: the row then says that it is being checked.
-  An end (`merged`, `closed`) the frame brings after the row was loaded shows at once over the stored state of that row ("open", "unknown" or the other end), until the hub's next row of the link replaces both (`PullWatch.live`).
+  An end (`merged`, `closed`) the frame brings after the row was loaded shows at once over the stored state "open" or "unknown" of that row, until the hub's next row of the link replaces both (`PullWatch.live`).
+  Over a stored end only a merge does so, over "closed": a stored merge is final (contracts/changes/PULLS-LINK-STATES.md).
   It is a value the hub stored and sent, no derivation of the client: the frame carries no stored state, and only an end the row was loaded with is no newer than the stored state beside it.
   After such a frame the lists on the screen that hold the link are read again, as many pages as they hold, so the stored state follows (`core/pulls/queries.ts` `watchList`).
   They are read 12 s after the last such frame, once for all frames before and one list at a time, because the hub works the stored state out in a pass that follows the frame within 10 s (contracts/changes/PULLS-LINK-STATES.md).

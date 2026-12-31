@@ -692,7 +692,8 @@ describe('slice pulls', () => {
           send(store, 'clean', LAST);
         } else if (live !== null) send(store, live);
         if (status !== null) setStatuses(store, WGID, [['org/repo#4', status]]);
-        const end = live === 'reopened' ? null : live;
+        // a merge is final: no later end replaces a stored one
+        const end = live === 'reopened' || (stored === 'merged' && live === 'closed') ? null : live;
         // a read that runs says so in place of an end or an unknown state, and names no other state
         const runs = read === 'checking' && stored !== 'open' && (end === null || end === stored);
         const state = runs ? 'checking' : (end ?? stored);
