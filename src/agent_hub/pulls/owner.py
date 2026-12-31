@@ -62,7 +62,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.pulls import overview as pull_overview
 from agent_hub.pulls import review_source, skips
-from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES
+from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES, refusal
 from agent_hub.release import exception
 
 Connection = psycopg.Connection[Any]
@@ -257,7 +257,7 @@ def _list_state(row: Sequence[Any]) -> tuple[str, str | None]:
         return ("none" if blob is None else "gone"), None
     if seen == blob:
         return "current", None
-    return ("refused", str(refused)) if seen == refused_sha else ("waiting", None)
+    return ("refused", str(refused)) if refusal(row[2], seen) == refused_sha else ("waiting", None)
 
 
 def _list(row: Sequence[Any] | None, listed: bool) -> dict[str, Any]:

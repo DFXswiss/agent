@@ -1024,7 +1024,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, rank, estimate, local-state
   - Where: `src/agent_runner/model/operator.py` `bind` (443)
-  - Decides: the choice of the pool entry (the subscription with the most free quota) is made by the hub (ADR-818, `agent_hub.models.access`); the device only binds the session to the entry the hub ordered and estimates nothing.
+  - Decides: the choice of the pool entry (rule [E-73](KONZEPT.md#e-73)) is made by the hub (ADR-818, `agent_hub.models.access`); the device only binds the session to the entry the hub ordered and estimates nothing.
   - Package: WP-SUB
 - ID: MQ-26
   - Risk: high

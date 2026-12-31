@@ -687,6 +687,20 @@ def _changes(before: dict[str, Any] | None, after: dict[str, Any]) -> list[tuple
     return found
 
 
+READS = ("read", "reconcile")
+"""The writers of a row of `hub.core_pull` that asked GitHub: `read_at` of such a row is when that read began."""
+
+
+def read_at(connection: Any, repo_id: UUID, number: int) -> datetime | None:
+    """When the read of GitHub began whose answer the pull request's row holds; None for a row a delivery wrote since
+    and without one. By the key of the row."""
+    row = connection.execute(
+        "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = %s AND written_by = ANY(%s)",
+        (repo_id, number, list(READS)),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     row = connection.execute(
         f"SELECT {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR UPDATE",
@@ -783,9 +797,12 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
-    taken before the row's (`tasks.lock_claims`)."""
+    taken before the row's (`tasks.lock_claims`). `now` is when the read began: a read that began before the one the
+    row holds writes nothing, since the reader beside this one asked GitHub later (`reader.Reader.beside`, ADR-4716)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
+    if before is not None and before["written_by"] in READS and before["read_at"] > now:
+        return Written(False, False)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
     if context.records_decide:
