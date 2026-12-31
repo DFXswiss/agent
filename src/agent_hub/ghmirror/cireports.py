@@ -27,7 +27,7 @@ the controller runs (`age`) and its creations without an answer (`creations`), a
 |---|---|
 | `adopt` | takes `run` as the check run of that creation |
 | `wait` | creates nothing and asks again |
-| `create` | may send the creation once more; `reason` `absent`: the record proves it made none; `unproven`: it does not |
+| `create` | may send it once more; `reason` `absent`: the record proves that it made none; `unproven`: it does not |
 | `stop` | does not send this report again; the hub still looks for its run |
 | `done` | looks for the run of that creation no more |
 
@@ -252,20 +252,19 @@ def decide(asked: Asked, heard: Heard, found: Record, now: datetime) -> tuple[st
             return "adopt", number, None
     if heard.granted > asked.attempts:
         return "create", None, heard.reason
-    if proven:
-        return "create", None, "absent"
+    if proven or (waited >= GIVEN_UP and heard.unproven_at is None):
+        return "create", None, "absent" if proven else "unproven"
     if waited < GIVEN_UP:
         return "wait", None, None
-    if heard.unproven_at is None:
-        return "create", None, "unproven"
     return ("done" if waited >= LATE else "stop"), None, None
 
 
 def _hear(
-    connection: psycopg.Connection[Any], device: UUID, repo: str, sha: str, asked: Sequence[Asked], now: datetime
+    connection: psycopg.Connection[Any], device: UUID, commit: tuple[str, str], asked: Sequence[Asked], now: datetime
 ) -> dict[UUID, Heard]:
     """Keep the creations of the question and lock their rows; an ID that stands for another creation, or for one of
     another device, is `409 id_conflict`."""
+    repo, sha = commit
     named = {
         "device": device,
         "repo": repo,
@@ -299,7 +298,7 @@ def judged(
     caller's transaction: the rows of the creations are locked before the mirror is read, so what is decided is
     decided on a record that is no older."""
     repo, sha = commit
-    kept = _hear(connection, device, repo, sha, creations, now) if creations else {}
+    kept = _hear(connection, device, commit, creations, now) if creations else {}
     found = record(connection, repo, sha, orgs, now, enabled=enabled)
     decisions, granted = list[dict[str, Any]](), list[tuple[UUID, str]]()
     for one in creations:

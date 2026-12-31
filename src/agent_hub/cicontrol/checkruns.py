@@ -242,8 +242,8 @@ def unseen(words: Words, newest: Run | None) -> datetime | None:
     A check run of a check shows the start before its own creation, one that says the check waits shows none. Nor does
     the first one of the aggregate while it waits: a check may have begun between the read of the pass that made it and
     its creation. A later one of the aggregate that waits was asked for, by its row, before that read (`_create`), so
-    such a start is later than it. The aggregate runs on while one of its checks follows the other, so an unfinished one that runs shows
-    every start, and one that ended every start up to its end."""
+    such a start is later than it. The aggregate runs on while one of its checks follows the other, so an unfinished one
+    that runs shows every start, and one that ended every start up to its end."""
     if newest is None or newest.ident is None or (newest.phase == QUEUED and newest.n == 1):
         return min(words.starts, default=None)
     since = newest.asked_at

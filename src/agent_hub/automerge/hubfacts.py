@@ -3007,9 +3007,9 @@ async def build(
             "merge_methods": await merge_methods(read, repo, base_ref),
             "light_missing": light_missing,
             "red_checks": red,
+            **_migrations_shown({**facts, "migration_files": migration_files}),
         }
     )
-    facts.update(_migrations_shown(facts))
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
     await _still(
         read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, tip=tip, definition=definition,

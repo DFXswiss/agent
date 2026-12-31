@@ -22,7 +22,6 @@ import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any, Protocol
 
 from agent_runner.ci.check_runs import PHASES
@@ -93,9 +92,7 @@ def _told(listed: object) -> dict[str, Decision]:
     found: dict[str, Decision] = {}
     for item in listed if isinstance(listed, list) else []:
         data = item if isinstance(item, Mapping) else {}
-        ident, attempts, what, run, reason = (
-            data.get(key) for key in ("id", "attempts", "decision", "run", "reason")
-        )
+        ident, attempts, what, run, reason = (data.get(key) for key in ("id", "attempts", "decision", "run", "reason"))
         if isinstance(ident, str) and type(attempts) is int and isinstance(what, str):
             named = run if type(run) is int else None
             found[ident] = Decision(attempts, what, named, reason if isinstance(reason, str) else None)
