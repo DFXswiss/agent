@@ -126,6 +126,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 - A check event other than a completed check suite reads a pull request only when the rollup the hub recomputed changed (for example the first failure), and at most once per 30 seconds per pull request.
 - `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch gets `mergeable_current` false (its last known `mergeable` and `mergeable_for` stay) and is read in batches (GitHub computes the merge state again after a move of the base).
   Since #4601 the open pull requests into a branch the hub does not list are marked and read likewise, and so are those into a listed branch the reconciliation finds at another head than the kept one.
+  Since #4721 an answer on the merge state the base moved under is not written as current but read again ([ADR-3826](3826-the-hub-judges-the-database-change-notice.md), third amendment).
 - `push` to another branch: the pull requests with that head branch are read.
 - `issues`: the repository's count of open issues is read.
 
@@ -136,7 +137,7 @@ Amended on 2026-12-30 by [E-105](../KONZEPT.md#e-105): the webhook deliveries ha
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
-Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-31: [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) runs the reconciliation in the job `pulls.reconcile`, apart from the job `pulls.read`, which it was a step of from 2026-12-22 on, in the mirror process or in a lane of the hub, under the same rate budget.
 Amended on 2026-12-26: [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) adds the job `pulls.ready`, which builds the facts a merge waits for beside the reader, under the same rate guard.
 Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
 It also proposes that a lost delivery is found on GitHub's list of deliveries within 30 seconds of GitHub listing it and that this reconciliation becomes the anchor of its section 7.
@@ -246,6 +247,7 @@ The stored flag is `merge_ready`, and its count is `merge_ready`; there is no ot
 Since [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) the waiver of `one_review_authors` lets no pull request merge: every merge needs Review 1 and a defect-free Review 2 of the merged head.
 Since #2451 `merge_ready` takes that same rule, so no page or answer shows a pull request ready to merge that the merge refuses for its reviews; the waiver stays the Ready rule's alone (ADR-1153 decision 1).
 Changed on 2026-12-30: which reviews Ready and a merge need, and who still reads `one_review_authors`, is in `docs/a38.md`, "Which reviews Ready and a merge need", alone; `merge_ready` keeps asking for both reviews.
+Changed by #4602: the column keeps these facts, and a read answers `merge_ready`, its class and its count only while the hub's stored merge decision holds nothing; `merge_hold` names the condition otherwise ([ADR-1869](1869-e93-agent-db-authority-implementation.md) section 7).
 A row the reader wrote under the waiver before differs from what its facts give and is read again at the next reconciliation (`agent_hub.pulls.reader._differs`).
 A `core_pull` row whose review counts nobody read after the merge (one written only from the merge's delivery) is written with `written_by` `delivery`, and the reader writes it again once it read the review comments of the merged head (ADR-1153, decision point 4).
 
@@ -293,6 +295,7 @@ Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repo
 - The prefix's lock is one of 256 in all (`hub.core_pull_title_lock`, the hash of the organization and the prefix together modulo 256), which the triggers and `tasks.lock_claims` take alike: a transaction that writes many tasks or titles holds at most 256 of them, whatever the number of organizations, never one per task, and two prefixes of one bucket only wait for each other.
 - A backup restore, alone on the database, takes no prefix lock, as it takes no task lock.
 - The sync of the list takes the locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`sync.write_list`), as a close takes them, so the two never wait for each other.
+  Since 2026-12-31 it locks the organization's rows of `core_repo` before them ([ADR-3826](3826-the-hub-judges-the-database-change-notice.md), third amendment).
 - The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
 - For the same reason a change of it alone moves no `changed_at` (ADR-1316 P5, `hub.core_pull_changed()`), the back-fill included; a changed title still does.
 - `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.

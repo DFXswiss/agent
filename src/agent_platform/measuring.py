@@ -3,11 +3,12 @@
 - `measure start --org ORG [--repo <owner/name>|<alias>]`: an org admin starts a run of one repository or of every
   measured one; `joined` true names the run that was under way already.
 - `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest]`: the newest runs with
-  their state and the counts of their VMs and rows, and the repositories a run can be started for; `next_before` is the
-  `--before` of the next page. `nights` are the nights in which a measured repository got no run, the newest first or in
-  the order of `--nights-sort`, each with its `reason`; `next_nights_before` is the `--nights-before` of their next
-  page, which needs the same `--nights-sort` as the page before. `note` says that no run starts while the
-  organization has measured repositories and no setting.
+  their state and the counts of their VMs and rows, and the repositories a run can be started for; `stands` of a run
+  that makes no progress says since when (`since`), when the hub noticed (`at`) and why as of that time (`reason`),
+  else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in which a measured
+  repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
+  `next_nights_before` is the `--nights-before` of their next page, which needs the same `--nights-sort` as the page
+  before. `note` says that no run starts while the organization has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.
@@ -131,7 +132,7 @@ def register(tree: Tree) -> None:
         lambda account, args, context: runs(account, args.org, args.before, args.nights_before, args.nights_sort),
         "the measuring runs with state and counts, the nights without one, and the repositories that can be measured",
         example="agent-platform measure list --org <org_id>",
-        words="messläufe messlauf stand fortschritt ergebnis nacht ohne grund measuring runs progress result night",
+        words="messläufe messlauf stand stillstand ergebnis nacht ohne grund measuring runs progress standstill night",
         then="agent-platform measure stop --org <org_id> <run_id>",
     )
     sub.add_argument("--org", required=True)

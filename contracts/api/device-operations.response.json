@@ -608,6 +608,46 @@
               "additionalProperties": false
             }
           ]
+        },
+        "rules_release": {
+          "description": "github.release_rules (ADR-4767): the stored release, or the error it was refused with; a repetition answers the kept release and writes nothing; the executor returns it as the result, or fails with its error",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_github_release_rules"
+            },
+            {
+              "type": "object",
+              "description": "why no release was stored: the pull request, its head, the person's GitHub account or their right in the repository; first_refused when a repeated registration finds none",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "const": "params_invalid"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "pull_unknown",
+                    "several_orgs",
+                    "not_open",
+                    "stale_head",
+                    "account_unknown",
+                    "account_unconfirmed",
+                    "right_unread",
+                    "right_missing",
+                    "facts_missing",
+                    "rules_mixed",
+                    "rules_unchanged",
+                    "first_refused"
+                  ]
+                }
+              },
+              "required": [
+                "error",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [
@@ -717,7 +757,7 @@
         },
         "rerun_target": {
           "type": "object",
-          "description": "github.rerun rejected rights_denied by check H4d (ADR-3800, rule E-76): the reason, so the session reads its sentence - fork, release_event, tag, unknown (neither the facts nor the deliveries the hub keeps prove that it is a branch's run and no release), release_branch (a release branch of the task's organization, which is a setting and holds every branch while it is missing, or a name that holds a word of the hard deny), release_workflow (a run of any event but push whose workflow file the hard deny holds), coordinated (a run that is not of a pull request of the task in a repository the hub coordinates); on a repetition absent when the facts would pass now",
+          "description": "github.rerun rejected rights_denied by check H4d (ADR-3800, rule E-76): the reason, so the session reads its sentence - fork, release_event, tag, unknown (neither the facts nor the deliveries the hub keeps prove that it is a branch's run and no release), release_branch (a release branch of the task's organization, which is a setting and holds every branch while it is missing, or a name that holds a word of the hard deny), release_workflow (a run of any event but push whose workflow file the hard deny holds), coordinated (a run that is not of a pull request of the task in a repository the hub coordinates), heavy_workflow (a run whose workflow file did heavy work in the CI, also one of the task's own pull request; only to a device whose runner announced rerun.heavy, contracts/changes/RERUN-HEAVY.md); on a repetition absent when the facts would pass now",
           "properties": {
             "refused": {
               "type": "string",
@@ -728,7 +768,8 @@
                 "unknown",
                 "release_branch",
                 "release_workflow",
-                "coordinated"
+                "coordinated",
+                "heavy_workflow"
               ]
             }
           },

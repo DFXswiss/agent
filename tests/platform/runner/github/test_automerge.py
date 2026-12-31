@@ -1485,6 +1485,8 @@ def test_the_device_carries_out_no_ready() -> None:
     text = automerge.tell_text({"event": "not_ready", "code": "upstream_error", "head_sha": "a" * 40}, "o/r", 5)
     assert text is not None
     assert "still a draft" in text
+    # a Ready the session asked for itself, because the hub takes such a draft out of no draft, is not repeated by it
+    assert "the hub does not repeat it: mark it ready once more" in text
     # the hub stopped asking for the head's Ready, or has no writer for the organization: a person marks it ready
     stopped = {"event": "not_ready", "reason": "stopped", "code": "upstream_error", "head_sha": "a" * 40}
     writer = {"event": "not_ready", "reason": "ready_writer_unavailable", "code": None, "head_sha": "a" * 40}
@@ -1623,6 +1625,8 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "pr_text",
         "merge_criteria",
         "protected_path",
+        "rules_mixed",
+        "rules_release",
         "merge_method",
     }
     assert set(automerge.REASON_TEXTS) == told

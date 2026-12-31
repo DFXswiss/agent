@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner answers a subagent.request that waits for the hub's access decision with a bare pending, and names that wait of a child as one for a device"}

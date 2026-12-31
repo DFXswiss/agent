@@ -2,13 +2,14 @@
 
 Status: Proposed (2026-12-30).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 5 for a task that works for a subagent on its way or an operation of a resting session, rule 6 with the reason `blocked/model_refused`).
+Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (2026-12-31): the hub writes the wake after an operation, also for one of an ended session, and ends an operation that stays `executing` for too long.
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): a wait is not work, so parts of sections 1 and 2 no longer hold as a rule ([amendment below](#amendment-of-2026-12-31-a-wait-is-not-work-e-106)).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6) (the state of a task is transparent), [E-89](../KONZEPT.md#e-89) (the runner version, section 4)
 - Deviates from DESIGN.md: no
 - Summary: The hub stores a task as `working` as long as a session of it works, a subagent of it starts or resumes, or an operation of a live session of it runs, and as `idle` only when nothing of it works and nothing pending wakes it.
   A turn the model provider refused leaves the task `idle` with the class of the refusal as `state_reason` and the time of the stop as `state_at`, and the attention record names it as `blocked/model_refused` once the platform continues nothing by itself.
-  There is no feature switch, no migration and no new field of the Agent API.
+  There is no feature switch and no migration, and the Agent API gets one optional field, the `retry_at` of `GET /v1/tasks/{task}` (section 2).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -33,7 +34,7 @@ What the platform does after a refusal (unchanged by this decision):
 
 - The runner continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes.
 - After a rate limit it then keeps probing for about eight days; after an overload or a server error it gives up after the third attempt, and nothing continues the turn.
-- It never continues a turn ended by a refused sign-in, a billing refusal or another class.
+- It never continues a turn ended by a billing refusal or another class, and one ended by a refused sign-in only in a subagent (since #4729; before, in no session).
 - Apart from the runner, the hub's supervision (ADR-1490) wakes a task whose turn ended so once after 120 seconds, and at most twice under one input of a person, but only while a pull request the task changed lacks a clean review of its head.
 - A session that got no model access at its start fails with `model_access_unavailable`; the hub continues its task only when the owner stores an access, never by time.
 
@@ -42,12 +43,16 @@ What the platform does after a refusal (unchanged by this decision):
 ### 1. One derivation of "the task works"
 
 - A task works (`agent_hub.sessions.derive.works_sql`) while a session of it is `working`, while a subagent of it is in a start-up state or `resuming`, or while an operation of it is `accepted` or `executing` and the session that requested it has not ended.
-- An operation of an ended session wakes nobody and does not count.
+- An operation of an ended session does not count; its end is told to the task's next main session (ADR-4685).
 - Neither does anything of a session whose device failed (`session.interrupted_at`, ADR-087): its operations stay `executing` because nothing reports their end, and the task shows the failure (`scheduling` with `device_failed`, record `blocked/device_failed`) as before.
 - An operation counts neither while the device of its session is offline or retired, since a resting session there is never interrupted and the device cannot wake it, nor while a live main session of the task is interrupted.
 - The hub derives the state at a write of a session or an operation of the task.
   A device that goes away, returns or is retired writes neither, so the subscriber of the signals `device.presence` and `device.retired` derives the tasks with a running operation of a session on that device at once (`agent_hub.sessions.signals.follow_device`); no reader waits for an interval.
-  Beside that path the job of the operations compares, every 30 seconds, the stored states of the tasks with a running operation with the derivation, logs each task it still finds as a defect of the event path (`agent_task_state_lagging_total`) and derives it again, at most ten per pass (`agent_hub.operations.jobs.settle_lagging`).
+  A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` as well (`agent_hub.stream.presence.heartbeat`), since it changes what the derivation reads.
+  Only a connect through a hub process of an older release leaves such a time: the sweep that marks a device offline also ends the row of its connection, and a heartbeat of an ended connection returns before it clears anything.
+  Signals of one device that arrive while its work still waits in the queue are one work, and a batch that fails is logged (`sessions.follow_device_failed`) while the batches after it still run.
+  Beside that path the job of the operations compares, every 30 seconds, the stored states of the tasks with a running operation with the derivation and derives at most ten of them again per pass (`agent_hub.operations.jobs.settle_lagging`); more than ten lagging tasks therefore take several passes, and so does a pass that finds the audit lock held.
+  It logs a task as a defect of the event path (`agent_task_state_lagging_total`) only when it really corrected it: once, after its transaction ended and the audit lock is free, and never a task that an event settled between the search and the lock.
 - The stored `hub.task.state` is `working` then, whatever the main session's state; `idle` without a reason therefore means that nothing works and nothing pending wakes the task.
 - The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner, which the attention record and the CLI's `stop.continues` say (section 2).
 - It stays `idle` and not `working`, because a continuation after a rate limit can be due for days while nothing runs.
@@ -61,25 +66,42 @@ What the platform does after a refusal (unchanged by this decision):
 
 - The runner reports the class of the refusal as the reason of the session's `idle` transition: `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` (`agent_runner.sessions.journal.MODEL_STOPS`).
 - The session row carries the reason while it is `idle`, and the transition keeps it with its time.
+  The row keeps the reason through every state between the refused turn and the next one that is reported without a reason of its own: `idle`, `suspended` and `resuming` (`agent_hub.sessions.transitions._STOP_KEPT`).
+  The hub reads the newest of the session's `working` transitions and its `idle` ones with a stop over the session's whole history when it writes the row, in the one statement that writes the rows of all transitions of a report, so the row answers whether the session's last turn was refused, and its reader does not depend on the transitions an answer serves.
+  A transition to `working` ends the stop, and so does the end of the session: `stopping`, `stopped` and `failed` name the reason of the end, or none.
+  A state reported with a reason of its own names that reason while it lasts: a pause for model quota, credit or the cost bound, whose readers at the hub need it on the row, and the wake of a resume; the stop is back on the row with the next state reported without one.
+  The session row has no time of its own for the stop; the time stays the `state_at` of the task.
+  What a reason on a suspended or resuming row means for its readers: the hub's readers of a session's reason compare it with the reasons they know (a quota, credit or budget pause, a failure), so a stop changes none of them, and the task and its attention record read the transitions.
+  The status of a hosted orchestrator names the reason of a pause and therefore leaves a stop out (`agent_hub.agents.hosted`), and the web client shows a session's reason only for the reasons it knows.
 - For the task the hub reads the transitions, not the session row: of each resting session the newest of a `working` transition and such an `idle` one decides, so a suspension keeps the stop and the next turn that works clears it (`model_stop_sql`).
 - An `idle` task carries the newest such stop of its sessions as `state_reason`, and `state_at` is the time the hub received the stop, also when the task comes back to it after a pause and a resume without a turn.
   When the stop that gave the time no longer holds while an older one of the same class does (the session of the newer one ended), `state_at` follows the stop that holds, and so does the `since` of the record.
 - The runner reports the `idle` transition before the wait of its continuation, maybe in a later push.
   For 60 seconds after a rate limit, an overload or a server error the hub therefore expects that report: the record is `working/model_retry` with the end of that time as `wait_until`, and the job of the timed records derives it again then.
-  A refused sign-in and a billing refusal are never continued and are `blocked/model_refused` at once.
+  The hub expects it after a refused sign-in as well while a subagent of the task rests with that stop, since the runner continues a subagent's turn after one (#4729).
+  A main session's refused sign-in and a billing refusal are never continued and are `blocked/model_refused` at once.
 - The attention record is `working/model_retry` (state word `paused`, `wait_until`) while a continuation of the runner is due, as before, and `blocked/model_refused` (state word `failed`) once nothing continues the turn.
 - `blocked/model_refused` is a notification occasion like every record of `blocked`, and the task page shows it with its time.
 - The `since` of that record is the time of the stop (the task's `state_at`), not the time the wait for the runner's report ended or the task came back to the stop after a pause (`agent_hub.attention.store._next`).
 - A session without model access stays as it was: the task is `failed` with `model_access_unavailable` and the record `blocked/model_access_missing`.
 - The CLI names all of them in one field `stop` of `task show` and `task wait`: `{reason, at, retry_at, continues}`.
 - `stop.continues` is true while the attention record of the refused task is of the category `working`: a continuation of the runner (`model_retry`, with `retry_at`) or a wait for GitHub the platform ends by itself in front of it (`github_wait`).
-  A record of another category - a question, a decision, a quota wait - continues nothing by itself and gives false.
+- It is also true while a continuation the runner scheduled is due behind a record that outranks `working/model_retry`, such as a quota wait or an operation that waits for a person: such a record carries no time of the continuation.
+  The hub therefore serves that time apart from the record, as `retry_at` of `GET /v1/tasks/{task}`: the earliest future `retry_wait_until` of the task's live sessions by the hub's clock, read with one statement per request over all sessions of the task and with the expression the attention derivation uses (`agent_hub.sessions.derive.retry_until_sql`).
+  `stop.retry_at` is the `wait_until` of a record `model_retry`, and else that field.
+  A record of another category without such a time continues nothing by itself and gives false.
 - `task wait` goes on while such a continuation is due and returns at once for a stop nothing continues.
-  It skips the wait for the turn's final message only when the main session's own turn was refused, which it reads from the session row or, after a pause and a resume without a turn, from the session's transitions.
+  It skips the wait for the turn's final message only when the main session's own turn was refused, which it reads from the session row.
+  The served transitions of the session, of which the hub serves the newest 100, decide in exactly three cases, in which the row names something else.
+  The first is a main session suspended with a reason of its own after the refused turn (model quota, credit, the cost bound), for as long as that pause lasts.
+  The second is a main session that is `resuming` with a wake reason (`terminal_wake`, `telegram_wake`, `platform_wake`): its row names that reason until its next `idle`.
+  The third is a row a hub before the kept reason wrote, which the next transition of the session repairs.
+  A stop older than the served transitions is not seen in these three cases.
+  `task wait` then waits the 300 seconds of the grace for the turn's final message (`ANSWER_GRACE_S`) instead of returning at once, and its answer says `timed_out` true.
 
 ### 3. No automatic continuation is added
 
-- The classes the runner gives up on are those where a blind repetition costs money or cannot help (a refused sign-in, a billing refusal) or where three attempts already failed.
+- The classes the runner gives up on are those where a blind repetition costs money or cannot help (a main session's refused sign-in, a billing refusal) or where three attempts already failed.
 - A continuation by the hub would need a new wake of a resting session with its own bounds, which is a decision of its own and not part of this one.
 
 ### 4. Runner version
@@ -99,7 +121,7 @@ What the platform does after a refusal (unchanged by this decision):
 - The hub's own merge (`agent_hub/automerge`) reads of `task.state` only whether the task is closed, which this decision does not change, and no attention record.
 - `agent_hub/earlystop/store.py` `_session_reason`: the check of a turn that ended early answers `paused` for a turn whose `idle` transition carries a reason; a stop by the model provider counts as no such reason there, so the check judges a refused turn as it did while that turn had no reason.
 - `agent_hub/failover/sweep.py`: unchanged; a session it marks interrupted counts in nothing of the derivation, so its task still becomes `scheduling` with `device_failed` while an operation of it stays `executing`.
-- The wake of a main session after a subagent or an operation ended is the runner's and does not read `task.state`.
+- The wake of a main session after a subagent's turn is the runner's, the one after an operation also the hub's (ADR-4685); neither reads whether the task works.
 - `agent_platform/tasks.py` `task_wait`: it settles on the task state as before, so it now waits through subagents on their way and running operations without a change of its own.
 - `web/src/ui/task-tabs/details/DetailsTab.tsx` and `consumption/ConsumptionTab.tsx` refresh the consumption while `row.state` is `working`: they now also refresh while only an operation or a starting subagent runs.
 
@@ -108,14 +130,39 @@ What the platform does after a refusal (unchanged by this decision):
 - `refresh_task` reads whether the task works and its stop in one statement, however many sessions the task has; before it read one `EXISTS`.
 - A registration, a reported step and an expiry of an operation add one statement (`settle`), which replaces nothing but precedes the refresh of the attention record they made before.
 - The statement reads the sessions of the task by the indexes of `hub.session` that lead with `task_id`, their transitions by the primary key from the newest, and the running operations by the partial index `operation_task_running`.
-- The subscriber of the device signals runs on the notification worker, outside every request: one statement reads the tasks from the running operations to their sessions, and they are settled ten per transaction under the audit lock.
+- The subscriber of the device signals runs on the notification worker, outside every request: one statement reads the tasks from the running operations (`operation_task_running`) to their sessions by the primary key, never from all sessions the device ever had, and they are settled ten per transaction under the audit lock.
 - The job's search for lagging tasks is one statement per pass outside every request: it starts from the running operations (`operation_task_running`) and evaluates the derivation once per task that has one.
-- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends; the hub expires `accepted` operations only.
+- Both statements and the time a batch of ten holds the audit lock are measured at volume, with their plans checked (`tests/platform/hub/operations/test_task_state_timing.py`; the works `taskstate.lagging`, `taskstate.device_tasks` and `taskstate.settle_batch` of the list of the response times).
+- `GET /v1/tasks/{task}` gets one statement, the aggregate of `retry_at` over the sessions of the task by the index `session_task`; a write of session transitions reads, per session that returns to `idle` without a reason, the newest deciding transition by the primary key from the newest.
+- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends or the hub ends the operation, 4 hours after its start, 10 hours for a test run and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685, not for a task whose working mode has a driver of its own).
 
 ## Rollout
 
 - The hub and the runner are released together or the hub first; the CLI names `stop` as soon as it is released.
 - No migration and no backfill: a task stored `idle` with a running operation becomes `working` at the next step of that operation, the next transition of one of its sessions or a pass of the job of the operations, ten tasks per pass, each logged once.
+- The first passes after the release therefore change stored states: every task stored `idle` that has an operation in `accepted` or `executing` of a live session on an online device turns `working`, ten per pass of 30 seconds, each with a line `agent_task_state_lagging_total`.
+  That includes an operation that never ended and stays `executing` (Bounds): its task stays `working` until its session ends.
+- How many tasks that are is not known: the pull requests of this decision were written without access to the production database of the hub, so nobody counted them.
+  An operator counts them before the release with this statement, which reads the stored state and the same conditions as the derivation for an operation:
+
+  ```sql
+  SELECT count(DISTINCT t.id) AS tasks, count(*) AS operations, min(o.created_at) AS oldest
+    FROM hub.operation o
+    JOIN hub.task t ON t.id = o.task_id
+    JOIN hub.session r ON r.id = o.session_id
+   WHERE o.state IN ('accepted', 'executing')
+     AND t.state = 'idle'
+     AND r.state NOT IN ('stopped', 'failed')
+     AND NOT (r.interrupted_at IS NOT NULL
+              AND (r.interruption_ended_at IS NULL OR r.interruption_ended_at < r.interrupted_at))
+     AND NOT EXISTS (SELECT 1 FROM hub.device d
+                      WHERE d.id = r.device_id
+                        AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL));
+  ```
+
+  `tasks` divided by ten is the number of passes until all of them are derived, and `oldest` shows whether operations that never ended are among them.
+  The statement counts an operation of a live session without a device as the derivation does: only a device that is offline or retired takes an operation out.
+  The count is an upper bound by one condition the statement leaves out: a task whose live main session is interrupted does not turn.
 
 ## Amendment of 2026-12-31: a wait is not work ([E-106](../KONZEPT.md#e-106))
 

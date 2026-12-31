@@ -1716,14 +1716,15 @@
     },
     "operation_waiting": {
       "type": "object",
-      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is low or used up; checked again at until, when the operation goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); github_unavailable: GitHub did not answer properly, checked again at until; vm_room (VM-ROOM-WAITING): the start of the operation's VM waits for room, message names the hub's reason with its figures, or for a test run the hub places itself what the run needs; the platform asks again by itself and ends the wait at until at the latest when no room came free, a time a rollout moves. message is the platform's own sentence, never text of a session",
+      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is low or used up; checked again at until, when the operation goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); github_unavailable: GitHub did not answer properly, checked again at until; vm_room (VM-ROOM-WAITING): the start of the operation's VM waits for room, message names the hub's reason with its figures, or for a test run the hub places itself what the run needs; the platform asks again by itself and ends the wait at until at the latest when no room came free, a time a rollout moves; subagent_start (SUBAGENT-START-WAITING): the subagent a subagent.request asked for does not run yet, message says why, and until is the platform's next look, which moves with every answer. message is the platform's own sentence, never text of a session",
       "properties": {
         "reason": {
           "type": "string",
           "enum": [
             "github_quota",
             "github_unavailable",
-            "vm_room"
+            "vm_room",
+            "subagent_start"
           ]
         },
         "until": {

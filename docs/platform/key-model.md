@@ -1503,6 +1503,11 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-108](KONZEPT.md#e-108)
+  - Bearing on the key model: A pull request that changes a rules document needs an admin's release of exactly its head: a rule on a condition of a merge, not on keys.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

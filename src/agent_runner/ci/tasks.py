@@ -25,9 +25,11 @@ pull requests other devices' sessions created are attributed too (spec 16 sectio
 reports as events `ci.check` of the owner's session through the device's outbox (`emit`, ADR-691).
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
-a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area
-leaves its checks, their VMs and their jobs to the next start, which takes them up before it serves the socket
-(`Area.close`, `Area.take_up`); a check that could not be kept is ended and its VM deleted.
+a log line and the task ends too. The socket lives while the daemon runs, in a thread beside the daemon's main loop
+(`ci.beside`), so a busy loop does not keep the controller from its answers about Review 1 and the hub's starts; at
+shutdown the server closes and the area leaves its checks, their VMs and their jobs to the next start, which takes them
+up before it serves the socket (`Area.close`, `Area.take_up`); a check that could not be kept is ended and its VM
+deleted.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.ci.area import REPORT_KIND, Area, Owner, bearer
-from agent_runner.ci.link import serve
+from agent_runner.ci.beside import answers, serve
 from agent_runner.ci.links import HubPulls
 from agent_runner.ci.placed import Placer, keys_of
 from agent_runner.ci.reports import HubReports
@@ -53,6 +55,7 @@ from agent_runner.workvm.service import browsers_of, kept_files, workvms_for
 
 AREA_FILE = Path("ci") / "area.json"
 Emit = Callable[[Owner, str, Mapping[str, Any]], Awaitable[None]]
+Releases = Callable[[Owner, tuple[str, int], str], Awaitable[str | None]]
 AREA_ATTRIBUTE = "ci_area"
 """The daemon context's attribute that holds the running `Area` (None while the task does not serve it)."""
 
@@ -174,6 +177,22 @@ def reports_for(context: Any) -> HubReports | None:
     return HubReports(contexts.hub, lambda text: _line(context, text))
 
 
+def releases_for(context: Any) -> Releases | None:
+    """Registers the release pull requests the controller opened at the hub (`contexts.involvement.release`,
+    ADR-4675); None while the device is not enrolled."""
+    from agent_runner.contexts import involvement  # noqa: PLC0415 - the context area imports the session service
+    from agent_runner.contexts.env import contexts_for  # noqa: PLC0415
+
+    contexts = contexts_for(context)
+    if contexts is None:
+        return None
+
+    async def register(owner: Owner, pull: tuple[str, int], head: str) -> str | None:
+        return await involvement.release(contexts, owner.body(), pull, head)
+
+    return register
+
+
 def emitter(env: Any) -> Emit:
     """Writes an event `ci.check` of the owner's session, `ref` the run (ADR-691), through the device's outbox."""
 
@@ -228,18 +247,19 @@ async def run_ci(context: Any) -> None:
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
         starts=starts_for(context),  # the hub's starts of checks (agent_hub.cistart)
         reports=reports_for(context),  # the controller's own reports as the hub holds them (agent_hub.ghmirror)
+        releases=releases_for(context),  # ADR-4675: the hub keeps the release pull requests the controller opened
         keep=kept_files(context, workvms),  # a restart of the runner hands its checks over (ADR-1929)
     )
     await area.take_up()  # before the socket answers: a check asked for meanwhile would count as lost
     try:
-        server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
+        server = await serve(found.socket, area.handle, gid=found.gid, failed=failed, own=answers(area, context))
         setattr(context, AREA_ATTRIBUTE, area)
         _line(context, "runner.ci listening")
         try:
             await context.stopping.wait()
         finally:
             setattr(context, AREA_ATTRIBUTE, None)
-            server.close()
+            await server.close()
     finally:
         await area.close()
 

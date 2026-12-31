@@ -528,6 +528,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     # whether the hub leads the pull requests of a workgroup (ADR-1417, the owner's order of 2026-12-28)
     TableRule("wg_hub_leads", "wg_id = ANY(%(wgs)s)"),
+    # the figures of the pull request process a reader of the workgroup asked for (20261231080000_coordinator_figures)
+    TableRule("coordinator_figures", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     # merge grants, merge requests and the merge freeze (ADR-1660)
@@ -601,6 +603,9 @@ RULES: tuple[TableRule, ...] = (
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
+    # the releases of pull requests that change rules documents (20261231140500_rules_release, ADR-4767), after the
+    # repository (foreign key); append-only by grant
+    TableRule("rules_release", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
     # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since
     # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answers in `hub.core_default_answer`
@@ -924,6 +929,14 @@ EXCLUDED: Mapping[str, str] = {
         "the platform's GitHub webhooks and their secrets, which never leave the hub (ADR-798 A1.2): no org's data; a"
         " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
     ),
+    "ops_source": (
+        "the platform's registered operations sources (ADR-4755), no org's data: which environments exist and the"
+        " digests of their report tokens never leave the hub; an operator registers them again at a restored hub"
+    ),
+    "ops_report": (
+        "the newest result of each operations source (ADR-4755), no org's data: the job and the next reports write it"
+        " again"
+    ),
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
@@ -958,6 +971,11 @@ EXCLUDED: Mapping[str, str] = {
         "what a list shows of every open pull request, its next step included (migration"
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
+    ),
+    "core_pull_wait": (
+        "what the next step of an open pull request waits for and since when the guard sees it (migration"
+        " 20261231071500_core_pull_order_limit), derived: the first pass of the restored hub's job openpulls.sweep"
+        " dates the present wait again"
     ),
     "covered_pull_shown": (
         "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"

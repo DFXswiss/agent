@@ -220,6 +220,7 @@ sentence "The platform has no price for them: do not invent one and do not conve
   interface version 2 it meters on **every device** (also an org device and while no price list is in force; the hub
   charges only a platform device's items under a price list) and names each VM's `cpus`, `memory_mib` and `disk_gib`
   in its `runtime` items.
+  Since 2026-12-31 an item combines the 5-second intervals of about 120 s that differ in nothing else, within one UTC hour (ADR-062 section 3): the sums per session, person, resource and hour stay the same.
   The hub's extension handler (`agent_hub.consumption.outbox`) adds each item to
   `reservation_counter` per session, VM, resource and the market price in force.
 - **A shared VM is split:** a workgroup VM evenly among the sessions holding it in each 5-second interval, a task's
