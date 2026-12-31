@@ -145,6 +145,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   That start is the head's one retry: a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`; it is no recovery of a lost one and leads to no `ci_lost`.
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
   Amended on 2026-12-31 (#4696): a proven failure of a runner or of GitHub counts like the time limit ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
+  Amended on 2026-12-31 (#4916): that start leaves out each light workflow that already passed on the head, by the kept facts alone (`check_details.PASSED`).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
   A pull request without a responsible task counts as not led.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.

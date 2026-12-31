@@ -61,9 +61,10 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   needs a dispatched run of its own in the time of the intent, all within `LEFT_WITHIN` of the first one. A start the
   hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack one, so the runs since
   the claim of the first of those attempts count, but for a start marked `records` (`_since`), which leaves out every
-  workflow that had a run of the head before it (`_ran`). A run whose event the mirror does not keep may be such a run
-  or not, as may one without a kept begin: it proves no agreement and no difference (`event_not_kept`), and only a
-  light workflow without any run says that the start did not follow whole.
+  workflow that had a run of the head before it, the second one after a time limit every one that had passed (`_ran`).
+  A run whose event the mirror does not keep may be such a run or not, as may one without a kept begin: it proves no
+  agreement and no difference (`event_not_kept`), and only a light workflow without any run says that the start did not
+  follow whole.
 - `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
   first one, each by the ID of the run, and judges each on its own: what a late attempt of one leaves open says nothing
   of another that surely has none. Which ones it could select is decided when it was sent (`_selected`).
@@ -1814,13 +1815,33 @@ def _undated_starts(history: History, runs: Iterable[Run]) -> list[Case]:
 
 def _ran(runs: Iterable[Run], intent: Intent, since: datetime) -> tuple[set[str], set[str]]:
     """The light workflows with a run of the head from before `since`, which a start marked `records` leaves out
-    (`live._ran`), and those with one that may be from before; none for any other start, nor for the second one after a
-    time limit, which sends every workflow."""
-    if intent.detail.get("records") != "true" or _reason(intent) is not None:
+    (`live._ran`), and those with one that may be from before; none for any other start. The second one after a time
+    limit leaves out only those that had passed (`_had_passed`)."""
+    if intent.detail.get("records") != "true":
         return set(), set()
     known = [run for run in runs if run.head == intent.head]
+    if _reason(intent) is not None:
+        files = {run.file for run in known}
+        said = {file: _had_passed([run for run in known if run.file == file], since) for file in files}
+        return {file for file in files if said[file]}, {file for file in files if said[file] is None}
     left = {run.file for run in known if run.made.by < since}
     return left, {run.file for run in known if run.made.known is None} - left
+
+
+def _had_passed(runs: Iterable[Run], since: datetime) -> bool | None:
+    """The newest of the `runs` of one workflow on a head that was not skipped had succeeded before `since`
+    (`live._passed`); None where the kept rows do not tell: which run was the newest, or whether a further attempt of it
+    had begun by then."""
+    there = [run for run in runs if run.conclusion != "skipped" and run.made.until(since) is not False]
+    tries = list(_tries(there).values())
+    last = _last(tries, [own[0].id for own in tries if own[0].made.by < since])
+    said: set[bool] = set()
+    for own in tries:
+        if own[0].id in last:
+            over = [run for run in own if run.ended < since]
+            said.add(bool(over) and over[-1].conclusion == "success")
+            said |= {False} if len(over) < len(own) else set()
+    return None if len(said) > 1 else said == {True}
 
 
 def _start(history: History, intent: Intent, files: Set[str], *, maybe: bool, whole: bool) -> tuple[str, str]:

@@ -312,6 +312,43 @@ def test_a_start_of_the_records_leaves_out_the_workflow_that_ran_before(records:
     assert found[-1][0] == expected  # the case before it is the start of the workflow that ran first
 
 
+SECOND: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
+    "it passed": ((_run(50, ONE, -20, -10),), ("agree", "own_write")),
+    "it passed after a red run": (
+        (_run(49, ONE, -40, -30, "failure"), _run(50, ONE, -20, -10)),
+        ("agree", "own_write"),
+    ),
+    "it passed, and a later run was skipped": (
+        (_run(50, ONE, -20, -10), _run(52, ONE, -8, -7, "skipped")),
+        ("agree", "own_write"),
+    ),
+    "it failed": ((_run(50, ONE, -20, -10, "failure"),), ("unexplained", "partly_followed")),
+    "it failed after it passed": (
+        (_run(49, ONE, -40, -30), _run(50, ONE, -20, -10, "failure")),
+        ("unexplained", "partly_followed"),
+    ),
+    "it still ran": ((_run(50, ONE, -20, 10),), ("unexplained", "partly_followed")),
+    "a further attempt of it may have begun": (
+        (_run(50, ONE, -20, -10), _run(50, ONE, -20, 10, "failure", attempt=2)),
+        ("not_judged", "event_not_kept"),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SECOND)
+def test_a_second_start_after_a_time_limit_is_whole_without_what_had_passed(name: str) -> None:
+    """`live._passed`: the start repeats only what did not pass. Red before: the comparison expected every workflow of
+    it, so one that left out a passed workflow was `partly_followed`. One that sends all of them stays whole."""
+    before, expected = SECOND[name]
+    detail = {"cycle": "0", "records": "true", "reason": "time_limit"}
+    start = Intent("ci_recover", A, AT, "live", detail, frozenset({"done"}))
+    only = _run(61, TWO, 1, 5, dispatched=True)
+    history = _history("ci_dispatch", {"intents": (start,), "runs": (*before, only)})
+    assert _judged("ci_dispatch", history) == [expected]
+    every = replace(history, runs=(*(history.runs or ()), _run(60, ONE, 1, 5, dispatched=True)))
+    assert _judged("ci_dispatch", every) == [("agree", "own_write")]
+
+
 @pytest.mark.parametrize("records", ["true", "false"])
 def test_a_workflow_that_may_have_run_before_proves_nothing_of_a_start_of_the_records(records: str) -> None:
     """The start leaves out what ran before (`live._ran`). A run of the pull request without a kept begin may be such a

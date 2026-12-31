@@ -170,6 +170,7 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 from uuid import UUID
 
+from agent_hub.automerge import check_details
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
 from agent_hub.crypto.ids import uuid7
@@ -373,12 +374,15 @@ LINEAR = (
 )
 """Since when the base only moved by pushes that were not forced (`agent_hub.pulls.handoff.LINEAR`), and whether the
 reader keeps another head than the newest delivered push left; no row for a branch that is not listed."""
-LIFECYCLE = (
-    f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}', f.built_at, f.source_read_at"
-    " FROM hub.core_pull_facts f WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
+_BUILD = (
+    "f.built_at, f.source_read_at FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
 )
+LIFECYCLE = f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}', {_BUILD}"
 """What the trusted lifecycle still waits for and which workflows ran, by the kept facts of exactly the head (`_ran`),
 and the two times that name their build (`_kept_runs`): the primary key of `hub.core_pull_facts`."""
+PASSED = f"SELECT f.facts -> '{check_details.KEY}' -> '{check_details.PASSED}', {_BUILD}"
+"""The same for the second start after a time limit: which workflows passed on the head (`_passed`)."""
 WORKFLOWS = ".github/workflows/"
 """Where a missing workflow, unlike a missing check, begins (`_ran`)."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
@@ -418,7 +422,8 @@ class Write:
     reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
     takes it, `_inputs`). `runs` are the IDs of the workflow runs a cancellation, a re-run or an approval names,
     `unproven` why an approval or a cancellation left a run out (`runs.Selection`), `workflows` the light workflows
-    of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`, `_ran`)."""
+    of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`, `_ran`,
+    `_passed`)."""
 
     repo: str
     number: int
@@ -805,12 +810,19 @@ def _restarted(connection: Any, write: Write, since: datetime, now: datetime, *,
 
 
 def _kept_runs(connection: Any, row: Sequence[Any]) -> tuple[Any, ...] | None:
-    """The kept facts a marked start chooses its workflows by (`LIFECYCLE`), with the times of their build; None for any
-    other intent and without facts of exactly the head."""
-    if dict(row[6]).get(RECORDS) != "true":
+    """The kept facts a marked start chooses its workflows by (`LIFECYCLE`, for the second start after a time limit
+    `PASSED`), with the times of their build; None for any other intent and without facts of exactly the head."""
+    detail = dict(row[6])
+    if detail.get(RECORDS) != "true":
         return None
-    found = connection.execute(LIFECYCLE, (row[1], row[2], row[3])).fetchone()
+    statement = PASSED if restarts(str(row[4]), detail) else LIFECYCLE
+    found = connection.execute(statement, (row[1], row[2], row[3])).fetchone()
     return None if found is None else tuple(found)
+
+
+def _files(paths: Iterable[object]) -> tuple[str, ...]:
+    """The file names of the workflows at `paths`, each once."""
+    return tuple(path.rsplit("/", 1)[-1] for path in sorted({str(path) for path in paths}))
 
 
 def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
@@ -825,20 +837,27 @@ def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
         return ()
     if not any(str(name).startswith(WORKFLOWS) for name in still_open.get("missing") or ()):
         return ()
-    began = {str(path) for key in ("ran", "running") for path in still_open.get(key) or ()}
-    return tuple(path.rsplit("/", 1)[-1] for path in sorted(began))
+    return _files(path for key in ("ran", "running") for path in still_open.get(key) or ())
+
+
+def _passed(kept: Sequence[Any] | None) -> tuple[str, ...]:
+    """The files of the workflows that passed on the head by the kept facts of exactly it (`PASSED`): the second start
+    after a time limit repeats only what did not (`CONTRIBUTING.md`). None by facts built before they named them: then
+    it sends every one, as it did."""
+    found = None if kept is None else kept[0]
+    return _files(found) if isinstance(found, list) else ()
 
 
 def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
-    """A marked start without the workflows that ran already (`_ran`); the second start after a time limit runs all of
-    them again. `judged` are the kept facts from before the check that allowed the start (`_kept_runs`). `DEFERRED` when
-    they changed since, for the second start as well: a build may have found the run of the workflow the check saw
-    missing, or one that began after the time limit, and the start would send every workflow again. The next pass
-    judges and chooses anew."""
+    """A marked start without the workflows that ran already (`_ran`), and the second start after a time limit without
+    those that passed (`_passed`). `judged` are the kept facts from before the check that allowed the start
+    (`_kept_runs`). `DEFERRED` when they changed since, for the second start as well: a build may have found the run of
+    the workflow the check saw missing, or one that began after the time limit, and the start would send that workflow
+    again. The next pass judges and chooses anew."""
     kept = _kept_runs(connection, row)
     if kept != judged:
         return DEFERRED
-    return write if restarts(write.kind, write.detail) else replace(write, begun=_ran(kept))
+    return replace(write, begun=(_passed if restarts(write.kind, write.detail) else _ran)(kept))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
