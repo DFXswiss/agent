@@ -115,7 +115,8 @@ def full(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase)
 def told_twice(connection: Any, org: UUID, now: Any) -> None:
     """GitHub archives a repository and takes it out of the archive again, twice: the delivery's own statement, with
     the stored row of the repositories outside the figures in the same transaction."""
-    archived = gh.repository(Repo("Second-Org", "app-1", 7, 70, "Organization", True, "main", None, 0))
+    # 70: GitHub's ID of it as the hub's row keeps it once it is listed (`store.write_listed` below)
+    archived = gh.repository(Repo("Second-Org", "app-1", 70, 70, "Organization", True, "main", None, 0))
     for action in ("archived", "unarchived", "archived", "unarchived"):
         with connection.transaction():
             assert delivery.repository_told(connection, action, archived, now, now) == [org]

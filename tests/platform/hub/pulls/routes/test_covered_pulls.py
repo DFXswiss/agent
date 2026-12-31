@@ -23,6 +23,7 @@ from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import every, frames, history, shown, states
+from agent_hub.pulls.covered import created
 from agent_hub.webhooks import relay
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -365,9 +366,20 @@ def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_on
     }
 
 
-def repository_delivery(desk: Desk, seed: CoveredSeed, hook: UUID, name: str, action: str, *, seq: int) -> None:
-    """A `repository` delivery of an owner webhook as `POST /v1/github/webhooks` stores it, received now."""
-    body = json.dumps({"action": action, "repository": {"id": 4711, "full_name": name}}).encode()
+def github_id_of(desk: Desk, name: str, unknown: int = 4711) -> int:
+    """GitHub's ID of the repository as the hub's row of it keeps it, which GitHub's deliveries of it carry; `unknown`
+    for a repository the hub has no row of, or none with an ID."""
+    rows = desk.fleet.rows(f"SELECT github_id FROM hub.covered_repo WHERE full_name = '{name}' ORDER BY id LIMIT 1")
+    return int(rows[0][0]) if rows and rows[0][0] is not None else unknown
+
+
+def repository_delivery(
+    desk: Desk, seed: CoveredSeed, hook: UUID, name: str, action: str, *, seq: int, github_id: int | None = None
+) -> None:
+    """A `repository` delivery of an owner webhook as `POST /v1/github/webhooks` stores it, received now. It carries
+    GitHub's ID of the repository, which is the one the hub's row keeps unless `github_id` names another."""
+    ident = github_id_of(desk, name) if github_id is None else github_id
+    body = json.dumps({"action": action, "repository": {"id": ident, "full_name": name}}).encode()
     row = {"seq": seq, "delivery_id": f"told-{seq}", "hook_id": hook, "event": "repository", "action": action}
     stored = {"repository": name, "headers": Jsonb({}), "body": body, "size": len(body), "digest": b"\x00" * 32}
     seed.insert("github_delivery_raw", {**row, **stored, "received_at": desk.hub.clock()})
@@ -402,9 +414,14 @@ def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browse
         sent.append((frame, {"body": body, "counts": counts, "states": states_now}))
 
     monkeypatch.setattr(frames, "publish", answered)
+    woken: list[str] = []  # the job `pulls.covered_created` (ADR-4675), woken for a delivery that changed a state
+    monkeypatch.setattr(created, "wake", lambda: woken.append("pulls.covered_created"))
 
     repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
     assert relay.drain(context) == 1
+    # Review 1 of #4657 at `da769804`: the hub reads the repository no more, so the end a device reported of a pull
+    # request the platform created there counts from now on, and not only with that job's timed pass
+    assert woken == ["pulls.covered_created"]
     [(frame, read)] = sent
     assert (frame, read["body"]) == ("pulls", {"org_id": org})
     counts, said = read["counts"], read["states"]
@@ -435,6 +452,58 @@ def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browse
     repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=4)
     assert relay.drain(context) == 2
     assert sent == []
+    assert woken == ["pulls.covered_created"] * 2  # the two that changed a state, and no other
+    # Review 2 of #4657 at `da769804`: a name is not the repository. A late delivery of the repository that had this
+    # name before, with another GitHub ID, archives neither the one that has the name now nor tells anybody
+    other = github_id_of(desk, "example-org/tool") + 5000
+    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=5, github_id=other)
+    assert relay.drain(context) == 1
+    assert sent == []
+    state = "SELECT state, archived FROM hub.covered_repo WHERE full_name = 'example-org/tool'"
+    assert desk.fleet.rows(state) == [("covered", False)]
+    assert get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable_total"] == 0
+
+
+def test_figures_another_settlement_held_are_settled_by_the_relay_s_next_pass(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `da769804` (rule E-105): while another settlement held the figures of the organization,
+    the relay took that one for its own and sent the frame; the other one may have read before the delivery, so the
+    page kept the older figures until the timed pass of `coordinator.next_steps`. The relay keeps such an
+    organization (`relay.BEHIND`), begins its next pass itself and settles it there. Red before: nothing was kept,
+    no pass was begun, and the figures stayed."""
+    org = UUID(str(desk.scene.org))
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    seed.covered_pull(seed.covered("example-org/kept"), 1)
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    context = desk.hub.app.state.hub
+    sent: list[Any] = []
+    woken: list[str] = []
+    monkeypatch.setattr(relay, "BEHIND", {})
+    monkeypatch.setattr(relay, "wake_job", woken.append)
+    monkeypatch.setattr(nextstore, "_pause", lambda: None)
+    monkeypatch.setattr(frames, "publish", lambda _audience, frame, body: sent.append((frame, body)))
+    told = [("pulls", {"org_id": str(org)})]
+
+    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
+    with context.pool.connection() as other, shown.held(other, [org]):  # another settlement holds the figures
+        relay.run_job(context)
+        assert relay.BEHIND == {org: None}
+        assert woken == [relay.RELAY_JOB]  # the next pass is begun, without a timer
+        assert sent == told  # the repository's state and the row of those outside the figures changed all the same
+        assert get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable_total"] == 1
+        relay.run_job(context)  # held still: kept again
+        assert (relay.BEHIND, woken, sent) == ({org: None}, [relay.RELAY_JOB] * 2, told * 2)
+    relay.run_job(context)  # no delivery waits: the pass settles what is behind
+    assert (relay.BEHIND, woken, sent) == ({}, [relay.RELAY_JOB] * 2, told * 3)
+    counts = get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert (counts["total"], [one["repo"] for one in counts["repos"]]) == (1, ["example-org/kept"])
+    relay.run_job(context)  # nothing is behind: nobody is told again
+    assert (woken, sent) == ([relay.RELAY_JOB] * 2, told * 3)
 
 
 def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reason(

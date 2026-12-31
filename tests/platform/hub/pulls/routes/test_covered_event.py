@@ -39,7 +39,7 @@ from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.monitoring import test_github_webhooks_kinds_timing as hook_rows
 from tests.platform.hub.pulls.routes import test_covered_pulls_timing as page
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
-from tests.platform.hub.pulls.routes.test_covered_pulls import ask, outside_pass, repository_delivery
+from tests.platform.hub.pulls.routes.test_covered_pulls import ask, github_id_of, outside_pass, repository_delivery
 from tests.platform.hub.pulls.routes.test_pull_overview import count, counts_path, get
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
@@ -107,8 +107,10 @@ def seed(desk: Desk) -> CoveredSeed:
 
 def delivered(desk: Desk, action: str, name: str = "tool") -> float:
     """GitHub's `repository` delivery of `action` for `TOOL` or the repository `name` of that owner, signed as GitHub
-    signs it, through the hub's route; when it was sent."""
-    repo = Repo("example-org", name, 7, 70, "Organization", False, "main", None, 0)
+    signs it, through the hub's route; when it was sent. It carries GitHub's ID of the repository as the hub's row
+    keeps it (`github_id_of`), read before the request is timed."""
+    ident = github_id_of(desk, f"example-org/{name}", 7)
+    repo = Repo("example-org", name, ident, 70, "Organization", False, "main", None, 0)
     payload = {"action": action, **gh.repository(repo)}
     delivery = gh.deliver("repository", payload, deliveries.pasted_key(SECRET))
     sent = time.perf_counter()

@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
@@ -23,7 +25,7 @@ SHOWN = "title, author, draft, labels, state, base, head_sha, ci, mergeable, mer
 
 
 def github(name: str = "Tool", head: str = HEAD) -> Repo:
-    found = Repo("Invented-Org", name, 7, 70, "Organization", True, "main", None, 0)
+    found = Repo("Invented-Org", name, 71, 70, "Organization", True, "main", None, 0)  # 71: GitHub's ID of it
     found.refs["refs/heads/feature"] = head
     found.refs["refs/heads/main"] = "d" * 40
     return found
@@ -291,6 +293,87 @@ def test_a_repository_delivery_of_another_kind_changes_nothing(
             assert delivery.repository_told_safely(covered.writer, "repository", broken, at, at) == []
     assert covered.one("SELECT state, archived FROM hub.covered_repo") == ("covered", True)
     assert "pulls.covered event=repository failed (DivisionByZero)" in caplog.text
+
+
+def test_a_delivery_of_another_repository_that_had_the_name_changes_nothing(covered: World) -> None:
+    """Review 2 of #4657 at `da769804`: the delivery was matched by the name alone. GitHub gives the name of a renamed
+    or deleted repository to another one, and a delivery can arrive late: the row that keeps GitHub's ID takes the
+    word only of a delivery of that ID. Red before: the late delivery archived the repository that has the name now."""
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    before = covered.one(REPO_ROW)
+    assert covered.one("SELECT github_id FROM hub.covered_repo") == (71,)
+    late = {"action": "archived", **gh.repository(github())}
+    late["repository"] = {**late["repository"], "id": 72}
+    with covered.writer.transaction():
+        assert delivery.repository_told(covered.writer, "archived", late, covered.clock(), covered.clock()) == []
+    assert covered.one(REPO_ROW) == before
+    assert covered.unreadable() == []
+    assert told(covered, "archived") == [UUID(ORG)]  # the delivery of the repository itself
+    assert covered.unreadable() == [(NAME, "archived")]
+
+
+def test_a_writer_that_counted_before_a_delivery_never_stores_its_older_answer_after_it(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `da769804` (rule E-105): the reader counted the repositories outside the figures, the
+    relay committed an `archived` delivery with its own row, and the reader then stored its older answer over it; the
+    frame's read named the repository as before until a timed pass. Each writer now takes the organization's turn
+    before it reads (`shown.OUTSIDE_TURN`). Here the reader has read all but its last list when the delivery arrives on
+    another connection: the delivery waits for the reader's commit and stores the newer answer after it. Red before:
+    the delivery committed at once and the reader's row, without the archived repository, was the last one."""
+    opened(covered)
+    at = covered.clock()
+    covered.writer.execute("UPDATE hub.covered_repo SET reconciled_at = %s, read_at = %s, due_at = 'infinity'", (at, at))
+    org, pending = UUID(ORG), repos.pending
+    done = threading.Event()
+    told_of: list[list[UUID]] = []
+    threads: list[threading.Thread] = []
+    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted"
+
+    def deliver() -> None:
+        payload = {"action": "archived", **gh.repository(github())}
+        try:
+            with covered.pool.connection() as connection, connection.transaction():
+                told_of.append(delivery.repository_told(connection, "archived", payload, at, at))
+        finally:
+            done.set()
+
+    def meanwhile(connection: Any, org_id: UUID) -> Any:
+        found = pending(connection, org_id)
+        if not threads:  # the reader has counted; now the delivery arrives
+            threads.append(threading.Thread(target=deliver))
+            threads[0].start()
+            ends = time.monotonic() + 30
+            while not done.is_set() and covered.one(waits) == (0,):
+                assert time.monotonic() < ends, "the delivery neither ended nor waits"
+                time.sleep(0.01)
+        return found
+
+    monkeypatch.setattr(repos, "pending", meanwhile)
+    with covered.pool.connection() as reader, reader.transaction():
+        shown.keep_outside(reader, org)
+        assert not done.is_set()  # the delivery waits for this writer's commit
+    threads[0].join(30)
+    assert told_of == [[org]]
+    named = [{"name": NAME, "reason": "archived"}]
+    assert kept_outside(covered) == {"unreadable_total": 1, "unreadable": named, "pending_total": 0, "pending": []}
+
+
+def test_a_repository_of_which_the_hub_keeps_only_what_the_platform_created(covered: World) -> None:
+    """Review 1 of #4657 at `da769804`: in a repository without an owner webhook the hub keeps only the pull requests
+    the platform created (ADR-4675). A delivery of one the hub does not hold adds no row there, open or ended; the row
+    of one the platform created is written as everywhere and takes its turn."""
+    opened(covered)
+    covered.writer.execute("UPDATE hub.covered_pull SET platform = true")
+    covered.writer.execute("UPDATE hub.covered_repo SET only_created = true")
+    (first,) = covered.pull(12, "generation")
+    opened(covered, 13)
+    hand(covered, "pull_request", gh.pull_request(github(), pull(14, state="closed", closed=3000), "closed", 3000))
+    assert covered.one("SELECT array_agg(number ORDER BY number) FROM hub.covered_pull") == ([12],)
+    opened(covered, at=2000, title="Add another thing")
+    assert covered.pull(12, f"title, generation > {int(first)}") == ("Add another thing", True)
 
 
 def test_an_older_list_of_the_installations_does_not_undo_the_delivery(covered: World) -> None:

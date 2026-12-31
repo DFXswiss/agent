@@ -74,8 +74,17 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The announcements of many deliveries are one wake-up and a pass hands on at most 500 deliveries, so a full pass begins the next one itself at once, until a pass is not full (`run_job` in `src/agent_hub/webhooks/relay.py`); between two passes the runner's slot is free for the other jobs, and a failed pass wakes nothing.
   Nothing of the relay, no settlement and no read of GitHub runs inside the webhook's request.
 - In the transaction of the relayed delivery the repository becomes `archived`, or `covered` again and due for a reading at once, and the stored row of the repositories outside the figures is brought up to date.
+- A name is not the repository: GitHub gives the name of a renamed or deleted repository to another one, and a delivery can arrive late.
+  A row that keeps GitHub's ID of its repository takes the word only of a delivery of that ID (`TOLD` in `src/agent_hub/pulls/covered/delivery.py`); a row that has none yet, and a delivery that names none, go by the name.
+- The stored row of the repositories outside the figures has three writers: the job `pulls.covered_repos`, the reader of the covered repositories and the relay with such a delivery.
+  Each takes the organization's turn before it reads, a lock of its transaction (`OUTSIDE_TURN` in `src/agent_hub/pulls/shown.py`), so none stores what it counted before another one committed.
+  A writer waits there for the four statements and the commit of the one before it; no request takes the turn.
 - At the end of that pass, after its last delivery is handed on and outside every delivery's transaction, the figures of each organization of which a repository changed are settled once, however many deliveries of the pass changed it, and its browsers get the frame `pulls` of the live connection.
   The page then reads the figures and the states again through the Agent API.
+- Where another settlement held the figures of an organization through every attempt, the relay does not take that one for its own, as it may have read before the delivery was committed.
+  It keeps the organization (`BEHIND` in `src/agent_hub/webhooks/relay.py`), begins its next pass itself and settles it there, with the frame once more; the frame of the first pass is sent all the same, for the repository's state and the stored row.
+  The list is kept in the process: after a restart the pass of `coordinator.next_steps` settles every organization.
+- The delivery wakes the job `pulls.covered_created` too (ADR-4675): where the hub reads a repository no more, the end a device reported of a pull request the platform created counts from then on.
 - The row keeps when the delivery was received (`archive_told_at`).
   The list of the installations changes the archive state of such a row only with an answer GitHub was asked for at least 60 seconds after that time, so an older list never undoes the delivery, and a later one corrects a delivery that never came.
   Such a correction of a repository the hub knew is a lost event: the job logs it as a defect of the event path, by GitHub's ID of the repository (`_corrected` in `src/agent_hub/pulls/covered/repos.py`, rule E-105 point 6).

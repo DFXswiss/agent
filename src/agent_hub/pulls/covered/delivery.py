@@ -120,6 +120,7 @@ TOLD: LiteralString = (
     "WITH old AS (SELECT c.id, c.state, CASE WHEN %(archived)s AND c.state IN ('covered', 'forbidden') THEN 'archived'"
     " WHEN NOT %(archived)s AND c.state = 'archived' THEN 'covered' ELSE c.state END AS next"
     " FROM hub.covered_repo c WHERE c.full_name = %(name)s"
+    " AND (%(github_id)s::bigint IS NULL OR c.github_id IS NULL OR c.github_id = %(github_id)s::bigint)"
     " AND (c.archive_told_at IS NULL OR c.archive_told_at <= %(at)s) ORDER BY c.id FOR UPDATE)"
     " UPDATE hub.covered_repo c SET archived = %(archived)s, archive_told_at = %(at)s, state = old.next,"
     " due_at = CASE WHEN old.next = old.state THEN c.due_at ELSE %(now)s END,"
@@ -134,7 +135,19 @@ unless a later delivery was taken over already. A row that is read (`covered`, `
 `archived` one `covered`, which starts anew as in `repos.KEEP`: due at once, and counted only after its next complete
 reconciliation. A row of another state (`not_installed`, `retired`) keeps it and takes the word for the pass that covers
 it again (`repos._state`). `archive_told_at` holds the word against an older list of the installations
-(`repos._with`)."""
+(`repos._with`).
+
+A name is not the repository: GitHub gives a renamed or deleted repository's name to another one, and a delivery can
+arrive late. So a row that keeps GitHub's ID of its repository takes the word only of a delivery of that ID; a row
+without one yet, and a delivery that names none, go by the name."""
+MAX_ID = 2**63 - 1
+
+
+def _github_id(payload: Mapping[str, Any]) -> int | None:
+    """GitHub's ID of the delivery's repository; None where the payload names none a row could keep."""
+    repository = payload.get("repository")
+    found = repository.get("id") if isinstance(repository, dict) else None
+    return found if type(found) is int and 0 < found <= MAX_ID else None
 
 
 def repository_told(
@@ -142,12 +155,13 @@ def repository_told(
 ) -> list[UUID]:
     """Take over a `repository` delivery the hub received at `received`, in the caller's transaction (module docstring):
     the organizations of which a repository changed its state, each with its stored row of the repositories outside the
-    figures brought up to date in the same transaction. None for another action or a repository no row names."""
+    figures brought up to date in the same transaction. None for another action, a repository no row names, or one
+    whose row keeps another GitHub ID than the delivery's (`TOLD`)."""
     full_name = repo_of(payload)
     archived = ARCHIVE_ACTIONS.get(action or "")
     if full_name is None or archived is None:
         return []
-    asked = {"name": full_name, "archived": archived, "at": received, "now": now}
+    asked = {"name": full_name, "github_id": _github_id(payload), "archived": archived, "at": received, "now": now}
     rows = connection.execute(TOLD, asked).fetchall()
     changed = sorted({UUID(str(org)) for org, moved in rows if moved}, key=str)
     for org in changed:

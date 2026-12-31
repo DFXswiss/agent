@@ -72,6 +72,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
 from agent_hub.jobs import wake as wake_job
 from agent_hub.pulls import frames, handoff, page_link
+from agent_hub.pulls.covered import created
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
 from agent_hub.stream.bus import RELAY_JOB
@@ -206,6 +207,13 @@ def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
     return covered.repository_told_safely(connection, stored.event, payload, stored.received_at, now)
 
 
+BEHIND: dict[UUID, None] = {}
+"""The organizations whose figures a pass could not settle after a `repository` delivery, because another settlement
+held them through every attempt (`nextstore.settle_between`). The next pass settles them again and sends their frame
+(`_tell`), and the job begins that pass itself (`run_job`). In the process alone: the job `coordinator.next_steps`
+settles every organization within its own interval, also after a restart."""
+
+
 def _tell(context: Any, orgs: list[UUID]) -> None:
     """Tell the browsers of `orgs` that a covered repository changed its state, at the end of the pass that relayed the
     deliveries, so no interval of a job lies between GitHub's delivery and the page: the figures of each organization
@@ -213,14 +221,30 @@ def _tell(context: Any, orgs: list[UUID]) -> None:
     frame `pulls` of the Agent API's live connection (`agent_hub.pulls.frames`) and reads the repositories and the
     figures again. It runs after the last delivery of the pass is handed on, outside every step's transaction and
     lock, so no delivery waits for it; a pass the delivery woke holds as a rule that one delivery (`webhooks.jobs`).
+
+    An organization whose figures another settlement held is not settled: that settlement may be older than the
+    delivery. It stays in `BEHIND`, the next pass settles it again and sends its frame once more, and the job begins
+    that pass itself, so the page never waits for the interval of `coordinator.next_steps` for it. Its frame is sent
+    now all the same: the repository's state and the stored row of the repositories outside the figures changed.
+
+    The job `pulls.covered_created` is woken for the delivery too: where the hub reads a repository no more, the end a
+    device reported of a pull request the platform created counts from now on (`covered.created.ENDED`).
+
     Guarded: a failure is logged and never reaches the relay, whose steps are committed; the next pass of
     `coordinator.next_steps` settles the figures then."""
+    if orgs:
+        try:
+            created.wake()
+        except Exception as error:
+            LOG.warning("webhooks.relay wake of the created pull requests failed (%s)", type(error).__name__)
+    orgs = list(dict.fromkeys([*BEHIND, *orgs]))
     if not orgs:
         return
     from agent_hub.coordinator import nextstore  # noqa: PLC0415 - only this rare step needs the coordinator's store
 
+    BEHIND.clear()
     try:
-        nextstore.settle_between(context, orgs)
+        BEHIND.update(dict.fromkeys(nextstore.settle_between(context, orgs)))
     except Exception as error:
         LOG.warning("webhooks.relay figures of a repository delivery failed (%s)", type(error).__name__)
     try:
@@ -336,6 +360,10 @@ def run_job(context: Any) -> None:
     many deliveries are one wake-up, so it begins its next pass itself, at once and without the timer (`wake`: kept
     while this pass runs), until a pass is not full. Between two passes the runner's slot is free and the passes that
     wait for one are woken first, so the other jobs run as before. A pass that failed raises here and wakes nothing:
-    its delivery is handed on again by the next announcement or the timed pass, never in a loop without a pause."""
-    if drain(context) >= PASS_LIMIT:
+    its delivery is handed on again by the next announcement or the timed pass, never in a loop without a pause.
+
+    It begins the next pass itself as well while the figures of an organization are behind a `repository` delivery
+    (`BEHIND`): that pass settles them again. Every such try pauses between its attempts (`nextstore._written`), so
+    this is no loop without a pause either, and it ends with the settlement that held the figures."""
+    if drain(context) >= PASS_LIMIT or BEHIND:
         wake_job(RELAY_JOB)
