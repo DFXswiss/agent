@@ -685,7 +685,7 @@ def test_two_branches_that_set_an_ignored_time_again_merge(made: List, order: tu
 
 def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -> None:
     """The measuring run writes its runs into the CSV file, and only that file reaches develop (ADR-3245 point 7)."""
-    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("150.0", ran(60)[0], "")}
+    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("650.0", ran(60)[0], "")}
     kind = "tests" if form is TESTS else "times"
     base = made.held()
     entries.write(form, made.file, base, {name: row for name, row in base.items() if name != "a"}, at(5))

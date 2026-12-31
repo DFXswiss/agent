@@ -305,6 +305,7 @@ def _one(
     held: Values | None,
     entries: list[tuple[str, Values]],
     overruns: Collection[tuple[datetime | str, datetime | str]] = (),
+    *,
     real: Values | None = None,
 ) -> tuple[Values | None, set[str]]:
     """The row `name` from the list file (`held`) and its `entries` in the order of their files, None when it is
@@ -377,7 +378,7 @@ def merged(
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
-        row, needed = _one(form, name, rows.pop(name, None), found, overruns.get(name, ()), production.get(name))
+        row, needed = _one(form, name, rows.pop(name, None), found, overruns.get(name, ()), real=production.get(name))
         used |= needed
         if row is not None:
             rows[name] = row
