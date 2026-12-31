@@ -1195,6 +1195,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 1. The run is completed and GitHub concluded it `skipped`.
 2. Its workflow file is not in the tree of the base branch at the commit the branch points to now, the tip, and that read succeeded.
 3. The comparison of exactly that commit with the head does not name the path, also not as the old path of a rename, and is complete and in form.
+   It is complete when it names as many files, added and deleted lines as GitHub counts for the pull request; the same function judges it for the build's own list of files (`hubfacts._file_facts`).
    GitHub's file list of the pull request does not say which commit of the base it was made against, so it proves nothing here.
    GitHub names at most 300 files in a comparison, so a pull request with 300 or more stays held.
 4. The trusted lifecycle does not name the workflow as required, conditional (whether or not the condition holds for the pull request) or light, nor with required checks.
@@ -1210,6 +1211,8 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 What is unknown or did not read counts as before, and so does every other conclusion of such a run: a failed or cancelled run of a deleted workflow still holds the head.
 A base without any workflow file cannot be told from a commit GitHub does not serve yet, so its answer `404` leaves nothing out.
 Right after a push that answer may also be wrong, so a first `404` of the listing or of the trusted configuration at a commit is not kept as final: like the one of the check definition (#4601) it counts as unread, GitHub is asked once more after 30 seconds, and only a second `404` stands.
+A comparison that does not read, a `404` among them, or that fails point 3 by its count or form is not kept as final either (`hubfacts.UNFIT`).
+The head stays held, is built again after 0, 4, 15 and 60 seconds and then at its ordinary rebuilds, and each of these builds asks for the comparison once more; its facts are not renewed without a build meanwhile.
 A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
 A skipped run in general stays no pass.
 
@@ -1220,7 +1223,7 @@ A skipped run in general stays no pass.
   That row is synchronized apart from the facts, and a failed check suite keeps its name on the page.
 - **Reads:** the hub asks for the tip of the base and the listing of `.github/workflows` at that commit only for a head with a skipped run that may be left out, and for the comparison and the configuration only where the workflow is gone.
   All are read at the commit and not by the branch's name, whose answer may be up to 30 seconds old.
-  At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, and each head costs one comparison per commit.
+  At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, and each head costs one comparison per commit, one more for each build while it proves nothing.
 - **A base that moves during the build:** the end of a build that left such a run out reads the tips of point 8 again (`hubfacts._still`).
   Where one is another commit or does not read, the build is dropped and the head is held until the next build, which judges the new commit.
   Nothing is judged a second time in the same build: a push can bring the workflow back, name it in the configuration or change what the pull request adds, and one comparison of the tips covers all three.

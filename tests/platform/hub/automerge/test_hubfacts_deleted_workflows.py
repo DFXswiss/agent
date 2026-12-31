@@ -19,7 +19,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, unchanged
 from agent_hub.automerge.rules import checks, guard_config
 from agent_hub.pulls import handoff
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
@@ -55,9 +55,14 @@ LIFECYCLE: dict[str, Any] = {
 """The trusted lifecycle of DFXswiss/app after both."""
 PRESENT = ("light-cancel-pr-ci.yml", "pr.yml", "visual-update.yml")
 FILES = [
-    {"filename": "src/a.py", "status": "modified"},
+    {"filename": "src/a.py", "status": "modified", "additions": 3, "deletions": 1},
     {"filename": "b.md", "status": "renamed", "previous_filename": "c.md"},
 ]
+
+
+def pulled(**change: Any) -> dict[str, Any]:
+    """GitHub's answer of the pull request, with its figures of `FILES`."""
+    return pull(**{"changed_files": 2, "additions": 3, "deletions": 1, **change})
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +134,7 @@ def workflow(path: Any, suite: int | None, conclusion: str | None = "skipped", n
 def head(*paths: str, conclusion: str | None = "skipped", number: int = NUMBER) -> Noted:
     """A head whose light checks passed, with one run of each of `paths` whose only job has the same conclusion."""
     found, base = built.world(), f"/repos/{built.REPO}"
-    read = Noted(found.answers, found.files, found.pulls)
+    read = Noted(found.answers, found.files, [pulled()])
     status = "in_progress" if conclusion is None else "completed"
     runs = [run_("Lint and Markdown format", ident=1), run_("Build and test", ident=2)]
     runs += [
@@ -261,9 +266,9 @@ def fails(path: Callable[[], str], code: str, status: int) -> Change:
 
 
 def touches(**item: Any) -> Change:
-    """The comparison of the base's tip with the head names one file more than GitHub's list of the pull request, which
-    may be of another merge base: the comparison decides."""
-    return lambda read: read.answers[compare_at()]["files"].append(item)
+    """The comparison of the base's tip with the head names another file than GitHub's list of the pull request, which
+    may be of another merge base with the same figures: the comparison decides."""
+    return compares({"files": [FILES[0], item]})
 
 
 def compares(answer: Any) -> Change:
@@ -294,7 +299,12 @@ STAYS: dict[str, Change] = {
     "the pull request deletes it": touches(filename=GONE, status="removed"),
     "the pull request renames it": touches(filename=f"{DIRECTORY}x.yml", status="renamed", previous_filename=GONE),
     "an entry of the files out of form": touches(filename="d.md", status="renamed"),
-    "a file named twice": touches(**FILES[0]),
+    "a file named twice": touches(filename="src/a.py", status="modified"),
+    # in form, but not the files GitHub counts for the pull request
+    "the comparison lacks a file": compares({"files": [FILES[0]]}),
+    "the comparison names a file more": compares({"files": [*FILES, {"filename": "d.md", "status": "added"}]}),
+    "the comparison adds other lines": compares({"files": [{**FILES[0], "additions": 4}, FILES[1]]}),
+    "the comparison deletes other lines": compares({"files": [{**FILES[0], "deletions": 0}, FILES[1]]}),
     "the comparison does not read": fails(compare_at, "unavailable", 502),
     "the comparison is not found": fails(compare_at, "not_found", 404),
     "the comparison names no files": compares({"status": "ahead"}),
@@ -474,7 +484,7 @@ def test_where_the_platform_runs_the_checks_one_read_of_the_tip_serves_both(
         definition = await hubfacts._definition(read, built.REPO, TIP)
         assert definition is not None
         return await hubfacts._still(
-            read, built.REPO, NUMBER, pull(), head=HEAD, base_ref="develop", noticing=(), tip=TIP,
+            read, built.REPO, NUMBER, pulled(), head=HEAD, base_ref="develop", noticing=(), tip=TIP,
             definition=definition, tips={"develop": judged},
         )  # fmt: skip
 
@@ -511,7 +521,7 @@ OTHER = "6" * 40
 def beside_main() -> Noted:
     """The head of `head(GONE)` in a repository whose default branch is `main`, at `OTHER`."""
     read = head(GONE)
-    read.pulls = [pull(base={"ref": "develop", "repo": {"default_branch": "main"}})]
+    read.pulls = [pulled(base={"ref": "develop", "repo": {"default_branch": "main"}})]
     read.answers[tip_at("main")] = {"object": {"sha": OTHER}}
     return read
 
@@ -585,6 +595,116 @@ def test_a_lagging_404_at_a_fresh_tip_heals_without_a_move_of_it(name: str) -> N
     assert asked == [path, commit, path]
 
 
+# ------------------------------------------------------------------ one judgement of the comparison for both readers
+
+
+ADDED = {"filename": GONE, "status": "added", "additions": 4, "deletions": 0}
+
+
+def recorded(base: str, **change: Any) -> dict[str, Any]:
+    """The pull request whose `base.sha` GitHub records as `base`, so its files come from the comparison with it."""
+    named = {"ref": "develop", "sha": base, "repo": {"full_name": "O/R", "default_branch": "develop"}}
+    return pulled(base=named, **change)
+
+
+def one_pass(read: Noted, kept: KeptAnswers) -> tuple[dict[str, Any], list[str]]:
+    """The facts of a build in a pass of its own, over the answers the passes before it `kept`, and its faults."""
+    faults: list[str] = []
+    token = hubfacts.FAULTS.set(faults)
+    try:
+        app = hubfacts.AppRead(cast(Any, Paged(read)), lambda: NOW, settled=kept)
+        return asyncio.run(hubfacts.build(app, built.REPO, NUMBER, protected=(), now=NOW)).facts, faults
+    finally:
+        hubfacts.FAULTS.reset(token)
+
+
+def compared(read: Noted) -> int:
+    """How often GitHub was asked for the comparison of the tip with the head."""
+    return read.of_base().count((compare_at(), None))
+
+
+@pytest.mark.parametrize(
+    "bases",
+    [(TIP, TIP), (OTHER, TIP), (TIP, OTHER)],
+    ids=["at the tip", "the rule reads first", "the list reads first"],
+)
+def test_a_comparison_that_lacks_the_workflow_the_pull_request_adds_hides_no_check(
+    app: Rules, bases: tuple[str, str]
+) -> None:
+    """Red before where `base.sha` is the tip: the build's own list refused the comparison and named the workflow, and
+    `_changed_at` took the same kept answer, so `checks` was `success` by the other green checks."""
+    read, kept = head(GONE), KeptAnswers()
+    read.answers[f"/repos/{built.REPO}/pulls/{NUMBER}/files"] = [*FILES, ADDED]
+    for number, base in enumerate(bases, start=1):
+        read.pulls = [recorded(base, changed_files=3, additions=7)]
+        facts, faults = one_pass(read, kept)
+        assert (facts["checks"], facts["changes_workflows"]) == ("failure", True)
+        assert hubfacts.UNFIT in faults
+        assert (f"one:{compare_at()}", ()) not in kept
+        assert compared(read) == number  # one request for each build, never two
+    read.answers[compare_at()] = {"files": [*FILES, ADDED]}
+    for _ in range(2):  # the whole answer names the workflow and is kept
+        facts, faults = one_pass(read, kept)
+        assert facts["checks"] == "failure"
+        assert hubfacts.UNFIT not in faults
+    assert compared(read) == 3
+
+
+@pytest.mark.parametrize("base", [TIP, OTHER], ids=["at the tip", "behind the tip"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        GitHubAppError("not_found", 404),
+        {"status": "ahead"},
+        {"files": [FILES[0]]},
+        {"files": [{**FILES[0], "additions": 4}, FILES[1]]},
+        {"files": [FILES[0], {**FILES[1], "status": "moved"}]},
+        {"files": [FILES[0], {"filename": "b.md", "status": "renamed"}]},
+        {"files": [FILES[0], None]},
+    ],
+    ids=["404", "no files", "a file less", "other lines", "unknown state", "rename without its old name", "no object"],
+)
+def test_an_answer_that_proves_nothing_is_asked_again_by_the_next_build(app: Rules, answer: Any, base: str) -> None:
+    """Red before: a list that fits no figures passed, one out of form was kept for its two commits and held the head
+    until one of them moved, and a `404` noted no fault, so the build could be renewed for an hour."""
+    read, kept = head(GONE), KeptAnswers()
+    read.pulls = [recorded(base)]
+    whole, read.answers[compare_at()] = read.answers[compare_at()], answer
+    facts, faults = one_pass(read, kept)
+    assert facts["checks"] == "failure"
+    assert hubfacts.UNFIT in faults
+    assert hubfacts.UNFIT in hubfacts.PASSING  # built again at the waits of `told.AGAIN_S`
+    read.answers[compare_at()] = whole
+    facts, faults = one_pass(read, kept)
+    assert facts["checks"] == "success"
+    assert hubfacts.UNFIT not in faults
+    asked = compared(read)
+    assert one_pass(read, kept)[0]["checks"] == "success"
+    assert compared(read) == asked  # what fits is kept
+
+
+@pytest.mark.parametrize("count", [hubfacts.COMPARE_FILES, hubfacts.COMPARE_FILES + 1])
+def test_a_pull_request_of_a_full_page_stays_held_without_a_comparison(app: Rules, count: int) -> None:
+    """Its page could not be used, so no build asks for it, and none is repeated for an answer that cannot change."""
+    read = head(GONE)
+    read.pulls = [pulled(changed_files=count)]
+    faults: list[str] = []
+    token = hubfacts.FAULTS.set(faults)
+    try:
+        assert built.build(read).facts["checks"] == "failure"
+    finally:
+        hubfacts.FAULTS.reset(token)
+    assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": TIP})]
+    assert faults == []
+
+
+@pytest.mark.parametrize("change", [{"changed_files": True}, {"additions": None}, {"deletions": True}])
+def test_figures_out_of_form_prove_no_comparison(change: dict[str, Any]) -> None:
+    figures = {"changed_files": 1, "additions": 3, "deletions": 1}
+    assert hubfacts._file_facts([FILES[0]], figures) is not None
+    assert hubfacts._file_facts([FILES[0]], {**figures, **change}) is None
+
+
 @pytest.mark.parametrize(
     ("conclusion", "expected"),
     [
@@ -628,7 +748,7 @@ def as_release(read: Noted) -> None:
     read.answers[f"/repos/{built.REPO}/rules/branches/main"] = []
     read.answers[tip_at("main")] = {"object": {"sha": TIP}}
     source = {"sha": HEAD, "ref": "staging", "repo": {"full_name": "DFXswiss/agent"}}
-    read.pulls = [pull(head=source, base={"ref": "main", "repo": {"default_branch": "develop"}})]
+    read.pulls = [pulled(head=source, base={"ref": "main", "repo": {"default_branch": "develop"}})]
 
 
 @pytest.mark.parametrize("release", [False, True], ids=["feature", "release"])
@@ -680,8 +800,8 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
             **change,
         }
         suites, tips = await hubfacts._left_out(
-            read, built.REPO, HEAD, base_ref="develop", default="develop", config={"lifecycle": LIFECYCLE},
-            trusted=trusted, runs=[*runs, *others], **named,
+            read, built.REPO, HEAD, pull=pulled(), base_ref="develop", default="develop",
+            config={"lifecycle": LIFECYCLE}, trusted=trusted, runs=[*runs, *others], **named,
         )  # fmt: skip
         assert tips == ({"develop": TIP} if suites else {})  # named only for a deleted workflow
         return suites
@@ -791,7 +911,7 @@ def test_a_head_costs_one_comparison_for_each_commit_of_the_base() -> None:
     for base in (requests.BASE, requests.BASE, NEXT):
         github.world.answers[f"/repos/{requests.REPO}/compare/{base}...{requests.HEAD}"] = {"files": FILES}
         read = requests.reader(github, cache)
-        found = asyncio.run(hubfacts._changed_at(read, requests.STORED, base, requests.HEAD))
+        found = asyncio.run(hubfacts._changed_at(read, requests.STORED, base, requests.HEAD, pulled()))
         assert found == ["src/a.py", "b.md", "c.md"]
     assert github.asked == 2
 
@@ -879,6 +999,31 @@ def test_the_push_that_deletes_the_workflow_makes_the_held_pull_request_due_at_o
     lane = held_lane(stored, monkeypatch, current=True)
     assert handoff.Read(Key.pull(stored.repo, requests.NUMBER), "base_moved") in deleted(lane)
     assert due(lane) == [requests.NUMBER]
+    assert lane.build() > 0
+    assert lane.kept()[0]["checks"] == "success"
+
+
+@pytest.mark.parametrize("answer", [{"status": "ahead", "files": []}, None], ids=["incomplete", "404"])
+def test_a_head_held_by_an_unfit_comparison_is_never_renewed_without_a_build(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any] | None
+) -> None:
+    """The head is built again soon after (`told.AGAIN_S`, bounded there) and at each later due time, one comparison
+    each. Red before: the incomplete answer passed, and after the `404` the facts were renewed for up to an hour."""
+    lane, key = held_lane(stored, monkeypatch, current=True), (stored.repo, requests.NUMBER)
+    deleted(lane)
+    path, answers = f"/repos/{requests.REPO}/compare/{NEXT}...{requests.HEAD}", lane.github.world.answers
+    whole = answers.pop(path)
+    if answer is not None:
+        answers[path] = answer
+    lane.github.spent()
+    for _ in range(3):
+        assert lane.build() > 0
+        assert lane.kept()[0]["checks"] == "failure"
+        assert lane.github.spent().count(path) == 1
+        assert unchanged.UNCHANGED.of(key) is None
+        assert key in TOLD.asked()
+        lane.due()
+    answers[path] = whole
     assert lane.build() > 0
     assert lane.kept()[0]["checks"] == "success"
 
