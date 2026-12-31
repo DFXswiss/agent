@@ -118,7 +118,8 @@ A resting session is replaced after 1 hour when it was able to take the job for 
 | `fix_running`, `person_asked` | 6 h per repeat, none in total | the same job |
 | `ready_pending`, `merge_pending` | 1 h | `ask` |
 | `person_wait`, `person_merge`, `earlier_open` | none, by design | nothing |
-| `fork_head`, `no_change_yet`, `other_job` | none | nothing |
+| `fork_head` | 15 min | `person_merge`, without a job |
+| `no_change_yet`, `other_job` | none | nothing |
 | `silent` | none, an error in the log after 2 min | nothing |
 
 ## How long it takes
@@ -261,7 +262,8 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 
 - **G23**: A job held back behind an open turn is audited as `undelivered`.
 - **G24**: The reason `person_asked` is shown although a session got the job.
-- **G25**: The head of a fork waits for its checks without a limit or a signal.
+- **G25**: The head of a fork waited for its checks without a limit or a signal.
+  - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
 - **G27**: No alert was found that uses the late and silent steps.
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.

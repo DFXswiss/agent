@@ -33,6 +33,8 @@ one of the organization's own devices, and under these rules:
   holds that row the VM counts as a placed one, at most `rules.SILENT` after its start: no VM lives longer.
 - **CI checks and test runs first** (`agent_hub.measuring.precedence`): no measuring VM goes to a device that could run
   a CI check or a test run that waits.
+- **A run always gets its turn** (`_turns`): a VM of the guaranteed share of its organization (`Bounds.guaranteed`)
+  goes to such a device all the same when no other one takes it. Every other rule holds for it too.
 - **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
   and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
   disturbance and reports a disturbed row as not finished.
@@ -125,15 +127,32 @@ def _hosted(connection: store.Connection, now: datetime) -> dict[str, Hosted]:
     }
 
 
-def _reached(job: store.Job, bounds: settings.Bounds, hosted: Mapping[str, Hosted]) -> bool:
-    """Whether the organization of the job uses in all what its bounds allow, so that the job has to wait."""
-    own = [
+def _own(job: store.Job, hosted: Mapping[str, Hosted]) -> list[int]:
+    """The cores of each measuring VM the organization of the job has on all devices."""
+    return [
         cores
         for there in hosted.values()
         for org, cores in zip(there.orgs, there.cores, strict=True)
         if org == job.org_id
     ]
+
+
+def _reached(job: store.Job, bounds: settings.Bounds, hosted: Mapping[str, Hosted]) -> bool:
+    """Whether the organization of the job uses in all what its bounds allow, so that the job has to wait."""
+    own = _own(job, hosted)
     return len(own) >= bounds.total_vms or sum(own) + job.cores > bounds.total_cores
+
+
+def _turns(admits: Any, awaited: frozenset[str], guaranteed: bool) -> Any:
+    """`admits` after the CI checks and test runs that wait for the devices `awaited`: a VM of the guaranteed share
+    takes one of these only when no other device admits it, any other VM never does."""
+
+    def admitted(found: Any, classes: Any) -> Any:
+        fitting = admits(found, classes)
+        free = [candidate for candidate in fitting if candidate.device_id not in awaited]
+        return fitting if guaranteed and not free else free
+
+    return admitted
 
 
 def _joins(job: store.Job, bounds: settings.Bounds, there: Hosted, *, large: int) -> bool:
@@ -251,6 +270,7 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
     if _reached(job, setting.bounds, hosted):
         return None
     awaited = precedence.held(connection, FEATURE, now)
+    guaranteed = len(_own(job, hosted)) < setting.bounds.guaranteed
     classes, left_out = _classes(connection, job.cores)
     found: list[Any] | None = None
     serving: frozenset[str] = frozenset()
@@ -267,8 +287,8 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
         online_seconds=online_seconds,
         # `fresh` are the VMs the capacity does not show yet (`_hosted`): placed `now` for the ranking, so each counts
         placed={ident: [(cores, now) for cores in there.fresh] for ident, there in hosted.items()},
-        refused=_held_out(job, now) | left_out | awaited,
-        admits=_admits(job, setting, hosted, classes, serving),
+        refused=_held_out(job, now) | left_out,
+        admits=_turns(_admits(job, setting, hosted, classes, serving), awaited, guaranteed),
         found=found,
     )
     return None if device is None else store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))
