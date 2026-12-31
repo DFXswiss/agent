@@ -333,6 +333,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
   The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
+  For the machines of the platform the section [Which machines exist is data of the hub](#which-machines-exist-is-data-of-the-hub) says what follows from this.
 - Add or update tests in the same change.
 - **Switching a feature on or off is a one-line change.**
   Switching a feature on or off in an environment is a change of exactly one line of code: the line of that switch for that environment in its versioned configuration file (`src/agent_hub/features.json`).
@@ -692,6 +693,25 @@ Internal work plans, roadmaps, audits and similar are documented only in the pri
 This repository contains only what belongs to it and describes only the current state: no history, no "planned"/roadmap/TODO content.
 
 This section is the single allowed mention of a private repository in this repository.
+
+## Which machines exist is data of the hub
+
+This is a binding rule for every change.
+This repository is public, and the last rule of [docs/a38.md, "Language"](docs/a38.md#language) holds for it; this section adds what it means for the servers, runners and hosts of the platform.
+
+- Which servers, runners and hosts exist is held only in the database of the hub.
+- Nothing here describes the real fleet: no server name, host name, address, site, hardware assignment or count of machines, and no other description of it.
+  This covers code, configuration, migrations, seeds, fixtures, tests, snapshots, screenshots, contracts and documentation.
+  It also covers commit messages, branch names, and the titles, texts and comments of pull requests.
+- Tests and examples use invented, neutral names, such as `device-a`.
+- A migration creates structure only and never inserts a real entry.
+- An entry reaches the database in one of two ways: the runner registers and reports itself, or a platform operator uses an operation of the Agent API or its CLI command.
+  A file of this repository is never the way.
+- The Agent API returns the entries only to a signed-in person with the matching right.
+  No public endpoint, public page, error message or client bundle reveals them.
+- No check, script or test lists real names in order to find them, because the list itself would publish them.
+
+A violation is a `merge_blocker` in every review ([REVIEW.md](REVIEW.md#which-machines-exist-is-data-of-the-hub)).
 
 ## Priority 1 owner rules
 
