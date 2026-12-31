@@ -1418,7 +1418,7 @@ def test_an_older_pull_request_reopened_during_a_step_keeps_its_state_for_the_ne
         return plain(*args) if found is None else found
 
     def records() -> list[Any]:
-        return ops.desk.rows("SELECT number, head_sha FROM hub.pull_record WHERE kind = 'closing'")
+        return cast(list[Any], ops.desk.rows("SELECT number, head_sha FROM hub.pull_record WHERE kind = 'closing'"))
 
     with monkeypatch.context() as patched:
         patched.setattr(store, "_states_of", reopened)
