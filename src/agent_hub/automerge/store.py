@@ -2055,8 +2055,9 @@ def name_wait(
     decision that is only a wait (`hubdecide._decide_one`), so the reason it would show was lost with it. Stores the
     reason (with `constraints_unjudged` its cause as well, `_cause`), the head and nothing else of `before`, the state
     the caller locked: no mark that a task was told, no Ready, no start of the checks and no attempt; the facts of a
-    refused attempt stay. One audit row per head and reason, with its cause (`State.noted`); a refused attempt is audited as such already, an order taken back never is. Nothing without
-    fresh facts, for a link that is no candidate or awaits an outcome, for one at rest during a freeze (`_rests`), which
+    refused attempt stay. One audit row per head and reason, with its cause (`State.noted`); a refused attempt is
+    audited as such already, an order taken back never is. Nothing without fresh facts, for a link that
+    is no candidate or awaits an outcome, for one at rest during a freeze (`_rests`), which
     no report decides either, and nothing is written while the reason stays. For a head that misses nothing the caller
     says whether its pass just tried it and ordered nothing (`tried`): then the reason is why the hub cannot hand it
     over, else `outdated` as a report leaves it (`_not_ordered`); without a try the pass is about to decide it.
