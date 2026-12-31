@@ -18,7 +18,7 @@ What the text below says of token files, of `hub.operator_quota` and of the item
 - Deviates from DESIGN.md: no
 - Summary: The hub decides for every session which model access it runs on - the kind and, within the organization's subscriptions, which one - at its start and whenever the access of a live session must change, also while it is suspended, so a resume and a continuation carry out the order that is current then;
   a runner device contains no choice, ranking, estimate or fallback order and only carries the hub's order out.
-  Among the subscriptions a session may use - the owner's own and the organization's further subscriptions, those of the operator's pool included - the one with the highest share for one more session wins: the product of the share left of its 5-hour window and of its week, unrounded, divided by one more than the sessions already on it (amendment 2026-12-31).
+  Which subscription wins among those a session may use is defined only in [KONZEPT E-73](../KONZEPT.md#e-73).
   The order between the kinds (own subscription, own API key, the organization's subscriptions, DFX access) does not change otherwise.
   The hub decides on metadata only and opens no credential; the runner opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold as their installed holder (`held_holder`; a binding alone proves no delivery) - no other listed record - and uses an ordered record only after its own check of the sealed use.
   Every decision is logged centrally with all candidates and shown on the session.
@@ -197,10 +197,10 @@ and as a subagent, with credit and without -, and `test_walk_parity.py` expects 
 `walk_vectors.py` next to it generated the table from the base's sources
 and says how to do it again; the runner's walk itself is gone with step 5.
 
-### 3. Within the organization's subscriptions: the most free quota wins
+### 3. Within the organization's subscriptions: the candidates and their figure
 
-Since the amendment of 2026-12-31 (section 6) the selection figure below is divided by one more than the sessions already on the subscription before it is compared.
-Since the amendment of 2026-12-16 (section 6) "the most free quota" is the selection figure below - the product of the 5-hour and the week share -, and the owner's own subscription competes by it as well.
+The rule that chooses among the candidates is defined only in [KONZEPT E-73](../KONZEPT.md#e-73); this section says who is a candidate and how the free quota is read.
+The owner's own subscription competes by the same rule.
 
 **Candidates** for a session of organization O on device D:
 
@@ -230,8 +230,8 @@ Since the amendment of 2026-12-16 (section 6) "the most free quota" is the selec
 - Reason: `runner_refused`
   - When: the runner's own check refused the order for it (section 5)
 
-**Among the rest the highest selection figure per session wins** (`agent_hub.models.access.share`, amendment of 2026-12-31 in section 6): the figure divided by `1 + n`, `n` being the sessions already on the subscription (section 4).
-The figure is `agent_hub.models.access.product`: the share left of the subscription's 5-hour window times the share left of its week, in percent and unrounded - 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %.
+**Among the rest the rule of [KONZEPT E-73](../KONZEPT.md#e-73) decides.**
+The free quota it starts from, the selection figure, is computed by `agent_hub.models.access.product`.
 A window whose reset has passed is whole again; for a record that reports both windows the figure equals the figure "net free" of "My subscriptions".
 A window a readable reading does not report is a window nobody opened, so it is whole (amendment of 2026-12-21 below): the figure of a partial reading equals the figure "net free" of "My subscriptions" as well.
 For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable.
@@ -270,10 +270,7 @@ A formula of its own for the choice would be a second figure.
   A reading is taken from time to time, starts come in bursts (ADR-081 §3 measured it: eleven
   starts filled one window in 90 minutes).
   The hub counts, for each candidate, the sessions it placed on it after the `fetched_at` of the reading its figure comes from - on any device - and logs the count next to the figure.
-  Since the amendment of 2026-12-31 the **rank** of a candidate is its selection figure divided by `1 + n`.
-  `n` is the larger of the other live sessions on the subscription and the sessions placed on it since that reading, and it is the count the log shows.
-  A session placed before the reading is in the figure with what it used, not with what it goes on using, so the live ones count as well.
-  From 2026-12-16 until then the count only broke a tie of equal figures; the penalty of 10 points per placement before that (`START_SHARE` of ADR-081 §3) stays gone, and so does `LIVE_SHARE`.
+  How sessions count in the choice is defined only in [KONZEPT E-73](../KONZEPT.md#e-73); the former penalties `START_SHARE` and `LIVE_SHARE` of ADR-081 §3 are gone.
   A session counts from the time it was placed on the subscription (`hub.session_access.placed_at`): a
   later order for the same subscription - a wait that ended, a runner that starts to obey - keeps that time, so
   no session counts twice as a start in flight.
@@ -292,8 +289,8 @@ A formula of its own for the choice would be a second figure.
   Among candidates without a figure the one with the fewest live sessions the hub
   placed on it comes first, so a burst does not go to one of them alone.
 - **Ties.**
-  Only at an exactly equal rank: the fewest sessions `n`, then the key ascending, the record ID of a further subscription.
-  Between the owner's own subscription and an organization's one of an equal rank the own one stays, by the order of the walk.
+  Only at an exactly equal value of the rule of [KONZEPT E-73](../KONZEPT.md#e-73): the fewest sessions, then the key ascending, the record ID of a further subscription.
+  Between the owner's own subscription and an organization's one of an equal value the own one stays, by the order of the walk.
   The result
   follows from the inputs alone; there is no randomness and no device-local state.
 - **One subscription, several devices.**
@@ -501,35 +498,21 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   A refusal of the own subscription that names the version its gateway held is judged by that version, as a refusal of a record of the organization (amendment 2026-12-14): a late `401` of a token a rotation replaced blocks nothing.
   The model picker offers the own subscription as `no_access` while it is refused or needs a login, and a further subscription that needs a login offers nothing (`agent_hub.models.choice`).
   The decision log names the own subscription as the excluded candidate of source `own` with the reason `blocked` or `token`, which `GET /v1/sessions/{session}` shows without a name.
-  A child is not preferred onto the subscription its parent runs on: it takes the highest selection figure, as the next amendment says.
-- **Amendment 2026-12-16: the highest product of the 5-hour and the week share wins, across every eligible subscription** (the owner's rule; contract note `contracts/changes/ADR-818-own-refused.md`).
-  The owner's rule: at every selection of a subscription - a main session, a child session including reviews, a retry, a reselection - always choose the maximum raw remaining 5-hour fraction multiplied by the remaining 7-day fraction across all eligible subscriptions, own, shared and operator.
-  No preference for owner, parent, current access or source and no `START_SHARE` penalty may outweigh a higher product.
-  The selection figure is `agent_hub.models.access.product` (section 3), compared unrounded; 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %.
-  The penalty of 10 points per session placed since a reading is gone: the count of those sessions is still made under the advisory lock, logged and shown, and decides only between exactly equal figures, then the key.
-  The owner's own free subscription competes with the organization's subscriptions by the same figure (`access._higher_pool`) wherever the crossing rules already let the session reach them (the setting `fallback_own_to_dfx` or the task's consent); without that the own subscription stays the only one, as before - the billing restriction is kept.
-  At an equal figure the own subscription stays, by the order of the walk.
+  A child is not preferred onto the subscription its parent runs on: the rule of [KONZEPT E-73](../KONZEPT.md#e-73) decides for it as for every session.
+- **Amendment 2026-12-16: one rule across every eligible subscription** (contract note `contracts/changes/ADR-818-own-refused.md`).
+  The rule itself was replaced on 2026-12-31 and is defined only in [KONZEPT E-73](../KONZEPT.md#e-73).
+  It holds at every selection of a subscription - a main session, a child session including reviews, a retry, a reselection - with no preference for owner, parent, current access or source.
+  The sessions are counted under the advisory lock, logged and shown.
+  The owner's own free subscription competes with the organization's subscriptions by the same rule (`access._higher_pool`) wherever the crossing rules already let the session reach them (the setting `fallback_own_to_dfx` or the task's consent); without that the own subscription stays the only one, as before - the billing restriction is kept.
+  At an equal value the own subscription stays, by the order of the walk.
   A subscription without a reading never outranks a measured one, and a used-up, refused or login-required one never competes (the amendment before).
   The order between the kinds, the pinned combination, the bound family, the catalog of a required model, the rule of production logs and authorization are unchanged.
-  A session that runs on a subscription keeps it while it stays eligible (section 6): a higher figure elsewhere moves no running work.
-  Every other selection - a start, a child, the end of a wait, a move after a refusal or a used-up access - takes the highest figure; a session whose wait ends no longer keeps the subscription it waited on when another one has the higher figure.
+  A session that runs on a subscription keeps it while it stays eligible (section 6): a better one elsewhere moves no running work.
+  Every other selection - a start, a child, the end of a wait, a move after a refusal or a used-up access - follows the rule; a session whose wait ends no longer keeps the subscription it waited on when the rule names another one.
   The decision log and `GET /v1/sessions/{session}` show the selection figure as `free_percent` and `rank` of each eligible candidate, the owner's own subscription as the candidate of source `own`, and `in_flight` is false for every new decision.
-  REVIEW.md names "a choice that ignores starts in flight" a defect: the starts in flight are still counted and serialized, but by the owner's rule they no longer outweigh a higher figure, so a burst of starts lands on the subscription with the highest figure until a reading changes it.
-  *Replaced on 2026-12-31 (amendment entry below): the figure is divided by the sessions already on the subscription.*
-- **Amendment 2026-12-31: the figure is shared by the sessions already on a subscription** (contract note `contracts/changes/ADR-818-shared-figure.md`).
-  By the ranking rule of the amendment of 2026-12-16 every start and every move took the one subscription with the highest figure until a reading changed it.
-  On 2026-12-31 nearly all sessions therefore ran on one subscription at a time, emptied its 5-hour window within minutes and were refused together, on six subscriptions one after the other between 08:23 and 09:34 UTC, while about 40 others had free quota.
-  Now the rank is the selection figure divided by `1 + n` (`agent_hub.models.access.share`), the share one more session finds there.
-  `n` is the larger of two counts: the other live sessions whose order names the subscription, and the sessions placed on it since the reading its figure comes from, ended ones included.
-  So the sessions spread over all free subscriptions in proportion to the free quota: one with 80 % takes two sessions where one with 40 % takes one.
-  A subscription without a figure still ranks after every measured one, the one with the fewest sessions first.
-  The same rank decides everywhere: among the organization's subscriptions, between the owner's own subscription and them, among an owner's own records, for the choice of an agent program before a session is placed (`agent_hub.agents.choice`, `agent_hub.agents.hosted_choice`) and in the explanation of a decision (`agent_hub.models.explain`).
-  Where an own subscription competes with one of the organization, each figure is divided by its own `n`; for the owner's primary record, whose orders carry no key, `n` counts the live sessions alone.
-  Under the advisory lock each decision reads both counts afresh, so in a pass over many sessions each one sees the placements made before it.
-  `free_percent` stays the undivided figure in the log and in the views; `placements` is `n`, `rank` is the divided figure, and `in_flight` is true where `n` lowers it.
-  The rest of the amendment of 2026-12-16 stays: no preference for owner, parent or source, the crossing rules, the cost classes, and a session that runs on a subscription keeps it while it stays eligible.
+  REVIEW.md names "a choice that ignores starts in flight" a defect.
 - **Amendment 2026-12-31: a refused session leaves at once, and a deferral only keeps new placements away.**
-  In the waves of 2026-12-31 (amendment above) sessions waited for hours for the subscription that had refused them, or were placed on it again, while others were free.
+  In the waves of refusals of 2026-12-31 sessions waited for hours for the subscription that had refused them, or were placed on it again, while others were free.
   Four rules caused it: a `429` within the grace counted for nobody, also on a first placement; one of a session that had acted on another subscription within 600 s was dropped with its long wait; after a deferral nobody was decided again before the periodic review; and any reading that did not show the whole subscription used up ended the provider's wait, also one taken right after the refusal.
   **What a deferral is for.**
   A deferral says that a subscription is crowded now, not that it is used up: it keeps new placements away for minutes and moves nobody but the refused session.
@@ -1096,7 +1079,7 @@ their number when they merge.
 
 ## Consequences
 
-- A session takes the subscription with the highest product of its 5-hour and week share, across all devices and sources.
+- A session takes the subscription the rule of [KONZEPT E-73](../KONZEPT.md#e-73) names, across all devices and sources.
 - Two devices no longer fill the same subscription at once without knowing of each other.
 - Why a session runs where it runs is recorded centrally and shown on the session.
 - A runner device loses its largest piece of logic; what it still does for model access is to execute and to check.
