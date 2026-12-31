@@ -26,8 +26,8 @@ import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 
-/** The command of the agent tool that publishes the merge rules again. */
-const COMMAND = 'agent-platform wg settings publish';
+/** The command of the agent tool that publishes the merge rules of `wg` again. */
+const commandOf = (wg: string): string => `agent-platform wg settings publish --wg ${wg}`;
 
 /** The wait before the state is read again after newer settings arrived, in ms: whoever saved them publishes their merge
  *  rules in a second request right after the event, so a read at once would warn of a publication still on its way. */
@@ -46,6 +46,7 @@ type Kept =
 type Outcome = { readonly kind: 'published' } | { readonly kind: 'failed'; readonly reason: string } | null;
 
 export interface Constraints {
+  readonly wg: string;
   readonly kept: Kept;
   readonly outcome: Outcome;
   readonly place: Place;
@@ -128,7 +129,7 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     if (publication.published) setOutcome(null); // the form itself says that the settings are saved
   };
 
-  return { kept, outcome, place, busy, read, publish, settled };
+  return { wg, kept, outcome, place, busy, read, publish, settled };
 }
 
 export function ConstraintsNotice({
@@ -141,7 +142,7 @@ export function ConstraintsNotice({
   readonly writer: boolean;
 }) {
   const { t, error } = useI18n();
-  const { kept, outcome, place, busy, read, publish } = constraints;
+  const { wg, kept, outcome, place, busy, read, publish } = constraints;
   if (place !== at) return null;
   const state = kept.kind === 'known' ? kept.state : null;
   if (outcome?.kind === 'published' && state === 'current') {
@@ -186,8 +187,8 @@ export function ConstraintsNotice({
         </p>
       )}
       {warned !== null && (
-        <p data-testid="wg-settings.constraints.state">
-          {t(`wg-settings.constraints.${warned}`, { command: COMMAND })}
+        <p className="break-words" data-testid="wg-settings.constraints.state">
+          {t(`wg-settings.constraints.${warned}`, { command: commandOf(wg) })}
         </p>
       )}
       {warned !== null && !writer && (

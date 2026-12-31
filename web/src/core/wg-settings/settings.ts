@@ -546,7 +546,7 @@ export async function publishConstraints(
 }
 
 /** The state of the constraints the hub keeps of a workgroup: they mirror its newest settings event (`current`), an
- *  older one or none although settings exist (`stale`), two publications for the same event differ (`disputed`), or
+ *  older one or none although settings exist (`stale`), two publications for the newest event differ (`disputed`), or
  *  nothing was ever saved or published (`unpublished`). In every state but `current` the hub merges nothing for it. */
 export const CONSTRAINTS_STATES = ['current', 'stale', 'disputed', 'unpublished'] as const;
 export type ConstraintsState = (typeof CONSTRAINTS_STATES)[number];
@@ -557,7 +557,8 @@ export interface KeptConstraints {
   readonly newestSeq: number;
 }
 
-/** The hub's answer about the kept constraints; an older hub names no `state`, which then follows from the rest. */
+/** The hub's answer about the kept constraints; an older hub names no `state`, which then follows from the rest by the
+ *  hub's own rule (`state_of` of `agent_hub.mergepolicy.kept`). */
 export function parseConstraints(answer: unknown): KeptConstraints {
   const malformed = (): never => {
     throw new HubError('unavailable', 200);
@@ -569,8 +570,9 @@ export function parseConstraints(answer: unknown): KeptConstraints {
   const kept = answer.constraints;
   if (kept === null) return { state: newestSeq === 0 ? 'unpublished' : 'stale', newestSeq };
   if (!isRecord(kept) || !isCount(kept.scope_seq)) return malformed();
-  if (kept.disputed === true) return { state: 'disputed', newestSeq };
-  return { state: kept.scope_seq === newestSeq ? 'current' : 'stale', newestSeq };
+  // a dispute is one of its own event: the constraints of an older event are stale, disputed or not
+  if (kept.scope_seq !== newestSeq) return { state: 'stale', newestSeq };
+  return { state: kept.disputed === true ? 'disputed' : 'current', newestSeq };
 }
 
 /** What the hub says about the merge constraints it keeps of the workgroup (`wg:read`). */

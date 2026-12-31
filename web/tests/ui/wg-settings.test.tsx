@@ -397,7 +397,9 @@ describe('the merge rules of the workgroup at the hub', () => {
   });
 
   it('warns of stale ones as soon as the page opens and publishes them again', async () => {
-    for (const body of [stale(5), { constraints: { scope_seq: 4, disputed: false }, newest_seq: 5 }]) {
+    // also where an older hub names no state, and where the older rules it keeps were disputed
+    const older = (disputed: boolean) => ({ constraints: { scope_seq: 4, disputed }, newest_seq: 5 });
+    for (const body of [stale(5), older(false), older(true)]) {
       const t = await taskWorld();
       serve(t);
       answer(t, body);
@@ -405,7 +407,9 @@ describe('the merge rules of the workgroup at the hub', () => {
       open(t);
       const shown = await notice();
       expect(shown).toHaveAttribute('data-state', 'stale');
-      expect(shown).toHaveTextContent('Publish them again here or with the command agent-platform wg settings publish.');
+      expect(shown).toHaveTextContent(
+        `Publish them again here or with the command agent-platform wg settings publish --wg ${t.wg}.`,
+      );
       expect(publishButton()).toHaveTextContent('Publish the merge rules again');
       fireEvent.click(publishButton());
       expect(await screen.findByTestId('wg-settings.constraints.published')).toBeVisible();
