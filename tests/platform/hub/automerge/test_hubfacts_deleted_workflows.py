@@ -947,7 +947,7 @@ def test_the_jobs_of_a_skipped_run_are_asked_ahead_for_no_other_pull_request(app
 # ----------------------------------------------------------------------- a check suite that is there but out of form
 
 
-ODD_SUITES = ({"id": 0}, {"id": -1}, {"id": "7"}, {"id": True}, {"id": 1.0}, {"id": 2**63}, "7", 7, [])
+ODD_SUITES: tuple[Any, ...] = ({"id": 0}, {"id": -1}, {"id": "7"}, {"id": True}, {"id": 1.0}, {"id": 2**63}, "7", 7, [])
 
 
 @pytest.mark.parametrize("suite", ODD_SUITES, ids=repr)
