@@ -2131,7 +2131,12 @@ device did not give the session its work VM; `workvm_unavailable` does not count
 VMs are not switched on, not ready or their volume is away, and to a resume whose start failed while that volume was
 away or its instance could not be confirmed gone, which keeps the VM stopped with its disk, and to a new VM whose start
 failed because the network boundary did not hold; the runner's own alert
-`agent-runner-vm-start-failed` fires on the starts that failed), and sessions that ended `failed` with `model_access_unavailable`
+`agent-runner-vm-start-failed` fires on the starts that failed), sessions whose work VM or test VM the hub placed on
+the device, where it started, and whose source gave it up (`hub.work_placement` `cancelled` with the reason `stopped`
+after `started_at`) while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable` (the VM
+ran and never answered its session; it counts for the device the VM was placed on, since the rows cannot tell a device
+that does not answer from a stream the hub admitted too late, and when every device counts that way none is left out),
+and sessions that ended `failed` with `model_access_unavailable`
 or `combination_unavailable` before they ever worked whose newest access decision on that device named no access,
 held no eligible subscription and excluded one as `runner_refused` by a refusal of the device's runner that held then,
 for a reason of the device - `missing`, `unreadable` or `record_invalid` (a start without a model access
@@ -2142,8 +2147,8 @@ than three; when every such device has that many, all stay eligible.
 A placed test run and a placed work VM do not leave such a device out: it comes after every other one and takes the VM
 when no other device has the room for it (`core.failing_last`, ADR-4588).
 Nothing is stored for it:
-the count of the candidates is read from the session and operation rows (partial indexes, migration
-`20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and
+the count of the candidates is read from the session, operation and placement rows (partial indexes, migrations
+`20261211210149_device_start_failures` and `20261231202800_placed_start_failures`), so a repaired device takes work again once its failures leave the window, and
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
 (9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
