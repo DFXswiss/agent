@@ -135,18 +135,24 @@ test.describe('with the switch on', () => {
     baseURL,
   }) => {
     await addAuthenticator(page);
-    // the test hub has no billing: its answer for a balance, in front of the page
-    let balance = 0;
-    await page.route('**/v1/orgs/*/billing?*', (route) =>
-      route.fulfill({ json: { balance_micro_usd: balance * 1e6, exhausted: false, billing_active: true } }),
-    );
+    // The test hub has no billing, and the page takes only an answer the hub signed: so the hub's own answer passes the
+    // check of its signature, and the balance of the case goes into it as the page reads it.
+    await page.addInitScript(() => {
+      const parse = JSON.parse;
+      JSON.parse = (...args: Parameters<typeof parse>) => {
+        const body = parse(...args) as { billing_active?: unknown } | null;
+        const balance = sessionStorage.getItem('e2e.balance');
+        if (balance === null || typeof body?.billing_active !== 'boolean') return body;
+        return { ...body, balance_micro_usd: Number(balance) * 1e6, exhausted: false, billing_active: true };
+      };
+    });
     const user = await onboard(page, { origin: baseURL!, name: 'DFX', code: false });
     for (const { language, usd, words, wideAt1280 } of [
       { language: 'de', usd: 12.34, words: /^Guthaben 12,34\s\$$/, wideAt1280: true },
       { language: 'de', usd: 123456.78, words: /^Guthaben 123\.456,78\s\$$/, wideAt1280: false },
       { language: 'en', usd: 123456.78, words: /^Credit \$123,456\.78$/, wideAt1280: true },
     ]) {
-      balance = usd;
+      await page.evaluate((balance) => sessionStorage.setItem('e2e.balance', balance), String(usd));
       await navigateInApp(page, '/settings/preferences');
       await page.getByTestId('settings.language.select').selectOption(language);
       await expect(page.locator('html')).toHaveAttribute('lang', language);
