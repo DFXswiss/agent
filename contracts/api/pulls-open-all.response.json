@@ -51,6 +51,7 @@
               ]
             }
           },
+          "merge_hold": { "$ref": "../common.json#/$defs/merge_hold" },
           "task": {
             "anyOf": [
               {
@@ -76,7 +77,7 @@
           },
           "age": { "enum": ["24h", "3d", "7d", null] },
           "work": {
-            "description": "ADR-3368 (contracts/changes/PULLS-NEXT-STEP.md): what happens next on the pull request, as the hub worked it out and stored it; a pull request without a first answer is in no list yet, so null comes only from a hub before contracts/changes/PULLS-OVERVIEW-FIGURES.md. kind says which state holds: a running step, an ordered job on its way, a wait for one named event (also for other work of the task that may be for a delivered job), the merge that lies with the owner, idle (none of these: nothing works on it), or hidden (its task lies in a workgroup the caller does not read). step is the next step, or for idle what is missing; unknown holds the hub's own word of a step this contract does not list. by names who has the step, with the ID of the session or operation. since and until are null where the hub does not know them; until is the time by which the state must have ended, for idle the time the hub orders the job again when nobody works on it. overdue says that until passed.",
+            "description": "ADR-3368 (contracts/changes/PULLS-NEXT-STEP.md): what happens next on the pull request, as the hub worked it out and stored it; a pull request without a first answer is in no list yet, so null comes only from a hub before contracts/changes/PULLS-OVERVIEW-FIGURES.md. kind says which state holds: a running step, an ordered job on its way, a wait for one named event (also for other work of the task that may be for a delivered job), the merge that lies with the owner, idle (none of these: nothing works on it), or hidden (its task lies in a workgroup the caller does not read). step is the next step, or for idle what is missing; unknown holds the hub's own word of a step this contract does not list, and for step_failed (the hub's decision of the pull request failed several times in a row) the class of the error, never its text. by names who has the step, with the ID of the session or operation. since and until are null where the hub does not know them; until is the time by which the state must have ended, for idle the time the hub orders the job again when nobody works on it. overdue says that until passed.",
             "anyOf": [
               {
                 "type": "object",
@@ -135,6 +136,7 @@
                       "not_led",
                       "not_seen",
                       "head_unread",
+                      "step_failed",
                       "unknown",
                       null
                     ]

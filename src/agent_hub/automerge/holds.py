@@ -18,7 +18,9 @@
 `OUTSIDE`), never from a stored verdict, so a hold ends by itself: once a person ended the wait, and once the
 named pull request is no longer open. A named pull request that was closed without a merge holds nothing either, since
 it may never be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing. Two open pull
-requests that name each other hold both until one text changes.
+requests that name each other, or a longer ring, hold all of them until one text changes: which one comes first is for
+their texts to say, so no merge passes the hold. While the hub leads them, the newest one that can finish gets the job
+to correct its text (`agent_hub.coordinator.finish.in_ring`).
 
 **From where.** The wait is the row of the pull request in `hub.pull_person_wait`. The numbers are the kept fact
 `AFTER_PULLS`, which the build of the facts takes from the text it reads (`agent_hub.automerge.hubfacts.build`); a
@@ -93,9 +95,12 @@ def after_pulls(body: object, repo: str, number: int) -> list[int]:
     return sorted(numbers - {number, 0})[:NUMBERS_MAX]
 
 
+NAMED: LiteralString = (
+    "CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array' THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END"
+)
+"""The kept numbers (`AFTER_PULLS`) of the facts `f`, an empty list for a build without them."""
 _EARLIER: LiteralString = (
-    "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array'"
-    " THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END) n JOIN hub.core_pull e ON e.repo_id = p.repo_id"
+    "EXISTS (SELECT 1 FROM jsonb_array_elements_text(" + NAMED + ") n JOIN hub.core_pull e ON e.repo_id = p.repo_id"
     " AND e.number = n::integer WHERE e.state = 'open')"
 )
 FACTS: LiteralString = (

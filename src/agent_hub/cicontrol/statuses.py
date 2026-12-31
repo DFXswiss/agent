@@ -53,7 +53,7 @@ SELDOM = timedelta(hours=1)
 FORGOTTEN = timedelta(days=15)
 """How long: GitHub ends an unfinished check run itself after 14 days."""
 ROOM_AFTER = timedelta(seconds=60)
-"""How long a check waits for a device before its status says so."""
+"""How long a check waits for a device before its check run says why."""
 HEADS = 500
 """The heads one read looks at. A pass goes on until it has seen every one, so heads without a change never hide a later
 one that has one."""
@@ -68,7 +68,7 @@ _DUE = (
 _CHECKS = (
     "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.cpus, c.attempt, c.held,"
     " c.state, c.reason, c.duration_ms, c.counts, c.posted, p.state, p.created_at,"
-    " COALESCE(p.started_at, c.started_at) FROM hub.ci_check c"
+    " COALESCE(p.started_at, c.started_at), p.waits - 'devices' FROM hub.ci_check c"
     " LEFT JOIN hub.ci_placement p ON p.check_id = c.id"
     " WHERE c.head_id = ANY(%s::uuid[]) ORDER BY c.head_id, c.name, c.n DESC"
 )
@@ -122,6 +122,15 @@ class Check:
     placement: str | None
     asked_at: datetime | None
     started_at: datetime | None = None
+    waits: Mapping[str, Any] | None = None
+    """Why it has no device yet (`agent_hub.ciplace.store`, "Why one of them waits"), without the devices: what is
+    written here is public."""
+
+    def long(self, now: datetime) -> bool:
+        """It waits for a device for so long that its check run says why. One placed after a judgement without room
+        keeps those words, which name their time, until a device claims it: a refusal then changes nothing."""
+        waits = self.placement == "requested" or (self.placement == "placed" and self.waits is not None)
+        return waits and self.asked_at is not None and self.asked_at <= now - ROOM_AFTER
 
 
 @dataclass(frozen=True)
@@ -142,8 +151,8 @@ def _of_check(head: Head, check: Check, now: datetime, records: bool) -> tuple[s
 
 
 def _waits(check: Check, now: datetime) -> str:
-    if check.placement == "requested" and check.asked_at is not None and check.asked_at <= now - ROOM_AFTER:
-        return texts.no_room(check.cpus, check.asked_at)
+    if check.asked_at is not None and check.long(now):
+        return texts.waiting(check.cpus, check.asked_at, check.waits)
     if check.reason is not None and check.placement is None:  # the run before ended with it
         return f"retry {check.attempt}/{ci_retry.ATTEMPTS} after {check.reason}"
     return "queued"

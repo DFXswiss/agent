@@ -10,7 +10,8 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
 `agent_hub.pulls.every` and `agent_hub.pulls.history` select, sort and answer these rows and work out nothing.
 
 - `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every
-  fact of `BLOCKERS` that keeps it from its merge; `next`, who acts next (`NEXT`,
+  fact of `BLOCKERS` that keeps it from its merge; `merge_hold`, the condition of the hub's merge that holds a `waiting`
+  one whose reviews, checks and merge state are clean (`review_source.held_by`); `next`, who acts next (`NEXT`,
   `agent_hub.coordinator.nextstep.actor`), beside the full field `work`, the one for a caller who does not read each of
   the workgroups it names (`outside`) and these workgroups (`wgs`; `Step`); the age class
   (`agent_hub.pulls.age.bound`); its responsible task (`hub.core_pull.responsible_task`, ADR-1137 section 6) with the
@@ -91,9 +92,9 @@ SOURCES = (CORE, COVERED)
 STATES = ("draft", "conflict", "red", "review_defects", "review_missing", "waiting", "ready")
 """The states of a row, in their order of precedence, which is also the order of `sort=state`: GitHub's draft, GitHub's
 merge state `conflict`, the CI of the head failed, Review 1 or Review 2 found defects at the head, none did and one is
-missing there, both hold and something else is awaited (the checks, GitHub's merge state, or the end of a superseded
-one), and the stored `merge_ready` of one that is not superseded. No author is waived Review 2, as no merge waives it
-(ADR-1153)."""
+missing there, both hold and something else is awaited (the checks, GitHub's merge state, the end of a superseded one,
+or a condition of the hub's merge, `Facts.hold`), and the `merge_ready` of one that is not superseded, as
+`review_source.SHOWN` answers it. No author is waived Review 2, as no merge waives it (ADR-1153)."""
 READY = "ready"
 REVIEW = "review"
 REVIEWS = ("review_defects", "review_missing")
@@ -115,7 +116,8 @@ BLOCKERS = (
 """What keeps a pull request from its merge, from its stored facts: a draft, a conflict, a merge state GitHub has not
 computed for the current head and base (`merge_state`), the CI of the head (failed, still running, or no check at all),
 Review 1 and Review 2 (missing on the head, or with defects), the label or title "superseded", and a release pull
-request, which the hub never merges by itself. A `ready` one has none but `release`."""
+request, which the hub never merges by itself. A `ready` one has none but `release`. What the hub's merge decision holds
+is no word of this list, it is named with its own condition (`Facts.hold`)."""
 NEXT = ("session", "person", "author", "merge", "ci", "hub", "release")
 """Who acts next (`agent_hub.coordinator.nextstep.actor`)."""
 ALL = "all"
@@ -138,6 +140,8 @@ FACTS: LiteralString = (
     + ", jsonb_build_object('draft', p.draft, 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current,"
     " 'ci', p.ci, 'release', p.release, 'title', p.title, 'labels', p.labels, 'merge_ready', "
     + _SHOWN["merge_ready"]
+    + ", 'merge_hold', "
+    + _SHOWN["merge_hold"]
     + ", 'review1_result', "
     + _SHOWN["review1_result"]
     + ", 'review1_on_head', "
@@ -229,6 +233,9 @@ class Facts:
     finished: bool
     """Nothing of the work is missing and the CI of the head passed. It may still be a draft. Only such a head can wait
     for a person (ADR-3398)."""
+    hold: Mapping[str, Any] | None = None
+    """The condition of the hub's merge that holds a `waiting` one whose own row is `merge_ready`
+    (`review_source.held_by`), None for every other."""
 
     @property
     def ready(self) -> bool:
@@ -246,6 +253,7 @@ def facts_of(row: Sequence[Any]) -> Facts:
     held = _review(item, 1) is None and _review(item, 2) is None
     broken = item["mergeable"] == "conflict" or item["ci"] == "failure" or not held
     awaits = {"pending": CHECKS, "success": GITHUB if unknown else None}.get(item["ci"])
+    state = state_of(item)
     return Facts(
         id=ident,
         org=org,
@@ -257,17 +265,19 @@ def facts_of(row: Sequence[Any]) -> Facts:
         task=task,
         wg=wg,
         person=person,
-        state=state_of(item),
+        state=state,
         blockers=tuple(blockers_of(item)),
         broken=broken,
         awaits=None if broken else awaits,
         finished=not broken and item["ci"] == "success",
+        hold=item["merge_hold"] if state == "waiting" else None,
     )
 
 
-def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool) -> dict[UUID, Facts]:
-    """The open ones among `pulls` by their ID. `records` is the switch `records_decide` (`review_source.params`)."""
-    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records)}).fetchall()
+def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool, now: datetime) -> dict[UUID, Facts]:
+    """The open ones among `pulls` by their ID as they stand at `now`. `records` is the switch `records_decide`
+    (`review_source.params`)."""
+    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records, now)}).fetchall()
     return {row[0]: facts_of(row) for row in rows}
 
 
@@ -329,16 +339,17 @@ class Step:
 
 _COLUMNS: LiteralString = (
     "repo_id, number, counted, state, rank, blockers, next, age_hours, release, task_id, wg_id, person_id, created_at,"
-    " changed_at, wgs, work, outside"
+    " changed_at, wgs, work, outside, merge_hold"
 )
 _EXCLUDED: LiteralString = (
     "EXCLUDED.repo_id, EXCLUDED.number, EXCLUDED.counted, EXCLUDED.state, EXCLUDED.rank, EXCLUDED.blockers,"
     " EXCLUDED.next, EXCLUDED.age_hours, EXCLUDED.release, EXCLUDED.task_id, EXCLUDED.wg_id, EXCLUDED.person_id,"
-    " EXCLUDED.created_at, EXCLUDED.changed_at, EXCLUDED.wgs, EXCLUDED.work, EXCLUDED.outside"
+    " EXCLUDED.created_at, EXCLUDED.changed_at, EXCLUDED.wgs, EXCLUDED.work, EXCLUDED.outside,"
+    " EXCLUDED.merge_hold"
 )
 _OURS: LiteralString = (
     "s.repo_id, s.number, s.counted, s.state, s.rank, s.blockers, s.next, s.age_hours, s.release, s.task_id, s.wg_id,"
-    " s.person_id, s.created_at, s.changed_at, s.wgs, s.work, s.outside"
+    " s.person_id, s.created_at, s.changed_at, s.wgs, s.work, s.outside, s.merge_hold"
 )
 
 
@@ -351,11 +362,11 @@ def _keep(source: Source) -> LiteralString:
         + _COLUMNS
         + ", stored_at) SELECT v.pull_id, v.org_id, v.repo_id, v.number, v.counted, v.state, v.rank, v.blockers,"
         " v.next, v.age_hours, v.release, v.task_id, v.wg_id, v.person_id, v.created_at, v.changed_at, v.wgs, v.work,"
-        " v.outside, %(now)s"
+        " v.outside, v.merge_hold, %(now)s"
         " FROM jsonb_to_recordset(%(rows)s) AS v(pull_id uuid, org_id uuid, repo_id uuid, number integer,"
         " counted boolean, state text, rank smallint, blockers text[], next text, age_hours smallint, release boolean,"
         " task_id uuid, wg_id uuid, person_id uuid, created_at timestamptz, changed_at timestamptz, wgs uuid[],"
-        " work jsonb, outside jsonb) ORDER BY v.pull_id"
+        " work jsonb, outside jsonb, merge_hold jsonb) ORDER BY v.pull_id"
         " ON CONFLICT (pull_id) DO UPDATE SET (" + _COLUMNS + ", stored_at) = (" + _EXCLUDED + ", EXCLUDED.stored_at)"
         " WHERE (" + _OURS + ") IS DISTINCT FROM (" + _EXCLUDED + ") RETURNING s.pull_id, s.org_id"
     )
@@ -414,6 +425,7 @@ def store(
             "wgs": [str(wg) for wg in steps[ident].wgs],
             "work": steps[ident].work,
             "outside": steps[ident].outside,
+            "merge_hold": item.hold,
         }
         for ident, item in found.items()
     ]
@@ -640,12 +652,15 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     A pass of `coordinator.next_steps` that inserts or updates the organization's row (`settle`) and has not committed
     holds it, and `FIRST` would wait for that commit only to insert nothing (`ON CONFLICT DO NOTHING`). So `FIRST` runs
     in a savepoint with the bound `FIRST_WAIT_MS` and is left out when it meets a lock: the save of the setting waits
-    for no pass (ADR-1191 V51). That does not always end as a wait would. When the holding pass commits, the row is
-    the pass's, written from a snapshot without the new setting, as after a wait. When nothing that holds it writes the
-    row - a brief lock of the table, or a pass that rolls back - no row is stored; then `counted` answers the stored
-    setting and its stored size with nothing counted, the state this insert stores, so the page reads that state after
-    the save's frame `pulls` either way. A later pass of `coordinator.next_steps` reads the committed setting and
-    settles it (`settle`). The caller's own `lock_timeout` holds again afterwards."""
+    for no pass (ADR-1191 V51). That does not always end as a wait would. When nothing that holds it writes the row - a
+    brief lock of the table, or a pass that rolls back - no row is stored; then `counted` answers the stored setting
+    and its stored size with nothing counted, the state this insert stores, so the page reads that state after the
+    save's frame `pulls`. When the holding pass commits, the row is the pass's, written from a snapshot without the new
+    setting, as after a wait; `counted` reads that row, and so it does when a pass stored the row before any setting,
+    which `FIRST` leaves as it is (`ON CONFLICT DO NOTHING`). In these two cases the page reads the row without the new
+    setting until the next pass of `coordinator.next_steps` that begins after the save settles it: at most the rest of
+    a running pass, the job's interval of 5 s and that pass's own time, an open gap (ADR-1191 V51). The caller's own
+    `lock_timeout` holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None
@@ -955,8 +970,10 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     statement that writes them, migration `20261231082400_pull_overview_size`); none and 0 without a setting. A first
     save leaves its row out when another transaction holds it (`first`), and then no pass may follow at once - the
     lock was brief, or the pass that held it rolled back -, so without this the page would read the empty state after
-    the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). It reads only stored rows and figures
-    and counts nothing (KONZEPT E-101, Review 2 of #4672)."""
+    the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). A row that exists is answered as it
+    is, also when it does not hold the newest setting yet (`first`: a row stored before any setting, or one a held pass
+    commits after the save); a later pass settles it. It reads only stored rows and figures and counts nothing
+    (KONZEPT E-101, Review 2 of #4672)."""
     row = connection.execute(COUNTED_OR_SET, (org_id,)).fetchone()
     assert row is not None  # the subquery gives one row
     if row[0] is not None:

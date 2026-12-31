@@ -156,8 +156,17 @@ To add an entry:
    - records a guest contract change (`python scripts/guest_version.py --record <NAME> --summary "<one sentence>"`, `contracts/README.md`) with a note in `contracts/changes/`.
 3. The entry takes effect once both sides hold it: on a device when the release that holds it runs there, and in a session's VM with the golden that bundles it; until then the side without it refuses the pair (`params_invalid`).
 
-When a repository removes a workflow, remove its entry the same way from the contract, its byte copy and `agent_hub.workflowruns.catalog`.
+When a repository removes a workflow, remove its entry from the contract, its byte copy and `agent_hub.workflowruns.catalog`.
+A removal needs no guest contract change (step 2, last point): a guest that still knows the pair only passes a request on that another side refuses.
 The hub keeps showing the past runs and requests, without a kind and without a start.
+Until every part is updated, two mixed versions exist:
+
+- A hub before the removal with a newer runner: the hub still offers its own start of the workflow to a user, and the start fails at GitHub on a branch without the file.
+  A session's request is refused by the runner's copy of the contract.
+- A hub after the removal with an older guest and an older runner: both still take the pair, and the hub cannot refuse it, because the registration of a dispatch names no workflow file (check H4c).
+  So a session can start the workflow on a branch that still has the file, until the device runs the newer runner.
+
+A workflow that did heavy work also joins `HEAVY` of `agent_hub.workflowruns.catalog`: then no session runs an old run of it again ([ADR-3800](../adr/3800-re-run-of-workflow-runs-in-every-repository.md), amendment of 2026-12-31).
 
 A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says (`$defs/workflow` of the contract, an assertion of its own that no entry lifts); rename such a workflow instead of adding it.
 So is a dispatch on `develop`, `staging`, `main`, `master` (any case), a name that starts with `refs/`, `heads/`, `tags/` or `remotes/` (any case) or a SHA (`$defs/ref`).

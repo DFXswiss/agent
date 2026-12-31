@@ -8,6 +8,8 @@ it: the session states it shows come through the outbox. It keeps the newest lis
 session as `stalled` that the device names further on than its reports do (`agent_hub.failover.watchdog`).
 Only rows the hub accepts are sent (an ID that is no version-7 UUID is left out; the
 query asks for the open states of `records.STATES` only), so one odd row in the store never cuts the device off.
+A failed read is raised, never answered with an empty list: the heartbeat then says that the sessions are unknown
+(`sync.ws.UNKNOWN_WHEN_FAILED`).
 """
 
 from __future__ import annotations

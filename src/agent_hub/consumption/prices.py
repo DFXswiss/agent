@@ -43,7 +43,7 @@ import psycopg
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 
 Connection = psycopg.Connection[Any]
 HOUR_MS = 3_600_000
@@ -203,18 +203,21 @@ def entries(connection: Connection) -> list[dict[str, Any]]:
 TOTAL_MAX = 10_000
 """The most entries `page` counts exactly; a total of `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"."""
 _LISTED = ", ".join(f"r.{name.strip()}" for name in _COLUMNS.split(","))
-_PAGE = (
+_WALK = (
     f"SELECT t.total, {_LISTED} FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.market_price"
     " ORDER BY resource, valid_from LIMIT %(bound)s) AS c)"
     " AS t LEFT JOIN LATERAL (SELECT n.* FROM unnest(%(resources)s::text[]) AS u(name) CROSS JOIN LATERAL"
     f" (SELECT {_COLUMNS} FROM hub.market_price WHERE resource = u.name"
-    " AND valid_from <= COALESCE(%(at)s::timestamptz, 'infinity')"
-    " AND (valid_from < COALESCE(%(at)s::timestamptz, 'infinity') OR resource > %(resource)s::text)"
-    " ORDER BY valid_from DESC LIMIT %(limit)s) AS n"
-    " ORDER BY n.valid_from DESC, n.resource LIMIT %(limit)s) AS r ON true"
+    " AND valid_from {side}= COALESCE(%(at)s::timestamptz, '{first}')"
+    " AND (valid_from {side} COALESCE(%(at)s::timestamptz, '{first}') OR resource > %(resource)s::text)"
+    " ORDER BY valid_from {way} LIMIT %(limit)s) AS n"
+    " ORDER BY n.valid_from {way}, n.resource LIMIT %(limit)s) AS r ON true"
 )
+_PAGE = _WALK.format(side="<", first="infinity", way="DESC")
 """A page: the newest entries of each resource before the cursor, at most a page of each, and of these the newest. The
 unique index on resource and valid-from holds them in this order, so a page reads its rows and not the whole table."""
+_OLDEST_PAGE = _WALK.format(side=">", first="-infinity", way="ASC")
+"""The same from the oldest entry on (`sort=oldest`); the resources of one valid-from keep the order of their names."""
 _NOW = (
     "SELECT u.resource, (SELECT p.id FROM hub.market_price p WHERE p.resource = u.resource AND p.valid_from <= %(now)s"
     " ORDER BY p.valid_from DESC LIMIT 1) FROM unnest(%(resources)s::text[]) AS u(resource)"
@@ -228,33 +231,39 @@ def current(connection: Connection, now: datetime) -> dict[str, int | None]:
     return {name: force[name] for name in UNITS}
 
 
-def encode_cursor(at: datetime, resource: str) -> str:
-    """The cursor of an entry, that of `paging.encode_cursor`. A valid-from after the year 2255 is more microseconds
-    than canonical JSON has integers for: its cursor holds them as text."""
+def encode_cursor(at: datetime, resource: str, asked: views.View = views.PLAIN) -> str:
+    """The cursor of an entry in the view `asked`, that of `paging.encode_cursor`. A valid-from after the year 2255 is
+    more microseconds than canonical JSON has integers for: its cursor holds them as text."""
     micros = (at - paging.EPOCH) // MICROSECOND
-    return b64u_encode(canonical({"at": micros if micros <= MAX_SAFE_INTEGER else str(micros), "id": resource}))
+    named = f"{asked.mark}{resource}"
+    return b64u_encode(canonical({"at": micros if micros <= MAX_SAFE_INTEGER else str(micros), "id": named}))
 
 
-def decode_cursor(text: str) -> tuple[datetime, str]:
-    """`(valid_from, resource)` of a cursor of `encode_cursor`; anything else is `400 request_invalid`."""
+def decode_cursor(text: str, asked: views.View = views.PLAIN) -> tuple[datetime, str]:
+    """`(valid_from, resource)` of a cursor of `encode_cursor` of the same view; anything else is
+    `400 request_invalid`."""
     try:
         data = json.loads(b64u_decode(text))
-        at, resource = paging.EPOCH + timedelta(microseconds=int(data["at"])), data["id"]
-        if resource not in UNITS or encode_cursor(at, resource) != text:
+        at = paging.EPOCH + timedelta(microseconds=int(data["at"]))
+        resource = asked.key(str)(str(data["id"]))
+        if resource not in UNITS or encode_cursor(at, resource, asked) != text:
             raise ValueError("not a cursor")
         return at, resource
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
 
 
-def page(connection: Connection, now: datetime, window: paging.Window) -> dict[str, Any]:
-    """One page of `entries` in the same order with `next_before`, the `total` of all entries, counted in the same
-    statement up to `TOTAL_MAX` + 1, and `in_force`, per resource the entry in force at `now` whatever the page holds
-    (contracts/changes/LISTS-BILLING.md). An entry is unique by its valid-from and resource: these are its cursor, and
-    the count reads the index of that constraint in its order."""
+def page(
+    connection: Connection, now: datetime, window: paging.Window, asked: views.View = views.PLAIN
+) -> dict[str, Any]:
+    """One page of `entries` in the same order, or from the oldest valid-from on (`asked`), with `next_before`, the
+    `total` of all entries, counted in the same statement up to `TOTAL_MAX` + 1, and `in_force`, per resource the entry
+    in force at `now` whatever the page holds (contracts/changes/LISTS-BILLING.md). An entry is unique by its valid-from
+    and resource: these are its cursor, and the count reads the index of that constraint in its order."""
+    oldest = asked.sort == views.OLDEST
     at, resource = (None, None) if window.before is None else window.before
     found = connection.execute(
-        _PAGE,
+        _OLDEST_PAGE if oldest else _PAGE,
         {
             "at": at,
             "resource": resource,
@@ -264,12 +273,12 @@ def page(connection: Connection, now: datetime, window: paging.Window) -> dict[s
         },
     ).fetchall()
     listed = sorted((row[1:] for row in found if row[1] is not None), key=lambda row: row[1])
-    listed.sort(key=lambda row: row[9], reverse=True)
+    listed.sort(key=lambda row: row[9], reverse=not oldest)
     rows, more = paging.cut(listed, window.limit)
     return {
         "prices": [entry_json(row) for row in rows],
         "in_force": current(connection, now),
-        "next_before": encode_cursor(rows[-1][9], rows[-1][1]) if more else None,
+        "next_before": encode_cursor(rows[-1][9], rows[-1][1], asked) if more else None,
         "total": int(found[0][0]),
     }
 

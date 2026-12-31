@@ -12,6 +12,8 @@ KONZEPT E-101) and works out nothing:
   A38 review comments, `hub.core_pull.changed_at`);
 - `state` (`shown.STATES`), `blockers` (`shown.BLOCKERS`), `next` (`shown.NEXT`) and `age`, the largest choice of
   `agent_hub.pulls.age.AGES` it is open for longer than;
+- `merge_hold`, the condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are
+  clean (`agent_hub.pulls.review_source.held_by`), else null;
 - the responsible task and its responsible person, only for a task in a workgroup the caller reads
   (`overview.READABLE`); a task of another workgroup is named only as there (`task_hidden`), never with its number or
   person;
@@ -171,7 +173,7 @@ def _conditions(found: Filter, scope: shown.Scope) -> LiteralString:
 
 _SHOWN: LiteralString = (
     "s.pull_id, s.repo_id, s.number, s.release, s.created_at, s.changed_at, s.state, s.rank, s.blockers, s.next,"
-    " s.age_hours, s.task_id, s.wg_id, s.person_id, s.wgs, s.work, s.outside"
+    " s.age_hours, s.task_id, s.wg_id, s.person_id, s.wgs, s.work, s.outside, s.merge_hold"
 )
 """The stored columns of a row, in one order for both tables."""
 
@@ -201,7 +203,7 @@ def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
     return (
         "SELECT s.pull_id, s.repo_id, s.number, s.title, s.author, s.base, s.release, s.created_at, s.updated_at,"
         " s.changed_at, s.state, s.blockers, s.next, s.age_hours, s.task_id, s.wg_id, s.person_id, t.number,"
-        " CASE WHEN s.wgs <@ %(readable)s::uuid[] THEN s.work ELSE s.outside END FROM (SELECT s.* FROM ("
+        " CASE WHEN s.wgs <@ %(readable)s::uuid[] THEN s.work ELSE s.outside END, s.merge_hold FROM (SELECT s.* FROM ("
         + parts
         + ") s ORDER BY "
         + order
@@ -213,7 +215,7 @@ def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
 def _row(row: Sequence[Any], names: Mapping[str, str], wgs: frozenset[UUID]) -> dict[str, Any]:
     """One row of the answer from the stored values (module docstring)."""
     ident, repo, number, title, author, base, release, created, updated, changed, state, blockers, actor, *rest = row
-    hours, task, wg, person, task_number, work = rest
+    hours, task, wg, person, task_number, work, hold = rest
     visible = task is not None and wg in wgs
     return {
         "id": str(ident),
@@ -229,6 +231,7 @@ def _row(row: Sequence[Any], names: Mapping[str, str], wgs: frozenset[UUID]) -> 
         "changed_at": format_time(changed),
         "state": state,
         "blockers": blockers,
+        "merge_hold": hold if state == "waiting" else None,  # a hub of the release before writes the state alone
         "task": {"id": str(task), "number": task_number} if visible else None,
         "task_hidden": task is not None and not visible,
         "person_id": str(person) if visible else None,

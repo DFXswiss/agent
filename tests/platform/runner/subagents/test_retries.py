@@ -315,6 +315,11 @@ def test_the_failure_reason_and_detail_are_kept_with_the_session(rig: Rig) -> No
             "No eligible device can take this subagent now (device_offline); the platform starts it on another device"
             " as soon as one has room."
         )
+        # a child that has its device: it waits for the hub's access decision, for no device
+        assert retries.cause_of(retries.UNDECIDED, None, waiting=True) == (
+            "The subagent has its device; the hub has not decided its model access yet (access_pending). It starts by"
+            " itself once that is decided."
+        )
         assert retries.cause_of("capacity_exhausted", "disk", waiting=True, undecided=True) == (
             "The device had no disk space for this subagent (capacity_exhausted, disk); the hub has not decided yet"
             " whether another device takes it."
