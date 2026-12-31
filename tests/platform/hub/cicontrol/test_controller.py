@@ -392,6 +392,15 @@ def said(scene: Scene, name: str) -> str:
     return found[1]
 
 
+def in_line(scene: Scene) -> list[str]:
+    """The names of the checks in the order of the queue."""
+    rows = scene.desk.rows(
+        "SELECT c.name FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+        " ORDER BY p.priority, p.created_at, p.id"
+    )
+    return [str(name) for (name,) in rows]
+
+
 def test_a_check_a_device_has_room_for_is_placed_by_the_next_round_under_load(
     scene: Scene, migrated_db: HubDatabase
 ) -> None:
@@ -410,16 +419,17 @@ def test_a_check_no_round_judged_never_says_that_there_is_no_room(
     monkeypatch.setattr(rounds, "STEP_RETRY_SECONDS", 0.05)
     scene.review()
     jobs.plan(scene.context)
+    first, second = in_line(scene)
     since = f"{scene.hub.clock():%H:%M} UTC"
     scene.hub.clock.advance(61)
     scene.desk.online(scene.checkpoints.outbox.device, ROOM)
-    assert said(scene, "checks") == f"in the queue, not judged yet; waits since {since}"
+    assert said(scene, first) == f"in the queue, not judged yet; waits since {since}"
     with lock_held(migrated_db, occupancy.LOCK):
         assert rounds.run(scene.context) == 0
-    assert said(scene, "checks") == f"not judged yet: other placements of the hub went first; waits since {since}"
-    assert said(scene, "format") == f"behind an earlier check of the queue; waits since {since}"
+    assert said(scene, first) == f"not judged yet: other placements of the hub went first; waits since {since}"
+    assert said(scene, second) == f"behind an earlier check of the queue; waits since {since}"
     assert rounds.run(scene.context) == 2
-    assert said(scene, "checks") == "queued"
+    assert said(scene, first) == "queued"
 
 
 def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
@@ -431,7 +441,7 @@ def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
         scene.hub.clock.advance(seconds)
         scene.desk.online(scene.checkpoints.outbox.device, FULL)
         rounds.run(scene.context)
-        return said(scene, "checks")
+        return said(scene, in_line(scene)[0])
 
     def line(device: str, reason: str) -> str:
         return f"- {device[:8]}…{device[-4:]}: {reason}"
@@ -445,7 +455,7 @@ def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
     head, _, below = text.partition("\n\n")
     assert head == f"no room for a 1-core CI VM on any of 2 devices at {judged}; waits since {asked}"
     assert set(below.splitlines()) == {line(first, "not enough free memory"), line(other, "closed for new work")}
-    assert said(scene, "format").startswith("behind an earlier check of the queue")
+    assert said(scene, in_line(scene)[1]).startswith("behind an earlier check of the queue")
     scene.desk.execute("UPDATE hub.device SET placement_paused_at = NULL WHERE id = %s", other)
     scene.desk.offline(scene.desk.scene.other_device)
     writes = len(scene.github.sent)
@@ -465,15 +475,16 @@ def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
     monkeypatch.setattr(rounds, "STEP_RETRY_SECONDS", 0.05)
     scene.review()
     jobs.plan(scene.context)
+    first = in_line(scene)[0]
     scene.desk.online(scene.checkpoints.outbox.device, FULL)
     rounds.run(scene.context)
     scene.hub.clock.advance(61)
     with lock_held(migrated_db, occupancy.LOCK):
         rounds.run(scene.context)
-        assert said(scene, "checks").startswith("no room for a 1-core CI VM")
+        assert said(scene, first).startswith("no room for a 1-core CI VM")
         scene.hub.clock.advance(int(places.KNOWN_FOR.total_seconds()))
         rounds.run(scene.context)
-        assert said(scene, "checks").startswith("not judged yet")
+        assert said(scene, first).startswith("not judged yet")
 
 
 def test_a_round_never_passes_over_the_first_of_the_newer_checks(scene: Scene) -> None:
