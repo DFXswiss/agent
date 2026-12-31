@@ -1,7 +1,8 @@
 # ADR-4685: The end or the loss of a step wakes its task exactly once
 
 Status: Proposed (2026-12-31).
-Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (the wake after an operation, the bound of `executing`), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (a resting session with open work), [ADR-076](076-situation-view-and-attention-categories.md) (rule 6 with the reasons `blocked/wake_undelivered`, `blocked/wake_pending` and `blocked/wake_unknown`) and [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) (section 2, the records the supervision acts on).
+Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (the wake after an operation, the bound of `executing`), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (a resting session with open work).
+Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 6 with the reasons `blocked/wake_undelivered`, `blocked/wake_pending` and `blocked/wake_unknown`) and [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) (section 2, the records the supervision acts on).
 
 - [KONZEPT](../KONZEPT.md): [E-106](../KONZEPT.md#e-106) (a wait is neither work nor an end), [E-76](../KONZEPT.md#e-76) and [E-88](../KONZEPT.md#e-88) (the hub coordinates, a device does not), [E-66](../KONZEPT.md#e-66) (the hub deletes nothing)
 - Deviates from DESIGN.md: no
