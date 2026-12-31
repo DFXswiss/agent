@@ -90,7 +90,7 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 - `agents/orchestrator.py:503` `store_handover`: refuses an agent that hands a session its orchestrator access.
   - Verdict: `kept for the person today, to be opened`, D7.
 - `agents/orchestrator.py:215` `_owned`, called by `view` (`agents/orchestrator.py:249`): refuses an agent that only reads the state of the same step.
-  - Verdict: `unintended`, U1.
+  - Verdict: `unintended`, U1; **repaired** by #4749.
 - `agents/hosted.py:249` `skip_gesture`: the pairing of the hosted orchestrator needs the person's browser session and no extra gesture.
   - Verdict: `kept for the person today, to be opened`, part of D6.
 - `agents/identity.py:140` `apply_batches`: refuses entries that invite or that make an admin inside a confirmation or a conversion.
@@ -159,7 +159,7 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 ### `community` and `directmessages`
 
 - `community/store.py:174` `reader` and `community/store.py:409` `mark_read`: count unread messages and the read position for the agent apart from its user.
-  - Verdict: `unintended`, U2.
+  - Verdict: `unintended`, U2; **repaired** by #4749.
 - `community/routes.py:102` `community_id`: an agent joins, asks for the key and posts as a member of its own.
   - Verdict: `attribution`; ADR-082 section 1 makes it an author of its own, and it asks for the key like any member.
 - `community/store.py:113` `is_muted`, `community/store.py:371` `delete` and `community/routes.py:314`: a mute, a deletion, the moderator's right and the limit count for the person.
@@ -192,6 +192,8 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 
 ## Unintended restrictions
 
+U1 and U2 are repaired by #4749; their entries describe the code before it, and the last line of each names the repair.
+
 ### U1: an agent may not read the state of a session's orchestrator pairing
 
 - Place: `agents/orchestrator.py:215` `_owned`, through `view` (`agents/orchestrator.py:249`) and `_person` (`agents/routes.py:426`).
@@ -200,7 +202,7 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 - Effect: an agent cannot tell its user whether a session can become a main orchestrator, why not, or how far a pairing is.
 - Why no exception: [ADR-082](../adr/082-agent-own-identity.md) section 6.4 names the request and the confirmation as the person's, and not the read.
 - Note: the route's entry in section 4 of [11-agent-access.md](../spec/11-agent-access.md) names the browser session, without a reason for the read.
-- Smallest repair: `view` checks the owner alone and no longer takes `person`; `request` and `store_handover` keep their check; the route's entry in 11-agent-access.md follows.
+- **Repaired** by #4749: `view` (`agents/orchestrator.py`) takes the owner's agent with full access like the owner; an agent that acts as a session stays refused, and `request` and `store_handover` keep their check (D7).
 
 ### U2: the community counts an agent's unread messages apart from its user's
 
@@ -212,8 +214,8 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
 - Effect: `PUT /v1/community/read` answers `409 community_not_member` when the user joined and the agent did not.
 - Why no exception: ADR-082 section 1 gives the agent its own authorship and key in the community, and names no reading position of its own.
 - Note: [14-community.md](../spec/14-community.md) section 4.1 calls these values the reader's figures and gives no reason to keep them apart from the user's.
-- Smallest repair: `reader` and `mark_read` work on the person, over the member rows `PERSON_ROWS` already selects: the furthest read position, every author ID of the person as own, and a write to all of these rows.
 - What stays: join, the key and the author of a message remain the agent's own; 14-community.md names the figures as the person's.
+- **Repaired** by #4749 in `community/store.py`: `reader` and `mark_read` count for the person, so the user and their agents with full access have one read position and the same figures; an agent that acts as a session reads alone.
 
 ### U3: the person is asked for a confirmation that cannot have an effect
 
@@ -468,7 +470,7 @@ These places only record the agent beside its user and refuse nothing: `agents/i
 These lines name places other parts of the inventory cover; they are not analysed here.
 
 - `mergepolicy/constraints.py` `publish`: accepts only events with `author_kind` `user`; the repair is in pull request #4743.
-- `automation/engine.py:179` `_person`: a change an agent made counts as a change by no person, so rules for "a person" or "the one who made the change" pass over it without a message; candidate `unintended`.
+- `automation/engine.py:179` `_person`: a change an agent made counts as a change by no person, so rules for "a person" or "the one who made the change" passed over it without a message; **repaired** by #4749, see [hub-work.md](hub-work.md).
 - `modes/choice.py:54` `session_agent`: refuses `mode_needs_instruction` only to an orchestrator made from a session.
 - `orchestration/gate.py`: refuses an orchestrator's write on what another orchestrator of the same user leads (ADR-2807).
 - `personacts/routes.py:121`: `human_only` without the person's confirmation (D13).

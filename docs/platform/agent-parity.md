@@ -71,7 +71,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: request-message-agent
   - Screen: screens/connect, screens/invite (the agent's personal message on the page of the approval, rule E-28)
-  - Command: `pair --message`, `register --message` (an agent never approves a pairing, 11-agent-access.md §6)
+  - Command: `pair --message`, `register --message` (that an agent cannot approve the pairing itself is a defect to be opened, group A, ADR-4749 A1)
   - State: done
 - Action: landing
   - Screen: screens/landing (the public page at `/` before sign-in, 06-web.md §2.4a: it presents the platform and reads nothing of a user)
@@ -536,7 +536,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: release-overview-show
   - Screen: screens/github-pull (what the release brings, its checks and the one reason that locks the approval in the card "Production release", ADR-1821 section 12)
-  - Command: `release overview --wg --pull` (the pull requests, commit, checks, migrations and feature switches as the hub answers them, the one reason that locks the click, the open checks and whether your user may except them; giving the exception is part of the person's own gesture)
+  - Command: `release overview --wg --pull` (the pull requests, commit, checks, migrations and feature switches as the hub answers them, the one reason that locks the click, the open checks and whether your user may except them; giving the exception is part of the approval, a defect to be opened by group B, ADR-4749 B1)
   - State: done
 - Action: release-rollout-show
   - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the newest signed status of the bound target's device, ADR-1821 section 11)

@@ -469,7 +469,7 @@ passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings pag
 `PUT /v1/me/bundles/recovery` and its signed request as the proof).
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
-Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`).
+Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`); for the person's own agents, the hosted orchestrator included, both are defects to be opened (ADR-4749 D2 and D3).
 `POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other route of this list.
 A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is not an agent's own yet, a defect to be opened (ADR-4749 C1).
 An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `request` null, an entry of `ORCHESTRATOR_EXCEPTIONS`), the person confirms exactly it, and their browser signs the device request `github.person_act`; without that confirmation the hub answers `403 forbidden` (`human_only`).
@@ -1595,7 +1595,7 @@ in with another one; `claude service install` syncs once first and installs noth
   - Protection: fragment fingerprint against key swaps; `r` never reaches the hub, so it cannot open `bundle_ct` even with its own key in a phishing link and cannot give the agent a forged identity; the tool verifies logs, wraps and the platform log itself (§8.3)
   - Residual risk: hub serves malicious JavaScript (as `04-crypto.md` §9); withholding data; forged agent rows in the list (labels are not signed)
 - Attacker: Agent (stolen, prompt-injected or careless) pairs an agent of its own
-  - Protection: an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session.
+  - Protection, the built state and to be opened (ADR-4749 A1; its section 8 names what the opening has to solve): an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session.
     Several orchestrators at once are allowed (ADR-432); each needs its own approval, has its own keys and certificate and is listed with kind, place and last use, with "Disconnect" per entry
   - Residual risk: under equal rights an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion), run the anonymous recovery with a software authenticator to register a passkey of its own, sign in pairing-tagged with it and confirm a pairing – so a stolen agent key can add agents.
     Countered only by visibility: notifications `recovery_replaced` and `recovery_finished` (passkey added), the passkey list, the agent list, the account audit, "Disconnect all agents" and `runbooks/agent-account-takeover.md`.
@@ -1622,7 +1622,7 @@ in with another one; `claude service install` syncs once first and installs noth
     a record whose author was revoked is `unverifiable` and never used: a GitHub operation that needs it fails at once with the reason and the one step that repairs it (connect the account again), never stays pending, and a commit is never pushed unsigned when the account has a signing key; the web and the tool show the record with reason and step
   - Residual risk: until an admin connects the account again the organization works without it; adding a further orchestrator never causes this (it revokes nobody)
 - Attacker: Many active orchestrators (ADR-432)
-  - Protection: every one is a full delegation of its person (as one was); each has its own keys, certificate and approval: a pairing still needs the person (the passkey gesture, or for the hosted orchestrator the person's browser session, §11a); the list shows all of them; revocation is per agent and leaves the others untouched
+  - Protection: every one is a full delegation of its person (as one was); each has its own keys, certificate and approval: a pairing still needs the person (the passkey gesture, or for the hosted orchestrator the person's browser session, §11a; to be opened, ADR-4749 A1 and A3); the list shows all of them; revocation is per agent and leaves the others untouched
   - Residual risk: there is no upper limit on the number of orchestrators (owner's order); the surface grows with the number of agents a person keeps, and the person decides how many
 - Attacker: An orchestrator of the person closes the task of the hosted orchestrator (ADR-320, ADR-432, ADR-763)
   - Protection: closing a task is a write every agent of the person may make (ADR-056 §4, ADR-1528); the end of the session revokes that hosted orchestrator's agent (`session_ended`, §11.5), and the audit names the agent that acted
@@ -1672,7 +1672,7 @@ in with another one; `claude service install` syncs once first and installs noth
     In such an account several agents may hold the account's identity (the registering agent holds it by design, ADR-082 §7); revoking one of them ends its access at the hub but does not take back its copy of the identity: the remedy is the recovery with the code, which moves the account to the recovering agent and revokes the others, and a rotation of the identity once it exists (roadmap).
     Same class as the row "stolen agent key" for persons, without a person to notice
 - Attacker: Agent of a person's account tries the passkey-free paths
-  - Protection: `POST /v1/me/agents` by an agent and `recovery/finish` with `agent` are refused for an account with a passkey (`403 forbidden`); the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
+  - Protection, the built state and to be opened (ADR-4749 A1 and A6): `POST /v1/me/agents` by an agent and `recovery/finish` with `agent` are refused for an account with a passkey (`403 forbidden`); the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
   - Residual risk: –
 
 ## 10. Tests
@@ -1680,7 +1680,7 @@ The end-to-end scenarios of the agent access are E2E-49 and E2E-50 (`07-testing.
 are other scenarios).
 Everything else below is part of this package.
 
-Hub: resolver, route parity (every registered user route admits an active agent, the refused routes exactly `EXCEPTIONS` of §6 until they are opened), the same effect as the person for every writing route (ADR-4749 section 3), an agent cannot confirm a pairing, a second pairing leaves the first
+Hub: resolver, route parity (every registered user route admits an active agent, the refused routes exactly `EXCEPTIONS` of §6 until they are opened), the same effect as the person for every writing route (ADR-4749 section 3), an agent cannot confirm a pairing (until A1 is opened), a second pairing leaves the first
 active (two `confirmed`/`active` rows, also under concurrent confirmations; an agent entry without `alongside`
 refused with `client_outdated`, an `alongside` batch refused with `peer_outdated` while a device lacks
 `log.agents_alongside`, ADR-432), notifications of account-changing agent actions, per-source limit, pairing life cycle, gesture

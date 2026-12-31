@@ -41,7 +41,7 @@ Line numbers are those of `docs/platform/agent-parity.md`.
 - `support-area` (823) and `support-read-write` (827): `unintended` (U1); as remaining `n/a` rows they belong to group D.
 - `session-terminal` (998): `kept` (group D, D5).
 - `session-orchestrator` (1244) and `hosted-orchestrator-start` (1268): `kept` (group A, D6).
-- `release-reviews` (1272): `kept` (group B, D7).
+- `release-reviews` (1272): `kept` (group B, D7); **repaired** at the hub by #4749, the command is missing.
 - `error-pages` (1280): `equal`; every failure of the tool is one JSON object with its next step.
 - `ui-health-report` (1284): `impossible for a program`; a browser measures its own main thread, nobody acts or reads.
 
@@ -277,8 +277,9 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
   Then `POST /v1/tasks` with `release_request` for the canary task.
   Outside: no; hub and target device check signatures against listed keys and have to accept the agent's kind of key.
 - D7, `release-reviews`.
-  Blocks: no agent starts the release review or the security review of a release.
-  Decision: pull-request-records.md, "How a release is recorded"; it protects the review from being ordered by the author of the release.
+  **Repaired** at the hub by #4749 (`tasks/service.py` `_check_review`): it takes the start from an agent with full access like from its person.
+  Blocks today: the tool has no command of its own; only the raw signed call works.
+  Decision: pull-request-records.md, "How a release is recorded", before 2026-12-31; it protects the review from being ordered by the author of the release.
   Opened: `release review start` reads `GET /v1/orgs/{org}/release-reviews` and sends `POST /v1/tasks` with `release_review` as answered there.
   Web client: the same two requests.
   Outside: no; a session without full access stays refused.
@@ -329,9 +330,9 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
 - D12, `subscriptions check --click`.
   Blocks: an agent with its own identity is refused (`human_only`), and the device ignores its click.
   Decision: KONZEPT E-39, ADR-100 section 4; it protects the provider accounts from a suspension for automated answers.
-  Opened: the platform refuses nothing; the command sends the same follow-up of the login request with the click, and the device accepts the agent's signature.
+  Opened: the tool and the device no longer refuse or drop the click for being an agent's; they name the provider's demand and the closest way instead (ADR-4749 D15).
   Web client: the same click in the login request, or the screen (D13).
-  Outside: yes; the provider's check exists to tell a person from a program, so the platform gives an agent no answer to it.
+  Outside: yes; the provider's check exists to tell a person from a program, so the platform gives an agent no answer to it (ADR-4749 section 6).
   The closest ways are `subscriptions check --relay`, `subscriptions login --automatic`, an existing login or an API key.
 - D13, the pass to a screen (`vnc`, `--vnc`, `POST /v1/vnc/{request}/passes`).
   Blocks: an agent gets no pass, and a session cannot run `vnc`.

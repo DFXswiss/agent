@@ -20,5 +20,8 @@ It has four parts:
 - **attribution**: the place only records or shows that an agent acted, and the effect is the same.
 - **equal**: the place looks at who asks and treats both the same.
 
+A row whose place is repaired keeps its verdict, so that the list shows what was found, and says **repaired** with the place and the pull request: #4749, which brings this inventory, or #4743.
+A repaired row describes no difference any more.
+
 A verdict describes the code at the time of the entry.
 It permits nothing: "unintended" and "kept for the person today" are both defects until they are repaired, and there are no exceptions.

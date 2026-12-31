@@ -68,15 +68,29 @@ None of this restricts an agent against its person.
 ### 3. What proves it
 
 Parity is measured by the effect.
-Two guards belong to the same pull request:
+These guards belong to the same pull request:
 
-- `tests/platform/hub/agents/test_agent_person_parity_routes.py` covers every writing route of the hub.
+- **The hub:** `tests/platform/hub/agents/test_agent_person_parity_routes.py` covers every writing route.
   It runs the same action through the real routes once as the person and once as their connected agent with full access, and requires the same outcome with its follow-up effects.
   A new route fails until it has its case.
   The guard knows no exception: a step of section 4 is a strict expected failure that names its group, and it turns red when the step is opened, so that the mark goes with the defect.
-- A second guard fails when a command answers success although a part of its effect was refused.
+  Its parts beside it are `route_parity_table.py` (the routes and the kept steps), `route_parity_cases.py`, `route_parity_kept.py` and `route_parity_stage.py`.
+- **The list of section 4:** `tests/platform/test_agent_route_parity_table.py` holds the table of the hub's guard to the entries of section 4 without a database, among the light checks.
+- **The web client:** `web/tests/core/swallowed.test.ts` with `web/tests/core/swallowed/scan.ts` fails when a write the hub refused is turned into nothing.
+- **The tool:** `tests/platform/tool/test_refusal_guard.py` fails when a command answers success although a part of its effect was refused; `src/agent_platform/refusals.py` is what every command reports with.
 
 The [inventory](../agent-parity-inventory/README.md) lists every place found where the platform tells an agent from its person, with a verdict for each.
+
+**What the same pull request repairs:**
+
+- An agent with full access starts the reviews of a release (B6), and a change it makes has its person as the actor of an automation rule (D14).
+- It reads the state of a session's orchestrator pairing, `GET /v1/sessions/{session}/orchestrator` (`agents/orchestrator.py`).
+- The unread messages and the read position of the community are the person's, whoever of the person and their agents posted or read (`community/store.py`).
+- The tool names every refused part of an effect and then never answers success.
+- The web client shows a follow-up write that failed, with its reason and a way to try it again.
+  It also takes the display name and the wrapped credential key an active agent of the person signed.
+
+Pull request #4743 repairs the merge rules of the workgroup settings, at the hub, in the tool and in the web client.
 
 ### 4. Steps still kept for the person at the time of this decision, each a defect to be opened
 
@@ -114,6 +128,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
 - **A6, the recovery code and the recovery to a new agent.**
   Place: `agents/scope.py:65`, `auth/recovery.py:229`; the command `recovery new` opens the settings page for an agent with an identity of its own.
   Blocks: `POST /v1/me/recovery/begin` for every agent, and `POST /v1/recovery/finish` with an agent on an account with a passkey.
+  In the session of the hosted orchestrator the tool refuses `recovery new` altogether (`src/agent_platform/relay.py:77`).
   Set by: ADR-056 section 4, ADR-1528 section 3, [ADR-071](071-agent-own-account.md) section 3.
 - **A7, key bundles and the rotation of the credential key.**
   Place: `agents/scope.py:97` and `:99`.
@@ -163,10 +178,9 @@ Paths without a directory of their own lie in `src/agent_hub/`.
   Blocks: the canary task needs the approval of B1, which no agent can give; the hub then takes it from the person's agent.
   Set by: ADR-1821 section 13.
 - **B6, starting the reviews of a release.**
-  Place: `tasks/service.py:600`.
-  Blocks: `POST /v1/tasks` with `release_review` for every agent.
-  Set by: [pull-request-records.md](../pull-request-records.md), "How a release is recorded".
-  Its repair at the hub belongs to pull request #4749 itself, not to a later one.
+  Place: `tasks/service.py`, `_check_review`, repaired at the hub by pull request #4749 itself: only an agent that acts as a session is refused.
+  Blocks today: the hub nothing more; the tool has no command of its own yet, only the signed call `api POST /v1/tasks`.
+  Set by: [pull-request-records.md](../pull-request-records.md), "How a release is recorded", in its text before 2026-12-31.
 - **B7, limits by text alone.**
   Place: `CONTRIBUTING.md`; the hub refuses none of it to an agent with full access.
   Blocks: a merge grant into a release base and the merge freeze.
@@ -196,7 +210,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
   Set by: ADR-106 section 3b.
 - **D3, opening a screen from the hosted orchestrator.**
   Place: `vnc/routes.py:81`, `requests/routes.py:210`.
-  Blocks: the device request `vnc.open` of the hosted orchestrator.
+  Blocks: the device request `vnc.open` of the hosted orchestrator, and in its session the command `vnc` and the option `--vnc` (`src/agent_platform/relay.py`).
   Set by: ADR-106 section 3b; ADR-1750 names it as open.
 - **D4, the laptop bridge from the hosted orchestrator.**
   Place: `hostbridge/service.py:350`.
@@ -209,6 +223,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
 - **D6, using that login from the hosted orchestrator.**
   Place: `credentials/orgkas.py:116`, `subscriptions/orgowned.py:899`, `subscriptions/routes.py:1611`.
   Blocks: every route of `/v1/orgs/{org}/kas`, and the rotation of the organization's key while the login is stored; the list of subscriptions leaves the login out without a word.
+  In its session the tool refuses the option `--from-kas` as well (`src/agent_platform/relay.py`).
   Set by: ADR-418, "Never to a session"; ADR-1750 names it as open.
 - **D7, showing a value of the personal vault.**
   Place: the row `vault-reveal` of the [parity matrix](../agent-parity.md).
@@ -240,14 +255,19 @@ Paths without a directory of their own lie in `src/agent_hub/`.
   The agent takes the lead over itself, without the person.
   Set by: [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) section 1.
 - **D14, the actor of an automation rule.**
-  Place: `automation/engine.py:179`.
-  Blocks: a rule takes the change of an agent for the change of nobody.
-  Set by: [ADR-906](906-work-management.md), "The actor of a trigger".
-  Its repair at the hub belongs to pull request #4749 itself, not to a later one.
+  Place: `automation/engine.py`, `_person`, repaired by pull request #4749 itself.
+  Blocks today: nothing; before, a rule took the change of an agent for the change of nobody.
+  Set by: [ADR-906](906-work-management.md), "The actor of a trigger", in its text before 2026-12-31.
 - **D15, sign-in pages the tool opens and waits for.**
   Place: `src/agent_platform/creds.py`, `devicereq.py`, `mailboxes.py` and `telegrambot.py`.
   Blocks: the agent gets no address and code it could finish the sign-in with.
+  A click an agent sends with `subscriptions check --click` is refused by the tool, or dropped by the device with only a line in its log (`src/agent_runner/login/requests.py:372`).
+  The silence is the platform's own defect; that the provider asks for a human is section 6.
   Set by: [E-39](../KONZEPT.md#e-39), ADR-100 section 4 and ADR-1528 section 3; for GitHub and Telegram no decision names the agent.
+- **Without a number, actions the tool reaches only with the raw signed call.**
+  Place: the rows `hosted-orchestrator-open`, `task-sessions-all`, `task-ci-runs`, `open-pulls`, `github-owner`, `pull-overview-setting` and `pr-records` of the parity matrix.
+  Blocks: nothing at the hub; the agent gets none of the checks, names and paging the person's page has.
+  Set by: no decision; group D gives each a command of its own.
 
 ### 5. Superseded decisions
 
@@ -256,11 +276,14 @@ Each carries a dated amendment that names this ADR.
 Until the pull request that opens the step lands, the code still behaves as the older text describes; that is a known defect of section 4 and no permission.
 
 - [ADR-056](056-delegated-agent-access.md) sections 4 and 4a; [ADR-082](082-agent-own-identity.md) sections 6.4, 7 and 8, and in section 9.1 only the demand that the person confirms an organization.
+- [ADR-071](071-agent-own-account.md) sections 3 and 4, that a new agent of an account with a passkey needs the person, also after a recovery; [ADR-067](067-agent-pairing-from-another-computer.md), that only a sign-in method of the person confirms a pairing.
+- [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md), not built yet: an admin's agent with full access decides and confirms like the admin.
 - [ADR-432](432-any-number-of-orchestrators.md), that an agent never confirms a pairing; [ADR-563](563-one-account-model.md) sections 10.4 and 10.5.
 - [ADR-320](320-hosted-orchestrator.md) section 2 and [ADR-763](763-one-hosted-orchestrator-per-user.md), the approval of the hosted orchestrator by the person's browser alone.
 - [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) sections 1 to 6 and 10; [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 2, 4, 5, 13 and 16.
 - [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3; [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 5 and gap G1.
 - [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), amendment of 2026-12-22; [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), that only a person sets a merge order.
+- [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), that the hub takes the merge constraints only from an event the person signed; #4743 repairs it.
 - [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) point 9; [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), "The command line".
 - [ADR-106](106-vnc-when-a-human-is-needed.md) sections 3a and 3b; [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) section 4 and decisions 8 and 9.
 - [ADR-418](418-subscription-mailboxes-from-kas.md), "The password and the reveal" and "Never to a session"; [ADR-101](101-agent-vault.md) decision 5; [ADR-096](096-support-release.md) section 6.
@@ -290,6 +313,35 @@ The platform then offers the closest possible way and names it.
   Closest way: a listed key of the agent's own.
 - **What exists only in a browser**, such as its own session or its push subscription.
   Closest way: the agent's own key and `notifications list`.
+
+### 7. What the opening pull requests build on
+
+The design of the groups A to D found these parts necessary; the pull requests that open the steps build them.
+
+- **The kind of access stands in the agent's certificate.**
+  The certificate the person's identity signs says whether the agent has full access, so that a device can check it without trusting the hub.
+- **One check at the hub, inside the act's own transaction.**
+  It reads the agent, its access and its revocation where the act is written, so that nothing changes between the check and the act.
+- **A revocation ends what is still open.**
+  With the agent end its pending requests and every approval whose merge or rollout has not happened yet.
+- **Approvers are counted per person.**
+  A person and their agent are one approver, never two, wherever separate duties ask for a second one.
+
+### 8. Known risks of opening the steps
+
+These are open points for the design of the opening pull requests.
+None of them is an exception or a reason to keep a step for the person.
+
+- **The key of a hosted orchestrator can be exported.**
+  It lies on a device of the platform, so whoever controls that device could sign as the agent, elsewhere and later.
+- **A hub can withhold a revocation.**
+  A device that verifies an approval itself learns of a revoked agent only through the hub, and a compromised hub could stay silent.
+- **The kind of access shown at pairing.**
+  The person sees what the page shows them, and against a compromised hub they cannot check that it is what they sign.
+- **Content that steers an agent.**
+  What an agent reads, such as an issue or a web page, can lead it into an approval its person did not ask for.
+- **A person locked out.**
+  A replaced key bundle or a replaced recovery code can shut the person out of their own account.
 
 ## Consequences
 

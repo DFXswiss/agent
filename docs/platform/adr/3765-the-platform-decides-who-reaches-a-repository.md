@@ -4,6 +4,7 @@ Status: Proposed (2026-12-28), on the owner's five decisions of that day (rule [
 It changes no code, no runtime behaviour and no right by itself; the packages RA-01 to RA-12 of the [specification](../repository-access/specification.md) build it.
 Lifts the owner's decision of 2026-11-23 in [ADR-054](054-repository-list-optional.md): an empty repository list means nothing, no longer everything.
 Section 9 names the points that are not the owner's decisions and wait for the owner's confirmation.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): where an admin decides or confirms in person, their agent with full access does it with the same effect; only an agent that acts as a session is refused.
 
 - [KONZEPT](../KONZEPT.md): [E-103](../KONZEPT.md#e-103), [E-11](../KONZEPT.md#e-11), [E-29](../KONZEPT.md#e-29), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-102](../KONZEPT.md#e-102), [§8](../KONZEPT.md#k-8), [§9 Punkt 3](../KONZEPT.md#k-9-b3)
 - Deviates from DESIGN.md: no

@@ -11,6 +11,9 @@ consequences superseded by ADR-563 §9, §10.2 and §10.4 (rule E-55, 2026-12-04
 account an agent registers is an ordinary account with an access key, no recovery code is mandatory, and a new main
 orchestrator is confirmed by a fresh proof of a sign-in method of the account for every account alike; §1 and §3
 become the access-key registration and the `session_pub` form of the recovery.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): for an account with a passkey, §3 and §4 no longer keep a new agent, also one after a recovery, for the person.
+An agent with full access approves it with its own signature (section 4, entries A1 and A6).
+Until the pull request that opens these steps lands, the code still refuses them; that is a known defect and no permission.
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8), [E-04](../KONZEPT.md#e-04), [E-27](../KONZEPT.md#e-27)
 - Deviates from DESIGN.md: no

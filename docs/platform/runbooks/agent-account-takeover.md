@@ -2,7 +2,7 @@
 
 Under the owner's decision an agent may do everything its user may (ADR-056 §4).
 A stolen agent key (with the agent
-tool's state) is a full account takeover: the agent cannot confirm a pairing with its own key, but it can replace
+tool's state) is a full account takeover: the agent cannot confirm a pairing with its own key yet (ADR-4749 A1 opens it), but it can replace
 the recovery code, register a passkey of its own through the recovery and with that passkey pair further agents
 (ADR-056 §4a).
 Disconnecting the agents alone is therefore not enough.

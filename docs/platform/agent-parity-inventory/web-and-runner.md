@@ -30,9 +30,9 @@ The numbers U1 to U3 and E1 to E17 name the rows of the two lists at the end.
 
 Unintended:
 
-- U1: `web/src/core/org/orgname.ts:70` (`selectOwnNames`) takes only names the person signed.
-- U2: `web/src/core/tasks/send.ts:384` (`wrapCredentialKey`) takes only key wraps the person signed.
-- U3: `web/src/core/wg-settings/settings.ts:462` (`publishConstraints`) hides the refusal of the merge constraints.
+- U1: `web/src/core/org/orgname.ts:70` (`selectOwnNames`) took only names the person signed; **repaired** by #4749.
+- U2: `web/src/core/tasks/send.ts:384` (`wrapCredentialKey`) took only key wraps the person signed; **repaired** by #4749.
+- U3: `web/src/core/wg-settings/settings.ts:462` (`publishConstraints`) hides the refusal of the merge constraints; repaired by #4743.
 
 Named by an older decision (the entries at the end give each its verdict):
 
@@ -78,17 +78,25 @@ Attribution, in one line: the chat and queue marks for a prompt sent through an 
 
 ### Refusals and errors that disappear
 
-A write whose failure the person never sees:
+A write whose failure the person never saw.
+Each is repaired: #4743 repairs the first, #4749 the others.
+A failed step now stands with its reason and "Try again" where the action was taken, or above the page (`core/store/slices/followups.ts`, `ui/followups/FailedStep.tsx`, `ui/shell/FollowUps.tsx`).
 
-| Place | Write | What the person sees |
+| Place | Write | What the person saw |
 | --- | --- | --- |
-| `web/src/core/wg-settings/settings.ts:474` | Merge constraints of a workgroup | "Saved"; repaired in #4743 |
-| `web/src/core/tasks/send.ts:411`, `:416` | Credential key for a new device | Nothing; both callers ignore `false` |
-| `web/src/core/pulls/involvement.ts:549` | Record that a task was asked to work on a pull request | Nothing; `pulls/fix.ts:24` ignores `false` |
+| `web/src/core/wg-settings/settings.ts:474` | Merge constraints of a workgroup | "Saved" |
+| `web/src/core/tasks/send.ts:411`, `:416` | Credential key for a new device | Nothing; both callers ignored `false` |
+| `web/src/core/pulls/involvement.ts:549` | Record that a task was asked to work on a pull request | Nothing; `pulls/fix.ts:24` ignored `false` |
 | `web/src/ui/screens/members/InviteSection.tsx:85` | Name of an invitation | The invitation without its name |
-| `web/src/ui/screens/members/AdmitSection.tsx:112` | Closing settled invitations | Nothing; they stay open |
+| `web/src/ui/screens/members/AdmitSection.tsx:112` | Closing settled invitations | Nothing; they stayed open |
 | `web/src/ui/personacts/PersonActs.tsx:176` | Naming the person's GitHub account to the hub | Nothing |
 | `web/src/ui/shell/layout.tsx:137` | The same naming at the start of the app | Nothing |
+
+Found by the guard `web/tests/core/swallowed.test.ts` beyond the first reading:
+
+- `web/src/core/work/worklogs.ts:201` `logWork`: a refused note of a work log is answered as `noted: false` and not thrown.
+  The form tells the person and keeps the typed note, so it can be saved again.
+  - Verdict: `equal`.
 
 A write that a later run repeats, so that a failure is hidden only for a time:
 
@@ -112,7 +120,6 @@ Caught, but the person sees the state:
 
 - `web/src/ui/release/useReleaseFlow.ts:405` and `web/src/ui/screens/deploy/DeployApprovalScreen.tsx:253`: the approval is kept for sending again.
 - `web/src/ui/screens/members/AdmitSection.tsx:108`: a name that failed is reported.
-- `web/src/core/work/worklogs.ts:207`: a note that failed is returned as `noted: false`.
 - `web/src/core/github/release.ts:145`: a release that could not be moved has its own error.
 
 The other `catch` places that were read turn a failed read, a parse or a local browser store into `null` or nothing.
@@ -198,20 +205,21 @@ Attribution, in one line: the sender line of a prompt in `src/agent_runner/promp
 
 ## Unintended restrictions
 
+All three are repaired; the entries describe the code before the repair.
+
 ### U1: names an agent set do not name the private organization
 
 - Place: `web/src/core/org/orgname.ts:79`.
 - Difference: a display name counts only when the person signed it, while `web/src/core/tasks/directory.ts:138` also accepts the person's agent.
 - Effect: after the agent sets the person's name, the private organization and its default workgroup keep the old name or follow an older one.
-- Repair: accept an entry whose author acts for the person in the organization's verified log, as `directory.ts` does.
+- **Repaired** by #4749: `selectOwnNames` also takes a name an active, not revoked agent of the person signed (`writesFor` in `web/src/core/github/wrapper-keys.ts`).
 
 ### U2: a new device does not get a credential key the agent rotated
 
 - Place: `web/src/core/tasks/send.ts:396`, called at `web/src/core/tasks/send.ts:520` and `web/src/core/org/devices.ts:665`.
 - Difference: only a key wrap signed by the person counts, and it is checked only with the person's key.
 - Effect: after the agent rotated the credential key, the new device gets an older key or none until the catch-up job runs, and nobody is told.
-- Repair: read the key with `ownCredentialKey` of `web/src/core/jobs/catch-up.ts:72`, which accepts an active agent.
-- Repair of the silence: hand the failure to the two callers, so that they name it.
+- **Repaired** by #4749: `wrapCredentialKey` uses `handOwnKey` of `web/src/core/jobs/catch-up.ts`, which accepts the key an active agent wrapped, and a failure is shown with "Try again".
 
 ### U3: a refusal of the merge constraints is shown as saved
 
@@ -228,8 +236,8 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 
 ### E1: a change by an agent has no person as its actor in an automation rule
 
-- Verdict: `kept for the person today, to be opened`, group D (D14).
-- Blocks: a condition that asks for a person is false for an agent's change, and an action that names the actor does nothing.
+- Verdict: `kept for the person today, to be opened`, group D (D14); **repaired** by #4749 at the hub (`automation/engine.py`), and the web client's words say so.
+- Blocked before: a condition that asks for a person is false for an agent's change, and an action that names the actor does nothing.
 - Decision: [ADR-906](../adr/906-work-management.md), section on rules, with [E-72](../KONZEPT.md#e-72) and [ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md).
 - Protects: a rule from taking the work of agents for the act of a person.
 - Without it: a rule for changes by persons would also run for changes by their agents.
@@ -303,6 +311,7 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 ### E10: only a person answers a check for humans
 
 - Verdict: `impossible for a program`: the provider asks for a human, ADR-4749 section 6.
+- That the runner drops the click without telling the agent is the platform's own defect, to be opened by group D (D15).
 - Blocks: a click an agent sends into a provider's check; the runner ignores it and writes `click_refused` to its log.
 - Decision: [E-39](../KONZEPT.md#e-39) and [ADR-100](../adr/100-parallel-subscription-logins.md) section 4.
 - Protects: the account at the provider, which asks for a human.

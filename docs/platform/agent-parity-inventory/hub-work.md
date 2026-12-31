@@ -90,7 +90,7 @@ It rests on searches over every package named below and on reading the code of t
   - Person: approves with their passkey in the browser.
   - Verdict: `kept for the person today, to be opened`, see below.
 - `release/review_page.py:340` `start`
-  - The grant is read for the user, and the refusal of agents is the caller's check in `tasks/service.py:600`.
+  - The grant is read for the user, and the refusal of agents was the caller's check in `tasks/service.py:600`, repaired by #4749.
   - Verdict: see `tasks`.
 - `release/canary.py:231`, `release/text.py:112` (`release_approval_required`)
   - The stored approval decides, whoever asks.
@@ -114,7 +114,8 @@ It rests on searches over every package named below and on reading the code of t
   - Agent: every agent, also a connected one with full access, is refused `403 mode_needs_instruction`.
   - Person: starts the release review or the security review of a release pull request when they hold a live grant for `main`.
   - Effect: an agent asked to start a review of a release cannot do it, and the person has to click in the web page.
-  - Verdict: `kept for the person today, to be opened`, group B (B6); its stated reason covers sessions only.
+  - Verdict: `kept for the person today, to be opened`, group B (B6); **repaired** at the hub by #4749 in `tasks/service.py` `_check_review`, which refuses only an agent that acts as a session.
+  - What is left: the tool has no command of its own for it yet, only `api POST /v1/tasks`.
 - `tasks/service.py:595` `_canary_of` (`POST /v1/tasks` with `release_request`)
   - Agent: only an agent that acts as a session is refused; a connected agent creates the canary once the approval of the person exists.
   - Verdict: `not full access`.
@@ -148,7 +149,7 @@ It rests on searches over every package named below and on reading the code of t
   - Person: is the actor of their change.
   - Effect: a rule with the condition that a person made the change does not run, one for nobody does, and an action that assigns, watches or notifies the actor does nothing.
   - The answer to the agent's request says none of this, and the request itself is carried out.
-  - Verdict: `kept for the person today, to be opened`, group D (D14); the rules it refers to are about sessions.
+  - Verdict: `kept for the person today, to be opened`, group D (D14); **repaired** by #4749 in `automation/engine.py` `_person` with `agents/store.py` `person_of`: the actor is the agent's person, unless the agent acts as a session.
 - `automation/store.py:576` `answer_offer`
   - The person of the offer is compared with the user.
   - Verdict: `equal`.
@@ -187,7 +188,7 @@ It rests on searches over every package named below and on reading the code of t
   - A session does not take a pull request out of draft that a person set to draft.
   - Verdict: `not full access` (ADR-1905 section 1); a connected agent uses `pr ready --own-account`, which is the person's act named above.
 - `records/routes.py:295`, `:321` and `:335` (to-dos done, dropped, opened again)
-  - The specification says that only a person drops a to-do; the route takes the user's agent as well and refuses only the operation of a session.
+  - The route takes the user's agent like the user; only the operation of a session is refused.
   - Verdict: `equal`.
 
 ### contexts, watchers, models, milestones and whiteboards
@@ -272,6 +273,7 @@ No other place in these packages refuses, limits, delays or ignores an agent wit
 ### Written decisions that rest on no passkey
 
 These three need no gesture of the person, and each is a defect as well.
+Pull request #4749 repaired the first two at the hub; their entries describe the code before it.
 
 - Starting a review of a release: `tasks/service.py:600` `_check_review`
   - Blocks: `POST /v1/tasks` with `release_review` for every agent.
@@ -279,7 +281,7 @@ These three need no gesture of the person, and each is a defect as well.
   - Protects: no session orders the review of its own release.
   - Without it: a connected agent of a person with a live grant for `main` could start the review, and the check of that grant would stay.
   - Note: the reason covers sessions only, while the check also refuses a connected agent and the hosted orchestrator, whom the person has to replace with a click.
-  - Repair, group B (B6): ask `session_agent` as `_canary_of` does, and change the three texts.
+  - **Repaired** by #4749 (B6): `_check_review` asks `session_agent` as `_canary_of` does, and the three texts say so.
 - The actor of a rule: `automation/engine.py:179` `_person`
   - Blocks: a rule takes a change by any agent for a change by no person.
   - Changes concerned: creating a task, changing its fields and closing it, through `POST /v1/tasks`, `PUT /v1/tasks/{task}/fields` and `POST /v1/tasks/{task}/close`.
@@ -287,7 +289,7 @@ These three need no gesture of the person, and each is a defect as well.
   - Protects: a rule never takes the act of an agent for an act of the person.
   - Without it: a change by a connected agent would match a condition on its person, and an action on the actor would reach that person.
   - Note: E-72 and ADR-636 are about the agent of a task, while the check also covers a connected agent, and nothing tells the user that the rule did not act.
-  - Repair, group D (D14): take the user as the actor when the agent of the audit row does not act as a session, and amend ADR-906 section 8.
+  - **Repaired** by #4749 (D14): `_person` takes the user as the actor when the agent of the audit row does not act as a session, and ADR-906 section 8 is amended.
 - The lead between two orchestrators of a user: `orchestration/gate.py:252` `check`
   - Blocks: the 37 writes of `GUARDED` for the hosted orchestrator or a named agent while another orchestrator of the user leads the target.
   - Decision: ADR-2807 section 1 and `docs/platform/spec/11-agent-access.md`.
@@ -309,5 +311,7 @@ These three need no gesture of the person, and each is a defect as well.
 
 ## Texts that no longer match the code
 
-- The action `release-canary` of `docs/platform/agent-parity.md` is `n/a`, while the hub admits a connected agent once the person's approval exists.
-- `docs/platform/spec/03-api.md` says that only a person drops a to-do, while the hub also takes the agent of that person.
+Both were found at the commit named above and are corrected by #4749.
+
+- The action `release-canary` of `docs/platform/agent-parity.md` did not say that the hub admits a connected agent once the person's approval exists.
+- `docs/platform/spec/03-api.md` and `docs/platform/pull-request-records.md` said that only a person drops a to-do, while the hub also takes the agent of that person.
