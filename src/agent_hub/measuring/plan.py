@@ -14,7 +14,7 @@ head of develop whose lists it knows (`hub.core_branch.lists_sha`, ADR-1137) and
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -153,9 +153,10 @@ def start(
     person: UUID | None = None,
     night: date | None = None,
 ) -> Outcome:
-    """Start a run of one repository by hand (`person`) or for a night; none while the organization has set no task its
-    VMs belong to (`agent_hub.measuring.settings`). A run under way is joined first: it needs neither the task nor the
-    lists of a newer head."""
+    """Start a run of one repository by hand (`person`), for a night or, without both, to renew rows before they are too
+    old (`agent_hub.measuring.renewal`); none while the organization has set no task its VMs belong to
+    (`agent_hub.measuring.settings`). A run under way is joined first: it needs neither the task nor the lists of a
+    newer head."""
     if repo.running is not None:
         return Outcome(repo, store.Started(repo.running, joined=True))
     if settings.read(connection, org_id) is None:
@@ -263,8 +264,10 @@ def held(connection: store.Connection, repo_id: UUID, lists: list[str]) -> str |
     return LISTS_NOT_READ if any(seen != blob or failed for seen, blob, failed, *_ in kept) else None
 
 
-def _plan(connection: store.Connection, run: Waiting, now: datetime) -> bool:
-    """Plan one run; False while its lists are not there."""
+def _plan(
+    connection: store.Connection, run: Waiting, now: datetime, only: Collection[tuple[str, str]] | None = None
+) -> bool:
+    """Plan one run, of every row or of `only` these `(list, entry)`; False while its lists are not there."""
     named = _configured(run.full_name, run.alias)
     if named is None:  # it left the file since the start
         return store.unplanned(connection, run.id, NOT_MEASURED, now)
@@ -277,7 +280,8 @@ def _plan(connection: store.Connection, run: Waiting, now: datetime) -> bool:
         " WHERE repo_id = %s AND branch = %s AND gone_at IS NULL ORDER BY list, entry",
         (run.repo_id, BRANCH),
     ).fetchall()
-    return store.planned(connection, run.id, vms(named, rows), now)
+    chosen = rows if only is None else [row for row in rows if (row[0], row[1]) in only]
+    return store.planned(connection, run.id, vms(named, chosen), now)
 
 
 def _waiting(connection: store.Connection, run_id: UUID | None = None) -> list[Waiting]:
@@ -291,9 +295,12 @@ def _waiting(connection: store.Connection, run_id: UUID | None = None) -> list[W
     return [Waiting(*row) for row in rows]
 
 
-def plan_run(connection: store.Connection, run_id: UUID, now: datetime) -> bool:
-    """Plan the run its caller started in the same transaction; False while its lists are not there."""
-    return all(_plan(connection, run, now) for run in _waiting(connection, run_id))
+def plan_run(
+    connection: store.Connection, run_id: UUID, now: datetime, only: Collection[tuple[str, str]] | None = None
+) -> bool:
+    """Plan the run its caller started in the same transaction, of every row or of `only` these; False while its lists
+    are not there. A run of some rows is planned here alone: `plan_waiting` plans every row."""
+    return all(_plan(connection, run, now, only) for run in _waiting(connection, run_id))
 
 
 def plan_waiting(context: Any) -> int:

@@ -117,6 +117,11 @@ class Placed:
     started_at: datetime | None
 
 
+def lock(connection: Connection, repo_id: UUID) -> None:
+    """Hold the starts of a repository until the transaction ends: what the holder reads next of its runs stays so."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))", (LOCK, str(repo_id)))
+
+
 def start(
     connection: Connection,
     *,
@@ -129,10 +134,11 @@ def start(
     night: date | None = None,
     beside: Sequence[tuple[UUID, str]] = (),
 ) -> Started:
-    """Start a run of the repository at `head`, by hand (`person`) or for a night; `lists` are the blob IDs of its two
-    lists at that commit, `beside` the repositories its VMs need next to it, each with its commit. While one runs, the
-    start joins it; a night that had its run already gets no second one. The job `measuring.plan` plans its VMs."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))", (LOCK, str(repo_id)))
+    """Start a run of the repository at `head`, by hand (`person`), for a night or, without both, to renew rows before
+    they are too old (`agent_hub.measuring.renewal`); `lists` are the blob IDs of its two lists at that commit, `beside`
+    the repositories its VMs need next to it, each with its commit. While one runs, the start joins it; a night that had
+    its run already gets no second one. The job `measuring.plan` plans its VMs."""
+    lock(connection, repo_id)
     held = connection.execute(
         "SELECT id FROM hub.measuring_run WHERE repo_id = %s AND (ended_at IS NULL OR night = %s)"
         " ORDER BY ended_at NULLS FIRST LIMIT 1",

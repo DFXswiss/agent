@@ -49,6 +49,21 @@
     "device_vms": 2,
     "device_cores": 4,
     "total_vms": 8,
-    "total_cores": 24
+    "total_cores": 24,
+    "renew_hours": 12
+  },
+  "given_up": {
+    "total": 1,
+    "rows": [
+      {
+        "repo": "example-org/example-repo",
+        "alias": null,
+        "list": "test-results",
+        "entry": "repository/contracts",
+        "due_at": "2026-12-27T00:20:48.000Z",
+        "tries": 3,
+        "reason": "no_room"
+      }
+    ]
   }
 }

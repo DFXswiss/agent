@@ -40,7 +40,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.measuring import orders, plan, read, settings, sources, store
+from agent_hub.measuring import orders, plan, read, renewal, settings, sources, store
 from agent_hub.measuring.rules import MAX_ROWS
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
@@ -73,6 +73,7 @@ class SettingRequest(Closed):
     device_cores: Annotated[StrictInt, Field(ge=1, le=6)] = settings.Bounds.device_cores
     total_vms: Annotated[StrictInt, Field(ge=1, le=32)] = settings.Bounds.total_vms
     total_cores: Annotated[StrictInt, Field(ge=settings.LEAST_TOTAL_CORES, le=64)] = settings.Bounds.total_cores
+    renew_hours: Annotated[StrictInt, Field(ge=4, le=48)] = settings.RENEW_HOURS
 
 
 ListName = Literal["test-results", "response-times"]
@@ -159,7 +160,7 @@ async def get_runs(
     nights_before: str | None = None,
     nights_sort: str | None = None,
 ) -> dict[str, Any]:
-    user, org_id = cast(UUID, principal.principal_id), path_id(org)
+    user, org_id, now = cast(UUID, principal.principal_id), path_id(org), context.clock()
     run, night = _cursor("before", before), _cursor("nights_before", nights_before)
     if nights_sort is not None and nights_sort not in views.SORTS:
         raise HubError("request_invalid", detail={"pointers": ["/nights_sort"]})
@@ -170,11 +171,14 @@ async def get_runs(
         nights, earlier = read.nights(connection, org_id, night, oldest=nights_sort == views.OLDEST)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
         setting = settings.read(connection, org_id)
+        # without a setting no run starts, so none was tried
+        lost = [] if setting is None else renewal.given_up(connection, org_id, setting.lead, now)
         return {
             "runs": runs,
             "next_before": following,
             "nights": nights,
             "next_nights_before": earlier,
+            "given_up": {"total": len(lost), "rows": [row.described for row in lost[: renewal.SHOWN]]},
             "repositories": measured,
             "setting": None if setting is None else setting.described,
         }

@@ -4,5 +4,6 @@
   "device_vms": 1,
   "device_cores": 2,
   "total_vms": 4,
-  "total_cores": 16
+  "total_cores": 16,
+  "renew_hours": 24
 }

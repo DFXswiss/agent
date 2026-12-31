@@ -2,6 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/measuring_run.start.json",
   "title": "audit detail measuring_run.start",
-  "description": "detail of audit rows with action measuring_run.start: an org admin (actor_id) started a measuring run (target) by hand with POST /v1/orgs/{org}/measuring-runs (ADR-2852); a start that joined the run under way writes none. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
-  "$ref": "../common.json#/$defs/empty"
+  "description": "detail of audit rows with action measuring_run.start: an org admin (actor_id) started a measuring run (target) by hand with POST /v1/orgs/{org}/measuring-runs (ADR-2852), with an empty detail, or the hub started one by itself (reason renewal) to renew that many rows of develop before they are too old; a start that joined the run under way writes none. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "renewal"
+      ]
+    },
+    "rows": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000
+    }
+  },
+  "additionalProperties": false
 }

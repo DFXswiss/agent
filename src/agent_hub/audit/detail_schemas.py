@@ -1508,13 +1508,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id"],
     },
-    "measuring_run.start": {"properties": {}, "required": []},
+    "measuring_run.start": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["renewal"]}],
+            "rows": [{"type": "integer", "minimum": 1, "maximum": 100000}],
+        },
+        "required": [],
+    },
     "measuring_run.stop": {"properties": {}, "required": []},
     "measuring_setting.set": {
         "properties": {
             "device_cores": [{"type": "integer", "minimum": 1, "maximum": 6}],
             "device_vms": [{"type": "integer", "minimum": 1, "maximum": 4}],
             "free_percent": [{"type": "integer", "minimum": 0, "maximum": 90}],
+            "renew_hours": [{"type": "integer", "minimum": 4, "maximum": 48}],
             "total_cores": [{"type": "integer", "minimum": 1, "maximum": 64}],
             "total_vms": [{"type": "integer", "minimum": 1, "maximum": 32}],
         },
