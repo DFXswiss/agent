@@ -36,7 +36,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { openPullsPath, repoPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
-import { useNamedChoices, usePersonChoice, useWgChoice } from './filters';
+import { useNamedChoices, usePersonChoice } from './filters';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
@@ -67,14 +67,13 @@ async function readPages(
   repo: string,
   pages: number,
   person: string | null,
-  wg: string | null,
   held: OpenList | null,
 ): Promise<OpenList> {
-  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person, null, wg));
+  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person));
   const pulls = [...answer.pulls];
   const first = Math.max(1, Math.ceil(pulls.length / OPEN_LIST_PAGE));
   for (let page = first; page < pages && answer.next !== null; page += 1) {
-    answer = await loadOpenList(tasks, org, repo, answer.next, person, null, wg);
+    answer = await loadOpenList(tasks, org, repo, answer.next, person);
     if (answer.open === null) return { ...answer, pulls: [] };
     pulls.push(...answer.pulls);
   }
@@ -142,7 +141,7 @@ export function RepoPullsScreen() {
   const [sort] = useQueryParam(SORT_KEY);
   const [text] = useQueryParam(SEARCH_KEY);
   if (!useStore(pullsOnePageOn, app.store)) return <RepoPulls />;
-  // the route names an owner, so the repository always has an address; the workgroup a person's list holds stays, as do
+  // the route names an owner, so the repository always has an address; the workgroup of the address stays, as do
   // the search text and the order, whose "last change" has another name there
   const to = repoPullsPath(org, `${owner}/${name}`, person, age, wg, true)!;
   const kept = { [SORT_KEY]: sort === 'updated' ? 'changed' : sort, [SEARCH_KEY]: text };
@@ -155,9 +154,6 @@ function RepoPulls() {
   const repo = `${owner}/${name}`;
   // no age: its filter belongs to the one page (ADR-1516 section 11), and this page shows only without that one
   const { person, ready } = usePersonChoice();
-  // the workgroup the link named: the list of a person is the one of their tasks in it
-  const chosenWg = useWgChoice();
-  const wg = person === null ? null : chosenWg;
   const named = useNamedChoices();
   const [pagesValue, setPages] = useQueryParam(PAGES_KEY);
   const [sortValue] = useQueryParam(SORT_KEY);
@@ -166,12 +162,12 @@ function RepoPulls() {
   const whole = sortValue === 'oldest' || sortValue === 'updated';
   const pages = whole ? MAX_PAGES : pagesOf(pagesValue);
   const load = useCallback(
-    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, wg, held),
-    [org, repo, pages, person, wg],
+    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, held),
+    [org, repo, pages, person],
   );
   // the read is the repository's and the person's: a further page keeps the rows on screen (a focus that waits at the
   // end goes on to the first new row, any other stays) and is read alone; the newest `load` names the pages
-  const key = `${repo}\n${person ?? ''}\n${wg ?? ''}`;
+  const key = `${repo}\n${person ?? ''}`;
   const read = useOrgRead<OpenList>(org, key, ready ? load : null, (held) => {
     return held.next !== null && held.pulls.length < pages * OPEN_LIST_PAGE;
   });
