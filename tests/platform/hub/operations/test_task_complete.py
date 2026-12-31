@@ -83,9 +83,26 @@ def test_the_agent_books_its_task_at_the_end_of_its_turn(ops: Ops) -> None:
     ]
 
 
-def test_an_operation_that_still_runs_holds_the_booking_until_it_ends(ops: Ops) -> None:
+WAKES = (("blocked", "wake_pending"), ("blocked", "wake_unknown"))
+"""The records of a task whose agent the hub is waking for the end of a step (ADR-4685); which of the two depends on
+whether the session's device is online."""
+
+
+def _reports_again(ops: Ops, session: str) -> str:
+    """The woken turn: the session works again, reports its task done and ends the turn; the report's operation."""
+    ops.hub.clock.advance(1)
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
+    again, _answer = ops.decide(session, COMPLETE)
+    ops.finish(again)
+    _end_turn(ops, session)
+    return again
+
+
+def test_an_operation_that_still_runs_holds_the_booking_and_its_end_wakes_the_agent(ops: Ops) -> None:
     """ADR-4581: the turn ends while another operation of the session is `executing`, so the task works on and is not
-    booked; the end of that operation leaves the task resting, and the report of the ended turn books it then."""
+    booked. ADR-4685: the end of that operation wakes the resting main session, and the task is not booked during that
+    wait; the report of the turn before does not answer the woken turn, whose own report books the task."""
     task, session = ops.session()
     other, _answer = ops.decide(session)
     ops.step(other, "executing")
@@ -95,13 +112,18 @@ def test_an_operation_that_still_runs_holds_the_booking_until_it_ends(ops: Ops) 
     assert _task(ops, task)[0] == "working"
     assert _closes(ops, task) == []
     ops.finish(other)
+    assert _task(ops, task)[0] == "idle"
+    assert _attention(ops, task)[:2] in WAKES
+    assert _closes(ops, task) == []
+    again = _reports_again(ops, session)
     assert _task(ops, task) == ("closed", "completed", "agent")
-    assert [(row[0], row[1], row[3]["operation"]) for row in _closes(ops, task)] == [("main_agent", session, done)]
+    assert [(row[0], row[1], row[3]["operation"]) for row in _closes(ops, task)] == [("main_agent", session, again)]
 
 
-def test_the_expiry_of_the_last_running_operation_books_the_task(ops: Ops) -> None:
+def test_the_expiry_of_the_last_running_operation_wakes_the_agent_as_its_end_does(ops: Ops) -> None:
     """The same through the job `operations.expire`: an `accepted` operation its device never starts holds the booking
-    for the 30 minutes until it expires, and the job's own settling of the task books it (`jobs._expire`)."""
+    for the 30 minutes until it expires; the job tells the task that end as any other (`jobs._expire`, ADR-4685), so
+    the task waits for its woken agent and is booked by the report of that turn."""
     task, session = ops.session()
     waiting, _answer = ops.decide(session)
     done, _answer = ops.decide(session, COMPLETE)
@@ -114,8 +136,30 @@ def test_the_expiry_of_the_last_running_operation_books_the_task(ops: Ops) -> No
     ops.hub.clock.advance(1)
     assert operation_jobs.expire(ops.hub.app.state.hub) == 1
     assert ops.state(waiting) == "expired"
+    assert _task(ops, task)[0] == "idle"
+    assert _attention(ops, task)[:2] in WAKES
+    assert _closes(ops, task) == []
+    _reports_again(ops, session)
     assert _task(ops, task) == ("closed", "completed", "agent")
     assert [row[3]["reason"] for row in _closes(ops, task)] == ["agent_done"]
+
+
+def test_the_end_of_an_operation_that_wakes_nobody_books_the_task(ops: Ops) -> None:
+    """An operation whose end gives the session nothing to do (`steps.QUIET`, here `workvm.release`) holds the booking
+    while it runs like any other, and its end wakes nobody: the task rests then, and the report of the ended turn books
+    it at that end (`refresh_task`, `agent_done`)."""
+    task, session = ops.session()
+    other, _answer = ops.decide(session)
+    ops.desk.execute("UPDATE hub.operation SET type = 'workvm.release' WHERE id = %s", other)
+    ops.step(other, "executing")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "working"
+    assert _closes(ops, task) == []
+    ops.finish(other)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+    assert [(row[0], row[1], row[3]["operation"]) for row in _closes(ops, task)] == [("main_agent", session, done)]
 
 
 def test_an_open_pull_request_keeps_the_task_open(ops: Ops) -> None:

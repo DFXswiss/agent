@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-30).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 5 for a task that works for a subagent on its way or an operation of a resting session, rule 6 with the reason `blocked/model_refused`).
+Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (2026-12-31): the hub writes the wake after an operation, also for one of an ended session, and ends an operation that stays `executing` for too long.
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): a wait is not work, so parts of sections 1 and 2 no longer hold as a rule ([amendment below](#amendment-of-2026-12-31-a-wait-is-not-work-e-106)).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6) (the state of a task is transparent), [E-89](../KONZEPT.md#e-89) (the runner version, section 4)
@@ -42,7 +43,7 @@ What the platform does after a refusal (unchanged by this decision):
 ### 1. One derivation of "the task works"
 
 - A task works (`agent_hub.sessions.derive.works_sql`) while a session of it is `working`, while a subagent of it is in a start-up state or `resuming`, or while an operation of it is `accepted` or `executing` and the session that requested it has not ended.
-- An operation of an ended session wakes nobody and does not count.
+- An operation of an ended session does not count; its end is told to the task's next main session (ADR-4685).
 - Neither does anything of a session whose device failed (`session.interrupted_at`, ADR-087): its operations stay `executing` because nothing reports their end, and the task shows the failure (`scheduling` with `device_failed`, record `blocked/device_failed`) as before.
 - An operation counts neither while the device of its session is offline or retired, since a resting session there is never interrupted and the device cannot wake it, nor while a live main session of the task is interrupted.
 - The hub derives the state at a write of a session or an operation of the task.
@@ -117,14 +118,16 @@ What the platform does after a refusal (unchanged by this decision):
 
 ## Consequences for existing consumers
 
-- `agent_hub/sessions/taskstate.py` `refresh_task`: the booking of a task its agent reported done (`agent_done`) still runs when the task becomes `idle`; with an operation still running that is now the end of the operation, not the end of the turn.
+- `agent_hub/sessions/taskstate.py` `refresh_task`: the booking of a task its agent reported done (`agent_done`) still runs when the task becomes `idle`; with an operation still running the task is not `idle` at the end of the turn, so the booking does not run there.
+  The end of such an operation wakes the resting main session (ADR-4685): the task shows `blocked/wake_pending` or `blocked/wake_unknown` and is not booked during that wait, and the report of the woken turn books it, since a report of the turn before does not answer the turn after it.
+  Only the end of an operation that wakes nobody books the task at that end: one of the types that give a session nothing to do (`agent_hub.notifications.steps.QUIET`), one a subagent requested, or one of a task whose working mode has a driver of its own.
   Which operations hold that booking, and for how long, follows from what their executors do.
   The work of `task.capture`, of the to-do operations and of a refused `task.complete` is done by the hub at the registration, and the device reports the end of such an operation at once (`agent_runner.operations.executors`), as it did for the retired `human.question`, `human.approval` and `person.request`.
   An open question is therefore a `succeeded` operation and an open step a task of its own, and neither counts in the derivation.
   A `github.*` operation the device holds for the task owner's GitHub connection or access is not registered while it is held (`agent_runner.operations.pipeline`, `HOLD_S`), so the hub has no running operation for it.
   Three kinds of operation stay `executing` while they wait for a person, each for a bounded time: a `mail.send` and a `telegram.send` held for the confirmation of the mailbox's owner or of the item's confirming user, and a `host.*` operation of the laptop bridge (Bounds names the times).
   No operation waits for another task: `task.capture` captures its task at the registration and ends.
-  An operation whose device never reports its start expires after 30 minutes, and its expiry runs the booking as its end does (`agent_hub.operations.jobs`).
+  An operation whose device never reports its start expires after 30 minutes, and the hub tells the task that expiry as it tells an end (`agent_hub.operations.jobs`, ADR-4685).
 - `agent_hub/tasks/completion.py` `agent_done`: unchanged; it books only an `idle` task, and a stopped task is not done because its record is `blocked`.
 - `agent_hub/contexts/watch.py` `_refresh_tasks`: unchanged; it derives the records of `idle` tasks again, and a task that works for an operation is derived when the operation ends.
 - `agent_hub/attention/derive.py` rule 5: a task that works only for a subagent on its way is `working/subagents`, one that works for an operation of a resting session `working/operation`.
@@ -134,7 +137,7 @@ What the platform does after a refusal (unchanged by this decision):
 - The hub's own merge (`agent_hub/automerge`) reads of `task.state` only whether the task is closed, which this decision does not change, and no attention record.
 - `agent_hub/earlystop/store.py` `_session_reason`: the check of a turn that ended early answers `paused` for a turn whose `idle` transition carries a reason; a stop by the model provider counts as no such reason there, so the check judges a refused turn as it did while that turn had no reason.
 - `agent_hub/failover/sweep.py`: unchanged; a session it marks interrupted counts in nothing of the derivation, so its task still becomes `scheduling` with `device_failed` while an operation of it stays `executing`.
-- The wake of a main session after a subagent or an operation ended is the runner's and does not read `task.state`.
+- The wake of a main session after a subagent's turn is the runner's, the one after an operation also the hub's (ADR-4685); neither reads whether the task works.
 - `agent_platform/tasks.py` `task_wait`: it settles on the task state as before, so it now waits through subagents on their way and running operations without a change of its own.
 - `web/src/ui/task-tabs/details/DetailsTab.tsx` and `consumption/ConsumptionTab.tsx` refresh the consumption while `row.state` is `working`: they now also refresh while only an operation or a starting subagent runs.
 
@@ -147,8 +150,9 @@ What the platform does after a refusal (unchanged by this decision):
 - The job's search for lagging tasks is one statement per pass outside every request: it starts from the running operations (`operation_task_running`) and evaluates the derivation once per task that has one.
 - Both statements and the time a batch of ten holds the audit lock are measured at volume, with their plans checked (`tests/platform/hub/operations/test_task_state_timing.py`; the works `taskstate.lagging`, `taskstate.device_tasks` and `taskstate.settle_batch` of the list of the response times).
 - `GET /v1/tasks/{task}` gets one statement, the aggregate of `retry_at` over the sessions of the task by the index `session_task`, which also reads `main_stop` for the one main session of the task; a write of session transitions reads, per session that returns to `idle` without a reason, the newest deciding transition by the primary key from the newest.
-- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends; the hub expires `accepted` operations only.
-- Three kinds of operation count as work although they wait for a person, since they stay `executing` meanwhile; each keeps its task `working` and so delays the booking of a task its agent reported done (`agent_done`) for at most the time of its hold, after which the operation ends and the booking runs at its end, so no booking is lost.
+- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends or the hub ends the operation, 4 hours after its start, 10 hours for a test run and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685, not for a task whose working mode has a driver of its own).
+- Three kinds of operation count as work although they wait for a person, since they stay `executing` meanwhile; each keeps its task `working` and so holds the booking of a task its agent reported done (`agent_done`) for at most the time of its hold.
+  When such an operation ends, the hub wakes the resting main session for that end (ADR-4685), and the report of the woken turn books the task; a wake nobody takes shows as `blocked/wake_undelivered`.
   - `mail.send` with the mailbox setting `confirm`: the hub holds the send for the confirmation of the mailbox's owner for at most 900 seconds (`agent_hub.vault.hold.CONFIRM_SECONDS`, `agent_hub.mailboxes.writing`), and the device asks again every 5 seconds (`agent_runner.mail.executors._allowed`); declined or not decided in time, the operation fails.
   - `telegram.send` with an account item whose sends wait for a confirming user: the same hold of at most 900 seconds (`agent_hub.vault.telegram`, `agent_runner.vaultuse.executors._telegram_account`).
   - `host.*` (the laptop bridge of the task owner, `agent_hub.hostbridge.service`): at most 300 seconds for a bridge that is not connected, when the session asked to wait (`wait_seconds`, `MAX_WAIT_SECONDS`), 30 seconds for the bridge to take the request (`TAKE`), and at most 900 seconds for its answer (`ANSWER`).

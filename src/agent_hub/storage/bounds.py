@@ -1036,6 +1036,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "wg_hub_leads": ("entity", "one per workgroup an admin set whether the hub leads its pull requests (ADR-1417)"),
+        "coordinator_figures": (
+            "record",
+            "one per question for the figures of named tasks, the same one again after five minutes (ADR-1417)",
+        ),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
         "merge_grant": ("entity", "the merge grants an admin set for a workgroup, at most 200 open (ADR-1660)"),
         "merge_request": (
@@ -1351,6 +1355,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "the mirror's running totals: at most ghmirror.totals.ROWS_MAX rows, names folded at NAMES_MAX (ADR-2032)",
         ),
+        "ops_source": ("entity", "one per operations source a platform operator registered, an ended one kept (E-66)"),
+        "ops_report": ("latest", "the newest result per operations source and kind, at most six per source (ADR-4755)"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_hook_delivered": (
             "latest",

@@ -100,11 +100,12 @@ def asker_hints(connection: Connection, ref: str) -> list[tuple[UUID, dict[str, 
 
 
 def undelivered_read(device_id: UUID) -> Read:
-    """The read of `undelivered`."""
+    """The read of `undelivered`. A ping the hub only keeps, since the device told its working session itself (attempt
+    0, `agent_hub.notifications.steps`), is not listed: the device has it already."""
     return Read(
         "SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at FROM hub.session_ping p"
         " JOIN hub.session s ON s.id = p.session_id WHERE s.device_id = %s AND p.delivered_at IS NULL"
-        " AND s.state <> ALL(%s) ORDER BY p.created_at, p.id LIMIT %s",
+        " AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%s) ORDER BY p.created_at, p.id LIMIT %s",
         (device_id, list(FINAL), STATE_LIMIT),
     )
 
