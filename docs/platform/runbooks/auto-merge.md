@@ -399,7 +399,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Shown: `constraints_unjudged`
   - Meaning: every condition holds, but the executor cannot pass the workgroup's own merge constraints (ADR-1316 D-7): no kept constraints for the newest settings event, disputed ones, or constraints that ask for passed verdicts or separate duties
   - Cause: the link's `detail`, the `state` of `GET /v1/workgroups/{wg}/merge-constraints` and the notification `workgroup.merge_constraints` to the organization's admins name it: `stale` or `unpublished` (nothing published for the newest settings), `disputed` (two publications differ); without a `detail` the settings themselves leave the merge to a person
-  - Remedy for `stale` and `unpublished`: the person who saved the settings, or their connected agent, runs `agent-platform wg settings publish` or publishes them on the workgroup's settings page
+  - Remedy for `stale` and `unpublished`: the person who saved the settings, or their connected agent, runs `agent-platform wg settings publish --wg <wg_id>` or publishes them on the workgroup's settings page
   - Remedy for `disputed`, and for `stale` when that person is not there: a person with `wg:write` saves the workgroup's settings again
   - The hub then takes the waiting merges up again by itself
 - Shown: `merging` for a round or longer

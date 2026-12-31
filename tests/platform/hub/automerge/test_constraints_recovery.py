@@ -145,7 +145,8 @@ def test_a_lost_publication_is_named_told_and_repaired_later_and_the_merge_resum
     assert state(checkpoints) == "stale"
     waits(checkpoints)
     assert shown(checkpoints)["detail"] == {"code": "stale", "message": REPAIRS["stale"]}
-    assert "wg settings publish" in REPAIRS["stale"]
+    assert "agent-platform wg settings publish --wg <wg_id>" in REPAIRS["stale"]
+    assert all(text.isascii() and text.isprintable() and len(text) <= 200 for text in REPAIRS.values())
     assert events(checkpoints)[-1] == ("waiting", UNJUDGED, "stale")
     assert alarms(checkpoints) == []  # the publication may still be on its way
     later(checkpoints)
@@ -227,14 +228,15 @@ def test_what_no_admin_is_told_of(checkpoints: Checkpoints) -> None:
 
 def test_a_refused_request_names_the_cause_and_its_repair(checkpoints: Checkpoints) -> None:
     """The settings are saved between the hand-over and the assessment: the request ends with the rule `merge_criteria`
-    and, right behind it, the cause; the admins are told by it as well."""
+    and, right behind it, the cause; the admins are told by it as well. The publication lets the hub order the same head
+    again by itself."""
     engine, writer = Engine(refuse=("merge_criteria", "checks")), Writer()
     merging_policy_configure(engine)
     hub = checkpoints.outbox.hub
     ready(checkpoints)
     core_repo(checkpoints)
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
-    seq, _event = saved(checkpoints, checkpoints.scene.writer)
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
     later(checkpoints)
     executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
     assert writer.calls == []
@@ -242,6 +244,12 @@ def test_a_refused_request_names_the_cause_and_its_repair(checkpoints: Checkpoin
     assert (found, blockers) == ("refused", ["merge_criteria", "merge_criteria_stale", "checks"])
     assert REASON_TEXTS[BLOCKERS["stale"]] == REPAIRS["stale"]
     assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
+    finished(checkpoints, facts())
+    hub_pass(checkpoints)  # takes the refusal of the request
+    assert requests(checkpoints) == 1  # nothing is ordered while the constraints are stale
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    hub_pass(checkpoints)
+    assert (requests(checkpoints), shown(checkpoints)["state"]) == (2, "merging")
 
 
 def test_a_pull_request_without_a_link_names_the_cause_as_well(checkpoints: Checkpoints) -> None:
