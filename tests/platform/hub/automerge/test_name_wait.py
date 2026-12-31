@@ -540,6 +540,10 @@ def test_a_stopped_link_stays_stopped(checkpoints: Checkpoints) -> None:
     draft(checkpoints, **ROWS_OPEN)
     assert name(checkpoints) == 0
     assert state_of(checkpoints) == before
+    # the end was that of the old head: a new one is decided anew, so it names its hold
+    draft(checkpoints, head_key=NEW_HEAD, facts_key=THIRD_FACTS, **ROWS_OPEN)
+    assert name(checkpoints) == 1
+    assert state_of(checkpoints)[:2] == ("waiting", "heavy_rows")
 
 
 @pytest.mark.parametrize("nothing", ["complete", "off", "old", "hand_over_off", "named", "no_pull"])

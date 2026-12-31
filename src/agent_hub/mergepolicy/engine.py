@@ -55,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -75,7 +76,7 @@ from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
-from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment, Pinned
+from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment, Generation, Pinned
 
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
@@ -173,6 +174,12 @@ def row_statement(*, classes: bool, records: bool) -> str:
 def reviews_at(classes: bool) -> int:
     """The index of the first review column in the statement of the switches (`row_statement`)."""
     return REVIEWS + 1 if classes else REVIEWS
+
+
+def generation_of(row: tuple[Any, ...]) -> Generation | None:
+    """The generation of the kept facts the read `row` holds (`row_statement`: `built_at`, `source_read_at`), None
+    without a build: the executor writes only on exactly them (`agent_hub.merging.executor._facts_moved`)."""
+    return None if row[8] is None or row[9] is None else (row[8], row[9])
 
 
 def _policy() -> approval.Policy | None:
@@ -392,6 +399,10 @@ class HubAssessor:
             # no fresh facts of the head yet - also where the workgroup's kept criteria found none to judge: nothing of
             # the head failed, the executor waits for them (FACTS_PENDING; Review 2 of #2043)
             return Assessment(False, "", VERSION, None, (FACTS_PENDING,))
+        return replace(self._answer(found, request, origin, refused), generation=generation_of(tuple(row)))
+
+    def _answer(self, found: contract.Assessment, request: Pinned, origin: str, refused: str | None) -> Assessment:
+        """The executor's answer on the assessment of fresh facts (`_assessed`)."""
         if refused is not None:
             # the workgroup's own constraints do not hold or are not kept: never replaced by the hub's conditions; the
             # rules of the assessment that fail as well follow it in `blockers`, so a person sees every blocker at once
@@ -408,7 +419,8 @@ class HubAssessor:
         """`assess` on the stored decision (`decided`, ADR-2363): the same read by the request's key names its origin
         and its pull request, the workgroup's kept constraints are checked as before, and the decision of the pull
         request is taken and stored in the same transaction (`agent_hub.evaluation.decide.decided`); `judged` answers
-        on it."""
+        on it. Its generation is that of the facts the first read saw: a build kept between it and the decision's own
+        read differs from it, so the executor assesses once more instead of writing on an unnamed one."""
         from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports this module
 
         switches = self.switches
@@ -421,7 +433,7 @@ class HubAssessor:
                 return Assessment(False, "", VERSION, None, ("pull_unknown",))
             refused = self.criteria(connection, request)
             decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
-        return judged(decision, request, str(row[0]), refused)
+        return replace(judged(decision, request, str(row[0]), refused), generation=generation_of(tuple(row)))
 
 
 def install(context: Any) -> bool:

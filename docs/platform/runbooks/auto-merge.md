@@ -61,7 +61,7 @@ Every step below fails closed: the pull request shows why it waits ("Auto-merge:
    Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules.
    A
    rule that requires a person's approving review on `develop` makes every automatic merge fail with "refused"
-   (GitHub `405`); after three refusals of one head the pull request shows `stopped`.
+   (GitHub `405`); after three refusals of one head the pull request shows `stopped` until a person sets the link again or a new head comes.
 4. **Optionally name the bases and extra protected paths** in the trusted `.github/pr-guard.json` on the default branch
    (a protected path itself, so a person merges that change):
 
@@ -240,7 +240,8 @@ The hub's answer tells the device what to tell the task's live session, and the 
   `not_ready` when
   the hub's own Ready of the head ended without the write (`merge_outdated` when the pull request or the hub's facts
   no longer allowed it, else `upstream_error`; the hub wants it again on its next report, at most three hub Ready
-  intents per head, and the third failure is told with the reason `stopped`: a person marks it ready or pushes a new
+  intents per head - one that failed for a reason that passes by itself is not counted and is wanted again after a
+  growing wait -, and the third failure is told with the reason `stopped`: a person marks it ready or pushes a new
   head), or with the reason `ready_writer_unavailable` once per head where the hub has no writer for the organization
   and the device writes no Ready (a person marks it ready; the hub writes it itself once it has the writer; for a
   runner below 7, which would word it as its own failed call, it is only audited, not told); the
@@ -334,8 +335,8 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: allow a squash or a merge commit in the base's ruleset
 - Told: the hub stopped asking for the Ready of the head (`not_ready` with `stopped`) or has no writer for the
   organization (`not_ready` with `ready_writer_unavailable`)
-  - Meaning: three hub Ready intents of the head ended without the write, those that never left the hub not counted, or
-    no pull request lifecycle writer of the coordinator role is available for the organization
+  - Meaning: three hub Ready intents of the head ended without the write, those that failed for a reason that passes by
+    itself (not sent, a rate limit, a server error, no answer) not counted, or no pull request lifecycle writer of the coordinator role is available for the organization
     (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759 section 7; the merge executor's `merge` token never writes
     Ready, ADR-1939 section 2)
   - Remedy: a person marks the draft ready (or pushes a new head); with a writer the hub writes the Ready of a head
@@ -428,4 +429,4 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: check the rulesets (step 3), or fix what the code names
 - Shown: `stopped`
   - Meaning: three refusals of one head
-  - Remedy: fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head does not start it again
+  - Remedy: fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head is decided anew by itself

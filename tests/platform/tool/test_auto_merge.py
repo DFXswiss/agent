@@ -135,7 +135,8 @@ def test_auto_merge_line_shows_the_hubs_answer() -> None:
     assert pulls.auto_merge_line(None) is None
     assert pulls.auto_merge_line({**MERGE, "reason": "guard"}) == "Auto-merge: waiting - guard"
     assert pulls.auto_merge_line({**MERGE, "state": "stopped", "reason": "stopped", "refusals": 3}) == (
-        "Auto-merge: stopped - stopped (refusals: 3) (next: a person sets auto-merge again (pr auto-merge))"
+        "Auto-merge: stopped - stopped (refusals: 3) (next: a person sets auto-merge again (pr auto-merge), or a new"
+        " head comes)"
     )
     off = {**MERGE, "setting": "inherit", "effective": False, "state": None, "reason": "workgroup_off"}
     assert pulls.auto_merge_line(off) == "Auto-merge: inherit (not in effect) - workgroup_off"

@@ -210,7 +210,7 @@ AUTO_MERGE_NEXT = {
     "ready_stopped": "a person marks it ready",
     "ready_unread": "the hub reads the draft hold and the approval rules again, or a person marks it ready",
     "refused": "the hub tries again when the pull request changes",
-    "stopped": "a person sets auto-merge again (pr auto-merge)",
+    "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }
 """What comes next and who does it - the hub, the task, a person - for a reason a pull request waits or is stopped for
 (`auto_merge_line`); the web client says the same (`AUTO_MERGE_NEXT` of `core/pulls/autoMerge.ts`)."""

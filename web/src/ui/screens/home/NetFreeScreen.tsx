@@ -4,7 +4,8 @@
 // charts, each count the link to the page that lists what it counts, and no single entry of any list:
 //
 // - the design's head "Home" with "Capture task" and "New task with agent";
-// - the filter line with the one period of every chart of the page (`PeriodFilter.tsx`, `?range=`);
+// - in the header after the organization switcher, the one period of every chart of the page (`PeriodFilter.tsx`,
+//   `?range=`, ADR-4707);
 // - the first tile: how many open deploy requests wait for the reader (`DeployTile`, ADR-849 section 7), always there;
 // - the organization card with the five task states as its tiles (`OrgCard.tsx`), with the first tile the page's summary
 //   (C14: six figures);
@@ -89,7 +90,7 @@ export function HomeNetFreeScreen() {
         }
         testId="home.head"
       />
-      {/* the one period of every chart of the page (ADR-3861) */}
+      {/* the one period of every chart of the page, in the header (ADR-3861, ADR-4707) */}
       <PeriodFilter period={period} onPeriod={setPeriod} />
       {/* the first tile: the deploy requests that wait for the reader's approval (ADR-849 section 7), as on the start
           page with the switch off */}

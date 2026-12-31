@@ -406,6 +406,10 @@ target and sent as `run.*` frames on the device socket, which the hub hands on a
 a run only on a device that announced it - a certified platform device or an own device of the task's organization,
 the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
 runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
+RUN_RELAY = "run.relay"
+"""The runner carries the stream of a placed run or work VM over the relay process of the hub (`agent_hub.relay`): it
+follows the frame `run.relay` that answers its `run.open`. The hub sends that frame only when both devices announced it
+on their present connection (`agent_hub.relay.paths`); otherwise the frames pass over the device sockets as before."""
 SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
 so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a

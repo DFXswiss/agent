@@ -869,7 +869,9 @@ def test_refusals_count_per_head_and_stop_after_three(checkpoints: Checkpoints) 
     assert shown(checkpoints) == {**shown(checkpoints), "effective": False, "state": "stopped", "reason": "stopped"}
     assert shown(checkpoints)["refusals"] == 3
     assert assignment(checkpoints) is None
-    assert decided(checkpoints, merge_item(facts(facts_key=FACTS, head_key=NEW_HEAD))) == [
+    # the same head stays stopped, whatever facts come; only a new head is decided anew
+    # (`test_hubdecide_again.test_a_new_head_starts_a_link_the_hub_stopped_again`)
+    assert decided(checkpoints, merge_item(facts(facts_key=FACTS))) == [
         {"state": "stopped", "reason": "stopped", "attempt": None}
     ]
     assert events(checkpoints) == [

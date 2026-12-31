@@ -270,7 +270,7 @@ describe('the auto-merge of a linked pull request', () => {
       'en',
       'heavy test runs are open or red. Next: the task enters the results of the heavy test runs',
       'the text lacks a required summary. Next: the task adds the summary to the text',
-      'Next: a person sets auto-merge again',
+      'Next: a person sets auto-merge again, or a new head comes',
       [
         'Next: the task repairs what a first review found, if there is one, and gets one without a merge blocker',
         'Next: the task resolves the conflict with the base, if GitHub reports one',
@@ -284,7 +284,7 @@ describe('the auto-merge of a linked pull request', () => {
       'de',
       'schwere Testläufe sind offen oder rot. Als Nächstes: der Task trägt die Ergebnisse der schweren Testläufe ein',
       'im Text fehlt eine verlangte Zusammenfassung. Als Nächstes: der Task ergänzt die Zusammenfassung im Text',
-      'Als Nächstes: eine Person stellt Auto-Merge neu ein',
+      'Als Nächstes: eine Person stellt Auto-Merge neu ein, oder ein neuer Stand kommt',
       [
         'Als Nächstes: der Task behebt, was ein erster Review fand, falls es einen gibt, und holt einen ohne Merge-Blocker',
         'Als Nächstes: der Task löst den Konflikt mit der Basis, falls GitHub einen meldet',

@@ -207,7 +207,7 @@
   "auto-merge.next.ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
   "auto-merge.next.ready_stopped": "a person marks it ready",
   "auto-merge.next.ready_unread": "the hub reads it again, or a person marks it ready",
-  "auto-merge.next.stopped": "a person sets auto-merge again",
+  "auto-merge.next.stopped": "a person sets auto-merge again, or a new head comes",
   "auto-merge.refusals": "Refused attempts on this head: {count}",
   "auto-merge.setting.on": "on",
   "auto-merge.setting.off": "off",

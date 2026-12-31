@@ -18,13 +18,17 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
   a newer one, expired, or the device was decertified or removed, and the socket closes). The states of the sessions
-  it names go to `reported_states` (session ID to state and the hub's time of the frame; a connect clears it): they do
+  it names go to `reported_states` (session ID to state and the hub's time of the frame): they do
   not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
   (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
-  split into several, and an entry goes `NAMED_KEPT_SECONDS` after the last frame that named the session. `worked_at`
+  split into several, and an entry goes `NAMED_KEPT_SECONDS` after the last frame that named the session. A connect
+  keeps the entries apart, as the words of an earlier connection (`BEFORE`). Beside them stand the time of the newest
+  frame, of the first frame after a silence and since when the device's contact is unsteady (`FRAME`, `BACK`,
+  `UNSTEADY`): only frames move the first two, so a connection that ends before its first heartbeat says nothing.
+  `worked_at`
   keeps for each session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; a connect
   keeps it), so the watchdog also sees a turn that ended again (`agent_hub.failover.watchdog.Heard`). Both hold at most
-  `KEPT_SESSIONS`. A heartbeat that carries a
+  `KEPT_SESSIONS` sessions. A heartbeat that carries a
   load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
   `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
   (`agent_hub.scheduler.core.score`) and the free figure (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_share`:
@@ -91,6 +95,21 @@ the column stays small."""
 NAMED_KEPT_SECONDS = 45
 """How long `reported_states` keeps what a frame named: three heartbeats. A session its device still has is named again
 every 15 s, in whichever frame of the heartbeat; one it has no more goes after this time."""
+FRAME, BACK, UNSTEADY = "frame", "back", "unsteady"
+"""The entries of `reported_states` beside the sessions, each a time of the hub or null: of the device's newest
+heartbeat frame; of the first frame after `SILENT_SECONDS` without one; and since when its contact is unsteady: the
+first connect, or first frame after a silence, since its frames last came for `NAMED_KEPT_SECONDS` without a silence. A
+connect is no word of the device: its connection may end before a heartbeat, so it moves neither of the first two. A
+row without `UNSTEADY` was written by a hub process of the release before, whose connect empties the column."""
+BEFORE = "before"
+"""The entry of `reported_states` with what the frames of earlier connections named, by session ID as beside it: a
+connect moves the entries there. The watchdog of the release before looks for a session beside it alone, so during a
+rollout it takes no word from before a connect for one of the present connection."""
+SILENT_SECONDS = 30
+"""How long without a heartbeat frame a device counts as silent: two heartbeats."""
+AWAY_SECONDS = 300
+"""A connect this long after the last contact (a frame or a connect) begins the unsteady time anew: the device was away
+and not unsteady. The default of `AGENT_HUB_DEVICE_FAILOVER_SECONDS`, after which its sessions go to other devices."""
 KEPT_SESSIONS = 2_000
 """How many sessions `reported_states` and `worked_at` hold at most, the ones named last: two full frames (03-api.md
 section 6.2). A device names its sessions itself and the hub does not check them here, so without a bound a faulty one
@@ -107,17 +126,56 @@ def _kept(column: str, at: str) -> str:
     )
 
 
-# an entry of `reported_states` a hub process of the release before wrote is the state alone and has no time
-_NAMED = _kept("reported_states", "CASE WHEN jsonb_typeof(e.value) = 'array' THEN (e.value ->> 1)::float8 END")
+def last_frame(row: str = "") -> str:
+    """SQL: the hub's time of the device's newest heartbeat frame, NULL without one. `last_heartbeat_at` alone does not
+    say it, because a connect sets it as well; after the connect it counts too, since a hub process of the release
+    before moves it without an entry `FRAME`. `row`: the alias of the presence row with its dot."""
+    return (
+        f"GREATEST(({row}reported_states ->> '{FRAME}')::float8, CASE WHEN {row}last_heartbeat_at > {row}connected_at"
+        f" THEN extract(epoch FROM {row}last_heartbeat_at)::float8 END)"
+    )
+
+
+def _words(row: str = "") -> str:
+    """SQL: the entries of `reported_states` that are sessions the present connection named."""
+    return f"(COALESCE({row}reported_states, '{{}}'::jsonb) - '{FRAME}' - '{BACK}' - '{UNSTEADY}' - '{BEFORE}')"
+
+
+# an entry without a time (of a hub of `develop` from before the times, never of a release) goes
+_NAMED_AT = "CASE WHEN jsonb_typeof(e.value) = 'array' THEN (e.value ->> 1)::float8 END"
+_NAMED = (
+    _kept(_words(), _NAMED_AT) + f" || (SELECT jsonb_build_object('{FRAME}', n.at,"
+    f" '{BACK}', CASE WHEN {last_frame()} > n.at - {SILENT_SECONDS} THEN (reported_states ->> '{BACK}')::float8"
+    " ELSE n.at END,"
+    f" '{UNSTEADY}', CASE WHEN {last_frame()} > n.at - {SILENT_SECONDS} THEN"
+    f" CASE WHEN (reported_states ->> '{BACK}')::float8 > n.at - {NAMED_KEPT_SECONDS}"
+    f" THEN (reported_states ->> '{UNSTEADY}')::float8 END"
+    f" ELSE COALESCE((reported_states ->> '{UNSTEADY}')::float8, n.at) END) FROM (SELECT %s::float8 AS at) n)"
+    f" || jsonb_build_object('{BEFORE}', " + _kept(f"(reported_states -> '{BEFORE}')", _NAMED_AT) + ")"
+)
+"""What a frame leaves in `reported_states`: the sessions, its time as the three entries beside them take it, and the
+words from before the connection that are not too old yet."""
+_MOVED = (
+    f"jsonb_strip_nulls(jsonb_build_object('{FRAME}', p.reported_states -> '{FRAME}',"
+    f" '{BACK}', p.reported_states -> '{BACK}'))"
+    f" || jsonb_build_object('{UNSTEADY}', CASE WHEN p.last_heartbeat_at > %s"
+    f" AND p.reported_states ->> '{UNSTEADY}' IS NOT NULL THEN p.reported_states -> '{UNSTEADY}'"
+    f" ELSE EXCLUDED.reported_states -> '{UNSTEADY}' END,"
+    f" '{BEFORE}', COALESCE(p.reported_states -> '{BEFORE}', '{{}}'::jsonb) || {_words('p.')})"
+)
+"""What a connect leaves in `reported_states` of the row `p`: every word, as one from before the connection. The next
+frame bounds them (`KEPT_SESSIONS`), and further connects without a frame add none."""
 _WORKED = _kept("worked_at", "e.value::float8")
 
 
 @dataclass(frozen=True)
 class Heartbeat:
-    """Outcome of a heartbeat: `current` False ends the connection; `capacity_changed` announces the new capacity (or
-    a load score that is fresh again)."""
+    """Outcome of a heartbeat: `current` False ends the connection, `revoked` because the device may no longer be used
+    (not because a newer connection took its place); `capacity_changed` announces the new capacity (or a load score
+    that is fresh again)."""
 
     current: bool
+    revoked: bool = False
     capacity_changed: bool = False
 
 
@@ -196,11 +254,21 @@ def connect(
     ).fetchone()
     # `runner_reported`: this connection's runner version was judged (KONZEPT E-89, `agent_hub.failover.outdated`)
     connection.execute(
-        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, runner_reported)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
+        "INSERT INTO hub.device_presence AS p (device_id, hub_instance, connected_at, last_heartbeat_at,"
+        " runner_reported, reported_states)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
         " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
-        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported, reported_states = NULL",
-        (device_id, instance, now, now, runner is not None),
+        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported,"
+        f" reported_states = {_MOVED}",
+        (
+            device_id,
+            instance,
+            now,
+            now,
+            runner is not None,
+            Jsonb({UNSTEADY: now.timestamp(), BEFORE: {}}),
+            now - timedelta(seconds=AWAY_SECONDS),
+        ),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))
     _audit(connection, "device.connect", device_id, now)
@@ -286,6 +354,10 @@ def heartbeat(
             Jsonb(named),
             at - NAMED_KEPT_SECONDS,
             KEPT_SESSIONS,
+            at,
+            Jsonb({}),
+            at - NAMED_KEPT_SECONDS,
+            KEPT_SESSIONS,
             Jsonb(worked),
             at - WORKED_KEPT_SECONDS,
             KEPT_SESSIONS,
@@ -295,7 +367,7 @@ def heartbeat(
         ),
     ).fetchone()
     if owned is None or device is None or not device[0]:
-        return Heartbeat(current=False)
+        return Heartbeat(current=False, revoked=device is None or not device[0])
     # a connect through a hub process of an older release did not clear it (ADR-087 section 1)
     connection.execute(
         "UPDATE hub.device SET offline_since = NULL WHERE id = %s AND offline_since IS NOT NULL", (device_id,)
