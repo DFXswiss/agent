@@ -12,6 +12,7 @@ import { OrgActionError } from '../../src/core/org/batch';
 import { RequestError } from '../../src/core/requests/client';
 import { createStore } from '../../src/core/store';
 import { noteSession, setLiveState, setOnline } from '../../src/core/store/slices/connection';
+import { attempt } from '../../src/core/store/slices/followups';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
@@ -297,6 +298,38 @@ describe('layout', () => {
     act(() =>
       blockOrg(harness.app.store, 'x', { code: 'log_rollback', stored: null, served: { seq: 2, hash: 'g' }, lh: null }),
     );
+  });
+
+  it('names a follow-up write that failed on every page, tries it again and closes it', async () => {
+    const harness = await renderApp('/settings', {}, async (made) => {
+      await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    const { store } = harness.app;
+    expect(screen.queryByTestId('shell.followups')).toBeNull();
+    let refused = true;
+    const write = vi.fn(async () => {
+      if (refused) throw new HubError('forbidden', 403);
+    });
+    const step = (id: string) => ({ id, kind: 'ask', about: 'org/app#7' }) as const;
+    await act(async () => void (await attempt(store, step('one'), write, errorCode)));
+    const line = await screen.findByTestId('shell.followup');
+    expect(line).toHaveAttribute('role', 'alert');
+    expect(line).toHaveAttribute('data-code', 'forbidden');
+    expect(line).toHaveTextContent('your request was not recorded at org/app#7. Reason: No access');
+    // on the next page too, and still there after another refusal
+    await act(async () => harness.router.navigate('/support'));
+    fireEvent.click(screen.getByTestId('shell.followup.again'));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId('shell.followup.again')).toBeEnabled());
+    refused = false;
+    fireEvent.click(screen.getByTestId('shell.followup.again'));
+    await waitFor(() => expect(screen.queryByTestId('shell.followups')).toBeNull());
+    refused = true;
+    await act(async () => void (await attempt(store, step('two'), write, errorCode)));
+    fireEvent.click(await screen.findByTestId('shell.followup.close'));
+    await waitFor(() => expect(screen.queryByTestId('shell.followups')).toBeNull());
+    expect(write).toHaveBeenCalledTimes(4);
   });
 
   it('opens an old link to the hosted orchestrator below the private org at its own address, keeping the active org', async () => {

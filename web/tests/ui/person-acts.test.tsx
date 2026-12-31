@@ -84,6 +84,12 @@ describe('the words', () => {
       for (const words of [en, de] as Record<string, string>[]) expect(words[`reason.${code}`], code).toBeTruthy();
     expect(Object.keys(de)).toEqual(Object.keys(en));
   });
+
+  it('say of the refusal of a session that it is of the session, not of every agent', () => {
+    // the hub refuses with this code only what the agent of a session asks for (`agent_hub/personacts/routes.py`)
+    expect(en['reason.mode_needs_instruction']).toBe('An agent acting as a session does not do this here.');
+    expect(de['reason.mode_needs_instruction']).toBe('Ein Agent, der als Sitzung handelt, macht das hier nicht.');
+  });
 });
 
 describe('the section', () => {
@@ -394,6 +400,8 @@ describe('the section', () => {
     expect(screen.getByTestId('acts.right')).toHaveTextContent('Administrator');
     expect(screen.getByTestId('acts.offered')).toBeVisible();
     expect(screen.queryByTestId('acts.failed')).toBeNull();
+    // the shell names it with its reason (`FollowUps`)
+    expect(t.store.getState().followups.failed).toMatchObject([{ kind: 'account', code: 'unavailable' }]);
     // nothing new to read, and one try per visit
     expect(reads(t)).toBe(1);
     expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(1);

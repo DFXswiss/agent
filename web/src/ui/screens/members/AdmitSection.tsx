@@ -26,11 +26,13 @@ import { AccessPicker } from './AccessPicker';
 import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
 import '../../../core/i18n/lazy/names';
 
-/** An admitted account with its name and whether the name could be saved (else it can be entered at the entry). */
+/** An admitted account with its name, and why what follows the admission failed (null: it is done): saving the name, and
+ *  closing the invitation the account no longer needs. */
 export interface Admitted {
   readonly identity: ProvenIdentity;
   readonly name: string;
-  readonly named: boolean;
+  readonly unnamed: string | null;
+  readonly unsettled: string | null;
 }
 
 /** An account registered through the admin's invitations, offered to pick. */
@@ -104,13 +106,10 @@ export function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitForm
     setCode(null);
     try {
       await admitAccount(app.tasks, org, subject, role, wgs);
-      // the admission stands; the name and the settled invitation follow (a failure leaves "Enter name" at the entry)
-      const named = await giveName(app.tasks, org, subject.userId, name).then(
-        () => true,
-        () => false,
-      );
-      await closeSettledInvites(app.tasks, org, subject.userId).catch(() => []);
-      onDone({ identity: subject, name: displayName(name)!, named });
+      // the admission stands; the name and the settled invitation follow, and the page says which of them failed
+      const unnamed = await giveName(app.tasks, org, subject.userId, name).then(() => null, actionErrorCode);
+      const unsettled = await closeSettledInvites(app.tasks, org, subject.userId).then(() => null, actionErrorCode);
+      onDone({ identity: subject, name: displayName(name)!, unnamed, unsettled });
     } catch (failure) {
       setCode(actionErrorCode(failure));
     }

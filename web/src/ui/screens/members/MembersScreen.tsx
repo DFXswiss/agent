@@ -22,13 +22,13 @@
 import '../../../core/i18n/lazy/members';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { formatAccountCode } from '../../../core/crypto/identity';
 import { Page, PageHead } from '../../calm/Page';
 import { useI18n } from '../../i18n';
 import { PeopleStatus } from '../tasks/Grouping';
 import { AccessSummary } from './AccessParts';
 import { BUTTON, ICON_BUTTON, PlusIcon } from './ActionDialog';
 import { AddMember } from './AddMember';
+import { AdmitDone } from './AdmitDone';
 import type { Admitted } from './AdmitSection';
 import { InviteStatuses } from './InviteSection';
 import { MemberDialogs, MembersClosed, useMemberOrg } from './member-org';
@@ -78,12 +78,7 @@ export function MembersScreen() {
       head={<PageHead title={t('members.title')} {...(tools !== undefined && { tools })} />}
       testId="members.screen"
     >
-      {admitted !== null && (
-        <p role="status" className="text-sm" data-testid="members.admit.done">
-          {t('members.admit.done', { name: admitted.name, code: formatAccountCode(admitted.identity.accountCode) })}
-          {!admitted.named && ` ${t('members.admit.unnamed')}`}
-        </p>
-      )}
+      {admitted !== null && <AdmitDone key={admitted.identity.userId} org={org} admitted={admitted} />}
       {admin && <AccessSummary org={org} read={view.access} now={view.now} />}
       {view.counting && <PeopleStatus people={null} failed={false} counting />}
       <MemberList

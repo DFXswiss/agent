@@ -249,7 +249,11 @@ describe('invitation names', () => {
       throw new HubError('unavailable', 503);
     });
     fireEvent.click(screen.getByTestId('members.invite.submit'));
-    fireEvent.click(await screen.findByTestId('members.invite.done'));
+    // red on the old state: the result said nothing of the missing name
+    const unnamed = await screen.findByTestId('members.invite.unnamed');
+    expect(unnamed).toHaveAttribute('data-code', 'unavailable');
+    expect(unnamed).toHaveTextContent('The invitation exists, but the name Dora was not saved. Reason:');
+    fireEvent.click(screen.getByTestId('members.invite.done'));
     const row = await screen.findByTestId('members.invites.item');
     expect(within(row).getByTestId('members.invites.for')).toHaveTextContent('Invitation without a name');
     expect(within(row).getByTestId('members.invites.expires')).toBeInTheDocument();
@@ -272,6 +276,32 @@ describe('invitation names', () => {
       ),
     );
     expect(screen.queryByTestId('members.invites.give-name')).toBeNull();
+  });
+
+  it('saves the name of an invitation from its result after a refusal', async () => {
+    const w = await namesWorld();
+    mount(w, screens, `/o/${w.org}/members`);
+    await screen.findByTestId('members.invites.empty');
+    fireEvent.click(screen.getByTestId('members.invite.open'));
+    fireEvent.change(screen.getByTestId('members.invite.name'), { target: { value: ' Dora ' } });
+    const events = w.client.routes.get('POST /v1/events')!;
+    w.client.on('POST /v1/events', () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(screen.getByTestId('members.invite.submit'));
+    const again = await screen.findByTestId('members.invite.unnamed.again');
+    // refused once more: the line stays
+    fireEvent.click(again);
+    await waitFor(() => expect(w.client.of('POST /v1/events')).toHaveLength(2));
+    await waitFor(() => expect(again).toBeEnabled());
+    expect(screen.getByTestId('members.invite.unnamed')).toHaveAttribute('data-code', 'forbidden');
+    w.client.on('POST /v1/events', events);
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByTestId('members.invite.unnamed')).toBeNull());
+    const id = [...w.hub.invites.keys()].at(-1)!;
+    expect(w.hub.events.at(-1)).toMatchObject({ header: { kind: MEMBER_NAME, ref: id } });
+    // the link of the invitation still stands there
+    expect(screen.getByTestId('members.invite.done')).toBeInTheDocument();
   });
 
   it('shows an invitation whose account was admitted directly as settled and closes it', async () => {

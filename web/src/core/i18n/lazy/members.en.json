@@ -70,7 +70,7 @@
   "invites.status.accepted": "Accepted",
   "invites.someone": "the invited person",
   "admit.name-hint": "Every member sees this name at once. When the person opens the organization, their own name replaces it by itself.",
-  "admit.unnamed": "The name could not be saved – add it at the entry with \"Enter name\".",
+  "admit.done-unnamed": "{name} (account {code}) is a member now. The person sees the organization the next time they open the app.",
   "invite.name": "The invited person's name",
   "invites.for": "Invitation for {name}",
   "invites.for-unnamed": "Invitation without a name",
