@@ -2119,12 +2119,15 @@ def report(
     online_seconds: int,
     effects: Effects,
     counted: list[str] | None = None,
+    renamed: set[tuple[UUID, UUID]] | None = None,
     core_org: str | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
     conflict, a session told and a session started are audited `pr.conflict`, an order or outcome of auto-merge
     `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
-    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). The pull request an
+    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). `renamed` gets the
+    organization and workgroup of each link whose auto-merge says something new, also without an event, for the wake
+    after the commit (`agent_hub.contexts.linkstates.wake_to_tell`). The pull request an
     item of a link of the core organization `core_org` names is kept with its watch (`_named`, module docstring "The
     state from the hub's reader")."""
     locked = _lock(connection, view, device, items, now)
@@ -2189,6 +2192,8 @@ def report(
             if counted is not None:
                 counted.extend(merged)
     _frames(connection, framed, before, now=now, online=online_seconds, effects=effects)
+    if renamed is not None:
+        renamed |= prefetched.renamed
     if not audited:
         unchanged()
     return {"items": answers}

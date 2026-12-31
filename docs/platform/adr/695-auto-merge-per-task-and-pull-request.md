@@ -1258,7 +1258,8 @@ Of several the first in this order is named, always the same; once it is gone th
 2. a person's hold: `draft_hold`;
 3. a conflict with the base in the reader's row: `not_mergeable`, since no light check starts during a conflict;
 4. the steps in the order they are done: `review1`, `review2` with a merge blocker, `checks`, `heavy_rows`, `review2` that is still missing;
-5. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`.
+5. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`;
+6. a verdict on the rows of the heavy runs that the hub could not read or that nobody gave yet: `ready_unread`, since nobody knows of an open or red run; `heavy_rows` names only those.
 
 A finished draft that none of these holds is marked ready by the hub, but not always.
 Then it names why instead of `draft` (`agent_hub.automerge.store._not_marked`):
@@ -1276,15 +1277,27 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
 - The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
   It writes nothing while the reason stays, marks no notice as told and orders nothing.
   An error at one link leaves the others named; that pull request, one whose row is locked and one beyond the links read at once are named by a later sweep.
+  That holds after a build as well as in a sweep, and after twelve errors at a link (`hubdecide.NAME_TRIES`) the pull request waits for its next change.
 - A shown reason never changes a decision.
   The list of what waits for a person reads the stored reason as well (`agent_hub.attention.pulls`): `refused`, `stopped` and the reasons why the hub cannot hand a merge over (`conditions.HAND_OVER`) say there that a person merges, and `approvals`, `named_checks` and `quiet_time` say what the link waits for.
   It shows, and decides no merge.
   The one decision that rests on a stored reason is an order taken back (`outdated`): during a merge freeze such a link is left alone (`agent_hub.automerge.store._rests`), and the hub names nothing there either.
   Outside a freeze the hub names what is missing now, and `outdated`, or why it cannot hand the merge over, when nothing is; the mark `outdated` in `noted` then keeps what the last decision left (`_taken_back`).
+  Its place names the reason it was written with, so a mark that a rolled-back hub left beside another reason of its own says nothing (`_marked`).
 - After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake_to_tell`).
   The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
   While the rows of a workgroup cannot be stored, its frame waits for the first pass that stores them; the passes keep their interval, and no frame goes out meanwhile.
-- Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
+  What is asked of the pass is memory of the process, so the stored row is the lasting mark: a pass that stores another state or reason than the row showed sends the frame also when nobody asked it, such as after a restart.
+  A pass that changes no reason and was asked by nobody sends none.
+  A device's report that changes a reason wakes the job the same way, also when the head had the reason before.
+  That comparison is only a safety net ([KONZEPT E-105](../KONZEPT.md#e-105)): when a pass stores reasons of decisions and no wake names their workgroup within 60 seconds after that pass, the hub logs this finding once (`metric pr_link_states_reason_lost`, with the workgroup and the number of links).
+  Each finding has its own 60 seconds: a wake lifts only those whose time is not over, and one whose time is over stays until the next run of the job that reaches the database logs it.
+  At most 1000 findings wait (`linkstates.UNANNOUNCED_MAX`); beyond that the oldest are logged at once.
+  A wake names a workgroup and no decision, so a loss in a workgroup that another change announces in that time is not logged, nor is a finding of a process that ends before it logged it; the pages are told in both cases.
+  A reason that changes without a decision, such as by a new head or the switch, is no loss (`agent_hub.contexts.linkstates`, "What the event path lost").
+- The hub's own pass writes one audit row per head and reason, also when the reason comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
+  A device's report writes another row for a reason the head named before when it follows a refused or outdated attempt or a failed read of the head (`_repeats`): the audit then shows that the wait began again.
+  A reason without facts of the head is audited whenever it or its detail changed, as before.
 - The page and the agent tool add what comes next and who does it: the hub, the task or a person.
   A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again or a new head comes.
 

@@ -26,7 +26,6 @@ from agent_hub.automerge.conditions import (
     NO_READY_WRITER,
     OUTCOMES,
     READY_ENDED,
-    READY_UNREAD,
     REASONS,
     Conditions,
     Facts,
@@ -514,20 +513,22 @@ HOLDS: list[tuple[str, dict[str, Any]]] = [
     ("review1", {"review1": "missing"}),
     ("review2", {"review2": "defects"}),
     ("checks", {"checks": "failure", "red_checks": True, "light_open": True}),
-    ("heavy_rows", {"rows_open": True}),
+    ("heavy_rows", {"rows_open": True, "rows_unread": False}),
     ("changes_requested", {"changes_requested": True}),
     ("pr_text", {"wording": False}),
     ("summary_missing", {"summary_both": False}),
     ("protected_path", {"protected": True}),
     ("merge_method", {"merge_methods": ()}),
+    ("ready_unread", {"rows_open": True, "rows_unread": True}),
 ]
 """What may hold the Ready of a draft, in the order it is named."""
 
 
 def test_every_hold_of_a_draft_names_itself() -> None:
-    """Red before: every one of them showed `draft`, whatever held it. The three that say why the hub does not mark a
-    draft ready although nothing on its head holds it are the store's (`store._not_marked`, `test_name_wait.py`)."""
-    assert {name for name, _changes in HOLDS} | {NO_READY_WRITER, READY_ENDED, READY_UNREAD} == DRAFT_NAMED
+    """Red before: every one of them showed `draft`, whatever held it. The two left out say why the hub does not mark
+    a draft ready although nothing on its head holds it, as `ready_unread` also does: they are the store's
+    (`store._not_marked`, `test_name_wait.py`)."""
+    assert {name for name, _changes in HOLDS} | {NO_READY_WRITER, READY_ENDED} == DRAFT_NAMED
     assert draft_reason(DRAFT, NONE, NOW) == "draft"
     for name, changes in HOLDS:
         held = replace(DRAFT, **changes)
@@ -558,6 +559,10 @@ def test_of_several_holds_the_first_one_is_named() -> None:
         ({"rows_open": True, "light_open": True}, False, "checks"),
         ({"rows_open": True, "light_open": None}, False, "checks"),
         ({"rows_open": None}, False, "heavy_rows"),
+        # a verdict on the rows nobody could read names no open or red run, and comes after what is known to hold
+        ({"rows_open": True, "rows_unread": True, "light_open": True}, False, "checks"),
+        ({"rows_open": True, "rows_unread": True, "review2": "missing"}, False, "review2"),
+        ({"rows_open": True, "rows_unread": True, "summary_both": False}, False, "summary_missing"),
         ({"red_checks": True}, False, "checks"),
         ({"red_checks": None}, False, "checks"),
         ({"summary_both": None}, False, "summary_missing"),
@@ -587,7 +592,7 @@ def _decisions(facts: Facts, given: Conditions) -> tuple[Any, ...]:
 def test_the_shown_reason_changes_no_decision() -> None:
     """Over every combination of what holds a draft: it shows `draft` exactly when the hub marks it ready, else one hold
     of the closed list; `first_missing` still answers `draft`, as the Ready and the start of the checks ask it; and
-    `light_open` and `conflict`, which only the shown reason reads, change none of the decisions."""
+    `light_open`, `rows_unread` and `conflict`, which only the shown reason reads, change none of the decisions."""
     states: dict[str, tuple[Any, ...]] = {
         "review1": ("clean", "missing", "defects"),
         "review2": ("clean", "missing", "defects"),
@@ -610,6 +615,11 @@ def test_the_shown_reason_changes_no_decision() -> None:
             assert (shown == "draft") is ready_wanted(facts, given, NOW, first), facts
             assert shown == "draft" or shown in DRAFT_NAMED, facts
             assert _decisions(facts, given) == _decisions(replace(facts, light_open=not facts.light_open), given)
+            unread = replace(facts, rows_unread=True)
+            assert _decisions(facts, given) == _decisions(unread, given)
+            unread_shown = draft_reason(unread, given, NOW)
+            assert unread_shown != "heavy_rows", facts
+            assert (unread_shown == "draft") is (shown == "draft"), facts
             conflict = replace(facts, conflict=True)
             assert _decisions(facts, given) == _decisions(conflict, given)
             named = shown if shown in ("draft", "draft_hold") else "not_mergeable"
