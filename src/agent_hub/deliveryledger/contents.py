@@ -122,7 +122,9 @@ def _checked(run: Any, content: listing.Content, hook_id: UUID | None) -> Any:
     )
 
 
-def _close(run: Any, connection: Any, gap: askstore.Due, outcome: str, reason: str | None, now: datetime) -> list[str]:
+def _close(
+    run: Any, connection: Any, gap: askstore.Due, outcome: str, *, reason: str | None, now: datetime
+) -> list[str]:
     """The gap's own writes: GitHub answered, so the hook's holds in a row end, and the gap closes by `outcome` with
     the refusal's `reason` and is no longer counted open (`NO_HOOK` leaves it open); the reasons of the closed gaps."""
     askstore.note_hold(connection, run.hook, None, now)
@@ -141,7 +143,7 @@ def _keep(run: Any, gap: askstore.Due, checked: Any, now: datetime) -> tuple[str
     from agent_hub.webhooks.store import count  # noqa: PLC0415
 
     with run.write() as connection:
-        closed = _close(run, connection, gap, TAKEN, None, now)
+        closed = _close(run, connection, gap, TAKEN, reason=None, now=now)
         found = intake.keep(connection, checked, now)
         if isinstance(found, str):
             raise _Refused(found)
@@ -160,7 +162,7 @@ def _settle(run: Any, gap: askstore.Due, outcome: str, refusal: str | None, now:
 
     reason = None if refusal is None else store.SETTLED[intake.REFUSALS[refusal][1]]
     with run.write() as connection:
-        closed = _close(run, connection, gap, outcome, reason, now)
+        closed = _close(run, connection, gap, outcome, reason=reason, now=now)
         if refusal is not None:
             count(connection, "refused", refusal, now)
     return closed
