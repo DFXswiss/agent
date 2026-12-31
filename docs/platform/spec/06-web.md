@@ -5211,6 +5211,16 @@ The data behind these three pages, as the hub delivers it (where each value stan
   visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
   age counted every second in its own cell.
 
+### 7.7 Operations sources (`/platform/operations/sources`, `platform:admin`, ADR-4755)
+
+Shown to platform admins as §7.6; anyone else gets the neutral "not available" page, and no read is made for them.
+The page lists every result of every registered source in one list: the source, what was measured, its state as a colour with a word, the measured values and when it was measured.
+It reads `GET /v1/platform/ops-sources` when it opens and again on the frame `platform_ops_sources`, never on a period.
+From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored.
+Since an unchanged result sends no frame, the page reads once more ten seconds before the earliest `stale_at` it holds and once when that passes, and never again for the same time.
+A retired source is not on the page; `agent-platform platform source list` names it.
+Without a source the page says so; it has no form, because sources are registered and retired with `agent-platform platform source`.
+
 ## 8. Integrations and settings
 
 ### 8.0 Rights profiles and merge rules (KOR-51, ADR-094)

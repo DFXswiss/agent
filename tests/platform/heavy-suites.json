@@ -911,6 +911,7 @@
       "name": "hub/platform",
       "kind": "platform",
       "paths": [
+        "tests/platform/hub/opssources/",
         "tests/platform/hub/platform/"
       ]
     },

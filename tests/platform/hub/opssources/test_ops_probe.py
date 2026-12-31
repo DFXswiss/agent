@@ -1,0 +1,240 @@
+"""U-HUB-opssources (probe, ADR-4755): which addresses the hub may read, that it follows no redirect, reads no private
+address, sends no secret and takes no long answer, and what each answer of an environment says."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_hub.opssources import probe
+from agent_hub.opssources.probe import Answer
+from tests.platform.hub.opssources.conftest import PUBLIC
+
+NOW = datetime(2026, 12, 31, 11, 0, tzinfo=UTC)
+ORIGIN = "https://hub-a.example"
+LAST = "2026-12-31T03:00:00.000Z"
+Handler = Callable[[httpx.Request], httpx.Response]
+Network = Callable[[Handler], None]
+
+
+def read(origin: str = ORIGIN) -> dict[str, tuple[str, str, dict[str, Any]]]:
+    [results] = asyncio.run(probe.probe([origin], lambda: NOW))
+    assert {result.measured_at for result in results} == {NOW}
+    return {result.kind: (result.state, result.colour, dict(result.value)) for result in results}
+
+
+UNREACHABLE = {
+    "hub": ("unreachable", "red", {}),
+    "postgres": ("unknown", "grey", {}),
+    "tunnel": ("unreachable", "red", {}),
+    "backup": ("unknown", "grey", {}),
+}
+
+
+@pytest.mark.parametrize(
+    ("origin", "valid"),
+    [
+        (ORIGIN, True),
+        ("https://hub-a.example:8443", True),
+        ("https://hub-a.example:65535", True),
+        ("https://hub-a.example:65536", False),
+        ("https://hub-a.example:0", False),
+        ("http://hub-a.example", False),
+        ("https://hub-a.example/", False),
+        ("https://hub-a.example/v1", False),
+        ("https://user@hub-a.example", False),
+        ("https://HUB-A.example", False),
+        ("https://localhost", False),
+        ("https://[::1]", False),
+        ("https://-a.example", False),
+        ("https://" + ".".join(["a" * 63] * 4), False),
+        ("https://hub-a.example\n", False),
+    ],
+)
+def test_an_origin_is_https_with_a_name_alone(origin: str, valid: bool) -> None:
+    assert probe.origin_valid(origin) is valid
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "127.0.0.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",
+        "224.0.0.1",
+        "255.255.255.255",
+        "::1",
+        "::",
+        "fe80::1",
+        "fd00::1",
+        "ff02::1",
+        "::ffff:10.0.0.1",
+        "::ffff:93.184.215.14",
+        "2002:0a00:0001::",
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+        "64:ff9b::a00:1",
+        "fe80::1%eth0",
+        "hub-a.example",
+    ],
+)
+def test_an_address_that_is_not_public_is_refused(address: str) -> None:
+    assert probe.public(address) is False
+
+
+@pytest.mark.parametrize("address", [PUBLIC, "2606:2800:21f:cb07:6820:80da:af6b:8b2c"])
+def test_a_public_address_is_accepted(address: str) -> None:
+    assert probe.public(address) is True
+
+
+def test_a_healthy_environment_is_read_at_the_resolved_address_without_a_secret(network: Network) -> None:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == probe.HEALTH_PATH:
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(200, json={"status": "ok", "last_success_at": LAST})
+
+    network(answer)
+    assert read("https://hub-a.example:8443") == {
+        "hub": ("ok", "green", {}),
+        "postgres": ("ok", "green", {}),
+        "tunnel": ("ok", "green", {}),
+        "backup": ("ok", "green", {"last_success_at": LAST}),
+    }
+    assert [str(request.url) for request in seen] == [
+        f"https://{PUBLIC}:8443/v1/health",
+        f"https://{PUBLIC}:8443/v1/health/backup",
+    ]
+    for request in seen:
+        assert request.headers["host"] == "hub-a.example:8443"
+        assert request.extensions["sni_hostname"] == "hub-a.example"
+        assert not {"authorization", "cookie", "agent-key"} & set(request.headers)
+
+
+def test_a_failing_database_leaves_the_hub_up(network: Network) -> None:
+    network(lambda request: httpx.Response(503, json={"error": "unavailable"}))
+    found = read()
+    assert (found["hub"][:2], found["postgres"][:2]) == (("ok", "green"), ("failing", "red"))
+    assert found["tunnel"][:2] == ("ok", "green")
+
+
+def test_another_refusal_of_the_hub_says_nothing_of_the_database(network: Network) -> None:
+    network(lambda request: httpx.Response(429, json={"error": "rate_limited"}))
+    found = read()
+    assert (found["hub"][:2], found["postgres"][:2]) == (("ok", "green"), ("unknown", "grey"))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(502, text="<html>bad gateway</html>"),
+        httpx.Response(530, json=["x"]),
+        httpx.Response(503, json={"error": 1}),
+        httpx.Response(200, json={"ok": False}),
+        httpx.Response(200, json={"error": "unavailable"}),
+        httpx.Response(200, text="[" * 10_000),
+        httpx.Response(200, content=b'{"ok": true, "x": "' + b"a" * probe.MAX_BODY + b'"}'),
+        httpx.Response(302, headers={"location": "https://hub-b.example/v1/health"}),
+    ],
+)
+def test_an_answer_that_is_not_the_hub_s_is_unreachable(network: Network, answer: httpx.Response) -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["host"])
+        return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
+
+    network(respond)
+    assert read() == UNREACHABLE
+    assert set(seen) == {"hub-a.example"}  # a redirect is not followed
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError("x"), httpx.ReadTimeout("x"), OSError("x")])
+def test_a_connection_that_fails_is_unreachable(network: Network, failure: Exception) -> None:
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise failure
+
+    network(fail)
+    assert read() == UNREACHABLE
+
+
+@pytest.mark.parametrize("addresses", [[], ["127.0.0.1"], [PUBLIC, "10.0.0.1"]])
+def test_a_name_with_a_private_address_or_none_is_never_asked(
+    network: Network, monkeypatch: pytest.MonkeyPatch, addresses: list[str]
+) -> None:
+    asked: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    async def resolve(host: str, port: int) -> list[str]:
+        return addresses
+
+    network(answer)
+    monkeypatch.setattr(probe, "resolve", resolve)
+    assert read() == UNREACHABLE
+    assert asked == []
+
+
+def test_a_read_ends_after_its_time(network: Network, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def resolve(host: str, port: int) -> list[str]:
+        await asyncio.sleep(60)
+        return [PUBLIC]
+
+    monkeypatch.setattr(probe, "resolve", resolve)
+    monkeypatch.setattr(probe, "TOTAL_SECONDS", 0.01)
+    assert read() == UNREACHABLE
+
+
+def test_the_addresses_of_a_name_come_ipv4_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run() -> list[str]:
+        async def found(host: str, port: int, **options: Any) -> list[Any]:
+            assert (host, port) == ("hub-a.example", 443)
+            return [(probe.socket.AF_INET6, 1, 6, "", ("::1", 443, 0, 0)), (probe.socket.AF_INET, 1, 6, "", (PUBLIC, 443))]
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", found)
+        return await probe.resolve("hub-a.example", 443)
+
+    assert asyncio.run(run()) == [PUBLIC, "::1"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (None, ("unknown", "grey", {})),
+        (Answer(200, None), ("unknown", "grey", {})),
+        (Answer(404, {"error": "not_found"}), ("not_measured", "grey", {})),
+        (Answer(404, {}), ("unknown", "grey", {})),
+        (Answer(200, {"status": "ok", "last_success_at": LAST}), ("ok", "green", {"last_success_at": LAST})),
+        (Answer(200, {"status": "ok", "last_success_at": None}), ("unknown", "grey", {})),
+        (Answer(200, {"status": "ok", "last_success_at": "yesterday"}), ("unknown", "grey", {})),
+        (
+            Answer(200, {"status": "degraded", "last_success_at": LAST}),
+            ("degraded", "yellow", {"last_success_at": LAST}),
+        ),
+        (Answer(200, {"status": "unknown"}), ("unknown", "grey", {})),
+        (Answer(200, {"status": "new"}), ("unknown", "grey", {})),
+        (Answer(200, {"status": 1}), ("unknown", "grey", {})),
+        (
+            Answer(503, {"error": "backup_unhealthy", "detail": {"status": "stale", "last_success_at": LAST}}),
+            ("stale", "red", {"last_success_at": LAST}),
+        ),
+        (Answer(503, {"error": "backup_unhealthy", "detail": {"status": "failed"}}), ("failed", "red", {})),
+        (Answer(503, {"error": "backup_unhealthy"}), ("unknown", "grey", {})),
+        (Answer(503, {"error": "unavailable"}), ("unknown", "grey", {})),
+    ],
+)
+def test_what_the_answer_about_the_backup_says(answer: Answer | None, expected: tuple[Any, ...]) -> None:
+    result = probe.backup_result(answer, NOW)
+    assert (result.state, result.colour, dict(result.value)) == expected

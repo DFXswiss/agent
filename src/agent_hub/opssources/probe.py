@@ -188,9 +188,10 @@ def backup_result(answer: Answer | None, now: datetime) -> Result:
     return Result(BACKUP, status, colour, {} if last is None else {"last_success_at": last}, now)
 
 
-async def probe(origins: list[str], clock: Callable[[], datetime], resolver: Resolve = resolve) -> list[list[Result]]:
+async def probe(origins: list[str], clock: Callable[[], datetime]) -> list[list[Result]]:
     """The results of each origin, in their order. All are read side by side, so a pass ends after two reads at the
     latest however many do not answer."""
+    resolver = resolve
     async with httpx.AsyncClient(
         transport=transport, timeout=TOTAL_SECONDS, follow_redirects=False, trust_env=False
     ) as client:

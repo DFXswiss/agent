@@ -1,0 +1,9 @@
+{
+  "kind": "host",
+  "at": "2026-12-31T11:00:00.000Z",
+  "cpu_ratio": 1.5,
+  "mem_used_bytes": 1,
+  "mem_total_bytes": 2,
+  "disk_used_bytes": 1,
+  "disk_total_bytes": 2
+}
