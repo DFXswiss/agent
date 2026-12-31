@@ -660,6 +660,8 @@ ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number hea
   unserved_by:uuid by_admin:flag waiting:code by_hub:flag
 ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
+coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
+  asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
@@ -728,7 +730,7 @@ core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
 core_pull_task: corepulls | id:uuid org_id:uuid repo_id:uuid number:number task_id:uuid session_id:uuid
-  operation_id:uuid role:code source:code at:time
+  operation_id:uuid role:code source:code at:time pull_id:number
 covered_cursor: coveredpulls | org_id:uuid seq:number unreadable_total:number pending_total:number unreadable:json
   pending:json
 covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag
