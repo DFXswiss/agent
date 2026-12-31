@@ -22,6 +22,8 @@ No feature switch.
 
 ## Changed
 
+- Contract: `common.json` (`$defs/error`)
+  - Added: the reasons `not_core` and `release_pull` of `conflict`; `release_base` is also one of `PUT …/merge-release`.
 - Contract: `api/device-core-reviews.response.json`
   - `review2_follows` keeps its form; it is also true for a pull request that an admin released, itself or through its task.
   - A runner needs no update: it asks per pull request since hub API 16.

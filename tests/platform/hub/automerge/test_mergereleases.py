@@ -23,13 +23,13 @@ from agent_hub.mergepolicy import engine
 from agent_hub.merging.policy import Pinned
 from agent_hub.operations import releases
 from agent_hub.stream import publish
-from tests.platform.hub.automerge.support import NUMBER, creation, merge_rule, sha_of
+from tests.platform.hub.automerge.support import NUMBER, by_admin, creation, merge_rule, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, facts, hosted_agent, setting
 from tests.platform.hub.automerge.test_executor_handover import request_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent
 from tests.platform.hub.automerge.test_merge_owners import creator, named, owner_role, unlink
-from tests.platform.hub.automerge.test_mergerules import waiting_for_review_2
+from tests.platform.hub.automerge.test_mergerules import frames, waiting_for_review_2
 from tests.platform.hub.automerge.test_selfmerge import (
     AGENT,
     OTHER,
@@ -119,16 +119,18 @@ def test_an_admin_releases_one_pull_request_everybody_reads_it_and_it_is_audited
         "task": None, "level": None, "releasable": True,
     }  # fmt: skip
     assert read(checkpoints, path) == nothing
+    before_ = frames(published)  # those of the scene
     assert save(checkpoints, path, "inherit") == (200, nothing)  # the default without a row writes nothing
-    assert (audited(checkpoints, mergereleases.PULL_AUDIT), len(published.items())) == ([], 0)
+    assert (audited(checkpoints, mergereleases.PULL_AUDIT), frames(published)) == ([], before_)
     status, answer = save(checkpoints, pull_path(checkpoints, "DFXswiss/API"))  # GitHub's names ignore the case
     assert status == 200, answer
     assert (answer["merge_after"], answer["set_by"], answer["level"]) == ("review1", admin, "pull")
     assert answer["set_at"] is not None
     for actor in (checkpoints.scene.reader, checkpoints.scene.writer, checkpoints.scene.admin):
         assert error(actor.browser.get(path)) == (200, answer)
-    assert [item.frame for item in published.items()].count("pulls") == 1
-    assert save(checkpoints, path) == (200, answer)  # unchanged: nothing written, no audit row
+    assert frames(published) == before_ + 1
+    assert save(checkpoints, path) == (200, answer)  # unchanged: nothing written, no audit row, no frame
+    assert frames(published) == before_ + 1
     status, back = save(checkpoints, path, "inherit")
     assert (status, back["merge_after"], back["set_by"], back["level"]) == (200, "inherit", admin, None)
     [(ident,)] = desk.rows("SELECT id::text FROM hub.core_pull WHERE number = %s", NUMBER)
@@ -170,8 +172,10 @@ def test_only_an_admin_releases_and_a_session_of_a_task_never(checkpoints: Check
     orchestrator acts for its person as everywhere (ADR-1528)."""
     waiting_for_review_2(checkpoints)
     who, path = checkpoints.scene, path_of(checkpoints, level)
+    by_admin(checkpoints, task_of(checkpoints), admin=False)  # the scene made the task's owner, the writer, an admin
     for actor in (who.writer, who.reader):
         assert save(checkpoints, path, actor=actor)[0] == 403
+    by_admin(checkpoints, task_of(checkpoints))
     assert save(checkpoints, path, actor=who.stranger)[0] in (403, 404)
     assert error(who.stranger.browser.get(path, extensions=NOT_CONTRACT))[0] == 404
     [(session,)] = checkpoints.outbox.desk.rows(
@@ -243,7 +247,11 @@ def test_a_reader_without_the_workgroup_learns_no_task(checkpoints: Checkpoints)
     desk, task = checkpoints.outbox.desk, task_of(checkpoints)
     assert save(checkpoints, task_path(task))[0] == 200
     reader = checkpoints.scene.reader.id
-    desk.execute("DELETE FROM hub.wg_member WHERE wg_id = %s AND principal_id = %s", desk.wg, reader)
+    desk.execute(
+        "DELETE FROM hub.wg_access WHERE wg_id = (SELECT wg_id FROM hub.task WHERE id = %s) AND user_id = %s",
+        task,
+        reader,
+    )
     shown = read(checkpoints, pull_path(checkpoints))
     assert (shown["level"], shown["task"]["task_id"]) == ("task", None)
     assert shown["task"]["set_by"] == str(checkpoints.scene.admin.id)
