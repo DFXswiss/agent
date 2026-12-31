@@ -1,4 +1,5 @@
-"""ADR-4716: the lane jobs under a load like production's, on a real PostgreSQL, and the rate of the fold.
+"""ADR-4716: the lane jobs under a load like production's, on a real PostgreSQL, the rate of the fold, and that a crash
+of the mirror process loses no report.
 
 `test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock` runs the hub's jobs as the hub does (`HubJobs`), the
 harder of the two cases: the lanes share the interpreter with every other job, as while no mirror process runs.
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import signal
 import threading
 import time
 from collections.abc import Iterator
@@ -40,7 +42,7 @@ from agent_hub.db.pool import open_pool, transaction
 from agent_hub.github_budgets import jobs as budget_jobs
 from agent_hub.jobs import Job, check_jobs
 from agent_hub.mirror import LANE_JOBS
-from agent_hub.mirror.standin import HubJobs
+from agent_hub.mirror.standin import HubJobs, StandIn, apart
 from agent_hub.pulls import core_repos, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import GitHubApp
@@ -50,6 +52,7 @@ from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import both, double, pull, stored
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.mirror.support import until
+from tests.platform.hub.mirror.test_server import Process
 from tests.platform.hub.monitoring.github_capacity_volume import largest_reports
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_github_budgets import item, report
@@ -353,6 +356,41 @@ def test_the_fold_works_off_a_backlog_beside_a_busy_audit_lock(
     assert rate > wanted
     [(waits,)] = watch.desk.rows("SELECT sum(waits) FROM hub.github_quota_wait")
     assert waits == part * sum(sum(budget["held"].values()) for budget in budgets)  # each hold of each report once
+
+
+def test_a_crash_of_the_mirror_process_loses_no_report_and_the_hub_answers_meanwhile(
+    watch: Watch, migrated_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    """The mirror process is killed in the middle of the fold. While no process runs the lanes, the Agent API answers
+    as before; then the hub's stand-in takes the fold over, and each report is counted exactly once."""
+    count = 2_000
+    first = item(watch, 4000, counted={"read": 5}, held={"read": 1}, longest={"read": 3})
+    assert report(watch, watch.shared, first).status_code == 200
+    writer.execute(
+        "INSERT INTO hub.github_budget_report (device_id, received_at, budgets) SELECT r.device_id, r.received_at,"
+        " r.budgets FROM hub.github_budget_report r, generate_series(1, %s) n",
+        (count - 1,),
+    )
+
+    def left() -> int:
+        [(found,)] = watch.desk.rows("SELECT count(*)::int FROM hub.github_budget_report")
+        return int(found)
+
+    mirror = Process(migrated_db, 27)
+    try:
+        until(lambda: left() < count, 60)
+    finally:
+        mirror.end(signal.SIGKILL)
+    assert 0 < left() < count, "the kill met no running fold"
+    assert watch.member.browser.get("/v1/me").status_code == 200  # nobody runs the lanes now
+    stand_in = StandIn(watch.hub.app.state.hub, apart(check_jobs(concat_sequences(JOBS)))[1])
+    stand_in.start()
+    try:
+        until(lambda: left() == 0, 60)
+        assert watch.member.browser.get("/v1/me").status_code == 200
+    finally:
+        stand_in.stop()
+    assert watch.desk.rows("SELECT sum(waits)::int FROM hub.github_quota_wait") == [(count,)]
 
 
 def test_a_pass_of_the_fold_ends_at_a_held_lock_and_after_its_time(
