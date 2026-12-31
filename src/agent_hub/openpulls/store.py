@@ -233,8 +233,8 @@ _LEFT_BY_HUB = (
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = %(repo_id)s AND o.number = %(number)s"
     " AND o.kind = ANY(%(kinds)s) AND (o.ordered_at >= m.changed_at OR o.delivered_at >= m.changed_at)))"
 )
-"""The mode `coordinator` of the task went off while the machine drove the pull request for it, and no notice or start of
-the pull request was ordered or handed since (module docstring, "Left by the hub"); by the primary key of
+"""The mode `coordinator` of the task went off while the machine drove the pull request for it, and no notice or start
+of the pull request was ordered or handed since (module docstring, "Left by the hub"); by the primary key of
 `hub.task_mode` and the index `core_pull_order_head`."""
 _SUPERVISED = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_supervision s WHERE s.task_id IN (SELECT ct.task_id FROM hub.core_pull_task"

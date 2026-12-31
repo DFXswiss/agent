@@ -311,7 +311,7 @@ def test_the_session_learns_at_once_that_it_leads_again(
 
 
 def test_a_task_the_hub_never_led_waits_as_before(ops: Ops) -> None:
-    """The mode on and off before the machine saw the pull request: nothing was left, so the guard's ten minutes hold."""
+    """The mode on and off before the machine saw the pull request: nothing was left, so the ten minutes hold."""
     task, session = _on(ops)
     _pull(ops, task)
     _off(ops, task)

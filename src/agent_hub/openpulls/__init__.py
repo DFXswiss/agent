@@ -12,4 +12,4 @@ request waits for a person by the hub's row of the wait (`agent_hub.personwaits`
 """
 
 SWEEP_JOB = "openpulls.sweep"
-"""The name of the guard's job, which the code that switches the mode `coordinator` off wakes (`agent_hub.jobs.wake`)."""
+"""The name of the guard's job, which whoever switches the mode `coordinator` off wakes (`agent_hub.jobs.wake`)."""

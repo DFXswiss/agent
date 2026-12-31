@@ -4,8 +4,8 @@ Every write goes through `switch_on` or `switch_off` in the caller's transaction
 the only callers are the three ways of ADR-098 section 3: the person routes and task creation (`modes.routes`,
 `tasks.service`: ways `web`, `tool`, `inherited`), the device route of an executing `task.mode` (way `sentence`), the
 revocation when a chooser loses `wg:write` (`modes.signals`) and, for the mode `coordinator` alone and only for a task
-of a workgroup whose setting `coordinator.hubleads` is on, the hub's enrolment (`coordinator.enrol`, way `hub`), with its
-way back, which only switches off (`coordinator.withdraw`). A test holds this list closed (no default, E-19).
+of a workgroup whose setting `coordinator.hubleads` is on, the hub's enrolment (`coordinator.enrol`, way `hub`), with
+its way back, which only switches off (`coordinator.withdraw`). A test holds this list closed (no default, E-19).
 
 - `switch_on`: a mode that is on already is answered unchanged (no audit); otherwise the row becomes `on` with the
   chooser, the way, the operation and the originating task, and `task.mode_on` is audited with the acting principal.
