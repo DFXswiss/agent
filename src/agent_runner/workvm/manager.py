@@ -2199,6 +2199,7 @@ class WorkVms:
                 return None
             existing = resumed
         running = await self.ensure_running(existing)
+        self.volumes.unheard.pop(running.id, None)  # this request finds out anew as well
         try:
             await self.volume_ready(running, session.task_id)
         except WorkVmError as error:
@@ -2605,7 +2606,9 @@ class WorkVms:
         self.volumes.unheard.pop(vm.id, None)
 
     async def _unopened(self, vm: WorkVm, returncode: int) -> VolumeFailed:
-        """The task volume did not open: logged, and the failure that names the VM and its device."""
+        """The task volume did not open: logged, and the failure that names the VM and its device. An earlier opening
+        counts no more, so the next call or request asks the VM anew (`volume_ready`)."""
+        self.volumes.opened.discard(vm.id)
         target = vm.remote_target
         placed = "" if target is None else f" placement={vm.remote_placement} device={target}"
         self.deps.log(f"runner.workvm volume_failed workvm_id={vm.id}{placed} code={returncode}")
@@ -5199,6 +5202,7 @@ class WorkVms:
         disk. The resume is a start in flight of the VM (`_resuming`, `_held_by`) until it returns - also after it left
         the queue -, and a call counts itself in `calls` right after, without a wait between (`_call`)."""
         self.volumes.opened.discard(vm.id)  # a start leaves the task volume closed (`volume_ready`)
+        self.volumes.unheard.pop(vm.id, None)  # said of the VM before this start
         if vm.remote_placement is not None:
             return await self._resume_placed(vm)
         with self._resuming(vm.id):

@@ -287,6 +287,43 @@ def test_a_request_for_a_vm_that_exists_says_that_its_volume_does_not_open(
     world.run(body)
 
 
+def test_a_volume_that_failed_a_later_call_is_asked_again_by_a_request(world: World) -> None:
+    """Review 1 of #4660: the opening of an earlier call still counted, so the request answered that the VM runs."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        assert vm.id in vms.volumes.opened
+        world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
+        with pytest.raises(OperationFailed) as refused:
+            await vms.request(session(), {"cpus": 4})
+        assert refused.value.message == VOLUME_FAILED.format(where=here(vm.id))
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("by", ["request", "resume"])
+def test_a_kept_volume_failure_does_not_outlive_a_later_opening(world: World, by: str) -> None:
+    """Review 1 of #4660: a request that found the volume open, and a stop and start of the VM, left the old message
+    for the next call, which was refused although nothing was wrong any more."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        vms.volumes.unheard[vm.id] = ("old", time.monotonic())
+        if by == "request":
+            await vms.request(session(), {"cpus": 4})
+        else:
+            assert await vms.stop(vm, reason="session_paused")
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
+        assert vms.volumes.unheard == {}
+
+    world.run(body)
+    assert len(world.started) == 1
+
+
 def test_a_deleted_vm_leaves_what_the_process_knew_of_its_volume(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         await vms.request(session(), {"cpus": 4})

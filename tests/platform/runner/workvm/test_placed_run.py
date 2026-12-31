@@ -584,25 +584,27 @@ def test_a_run_whose_volume_does_not_open_says_so_and_goes_to_no_other_device(
     assert scene[DEVICE_B].world.started == scene[DEVICE_A].world.started == []
 
 
-@pytest.mark.parametrize("lacks", ["order", "source-keys"])
+@pytest.mark.parametrize("lacks", ["order", "workspace", "source-keys"])
 def test_a_volume_failure_is_not_lost_when_the_order_does_not_arrive_either(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, lacks: str
 ) -> None:
-    """Review 2 of #4639: the refused transfer was reported as a refusal, and the hub started the run elsewhere. With
-    the source's verified key it reads which volume failed; without one the run ends without a result, on no device."""
+    """Review 2 of #4639: the refused transfer was reported as a refusal, and the hub started the run elsewhere, as it
+    did once a transfer that kept breaking was out of time. With the source's verified key it reads which volume
+    failed; without one the run ends without a result, on no device."""
     scene[DEVICE_B].world.helper_fail["crypt"] = jobs.ShellResult(jobs.CRYPT_FAILED, b"", False)
     hub = FakeHub(choose=lambda refused: DEVICE_A if DEVICE_B in refused else DEVICE_B)
     if lacks == "order":  # sealed to a key `B` does not hold
         real, stranger = scene[DEVICE_B].keys, X25519PrivateKey.generate().public_key().public_bytes_raw()
         monkeypatch.setattr(scene[DEVICE_B], "keys", lambda: Keys(kem=stranger, sig=real().sig))
+    elif lacks == "workspace":
+        hub.break_workspace = 1_000_000  # every stream
     else:
-        monkeypatch.setattr(Target, "_receive", _nothing)
-        monkeypatch.setattr(Target, "_sealed", _nothing)  # both ask for the source's keys first
+        monkeypatch.setattr(Target, "_sealed", _nothing)  # it asks for the source's keys first
         hub.lose_results = True
     result = play(scene, hub)
     ((vm_id, *ended),) = rows(scene[DEVICE_B], "SELECT id::text, state, delete_reason FROM runner.workvm")
     assert ended == ["deleted", "run_ended"]
-    if lacks == "order":
+    if lacks != "source-keys":
         said = manager.VOLUME_FAILED.format(where=f"the test VM {vm_id} on the device {DEVICE_B}")
         assert (result["state"], result["reason"], result["tail"]) == ("error", "start_failed", said)
     else:
