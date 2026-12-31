@@ -115,7 +115,8 @@ describe('organization lists at volume', () => {
 
   it("shows the hub's waiting tasks per member as it counts them, nothing added up", () => {
     const rows = ids('u', 2).map(member);
-    const states = (waiting: number, merge: number) => ({ merge, waiting, working: 0, noagent: 0, done: 0 });
+    const none = { working: 0, pending: 0, unknown: 0, noagent: 0, done: 0 };
+    const states = (waiting: number, merge: number) => ({ merge, waiting, ...none });
     const people = {
       order: ['u0001'],
       counts: new Map([['u0001', { open: 5, active: 1, byWorkState: states(2, 1) }]]),

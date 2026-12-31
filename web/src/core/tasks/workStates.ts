@@ -1,8 +1,8 @@
 // The seven task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md and TASK-WAITS.md, 06-web.md
 // section 5.1a): "Waiting for merge" (`merge`), "Waiting" (`waiting`), "Running" (`working`), "Goes on by itself"
-// (`pending`), "Not known" (`unknown`), "No agent" (`noagent`) and "Finished" (`done`; Home shows "Finished today"). The hub derives the state of every task (`work_state` of its attention record) and
-// counts them (`by_work_state` and `done_today` of `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`,
-// rule E-58); this module reads both and derives and adds up nothing. A list of one state is the hub's filter
+// (`pending`), "Not known" (`unknown`), "No agent" (`noagent`) and "Finished" (`done`; Home shows "Finished today").
+// The hub derives the state of every task (`work_state` of its attention record) and counts them (`by_work_state` and
+// `done_today` of `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`, rule E-58); this module reads both and derives and adds up nothing. A list of one state is the hub's filter
 // `work_state` (list key `work_state`, `withWorkState`), so its rows are exactly the tasks the counters count for it.
 import { isRecord } from '../registry';
 import { PULL_LACKS, WORK_STATES, type WorkState } from '../store/slices/attention';

@@ -110,7 +110,7 @@ describe('the hub figures per person', () => {
   });
 
   it('reads the task states of DFX Work per person, none from an older hub (DFX-WORK-STATES)', () => {
-    const states = { merge: 1, waiting: 1, working: 1, noagent: 0, done: 0 };
+    const states = { merge: 1, waiting: 1, working: 1, pending: 0, unknown: 0, noagent: 0, done: 0 };
     const found = parsePeople({ people: { items: [{ ...item(P1, 4, 1), by_work_state: states }], complete: true } });
     expect(found?.counts.get(P1)).toEqual({ open: 4, active: 1, byWorkState: states });
     // an older hub names none: the entry has no states, never derived ones

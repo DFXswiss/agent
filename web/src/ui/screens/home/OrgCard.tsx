@@ -3,8 +3,8 @@
 // members, then five task states as tiles, as many in a row as fit (at least 180 px each, 140 px below `md`):
 // "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today", and below them one line with the two of
 // ADR-4759, "Goes on by itself" and "Not known" (the page's summary stays at six figures, C14), each with its ring, its
-// word and the hub's number (`counts.workStates` of `GET /v1/orgs/{org}/tasks/counts`: `by_work_state`, and `done_today` for the last
-// tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
+// word and the hub's number (`counts.workStates` of `GET /v1/orgs/{org}/tasks/counts`: `by_work_state`, and
+// `done_today` for the last tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
 // While the hub counts the tasks again (KEPT-COUNTS, `counting`) every tile shows "–" too, and the card says that the
 // tasks are being counted (`CountingNote`), never an earlier figure; after a failed read it says that they could not be
 // read (`CountsFailed`).

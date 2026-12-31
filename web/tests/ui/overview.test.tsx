@@ -613,6 +613,8 @@ describe('task overview', () => {
       'Waiting for merge',
       'Waiting',
       'Running',
+      'Goes on by itself',
+      'Not known',
       'No agent',
       'Finished',
     ]);
