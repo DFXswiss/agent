@@ -25,6 +25,8 @@ example - and the next due time builds again:
   its creator and its digest of them is (`Seen.digest`), since GitHub never changes a status but adds a new one;
 - the pull request itself: the same while the mirror's row, the base's tip and the reader's word of a conflict are;
 - a read whose SHAs fix its answer, and the files of the comparison of two SHAs;
+- the definition of the checks at the base's proven tip, and beside it the one at the base GitHub records for the pull
+  request, which only names the heavy checks (`hubfacts._recorded`);
 - a file or directory of a branch: the same while the branch's proven tip is (`standing.tips`), which had settled when
   the build began (`standing.settled`);
 - the repository and its branch rules: the same while the shared answers stand and are the same (`standing.stood`), so

@@ -17,7 +17,9 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import hubdecide, hubfacts, mirrored, standing, unchanged
+from agent_hub.automerge.rules import gate
 from agent_hub.automerge.store import PROTECTED_PATHS
+from agent_hub.coordinator import light as platform_light
 from agent_hub.merging import conditions, requests
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.told import TOLD
@@ -363,6 +365,29 @@ def test_a_build_without_standing_answers_of_the_repository_is_not_remembered(la
     assert hubfacts._seen(lane.stored.context, read, job, built, (), **named) is not None
     standing.STANDING.forget()
     assert hubfacts._seen(lane.stored.context, read, job, built, (), **named) is None
+
+
+def test_a_build_that_read_the_definition_at_the_recorded_base_as_well_is_remembered(
+    lane: Lane, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base moved since GitHub recorded it for the pull request: the read of the heavy checks there stands beside
+    the read of the definition at the proven tip, and never without it."""
+    lane.ready()
+    monkeypatch.setattr(platform_light, "platform_runs", lambda _repo: True)
+    held, clock = lane.scene.held(), lane.scene.clock
+    read = hubfacts.AppRead(lane.github, clock, settled=hubfacts.SETTLED)  # type: ignore[arg-type]
+    lane.github.world.answers[PULL]["base"]["sha"] = NEXT
+    asyncio.run(read.get(f"/repos/{STORED}/pulls/{NUMBER}"))
+    pull = SimpleNamespace(full_name=STORED, number=NUMBER, coordinated=False, conflicted=False)
+    ruled: dict[str, Any] = {"gated": (), "repairing": (), "noticing": (), "verified_rows": False}
+    tips = {"develop": BASE, "main": BASE}
+    job: Any = SimpleNamespace(held=held, pull=pull, tips=tips, at=clock(), fell_back=False, visual=(), **ruled)
+    built = hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+    named: dict[str, Any] = {"finished": False, "used": hubfacts.Used()}
+    path = f"/repos/{held.repo}/contents/{gate.PATH}"
+    at_tip, at_recorded = (hubfacts.Ask("one", path, (("ref", sha),)) for sha in (BASE, NEXT))
+    assert hubfacts._seen(lane.stored.context, read, job, built, (at_tip, at_recorded), **named) is not None
+    assert hubfacts._seen(lane.stored.context, read, job, built, (at_recorded,), **named) is None
 
 
 def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:

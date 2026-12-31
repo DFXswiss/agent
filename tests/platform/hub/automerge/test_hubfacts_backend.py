@@ -28,6 +28,7 @@ from agent_hub.coordinator import light as platform_light
 from agent_hub.dfx_app import identity
 from agent_hub.ghmirror import ci
 from agent_hub.mergepolicy.tree import FOUND
+from agent_hub.pulls import leftovers
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.ci import definition as device_definition
 from agent_runner.ci.area import Area
@@ -348,6 +349,7 @@ def test_a_status_of_a_heavy_check_neither_passes_nor_holds_a_head(rules: Judged
     facts = build(read)
     assert checks_of(facts) == ("success", False, False, False)
     assert facts["mergeable"] is True
+    assert facts[leftovers.KEY] == ["agent/coverage"]  # what the stored CI and the constraints leave out by
 
 
 @pytest.mark.parametrize("state", ["failure", "pending"])
@@ -362,7 +364,9 @@ def test_a_heavy_status_counts_where_the_definition_does_not_read(rules: JudgedR
     """Which checks are heavy is then unknown, so nothing is left out."""
     read = left_behind("failure")
     read.files[gate.PATH] = "{"
-    assert build(read)["checks"] == "failure"
+    facts = build(read)
+    assert facts["checks"] == "failure"
+    assert leftovers.KEY not in facts
 
 
 DEFINITIONS = (
@@ -497,6 +501,48 @@ def test_a_changed_definition_of_the_base_builds_again() -> None:
     held = mirrored_with(mirror_status(77))
     assert covered(held, {"develop": MOVED}) == [None, {}]
     assert not seen_of(held).same("inputs", held, {"develop": MOVED}, LATER)
+
+
+RECORDED = "e" * 40
+"""The base's SHA GitHub's answer of the pull request records after a push to the base: it stays behind the tip."""
+
+
+def stands(tip: str | None, recorded: object, proven: str | None) -> list[dict[str, str] | None]:
+    """What the two reads of the definition of a build stand on: at `tip`, the tip the build read itself (None: it did
+    not read), and at `recorded`, the base of GitHub's answer; `proven` is the base's proven tip."""
+    noted, pull = Noted(finished()), {"base": {"ref": "develop", "sha": recorded}}
+    asyncio.run(hubfacts._definition(noted, JUDGED, tip))
+    asyncio.run(hubfacts._heavy(noted, JUDGED, pull))
+    tips = {} if proven is None else {"develop": proven}
+    job = cast(hubfacts._Job, SimpleNamespace(held=mirrored_with(mirror_status(77)), tips=tips))
+    beside = hubfacts._recorded(job, noted.asks, "develop", pull)
+    read = cast(hubfacts.AppRead, None)
+    return [hubfacts._covers(read, ask, job, "develop", None, beside) for ask in noted.asks]
+
+
+@pytest.mark.parametrize(
+    ("tip", "recorded", "proven", "found"),
+    [
+        (TIP, RECORDED, TIP, [{"develop": TIP}, {}]),
+        (TIP, TIP, TIP, [{"develop": TIP}, {"develop": TIP}]),
+        (MOVED, RECORDED, TIP, [None, None]),
+        (MOVED, TIP, TIP, [None, {"develop": TIP}]),
+        (None, RECORDED, TIP, [None]),
+        (TIP, RECORDED, None, [None, None]),
+        (TIP, None, TIP, [{"develop": TIP}]),
+    ],
+    ids=[
+        "the base moved on", "the base stands", "a tip not proven", "a tip not proven over the recorded base",
+        "the tip not read", "no proven tip", "no recorded base",
+    ],
+)  # fmt: skip
+def test_the_definition_at_the_recorded_base_stands_beside_the_one_at_the_proven_tip(
+    tip: str | None, recorded: object, proven: str | None, found: list[dict[str, str] | None]
+) -> None:
+    """After a push to the base GitHub still records the earlier commit, at which `_heavy` reads which checks are heavy.
+    That read holds no build back from being remembered while the aggregate was judged by the definition at the proven
+    tip; it never stands in for that one."""
+    assert stands(tip, recorded, proven) == found
 
 
 def test_the_definition_stands_on_the_base_only_in_a_repository_the_platform_checks() -> None:

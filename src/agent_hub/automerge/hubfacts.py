@@ -101,7 +101,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
   is built again at the waits of `told.AGAIN_S`. The statuses of the checks the base's definition names `heavy` are left
   out, also for GitHub's word `unstable`: no heavy check runs in the CI, so what stands there is a leftover (`_heavy`,
-  ADR-4552).
+  ADR-4552). The facts keep their contexts (`leftovers.KEY`), so the stored CI of the pull request, a workgroup's
+  constraint on green checks and the checks a link names leave the same statuses out without a read of their own.
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
@@ -260,7 +261,7 @@ from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
-from agent_hub.pulls import core_repos, derive
+from agent_hub.pulls import core_repos, derive, leftovers
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
@@ -1910,6 +1911,7 @@ async def _check_facts(
     name), and `LIGHT_UNREAD`, `MIGRATIONS_UNREAD` and `MERGEABLE_UNREAD` where they did not read; `checks.ROWS`, the
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
+    `leftovers.KEY`, the heavy checks of the base's definition, where it names any (`_heavy`),
     and `checks.RUNNING` while a check has no result; with `triage` (the pull request of a task in the working mode
     `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
@@ -2002,6 +2004,7 @@ async def _check_facts(
             else {}
         ),
         **({LIGHT_UNREAD: True} if unread else {}),
+        **({leftovers.KEY: sorted(heavy)} if heavy else {}),
     }
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
@@ -3727,9 +3730,12 @@ def _inputs(context: Any, job: _Job) -> str:
     return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, *rules))
 
 
-def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dict[str, str] | None:
+def _covers(
+    read: AppRead, ask: Ask, job: _Job, base: str, merge: object, recorded: str | None = None
+) -> dict[str, str] | None:
     """The branches with their tips a read of the build stands on, none for one that stands on another input of
-    `unchanged`; None for a read nothing there answers for."""
+    `unchanged`; None for a read nothing there answers for. `recorded`: the SHA beside the base's proven tip at which
+    the definition of the checks may be read as well (`_recorded`)."""
     held, query = cast(mirrored.Mirrored, job.held), _query(dict(ask.params))
     path, root = ask.path, f"/repos/{held.repo}"
     if _ANNOTATIONS_RE.fullmatch(path) is not None:  # an empty list may still grow
@@ -3738,7 +3744,9 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
     of_repo = (root, f"{root}/rules/branches/{base}")
     if _defined(held, path, query):  # the aggregate's definition at the base's tip (`_definition`)
         ref = dict(query)["ref"]
-        return {base: ref} if job.tips.get(base) == ref else None
+        if job.tips.get(base) == ref:
+            return {base: ref}
+        return {} if ref == recorded else None  # which checks are heavy at the recorded base (`_heavy`)
     if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
         return {}
     if _CONTENTS_RE.fullmatch(path) is not None:
@@ -3749,12 +3757,27 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
     return None if held.answer(path, query, merge) is None else {}
 
 
+def _recorded(job: _Job, asks: Collection[Ask], base: str, pull: Mapping[str, Any]) -> str | None:
+    """The base's SHA GitHub's answer `pull` records, where the build read the definition of the checks at the base's
+    proven tip as well, else None. `_heavy` reads the definition at that SHA, which stays behind the tip after a push to
+    the base (`_tip`): a file at a SHA never changes, and the aggregate was judged by the read at the tip, so the build
+    stands on that one. Without the read at the proven tip nothing shows by which definition the aggregate was judged,
+    and a definition at any third commit stands for nothing."""
+    held, tip, sha = cast(mirrored.Mirrored, job.held), job.tips.get(base), _obj(pull.get("base")).get("sha")
+    if tip is None or not isinstance(sha, str):
+        return None
+    query = _query({"ref": tip})
+    read = any(_query(dict(ask.params)) == query and _defined(held, ask.path, query) for ask in asks)
+    return sha if read else None
+
+
 def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> bool:
-    """Whether a read is the aggregate's definition at a SHA (`_definition`) in a repository whose light checks the
-    platform runs: it stands on the base only where that SHA is the base's proven tip (`_covers`), so a build that
+    """Whether a read is the definition of the checks at a SHA (`_definition_file`) in a repository whose light checks
+    the platform runs: it stands on the base only where that SHA is the base's proven tip (`_covers`), so a build that
     judged the definition of an older or newer commit than the proven one is not remembered, and one whose base moved
-    since is built again (`unchanged.Seen.same` compares the tips). The read of the tip itself (`_tip`) is no read a
-    build stands on: it only names this SHA."""
+    since is built again (`unchanged.Seen.same` compares the tips). The one other read that stands is that of the heavy
+    checks at the recorded base, beside the one at the tip (`_recorded`). The read of the tip itself (`_tip`) is no read
+    a build stands on: it only names this SHA."""
     ref = dict(query).get("ref")
     return (
         platform_light.platform_runs(held.repo)
@@ -3808,9 +3831,9 @@ def _seen(
     if not isinstance(mergeable, bool) or not final or built.facts.get("head_at") == _ms(job.at):
         return None
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
-    tips = {base: tip}
+    tips, recorded = {base: tip}, _recorded(job, asks, base, pull)
     for ask in asks:
-        found = _covers(read, ask, job, base, merge)
+        found = _covers(read, ask, job, base, merge, recorded)
         if found is None:
             return None
         tips.update(found)
@@ -4438,11 +4461,16 @@ def kept_many(
 def named_checks(names: tuple[str, ...], found: Kept) -> str:
     """The state of the checks a link names (`rules.checks.named_state`) over the check runs and statuses of the head
     and the merge commit as `hub.core_check` keeps them: a status's state is its conclusion, `pending` while it is;
-    `failure` when they did not read in the build."""
+    `failure` when they did not read in the build. A named heavy check of the base's definition asks for nothing: it
+    never runs (`leftovers.KEY`, ADR-4552), so the link would wait for it for ever."""
     if not names:
         return "none"
     if not found.checks_read:
         return "failure"
+    heavy = leftovers.of_facts(found.facts)
+    names = tuple(name for name in names if name not in heavy)
+    if not names:
+        return "success"
     runs = [
         {"name": name, "status": state, "conclusion": conclusion}
         for kind, name, state, conclusion in found.checks
@@ -4477,11 +4505,13 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
+        leftovers.KEY,
     )
     for name in (*alone, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, CHANGES_BY, CHANGES_UNREAD, *kept_apart):
-        # the Ready rule's, the light start's, a resting task's, the coordinator's, the release executor's, the tree's
-        # or the release page's alone: never part of auto-merge's key or decision; of the named earlier pull requests
-        # only `earlier_open` is, and the setting of the merge is a condition, no fact (`selfmerge.review2_after`)
+        # the Ready rule's, the light start's, a resting task's, the coordinator's, the release executor's, the tree's,
+        # the release page's or the stored CI's (`named_checks` reads it from `found`) alone: never part of auto-merge's
+        # key or decision; of the named earlier pull requests only `earlier_open` is, and the setting of the merge is a
+        # condition, no fact (`selfmerge.review2_after`)
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
