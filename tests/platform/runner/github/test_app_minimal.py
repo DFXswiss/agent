@@ -310,10 +310,10 @@ def test_a_workflow_dispatch_needs_each_permission_of_its_set(
     the task's), the workflow file on its head and the comparison of the default branch with it (`contents`; `feature`
     takes the file unchanged from `main`) and starts the workflow with `actions: write` (ADR-1259, ADR-681
     section 2)."""
-    allow(monkeypatch, tmp_path_factory.mktemp("contract"), {REPO: frozenset({"visual-update.yml"})})
+    allow(monkeypatch, tmp_path_factory.mktemp("contract"), {REPO: frozenset({"artefact.yml"})})
     data = world_with()
     main = next(branch for branch in data["repositories"][0]["branches"] if branch["name"] == "main")
-    main["commits"].append({"files": {".github/workflows/visual-update.yml": "on:\n  workflow_dispatch:\n"}})
+    main["commits"].append({"files": {".github/workflows/artefact.yml": "on:\n  workflow_dispatch:\n"}})
     github = start_github(world=data)
 
     async def body(r: R10) -> None:
@@ -325,7 +325,7 @@ def test_a_workflow_dispatch_needs_each_permission_of_its_set(
         assert found.state == "succeeded", found.answer
         assert found.result is not None
         hub_links(r, found.result["number"])  # the hub's link of the task decides (ADR-1259 section 3, check H4c)
-        params = {"repo": REPO, "workflow": "visual-update.yml", "ref": "feature"}
+        params = {"repo": REPO, "workflow": "artefact.yml", "ref": "feature"}
         assert needed("github.workflow_dispatch", params) == ["actions", "contents", "pull_requests"]
         started = await exact(r, sid, company, "github.workflow_dispatch", params)
         assert started["run_id"] == repo(github).workflow_runs[-1].id

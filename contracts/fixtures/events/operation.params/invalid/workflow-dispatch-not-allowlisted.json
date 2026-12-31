@@ -3,7 +3,7 @@
   "type": "github.workflow_dispatch",
   "params": {
     "repo": "example-org/example-repo",
-    "workflow": "visual-update.yml",
+    "workflow": "golden-regenerate.yaml",
     "ref": "feature/x"
   }
 }
