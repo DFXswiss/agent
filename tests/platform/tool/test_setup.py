@@ -1082,8 +1082,11 @@ def _session(state: str, created: _Ago, *transitions: tuple[str, _Ago]) -> dict[
         ),
         ([_session("prompt_delivering", _at(60))], "task_running"),
         ([_session("working", _at(1200), ("prompt_delivering", _at(1100)))], "task_running"),
-        # only the newest session counts: an older one stuck before it was replaced is not the task's state
-        ([_session("prompt_delivering", _at(1200)), _session("working", _at(600))], "task_running"),
+        # an earlier main session that was stuck before it was replaced has ended: it is not the task's state
+        (
+            [_session("stopped", _at(1200), ("prompt_delivering", _at(1200))), _session("working", _at(600))],
+            "task_running",
+        ),
         ([_session("working", _at(1200)), _session("agent_starting", _at(700))], "session_start_stuck"),
         # rows that do not have the contract's form are left out
         ("x", "task_running"),
@@ -1184,8 +1187,8 @@ def _late(reason: str, session: str = _IDLE, state: str = "waiting") -> dict[str
         ({"prompts": [_queued("waiting", _at(240), _PAUSED)]}, "prompt_undelivered"),
         # a session in a credit or budget stop holds its prompts on purpose: no finding before five minutes (no mark
         # yet) or after them (the hub's `session_held`, or no mark at all)
-        ({"prompts": [_queued("waiting", _at(240), _CREDIT), _queued("waiting", _at(240), _BUDGET)]}, "task_running"),
-        ({"prompts": [_late("session_held", _HELD)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(240), _CREDIT), _queued("waiting", _at(240), _BUDGET)]}, "task_idle"),
+        ({"prompts": [_late("session_held", _HELD)]}, "task_idle"),
         # 2026-12-19 (tasks #1718 and #2216): `model_quota_exhausted` alone holds nothing - it outlives the wait the
         # hub lifted; without the attention record of a wait (`test_diagnose_a_prompt_held_by_a_quota_wait`) the
         # prompt is not delivered, never `task_running`
@@ -1193,19 +1196,19 @@ def _late(reason: str, session: str = _IDLE, state: str = "waiting") -> dict[str
         ({"prompts": [_queued("waiting", _at(400), _HELD)]}, "prompt_undelivered"),
         ({"prompts": [_late("session_paused", _HELD)]}, "prompt_undelivered"),
         # a follow-up behind a running turn waits on purpose, also past five minutes (`session_working`)
-        ({"prompts": [_queued("waiting", _at(240), _WORKING)]}, "task_running"),
-        ({"prompts": [_late("session_working", _WORKING)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(240), _WORKING)]}, "task_idle"),
+        ({"prompts": [_late("session_working", _WORKING)]}, "task_idle"),
         # a device that is offline (the devices check names it), a session that holds its prompts on purpose, one
         # that is not among the task's sessions, a delivery in progress or a withdrawal is no finding
-        ({"prompts": [_late("device_offline", state="waiting_for_device")]}, "task_running"),
-        ({"prompts": [_late("session_held", _PAUSED), _late("session_ending")]}, "task_running"),
-        ({"prompts": [_queued("waiting", _at(240), "01a1ee56-5e00-7242-9e24-f87629ad297c")]}, "task_running"),
-        ({"prompts": [_queued("waiting", _at(30))]}, "task_running"),
-        ({"prompts": [_queued("waiting_for_device", _at(240)), _queued("withdrawing", _at(240))]}, "task_running"),
-        ({"prompts": []}, "task_running"),
+        ({"prompts": [_late("device_offline", state="waiting_for_device")]}, "task_idle"),
+        ({"prompts": [_late("session_held", _PAUSED), _late("session_ending")]}, "task_idle"),
+        ({"prompts": [_queued("waiting", _at(240), "01a1ee56-5e00-7242-9e24-f87629ad297c")]}, "task_idle"),
+        ({"prompts": [_queued("waiting", _at(30))]}, "task_idle"),
+        ({"prompts": [_queued("waiting_for_device", _at(240)), _queued("withdrawing", _at(240))]}, "task_idle"),
+        ({"prompts": []}, "task_idle"),
         # rows that do not have the contract's form are left out
-        ({"prompts": "x"}, "task_running"),
-        ({"prompts": ["x", _queued("waiting", _at(240), received_at="garbage"), {"state": "waiting"}]}, "task_running"),
+        ({"prompts": "x"}, "task_idle"),
+        ({"prompts": ["x", _queued("waiting", _at(240), received_at="garbage"), {"state": "waiting"}]}, "task_idle"),
     ],
 )
 def test_diagnose_a_prompt_that_does_not_reach_the_agent(
@@ -1240,11 +1243,11 @@ def test_diagnose_a_prompt_that_does_not_reach_the_agent(
     [
         # a model-quota wait reported with `session_wait` sets the hub's `wait_until` without a `state_reason`: the
         # task's attention record names it (`quota_wait`, or `quota_choice` while DFX access could take over)
-        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
-        ({"reason": "quota_choice", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
+        ({"reason": "quota_choice", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
         # a held session (the urgency rule, ADR-1148) or one whose credit is used up holds its prompts on purpose
-        ({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
-        ({"reason": "credit_empty", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        ({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
+        ({"reason": "credit_empty", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
         # a quota wait of another session, another reason or no record holds nothing
         ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
         ({"reason": "idle", "ref_kind": None, "ref_id": None}, "prompt_undelivered"),
@@ -1306,9 +1309,9 @@ def test_diagnose_a_task_whose_agent_is_woken_for_a_step(
     ("case", "reason"),
     [
         # the wait holds: the attention record names it, or the task's open urgency hold names the session
-        (({"reason": "quota_wait", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
-        (({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
-        (({"reason": "question", "ref_kind": "operation", "ref_id": _IDLE}, {"session_id": _HELD}), "task_running"),
+        (({"reason": "quota_wait", "ref_kind": "session", "ref_id": _HELD}, None), "task_idle"),
+        (({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _HELD}, None), "task_idle"),
+        (({"reason": "question", "ref_kind": "operation", "ref_id": _IDLE}, {"session_id": _HELD}), "task_idle"),
         # 2026-12-19 (tasks #1718 and #2216): the hub lifted the wait, the session stayed `suspended` with the reason
         # `model_quota_exhausted` and its prompts `waiting`; diagnose said `task_running`
         (({"reason": "idle", "ref_kind": None, "ref_id": None}, None), "prompt_undelivered"),

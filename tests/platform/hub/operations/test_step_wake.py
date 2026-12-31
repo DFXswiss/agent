@@ -54,8 +54,10 @@ def later(ops: Ops, seconds: float, *, online: bool = True) -> None:
 
 
 def main_of(ops: Ops) -> tuple[str, str]:
-    """A task and its working main session with all its transitions, on the scene's device."""
+    """A task and its working main session with all its transitions, on the scene's device: the placement gives a second
+    task to the other device, since the devices take turns."""
     task, session = ops.desk.started()
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, session)
     ops.desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     ops.scene.sessions[session] = (task, ops.desk.wg)
     return task, session
@@ -964,7 +966,7 @@ def test_a_kept_end_is_given_up_without_an_attempt_when_the_device_stays_away(op
 @pytest.mark.parametrize("seen", [True, False])
 def test_a_session_that_failed_in_its_rest_left_an_untold_end_open(ops: Ops, seen: bool) -> None:
     """A main session that fails while it rests only rests, unless an ended step nobody told it is open: then the task
-    needs its next session."""
+    needs its next session, which the hub starts with that end."""
     task, session, operation = kept(ops)
     if seen:
         delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(operation)))
@@ -973,8 +975,13 @@ def test_a_session_that_failed_in_its_rest_left_an_untold_end_open(ops: Ops, see
         assert recovery.open_below(connection, UUID(session)) is not seen
     ops.desk.transition(session, "suspended", "device_restart")
     ops.desk.transition(session, "failed", "agent_exited")
-    with ops.hub.pool.connection() as connection:
-        assert recovery.rests(connection, UUID(task), UUID(session)) is seen
+    current = newest_main(ops, task)
+    assert (current == session) is seen
+    if seen:
+        with ops.hub.pool.connection() as connection:
+            assert recovery.rests(connection, UUID(task), UUID(session)) is True
+    else:
+        assert pings(ops, current) == [("operation.finished", operation, 1, True, None)]
 
 
 # --- the wait is shown as a wait (KONZEPT E-106) ---

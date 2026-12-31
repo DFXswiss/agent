@@ -85,7 +85,7 @@ def test_an_operation_of_a_resting_session_works_only_while_it_is_carried_out(si
     assert (situation.kind(task), _word(situation, task)) == (("working", "operation"), "working")
     situation.ops.finish(operation)  # the reported step settles the task in its own transaction
     assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == ("blocked", "wake_pending")  # nothing runs, and its agent is woken for the end
     # an operation registered while the session rests is no work before it is carried out, and its expiry ends the wait
     waiting, _answer = situation.ops.decide(session, "github.comment")
     assert _state(situation, task) == ("pending", "operation")
@@ -94,7 +94,7 @@ def test_an_operation_of_a_resting_session_works_only_while_it_is_carried_out(si
     assert operation_jobs.expire(situation.hub.app.state.hub) == 1
     assert situation.ops.state(waiting) == "expired"
     assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == ("blocked", "wake_pending")
 
 
 def test_a_test_works_from_the_moment_its_runner_reports_that_the_command_runs(situation: Situation) -> None:
