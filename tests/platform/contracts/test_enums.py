@@ -774,9 +774,13 @@ CI_START_AUDIT = "pr.ci_start"
 WORKFLOW_RUN_AUDIT = "pr.workflow_run"
 """A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
 INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
-"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
-contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
+ADR2852_AUDIT = (
+    "measuring_run.start measuring_run.stop measuring_run.standstill measuring_run.standstill_over"
+    " measuring_setting.set"
+)
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task, or the hub
+noticed that a run stands still or no longer does (ADR-2852, contracts/changes/ADR-2852.md); the read comes from
+INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""

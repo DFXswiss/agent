@@ -2853,7 +2853,8 @@
         "sprint.state",
         "task.agent_offer",
         "automation.notice",
-        "deploy.attention"
+        "deploy.attention",
+        "measuring.standstill"
       ]
     },
     "notification_ref": {
@@ -2950,6 +2951,19 @@
     "notification_detail": {
       "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
       "anyOf": [
+        {
+          "type": "object",
+          "description": "measuring.standstill (ADR-2852): the measuring run that stands still",
+          "properties": {
+            "run": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "run"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "description": "deploy.attention (ADR-849 section 7): the target and the request ID of an open deploy request",
@@ -3589,7 +3603,8 @@
             "org_skills",
             "messages",
             "milestone",
-            "deploy"
+            "deploy",
+            "measuring"
           ]
         },
         "org": {

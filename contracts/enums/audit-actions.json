@@ -2274,6 +2274,14 @@
       "group": "measuring_run"
     },
     {
+      "action": "measuring_run.standstill",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill_over",
+      "group": "measuring_run"
+    },
+    {
       "action": "measuring_setting.set",
       "group": "measuring_setting"
     },
