@@ -170,6 +170,9 @@ ENDED = lives.Times(at(-50), (at(-50),), (at(-20),))
         (ENDED, (at(-50), at(1), None), ((at(-50), at(1)), ENDED.closed), True),
         (ENDED, (at(-50), at(-10), None), ((at(-50), at(-10)), ENDED.closed), False),
         (ENDED, (at(-50), at(2), at(2)), (ENDED.opened, ENDED.closed), True),
+        # one the platform created was known with the time of its registration, and GitHub names the earlier creation
+        (KNOWN, (at(-60), at(1), None), ((at(-60),), ()), False),
+        (ENDED, (at(-60), at(-20), at(-20)), ((at(-60),), ENDED.closed), False),
         # the row is older than GitHub's answer: it had not heard of the end yet
         (ENDED, (at(-50), at(-30), None), (ENDED.opened, ENDED.closed), False),
     ],
