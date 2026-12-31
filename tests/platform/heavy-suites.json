@@ -2526,6 +2526,19 @@
     "src/agent_hub/": [
       "tests/platform/hub/"
     ],
+    "src/agent_hub/relay/paths.py": [
+      "tests/platform/hub/relay/test_paths.py",
+      "tests/platform/hub/stream/test_run_relay.py",
+      "tests/platform/runner/runplace/test_relay.py"
+    ],
+    "src/agent_hub/relay/server.py": [
+      "tests/platform/hub/relay/test_server.py",
+      "tests/platform/hub/stream/test_run_relay.py",
+      "tests/platform/runner/runplace/test_relay.py"
+    ],
+    "src/agent_hub/relay/ticket.py": [
+      "tests/platform/hub/relay/test_ticket.py"
+    ],
     "src/agent_platform/": [
       "tests/platform/tool/"
     ],

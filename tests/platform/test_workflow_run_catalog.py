@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 import yaml
 
 from agent_hub.coordinator import light
 from agent_hub.prflow import live
-from agent_hub.workflowruns import catalog
+from agent_hub.workflowruns import catalog, slots, store
+from agent_hub.workflowruns.target import Repository
 from tests.platform import test_ci_start_rule as rule
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +76,19 @@ def test_the_workflows_are_those_a_session_may_start() -> None:
     assert pairs(catalog.ARTEFACT) == contract("allowed")
     assert pairs(catalog.LIGHT) == contract("light")
     assert pairs(catalog.LIGHT) == {(repo, file) for repo, files in light.LIGHT.items() for file in files}
+
+
+def test_the_removed_baseline_workflow_of_the_app_is_nowhere_on_offer() -> None:
+    """The app makes its visual baselines outside the CI (ADR-1259, amendment of 2026-12-31). A branch may hold
+    the file until it takes the removal over; a run of it from before is shown with its name and no kind."""
+    app, file = "dfxswiss/app", "visual-update.yml"
+    assert catalog.find(app, file) is None
+    assert [entry.kind for entry in catalog.of_repo(app)] == [catalog.LIGHT]
+    assert (app, file) not in contract("allowed") | contract("light")
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    row = (5, 1, slots.PATH + file, "feature", "a" * 40, "completed", "success", at, 4712)
+    shown = store._listed(row, Repository(UUID(int=2), app, 4712), catalog.of_repo(app))
+    assert (shown["id"], shown["workflow"], shown["kind"], shown["branch"]) == (5, file, None, "feature")
 
 
 def test_every_workflow_starts_on_a_pull_request_alone() -> None:
