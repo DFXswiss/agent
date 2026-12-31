@@ -11,7 +11,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -128,8 +128,17 @@ def _idle(ops: Ops, author: str = APP) -> Scene:
     return scene
 
 
-def _shown(ops: Ops, scene: Scene, *blockers: str, actor: str = "session", kind: str = "idle") -> None:
-    """The stored next step of the pull request as it is now (`agent_hub.coordinator.nextstore`)."""
+def _shown(
+    ops: Ops,
+    scene: Scene,
+    *blockers: str,
+    actor: str = "session",
+    kind: str = "idle",
+    since: datetime | None = None,
+) -> None:
+    """The stored next step of the pull request as it is now (`agent_hub.coordinator.nextstore`), its field `work`
+    holding since `since`."""
+    work = {"kind": kind, "since": None if since is None else since.isoformat()}
     ops.desk.execute(
         "INSERT INTO hub.core_pull_shown (pull_id, org_id, repo_id, number, counted, state, rank, blockers, next,"
         " age_hours, release, created_at, changed_at, wgs, work, outside, stored_at)"
@@ -139,7 +148,7 @@ def _shown(ops: Ops, scene: Scene, *blockers: str, actor: str = "session", kind:
         " work = EXCLUDED.work, changed_at = EXCLUDED.changed_at",
         list(blockers),
         actor,
-        json.dumps({"kind": kind}),
+        json.dumps(work),
         scene.repo,
     )
 
@@ -189,6 +198,23 @@ def _head(ops: Ops, scene: Scene, role: str, at: datetime) -> None:
         scene.task,
         role,
         str(uuid7()),
+        at,
+    )
+
+
+def _commit(ops: Ops, scene: Scene, at: datetime) -> None:
+    """A commit the task made at `at`, the one of a merge or one of its own."""
+    ops.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at, finished_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'github.commit', 'succeeded', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        ops.scene.wg,
+        scene.task,
+        scene.session,
+        ops.device.id,
+        ops.scene.writer.id,
+        at,
         at,
     )
 
@@ -276,10 +302,45 @@ def test_the_words_are_those_of_the_neighbours() -> None:
         (wakes.Known("session", "idle", ("checks_red",), rows="failure"), None, "checks_red"),
         (wakes.Known("session", "idle", ("draft", "review2_missing"), rows="success"), None, "review2_missing"),
         (wakes.Known("session", "idle", ("draft",), rows="pending"), wakes.RUNS, "heavy_rows"),
+        # a Review 2 the merge refuses for its model: a new one is missing, after what comes before it
+        (wakes.Known("session", "idle", ("draft",), again=True), None, "review2_missing"),
+        (wakes.Known("session", "idle", ("draft", "review2_defects"), again=True), None, "review2_missing"),
+        (wakes.Known("session", "idle", ("draft",), rows="open", again=True), None, "heavy_runs"),
+        (wakes.Known("session", "idle", ("draft", "checks_red"), again=True), None, "checks_red"),
     ],
 )
 def test_who_has_the_next_step_and_its_word(found: wakes.Known | None, holder: str | None, word: str | None) -> None:
     assert (wakes.holder(found), wakes.step(found)) == (holder, word)
+
+
+RUN, SINCE, CHANGED = (datetime(2026, 12, 31, hour, tzinfo=UTC) for hour in (8, 9, 10))
+"""When a check run began, since when the field `work` holds, and the newest change of the pull request."""
+
+
+@pytest.mark.parametrize(
+    ("actor", "kind", "blockers", "started", "since", "began"),
+    [
+        ("ci", "running", ("checks_running",), RUN, SINCE, RUN),
+        ("ci", "running", ("checks_running",), None, SINCE, SINCE),  # queued checks and commit statuses name no start
+        ("ci", "running", ("checks_running",), None, None, CHANGED),
+        ("session", "idle", ("checks_running",), None, SINCE, CHANGED),  # `since` is that of the rest, not of the wait
+        ("session", "idle", ("merge_state",), None, SINCE, CHANGED),
+        ("hub", "ordered", (), None, SINCE, SINCE),
+        ("session", "running", ("checks_running",), RUN, SINCE, SINCE),  # a review runs beside the checks
+    ],
+)
+def test_the_age_of_what_runs_is_its_own(
+    actor: str,
+    kind: str,
+    blockers: tuple[str, ...],
+    started: datetime | None,
+    since: datetime | None,
+    began: datetime,
+) -> None:
+    """Red before: all but a check run counted from the task's last turn."""
+    found = wakes.Known(actor, kind, blockers, running_since=started, since=since, changed=CHANGED)
+    assert wakes.began(found) == began
+    assert wakes.began(None) is None
 
 
 @pytest.mark.parametrize("word", wakes.STEPS)
@@ -296,6 +357,13 @@ def test_the_word_draft_claims_no_more_than_the_draft_state() -> None:
     named = pull.text("notice", REPO, NUMBER, HEAD, next_step="draft")
     assert "meet what its Ready still needs" in named
     assert "only" not in pull.NEXT["draft"]
+
+
+def test_the_words_of_the_rows_claim_no_red_row() -> None:
+    """The rows do not pass, which is all the hub knows. Red before: a judgement that was only pending read as a row
+    that is missing or did not pass."""
+    assert "is not judged yet" in pull.NEXT["heavy_rows"]
+    assert "only wait for a judgement that is pending" in pull.NEXT["heavy_rows"]
 
 
 @pytest.mark.parametrize(
@@ -357,7 +425,7 @@ def test_a_notice_no_device_takes_is_shown_to_a_person(ops: Ops) -> None:
     assert _record(ops, scene) == UNHEARD
     [(since,)] = ops.desk.rows("SELECT since FROM hub.task_attention WHERE task_id = %s", scene.task)
     assert since == ordered  # the beginning of the silence, not the time the hub noticed it
-    assert _sweep(ops, at + AGAIN) == {"left": 1}  # once per notice
+    assert _sweep(ops, at + AGAIN) == {"left": 1}  # once per silence
     _recheck(ops)
     assert _record(ops, scene) == UNHEARD
     at += AGAIN
@@ -368,6 +436,31 @@ def test_a_notice_no_device_takes_is_shown_to_a_person(ops: Ops) -> None:
     assert _sweep(ops, at + LATER) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "draft"), ("unheard", "draft"), ("notice", "draft")]
     assert _steps(ops, scene.task) == ["notice", "unheard", "delivered", "notice"]
+
+
+def test_a_device_that_is_silent_after_a_turn_is_silent_since_that_turn(ops: Ops) -> None:
+    """Red before: a session that ran a turn while its notice was undelivered, and whose device then went silent, was
+    never shown as unknown, neither the first time nor after the device had recovered and run another turn."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    for _ in range(2):  # the device works again, then goes silent: twice
+        began = at + timedelta(minutes=30)
+        _session(ops, scene.session, "working", began)
+        _recheck(ops)
+        assert _record(ops, scene) != UNHEARD
+        ended = began + timedelta(minutes=20)
+        _session(ops, scene.session, "idle", ended)
+        assert _sweep(ops, ended + store.REPEAT_AFTER - timedelta(minutes=1)) == {"told": 1}
+        assert _record(ops, scene) != UNHEARD
+        at = ended + store.REPEAT_AFTER
+        assert _sweep(ops, at) == {"unheard": 1}
+        assert _record(ops, scene) == UNHEARD
+        [(since,)] = ops.desk.rows("SELECT since FROM hub.task_attention WHERE task_id = %s", scene.task)
+        assert since == ended
+        assert _sweep(ops, at + timedelta(minutes=1)) == {"left": 1}  # once per silence
+    assert _kinds(ops, scene) == [("notice", "draft"), ("unheard", "draft"), ("unheard", "draft")]
 
 
 def test_a_notice_no_device_took_is_no_wake(ops: Ops) -> None:
@@ -404,12 +497,15 @@ def test_a_step_only_a_person_can_take_wakes_nobody(ops: Ops) -> None:
     assert _kinds(ops, scene) == []
 
 
-def test_a_running_step_is_not_disturbed_and_counts_as_lost_after_an_hour(ops: Ops) -> None:
+@pytest.mark.parametrize("rested", [timedelta(0), timedelta(hours=5)], ids=["at once", "after a long rest"])
+def test_a_running_step_is_not_disturbed_and_counts_as_lost_after_an_hour(ops: Ops, rested: timedelta) -> None:
+    """Red before: a step that began while the task rested for hours counted as lost at once."""
     scene = _idle(ops)
-    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
-    assert _sweep(ops, scene.ended + LATER) == {"left": 1}
-    assert _sweep(ops, scene.ended + store.REPEAT_AFTER - timedelta(minutes=1)) == {"left": 1}
-    assert _sweep(ops, scene.ended + store.REPEAT_AFTER + timedelta(minutes=1)) == {"notice": 1}
+    began = scene.ended + rested
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running", since=began)
+    assert _sweep(ops, began + LATER) == {"left": 1}
+    assert _sweep(ops, began + store.REPEAT_AFTER - timedelta(minutes=1)) == {"left": 1}
+    assert _sweep(ops, began + store.REPEAT_AFTER + timedelta(minutes=1)) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "checks_running")]
 
 
@@ -505,12 +601,33 @@ def test_a_head_that_only_took_the_base_in_starts_no_new_state(ops: Ops, role: s
     _shown(ops, scene, "draft")
     at = _used_up(ops, scene)
     _head(ops, scene, role, at)
-    _head(ops, scene, "pushed", at + timedelta(seconds=30))
+    if role == wakes.MERGED:  # a rebase moves the branch itself, a merge is committed and pushed
+        _commit(ops, scene, at + timedelta(seconds=15))
+        _head(ops, scene, "pushed", at + timedelta(seconds=30))
     _moved(ops, scene, "draft")
     assert _sweep(ops, at + LATER) == {"limit": 1}
     assert _record(ops, scene) == UNFINISHED
     _head(ops, scene, "pushed", at + timedelta(hours=1))
     assert _sweep(ops, at + timedelta(hours=1) + LATER) == {"notice": 1}
+
+
+@pytest.mark.parametrize(
+    ("role", "commits"),
+    [("rebased", (60,)), (wakes.MERGED, (30, 60)), (wakes.MERGED, (-60, 30))],
+    ids=["after a rebase", "after the merge", "before the merge"],
+)
+def test_a_repair_beside_the_base_is_progress(ops: Ops, role: str, commits: tuple[int, ...]) -> None:
+    """Red before: the first push after the base was taken in never counted, so a task that repaired its pull request
+    beside it met the limit. The commits are made `commits` seconds after the base was taken in."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    _head(ops, scene, role, at)
+    for seconds in commits:
+        _commit(ops, scene, at + timedelta(seconds=seconds))
+    _head(ops, scene, "pushed", at + timedelta(seconds=90))
+    _moved(ops, scene, "draft")
+    assert _sweep(ops, at + timedelta(seconds=90) + LATER) == {"notice": 1}
 
 
 def test_steps_that_take_turns_do_not_wake_a_task_for_ever(ops: Ops) -> None:

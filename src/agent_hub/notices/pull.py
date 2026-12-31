@@ -35,6 +35,7 @@ from agent_hub.automerge import ignores
 from agent_hub.coordinator.store import left_to_task
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
+from agent_hub.openpulls.wakes import BEFORE_REVIEW2
 from agent_hub.records import kinds
 
 KIND = "pull"
@@ -121,8 +122,9 @@ NEXT = {
     " (`github.get_checks`) and start again what stands still",
     "heavy_runs": "Review 1 and the light checks are done, so start the heavy runs the repository's rules ask for at this"
     " head and enter their rows; one that already runs is only waited for",
-    "heavy_rows": "a row of its heavy runs is missing or did not pass, so read which one, repair its cause and enter the"
-    " row of a new run",
+    "heavy_rows": "a row of its heavy runs is missing, did not pass or is not judged yet, so read which one: repair the"
+    " cause of a red one and enter the row of a new run, enter a missing one, and only wait for a judgement that is"
+    " pending",
     "merge_state": "GitHub named no merge state for this head, so read it (`github.get_pull_request`) and go on",
     "draft": "it is still a draft, so meet what its Ready still needs and set it Ready",
     "release": "only its merge is open, so read which condition of it is not met yet and meet it",
@@ -142,17 +144,27 @@ def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = Fals
     order of a head whose Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8),
     run Review 2 again with the model the hub decides for the base - its comment posted, or with `records` (the switch
     `records_decide`, docs/platform/pull-request-records.md, "When the comments end") its record given with
-    `review.verdict`; `close` says how it closes one that is no longer wanted."""
+    `review.verdict`. A step that comes before Review 2 (`BEFORE_REVIEW2`: a red check, a heavy run that is due) is named
+    first, and Review 2 runs at the head that follows from it. `close` says how it closes one that is no longer
+    wanted."""
     if review2_model is None:
         return (
             f"{_next(next_step)}"
             "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews,"
             f" get its checks green and leave it ready for the merge; when it is no longer wanted, {close}.\n"
         )
+    earlier = next_step in BEFORE_REVIEW2
+    run = (
+        "Do that step now, and then each other one that comes before Review 2. Only then run Review 2 again, for exactly"
+        " the head the pull request has by then"
+        if earlier
+        else "Run Review 2 again for exactly this head now"
+    )
     return (
+        f"{_next(next_step) if earlier else ''}"
         "Its Review 2 of this head names another model than the one the platform now requires for Review 2 into its"
         f" base, `{review2_model}`, so the merge refuses it, also when this task finished its reviews (ADR-1882).\n"
-        f"Run Review 2 again for exactly this head now: a review subagent started with the model_id `{review2_model}`"
+        f"{run}: a review subagent started with the model_id `{review2_model}`"
         f" and the profile `review`, {RECORD_GIVEN if records else COMMENT_POSTED}; then leave the"
         f" pull request ready for the merge. When it is no longer wanted, {close}.\n"
     )
@@ -180,7 +192,8 @@ def text(
     that it waits for no person (`ALONE`); with
     `recorded` (the switches `pull_records_notice` and `records_decide`) the session closes one with its notice record
     instead of a note."""
-    waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
+    review2_next = review2_model is not None and next_step not in BEFORE_REVIEW2
+    waits = "it needs a new Review 2" if review2_next else "no session works on it"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
         " The platform started this session for it, also when the task was closed or its last session had ended."

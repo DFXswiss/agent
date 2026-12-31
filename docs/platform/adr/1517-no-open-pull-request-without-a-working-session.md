@@ -167,20 +167,26 @@ Nobody saw that these wakes changed nothing.
   A review that is not due is named nowhere, neither here nor on the page "Pull Requests" (`pulls.shown`): none of a release, and no Review 2 where the merge rule lets it follow the merge.
 - **Only a person can take it**: the guard orders nothing; the task already shows the person's merge.
 - **It runs**: while a check, a review, an operation or the hub's own merge runs, or the next step waits for a result (the checks of the head, the judgement of its rows, GitHub's merge state), the guard orders nothing for at most an hour; what runs longer counts as lost.
-  The age of a check run is that of its own start, every other age that of the task's last turn.
+  The age of a check run is that of its own start; every other age counts from the time the hub names for what runs (`since` of the field `work`), else from the newest change of the pull request.
+  The task's last turn says nothing of it, so a task that rests for days is not woken for a step that began just now.
 - **It waits**: while the main session goes on by itself at a known time (model quota, GitHub's quota, the repetition after a model error), the guard orders nothing until then.
 - **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.
   A closed task is still taken over (section 2).
 - **The limit**: a state is the open step of a pull request since the newest input of a person to the task or since the task last pushed work of its own, whichever is later.
-  A head somebody else moved, a rebase, and a merge of the base with its push start no new state while the same step is open.
+  A head somebody else moved, a rebase, and a push that brings nothing but a merge of the base start no new state while the same step is open.
+  A push after a rebase is work, and so is one after a merge of the base when the task made more than the one commit of that merge since its head before.
+  Limits, from what the hub stores of a commit: a repair inside the commit of the merge does not count, and a commit the task made in another repository meanwhile does.
   One state gets two wakes (`wakes.MAX_WAKES`), the number of ADR-1490, and all steps together six (`wakes.MAX_TOTAL`), so steps that take turns end as well; then the guard records the order `limit` once, audited `pr.unattended` with the open step.
 - **Shown**: while `limit` is the newest order of an open pull request of the idle task, its attention record is `blocked/pulls_unfinished` ([ADR-076](076-situation-view-and-attention-categories.md) rule 6).
   It ends with a person's input, work the task pushed, another wake, the end of the pull request, or once no agent has the next step.
   A closed task shows nothing, so the guard opens it again for its `limit`, without a session; when a person closes it once more, it stays closed.
 - **A silent device**: a notice the session's device did not take within an hour woke nobody, so it does not count as a wake.
-  The guard records it once as the order `unheard` with the beginning of the silence (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
+  The silence begins with the latest of the notice, the end of the session's own wait and the end of its last turn.
+  The guard records it once per silence as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
   The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
-  It ends once the session works again or the notice was handed.
+  It ends once the session works again or the notice was handed; a device that is silent again after such a turn is recorded again.
+- **Review 2 of another model** (section 7): the notice of an own pull request names first the open step that comes before Review 2 (`wakes.BEFORE_REVIEW2`), and Review 2 runs at the head that follows from it.
+  While such a step runs, this order waits as well.
 - A refused row the session was not told of (section 9) and the first order of section 7 are given beyond the limit, each once, and count as wakes.
 - **No wait as work** ([E-106](../KONZEPT.md#e-106)): the section adds no state of a task or a session.
   The `limit` is a wait for a person.

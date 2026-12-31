@@ -218,24 +218,53 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     assert _due(ops, repo) is None  # the new head has no Review 2 of another model
 
 
+def _own_with_another_model(ops: Ops) -> Scene:
+    """An idle task with an own pull request whose Review 2 names another model than the decided one."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _opened_by(ops, _pull(ops, task, role=None, name=SERVED), APP)
+    _session(ops, session, "idle", now)
+    _review2(ops, repo, now, model=OTHER, author=APP)
+    return Scene(task, session, repo, now)
+
+
 def test_the_first_order_of_a_new_review2_counts_as_a_wake(ops: Ops) -> None:
     """ADR-1517 section 10: of an own pull request the order keeps the open step, so it is one of the wakes of that
     state. Red before: it named no step, and the session got one wake more than the limit allows."""
-    now = _now(ops)
-    task, session = ops.session()
-    repo = _pull(ops, task, role=None, name=SERVED)
-    scene = Scene(task, session, _opened_by(ops, repo, APP), now)
-    _session(ops, session, "idle", now)
+    scene = _own_with_another_model(ops)
+    repo, session = scene.repo, scene.session
     _shown(ops, scene, "draft")
-    _review2(ops, repo, now, model=OTHER, author=APP)
-    at = now + LATER
+    at = scene.ended + LATER
     for _ in range(wakes.MAX_WAKES):
         assert _sweep(ops, at) == {"notice": 1}
         _delivered(ops, session, at)
         at += AGAIN
     assert _sweep(ops, at) == {"limit": 1}
-    assert _kinds(ops, scene) == [("notice", "draft")] * wakes.MAX_WAKES + [("limit", "draft")]
+    assert _kinds(ops, scene) == [("notice", "review2_missing")] * wakes.MAX_WAKES + [("limit", "review2_missing")]
     assert [row[3] for row in _orders(ops, repo)] == [PREFERRED] * wakes.MAX_WAKES + [None]
+
+
+def test_what_comes_before_the_new_review2_is_named_first(ops: Ops) -> None:
+    """Red before: the notice left the open step out and ordered Review 2 for a head with a red check."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft", "checks_red")
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert notice["text"] == pull.text(
+        "notice", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True, next_step="checks_red"
+    )
+    assert _kinds(ops, scene) == [("notice", "checks_red")]
+    assert [row[3] for row in _orders(ops, scene.repo)] == [PREFERRED]
+
+
+def test_a_check_that_runs_holds_the_order_of_the_new_review2(ops: Ops) -> None:
+    """Red before: the session was sent to Review 2 while the light checks of the head ran."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running", since=scene.ended)
+    assert _sweep(ops, scene.ended + LATER) == {"left": 1}
+    _shown(ops, scene, "draft")  # they passed
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    assert _kinds(ops, scene) == [("notice", "review2_missing")]
 
 
 def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
@@ -563,3 +592,23 @@ def test_the_notice_text_of_a_new_review2() -> None:
     assert pull.COMMENT_POSTED not in recorded
     assert recorded.replace(pull.RECORD_GIVEN, pull.COMMENT_POSTED) == found  # nothing else changes
     assert pull.text("notice", SERVED, NUMBER, HEAD, records=True) == pull.text("notice", SERVED, NUMBER, HEAD)
+
+
+@pytest.mark.parametrize("word", wakes.STEPS)
+def test_the_notice_of_a_new_review2_names_only_what_comes_before_it(word: str) -> None:
+    """A step before Review 2 stands first and Review 2 follows at the head of then; with any later step the text is
+    the one that asks for Review 2 of this head."""
+    found = pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, next_step=word)
+    if word not in wakes.BEFORE_REVIEW2:
+        assert found == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED)
+        return
+    assert found.index(pull.NEXT[word]) < found.index("Only then run Review 2 again")
+    assert f"`{PREFERRED}`" in found
+    assert "exactly this head now" not in found
+    assert "it needs a new Review 2" not in found
+
+
+def test_the_steps_before_review_2_are_the_light_checks_and_the_heavy_runs_too() -> None:
+    before = {"conflict", "review1_missing", "checks_red", "checks_running", "heavy_runs", "heavy_rows"}
+    assert before <= wakes.BEFORE_REVIEW2
+    assert not {"review2_missing", "draft", "release", "merge"} & wakes.BEFORE_REVIEW2
