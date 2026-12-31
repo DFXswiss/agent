@@ -135,16 +135,45 @@ def test_a_task_never_ends_because_its_sessions_got_no_vm(desk: Desk) -> None:
     assert desk.task(task)["state"] == "starting"
 
 
-def test_a_session_started_without_a_prompt_goes_on_elsewhere_too(desk: Desk) -> None:
-    """KONZEPT E-56: a session that waits for its person in its terminal has no prompt to carry over; its start goes on
-    on another device like any other, and names the person who started it."""
-    announce(desk, *RUNNER)
+def for_a_terminal(desk: Desk) -> tuple[str, str]:
+    """A task started without a first prompt (KONZEPT E-56) and its session."""
     task = new_id()
     meta = desk.scene.wg_event(desk.scene.writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
     body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
     response = desk.scene.writer.browser.post("/v1/tasks", json=body)
     assert response.status_code == 200, response.text
-    first = response.json()["session"]["session_id"]
+    return task, str(response.json()["session"]["session_id"])
+
+
+def test_a_session_without_a_prompt_that_only_waits_for_room_counts_as_no_start_failure(desk: Desk) -> None:
+    """Review 2 of #4588: without a prompt no attempt of a refusal follows, and the start on a full device ended
+    `stalled` after all, which counts against the device."""
+    announce(desk, *RUNNER)
+    task, first = for_a_terminal(desk)
+    device = placed_on(desk, first)
+    for each in (desk.scene.device, desk.scene.other_device):
+        full(desk, each)
+    later(desk, watchdog.PLACE_SECONDS["requested"])
+    assert run(desk) == 1
+    [ended, attempt] = mains(desk, task)
+    assert ended[1:3] == ("failed", "capacity_exhausted")
+    assert attempt[1:] == ("requested", None, "capacity_exhausted")
+    with desk.hub.pool.connection() as connection:
+        assert not health.failures(connection, desk.hub.clock(), [str(device.id)])
+    later(desk, 1)
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 0
+    assert desk.session(attempt[0])["device_id"] is None
+    desk.set_capacity(device, CAPACITY)
+    later(desk, 1)
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
+    assert desk.session(attempt[0])["device_id"] == device.id
+
+
+def test_a_session_started_without_a_prompt_goes_on_elsewhere_too(desk: Desk) -> None:
+    """KONZEPT E-56: a session that waits for its person in its terminal has no prompt to carry over; its start goes on
+    on another device like any other, and names the person who started it."""
+    announce(desk, *RUNNER)
+    task, first = for_a_terminal(desk)
     later(desk, watchdog.PLACE_SECONDS["requested"])
     assert run(desk) == 1
     found = mains(desk, task)

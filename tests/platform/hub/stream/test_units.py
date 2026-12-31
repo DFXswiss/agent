@@ -124,7 +124,7 @@ def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
     frame = {
         "type": "heartbeat",
         "capacity": dict.fromkeys(("vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"), 0),
-        "sessions": [],
+        "sessions": [{"session_id": str(SESSION), "state": "working"}],
         "vms": [],
     }
 
@@ -140,6 +140,7 @@ def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
 
     asyncio.run(device.receive_loop(1.0, on_heartbeat))
     assert device.close_code == 1012
+    assert device.states == {str(SESSION): "working"}  # what the frame named, for the watchdog
 
 
 def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:

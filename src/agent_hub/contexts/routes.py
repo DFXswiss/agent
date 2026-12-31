@@ -961,13 +961,15 @@ async def put_pr_link_assignee(
 def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, now: datetime) -> dict[str, int]:
     items = [linked.Naming(item.epoch, item.tag, item.repo, item.number) for item in body.items]
     effects, online, named = Effects(), context.config.device_online_seconds, list[tuple[int, str]]()
+    left: list[linked.End] = []
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         found = linked.named_by_member(
-            connection, user, wg, items, now=now, effects=effects, online_seconds=online, named=named
+            connection, user, wg, items, now=now, effects=effects, online_seconds=online, named=named, left=left
         )
         if found["named"] == 0:
             unchanged()
+    linked.LEFT.add(left)  # after the commit, before the pass `store_later` wakes
     linkstates.store_later(context.pool, wg, named, now=now, online=online)
     effects.flush()  # the frames of renamed links, after the commit and once the lists hold what they say
     return found

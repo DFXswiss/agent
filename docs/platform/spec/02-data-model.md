@@ -138,7 +138,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: `device_id` PK, `hub_instance` text, `connected_at`, `last_heartbeat_at`, `inbox_drained` uuid[] NULL (the scopes the device's last pull with cursors and without `kinds` drained; NULL after a connect until the next pull; migration 0063_device_pull_epochs), `disconnected_at` timestamptz NULL (when the connection of the row ended by disconnect or expiry; NULL while it lasts;
     the trigger `device_presence_kept` clears it on every write that changes `connected_at`, skips a heartbeat of an ended connection and never lets the row of an ended connection be deleted and writes a deleted row back as ended, also against the previous hub code, whose reads count an ended row as online during a rollout until its heartbeat leaves the online window;
     migration 0095_device_presence_kept),
-    `runner_reported` boolean NOT NULL DEFAULT false (the live channel of a hub with KONZEPT E-89 judged this connection's runner version; false for a connection made before migration `20261215141500_device_runner_version`, whose device the failover sweep does not take for its version, ADR-1299)
+    `runner_reported` boolean NOT NULL DEFAULT false (the live channel of a hub with KONZEPT E-89 judged this connection's runner version; false for a connection made before migration `20261215141500_device_runner_version`, whose device the failover sweep does not take for its version, ADR-1299),
+    `reported_states` jsonb NULL (session ID → state, as the newest heartbeat frame names the device's open sessions; NULL after a connect until the first heartbeat; read by the watchdog alone, ADR-371; migration `20261230235500_device_reported_states`)
   - Notes: online ⇔ `disconnected_at` NULL and heartbeat < 30 s ago; the row is never deleted: `last_heartbeat_at` is the device's last contact time (`last_seen_at` of the device lists, also while offline;
     for a device offline when migration 0095_device_presence_kept ran, the migration carries over the last contact the hub recorded in its audit as an ended row: the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last heartbeat; only a device without an audited contact has no row);
     a connect rewrites it for the new connection; `inbox_drained` is written only by a pull without `kinds` (an older runner's; the present one always names its kinds) and kept (E-66), and the scheduler does not read it (ADR-819 §4, 03-api.md §4.6.2)
@@ -1046,6 +1047,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Three jobs of the hub write it, not a device (ADR-608 amendment of 2026-12-22): first, the job `contexts.pr_watch_outcomes` (`watch.reader_ended`, ADR-608 amendment of 2026-12-22, at most 200 rows per pass) takes a row whose link has no `outcome` and belongs to a closed task,
     whose `repo_id` and `number` name a `core_pull` that `core_pull_task` ties to the link's own task, in a `core_repo` that is listed, coordinated, without `read_error` or `read_failure` and whose `reader` is `ok`,
     and whose `state` is not `merged`; it stores the reader's `merged` or `closed` when that differs from the stored `state`, or `checking` when the stored `state` is `closed` and the reader's is `open` (reopened);
+    where the ties of the links marked as one with it say different pull requests, it stores `checking` by the tie of this row alone, and `merged` or `closed` only once all ties say the pull request of this row;
     it sets `state`, `checked_at` and `polled_at` (the pass's time) and clears `conflict_key`, `conflict_since`, `conflict_at` and `reason`; `told_*`, `text_*`, `repo_id` and `number` stay.
     So `checked_at` is the time of the newest report that read the pull request or of this write, whichever came last, and `current` of the link's `watch` counts its 15 minutes from it.
     `polled_at` is the time of the newest report at all or of this write, whichever came last: a report of `checking` for a stored state renews only `polled_at`, never `checked_at`.
@@ -1057,6 +1059,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     It writes the same columns as the first, inserts a missing row, and writes `merged` or `closed` once that state ended and `checking` once a stored `closed` is open again; a stored `merged` is final.
     The two overlap on a link of a coordinated core repository both take: both read the same reader row and write the same row, and each leaves a row whose state is its target already, so the second writes nothing (module docstring of `agent_hub.pulls.linked`, "Two jobs").
     The third is the job `contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md): a link of a closed task without an `outcome` that no open task watches and whose pull request the hub holds as `merged` or `closed` takes that end, the same columns, also where the first two do not reach the link; a stored `merged` is final.
+    It also sets an end back to `checking` that a member's corrected name had to leave, because another transaction held the row, while the row is unchanged and the link has no tie.
     Of several links marked as one pull request whose ties or names say different ones, it writes only the end the hub holds of the pull request they are tied to, on the links that say this one, and nothing where two ties contradict each other.
     Shown as `watch` of `GET /v1/workgroups/{wg}/pr-links`, of the single link read and of the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650); the list and the single read add `untold` (ADR-608, amendment of 2026-12-12)
 - Table: `pr_link_state` (KONZEPT E-101, contracts/changes/PULLS-LINK-STATES.md, hub migration `20261229143000_pr_link_state`)
@@ -2339,7 +2342,7 @@ The backup exports none of them: a restored hub projects its audit again.
     order rule: the rank of `status` (requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4), then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`), then the larger digest with the reason `tie`; a re-run is a new run with a new ID;
     its output texts are no columns; joined to pull requests by `head_sha`; class `projection`, not exported
     `app_id` and `app_slug` are the App the run names, or its suite where the run names no ID (a slug the run names alone is not kept).
-    What would read as the hub's own App is kept so only when neither names another ID or slug: else they are those of the one that does, both NULL where it cannot be read, so the run counts as a check (ADR-3794).
+    What would read as the hub's own App is kept so only when neither names another ID or slug: else they are the slug of the one that does, with its ID only where the two contradict each other, both NULL where it cannot be read, so the run counts as a check (ADR-3794) that no other run of its name replaces and that replaces none.
     Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
     Since ADR-3794 (hub migration `20261228095911_core_run_check`) the partial index `gh_check_run_app_open` (`app_id`, `as_of`) holds the rows not `completed`.
 - Table: `gh_status` **(new, ADR-2032 S4)**
@@ -2608,6 +2611,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
     `heavy` is written no more and a new row has its default, false: no heavy suite runs in the CI (ADR-4554).
     The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow).
+    A check run whose App contradicts itself (ADR-3794) has a row of its own: its `workflow` is `app contradicts itself: ` with its GitHub ID, from the webhook route and for GitHub's merge commit from the build, and the CI rollup counts it beside the others of its name.
     The CI rollup of `core_pull` and `core_branch` counts the check runs and commit statuses of the head but the hub's own statuses (`agent_hub.pulls.derive`).
     A check suite is named by its app, so the webhook route keeps the suites of one app on one head (one per GitHub Actions workflow) in one row with `workflow` '', the newest suite winning; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
 - Table: `core_review` **(new, ADR-1137)**
@@ -4006,9 +4010,9 @@ And by [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md): `session.hook` and
 `request_nonce_removed` by the owner of their key (`NONCE_ROWS`); `ceremony` for the org's users (without a user:
 its pairing's user or session, the org of its invitation, a platform invitation's hub-wide, else no export) without its
 secrets (zero challenge, zero placeholder `hub_value`, `expires_at` at most the export time); `device_presence` ended at the export at the latest and without
-`inbox_drained` (NULL; a platform device's drained workgroups belong to several orgs, its row is in each of their
-exports, the restore compares them, and the column is read only while a connection lasts), its kept rows without that
-key in `old_values`.
+`inbox_drained` and `reported_states` (NULL; a platform device's drained workgroups and its sessions belong to several orgs, its row is in each of their
+exports, the restore compares them, and the columns are read only while a connection lasts), its kept rows without these
+keys in `old_values`.
 A `row_history` row
 takes its owner from the old row, else from the new one (a confirmed pairing belongs to its new user); `hub` only
 where the trigger names a hub-wide table; a row without any owner is stored with kind `none` and goes into no export

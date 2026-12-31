@@ -323,6 +323,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261230080000_release_gesture)
             ("release_gesture_kept",),
             ("release_gesture_r",),
+            # one valid release text rolls a merge out, also when the previous hub code writes it (follow-up of
+            # #4464, migration 20261230215000_release_request_one_rollout)
+            ("release_request_one_rollout",),
+            # a rollout writes no second record of a merge, also when the previous hub code writes it (follow-up of
+            # #4464, migration 20261230215100_merge_request_one_rollout_record)
+            ("merge_request_one_rollout_record",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
@@ -832,6 +838,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "list_total_mark_member",
         "release_gesture_kept",  # migration 20261230080000_release_gesture
         "release_gesture_r",
+        "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
+        "merge_request_one_rollout_record",  # migration 20261230215100_merge_request_one_rollout_record
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

@@ -36,6 +36,7 @@ It amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (addendum of
    After them no further session joins it, and the device is judged by its real room.
 3. **A start that only lacks room goes back to the queue.**
    When a session is still `requested` after 2 minutes and its device has no room for a VM now, the watchdog ends the start `failed` with `capacity_exhausted`, as the device's own refusal, also while no other device has room, and the attempt of a refusal follows.
+   A main session without a prompt gets no such attempt; the platform's own next attempt follows with the same reason, so this start counts as no failure either.
    It goes to a device with room or waits bound to none, and it counts as no start failure.
    One in `vm_assigning` keeps its times and ends `stalled`, a start failure of its device: the device took it up instead of refusing it, and the session's own VM may be what fills the device.
    A session that joins a running VM needs no room, and an older runner may still start what the hub ended: both are judged as before.
