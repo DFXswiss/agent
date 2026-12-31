@@ -428,6 +428,32 @@ def test_the_client_that_made_the_commit_keeps_no_write_beside_a_recovery(key: r
     assert writes(client, REF, MOVED) == ""
 
 
+def test_after_a_refused_recovery_only_the_list_of_open_pull_requests_gives_the_text_back(
+    key: rsa.RSAPrivateKey,
+) -> None:
+    """The client has no ID left. A read of the single pull request gives nothing back; one read of the list of the
+    open pull requests names the pull request of the branch again, and the client writes its text without a new commit.
+    The branch still needs one: the commit from before the recovery never reaches it."""
+    github, client = client_of(key, pending=Runs(OTHER))
+    path = "/repos/DFXswiss/agent"
+    github.answers["GET", f"{path}/pulls/7"] = (200, pull(7), {})
+    with pytest.raises(DfxAppError) as raised:
+        client.recover(ENTERED, 7)
+    assert raised.value.code == "recovery_refused"
+    client.request("GET", f"{path}/pulls/7")
+    assert writes(client, "pulls/7", TEXT) == "body_refused"
+    client.request("GET", f"{path}/pulls")
+    assert [writes(client, "pulls/7", TEXT), writes(client, REF, MOVED)] == ["", "body_refused"]
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", f"{path}/git/refs", json={"ref": "refs/heads/measuring/results", "sha": ENTERED})
+    assert raised.value.code == "body_refused"
+    assert [(sent.method, sent.path) for sent in github.requests()] == [
+        ("GET", f"{path}/pulls/7"),
+        ("GET", f"{path}/pulls"),
+        ("PATCH", f"{path}/pulls/7"),
+    ]
+
+
 def test_a_write_github_refused_ends_the_recovery(key: rsa.RSAPrivateKey) -> None:
     github = taking(502)
     client = fresh(key, github, Runs())

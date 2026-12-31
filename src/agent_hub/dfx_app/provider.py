@@ -1851,7 +1851,8 @@ class RoleView:
 class ScopedClient:
     """The requests of one operation on one repository (module docstring). It holds the key of its token, never the
     token. The key alone says which repository that is, for every path and every renewal of the token; `repo` only names
-    it for a reader, and changing it reaches no other one."""
+    it for a reader, and changing it reaches no other one. The operation is the one the client and its key were made
+    for: it picks the write rules of every request, so `operation` only reads it and takes no other one afterwards."""
 
     def __init__(
         self,
@@ -1862,11 +1863,17 @@ class ScopedClient:
         authorization: Authorization | None,
     ) -> None:
         self._provider = provider
-        self.operation = operation
+        self._operation = operation
         self.repo = repo
         self._key = key
         self._authorization = authorization
         self._results = results.Seen(repo)
+
+    @property
+    def operation(self) -> Operation:
+        """The operation this client was made for. It has no setter: an assignment is refused (`AttributeError`), so
+        no caller picks the write rules of another operation for a client it holds."""
+        return self._operation
 
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
