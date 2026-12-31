@@ -519,7 +519,11 @@ def test_the_chain_of_a_partial_first_page_reads_github_s_id_on_its_own() -> Non
         return graphql.parse_chain(GraphQLAnswer(answer.data, (node, *issues)), (base,))
 
     assert chain() == graphql.Chain(4242, "main", SHA, {base: True})
+    read = chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef")))
+    assert read is not None, "GitHub's ID is read on its own"
+    assert (read.github_id, read.default_branch, read.default_tip, read.compared) == (4242, None, None, {base: None})
     unread = graphql.Chain(4242, None, None, {base: None}, default_read=False)
+    assert read == unread
     assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef"))) == unread
     assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef", "base0"))) == unread
     assert chain(GraphQLIssue("INTERNAL", ())) == unread
