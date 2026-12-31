@@ -233,8 +233,10 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
   - They share one transaction, so an exception takes back every decision in every pass, with only a line in the log.
 - **G7**: Switching off is no clean way back.
   - The setting of the workgroup leaves every enrolled task in the mode, where abandoned jobs are no longer repeated and the guard of open pull requests stays away.
+  - Repaired after this investigation by the job `coordinator.withdraw` ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The way back").
 - **G8**: An open pull request of a closed task in the mode is worked on by nobody.
   - The sweep skips closed tasks, and the guard counts the mode as somebody who works on it.
+  - Repaired after this investigation: the guard counts the mode only while the task is open (the same addendum).
 - **G9**: The step costs too much beside the work of the whole platform.
   - One push to the base decides every pull request of a task once per pull request, inside the workers that build the facts.
   - Closed pull requests are read again in every pass, and the time of a pass is recorded nowhere.
@@ -262,6 +264,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G24**: The reason `person_asked` is shown although a session got the job.
 - **G25**: The head of a fork waits for its checks without a limit or a signal.
 - **G26**: A change of the responsible task starts the state of a pull request anew.
+  - Repaired after this investigation: the new task goes on from the state kept for the same head (the same addendum).
 - **G27**: No alert was found that uses the late and silent steps.
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.
 

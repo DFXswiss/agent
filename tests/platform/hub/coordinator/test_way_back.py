@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -13,7 +14,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.audit.chain import wait_audit_lock
+from agent_hub.audit.chain import try_audit_lock, wait_audit_lock
 from agent_hub.coordinator import machine, routes, store, withdraw
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -246,6 +247,27 @@ def test_a_busy_audit_lock_is_tried_again_and_is_no_failure(
     with transaction(ops.hub.pool) as holder:
         wait_audit_lock(holder)
         assert _withdraw(ops) == 0
+    assert woken == [(withdraw.JOB, withdraw.RETRY_SECONDS)]
+    assert f"task={task} failed" not in caplog.text
+    assert _modes(ops, task) == [("coordinator", "on", "hub")]
+    assert _withdraw(ops) == 1
+
+
+def test_a_mode_s_row_a_decision_holds_is_never_waited_for(
+    ops: Ops, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A decision of the coordinator holds the mode's row and takes the global audit lock at its end. Red on the old
+    state: the withdrawal held the audit lock and the task's row and waited for the mode's row, a deadlock."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    lead(ops.desk, enabled=False)
+    # the holder's transaction ends before the pool waits for its thread, so a withdrawal that waits ends the test too
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction(ops.hub.pool) as holder:
+        assert holder.execute(store.ROW, (UUID(task), store.MODE)).fetchone() is not None  # as `store.step`
+        assert pool.submit(_withdraw, ops).result(timeout=10) == 0
+        try_audit_lock(holder)  # free: the withdrawal ended and kept no lock
     assert woken == [(withdraw.JOB, withdraw.RETRY_SECONDS)]
     assert f"task={task} failed" not in caplog.text
     assert _modes(ops, task) == [("coordinator", "on", "hub")]

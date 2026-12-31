@@ -785,7 +785,9 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
 - **The setting goes off.**
   The job `coordinator.withdraw` switches the mode off for every task of the workgroup the hub switched it on for (way `hub`), with the reason `hub_leads_off` and the hub as actor.
   The `PUT` wakes it after its commit, so the request itself never waits for the tasks; the interval of 60 seconds is the safety net.
-  Each task has a transaction of its own and is read again under its lock, one whose row or whose audit lock is held is tried again after a second, and one that fails holds up no other.
+  Each task has a transaction of its own and is read again under its lock, and one that fails holds up no other.
+  The transaction only tries the audit lock, the task's row and the mode's row; while another transaction holds one of them, the task is tried again after a second.
+  It never waits for the mode's row, because a decision of the coordinator holds that row and waits for the audit lock at its end.
   A mode a person chose stays on, and so does every mode of another workgroup.
   Closed tasks are withdrawn too, so none comes back in the mode when it is opened again.
 - **On again.**

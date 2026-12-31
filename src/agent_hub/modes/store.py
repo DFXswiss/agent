@@ -115,9 +115,9 @@ def _current(connection: Connection, task_id: UUID, name: str) -> dict[str, Any]
 
 
 def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) -> Jsonb | None:
-    """The driver state a mode that goes on starts from: none, but for the mode `coordinator` whose end was the hub's own
-    (`ENDED_BY_HUB`) the kept one, without the jobs no session got (`agent_hub.coordinator.store.resumed`). The caller
-    holds the mode's row (`_current`)."""
+    """The driver state a mode that goes on starts from: none, but for the mode `coordinator` whose end was the hub's
+    own (`ENDED_BY_HUB`) the kept one, without the jobs no session got (`agent_hub.coordinator.store.resumed`). The
+    caller holds the mode's row (`_current`)."""
     if name != COORDINATOR:
         return None
     row = connection.execute(

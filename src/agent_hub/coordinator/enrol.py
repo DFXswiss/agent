@@ -29,7 +29,9 @@ actor, and the task's devices are told as for every other change of a mode (`mod
 tasks per pass, each in a transaction of its own that only tries the global audit lock and the task's row (`FOR NO KEY
 UPDATE NOWAIT`) and reads the pull request again under them: no request waits for this job (ADR-1191 section 3). While
 another transaction holds either lock, or when the switch fails, the task is left for the next pass; the failure is
-logged with the task's ID. A task the hub took back goes on from its kept driver state (`modes.switch_on`).
+logged with the task's ID. A task the hub took back goes on from its kept driver state (`modes.switch_on`), whose lock
+of the mode's row waits for nobody either: only a row that is on is held without the audit lock (`store.ROW`), and under
+the two locks this row is off or missing.
 """
 
 from __future__ import annotations

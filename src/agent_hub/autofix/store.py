@@ -26,9 +26,10 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     any order, with the install link as its step (`blocked.step`);
   - while the hub leads the pull requests of a workgroup (`agent_hub.coordinator.hubleads`), one whose conflict its
     coordinator orders for a task of it, the responsible one or, once that one is closed or out of the mode, another
-    task in the mode: no order here and no `no_task`, since the coordinator orders the base merge at once (`_led`); one the coordinator drives but gives no conflict job (a head without a change, or a question to the
-    person that a conflict does not end) is ordered here as before; a conflict the coordinator ordered on this very
-    head while the hub led gets no order here either once the setting is off, and every new one is ordered here;
+    task in the mode: no order here and no `no_task`, since the coordinator orders the base merge at once (`_led`); one
+    the coordinator drives but gives no conflict job (a head without a change, or a question to the person that a
+    conflict does not end) is ordered here as before; a conflict the coordinator ordered on this very head while the
+    hub led gets no order here either once the setting is off, and every new one is ordered here;
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)

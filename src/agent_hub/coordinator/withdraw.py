@@ -18,9 +18,11 @@ With the mode off
 `PUT /v1/workgroups/{wg}/hub-leads` wakes the job after its commit (`agent_hub.coordinator.routes`), so no request waits
 for the tasks. The pass every `INTERVAL_SECONDS` is the safety net: for a wake a restart of the hub lost, and for a task
 `enrol` took in the moment the setting went off. A pass decides each task once, read in pages of `PAGE`, each in a
-transaction of its own that only tries the global audit lock and the task's row and reads the setting again under them
-(ADR-1191 section 3). A task is tried again after `RETRY_SECONDS` when another transaction holds either lock; one whose
-switch fails is logged with its ID and left for the next pass.
+transaction of its own that only tries the global audit lock, the task's row and the mode's row, in this order, and
+reads the setting again under them (ADR-1191 section 3). It waits for none of them: a decision of the coordinator
+(`store.step`) holds the mode's row and waits for the audit lock at its end, so a wait for that row under the audit lock
+would be a deadlock. A task is tried again after `RETRY_SECONDS` when another transaction holds one of the three; one
+whose switch fails is logged with its ID and left for the next pass.
 """
 
 from __future__ import annotations
@@ -53,8 +55,9 @@ _ENROLLED = (
 )
 """The tasks the hub enrolled whose workgroup it does not lead (module docstring)."""
 _PAGE = _ENROLLED + " AND tm.task_id > %(after)s ORDER BY tm.task_id LIMIT %(limit)s"
-_ONE = _ENROLLED + " AND tm.task_id = %(task)s"
-_OF = {"mode": store.MODE, "way": modes.HUB_WAY}
+_ONE = _ENROLLED + " AND tm.task_id = %(task)s FOR UPDATE OF tm NOWAIT"
+"""One of them with the mode's row held, never waited for (module docstring): `modes.switch_off` locks it again."""
+_OF= {"mode": store.MODE, "way": modes.HUB_WAY}
 
 
 def _switch_off(context: Any, task_id: UUID, effects: Effects) -> bool:
@@ -87,7 +90,7 @@ def run(context: Any) -> int:
         effects = Effects()
         try:
             switched = _switch_off(context, task_id, effects)
-        except (AuditHeld, psycopg.errors.LockNotAvailable):  # another transaction holds the audit lock or the task
+        except (AuditHeld, psycopg.errors.LockNotAvailable):  # another transaction holds one of the three locks
             held = True
             continue
         except Exception:  # one task's failure is logged with its ID and never stops the others

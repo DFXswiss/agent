@@ -782,8 +782,9 @@ def test_the_way_back_stays_below_100_ms(
     """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task
     (`coordinator.withdraw`), the states other tasks keep and whether one is still awaited (`store._elsewhere`,
     `store._awaited`), whether the hub stopped leading a pull request (`openpulls.store._left_by_hub`), and whether it
-    leads it for another task (`openpulls.store._held`), each in every one of `CALLS` calls: beside `ENROLLED` tasks of workgroups that
-    lead, each with a driver state of `KEPT` other pull requests, `JOBS` of them with the measured pull request too."""
+    leads it for another task (`openpulls.store._held`), each in every one of `CALLS` calls: beside `ENROLLED` tasks of
+    workgroups that lead, each with a driver state of `KEPT` other pull requests, `JOBS` of them with the measured pull
+    request too."""
     task, _session_id = ops.session()
     repo = _pull(ops, task)
     kept = {store.key_of(REPO, 100 + n): {"repo": REPO, "number": 100 + n, "head": f"{n:040x}"} for n in range(KEPT)}
