@@ -2290,6 +2290,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
    No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.
+   Nor does a restarted controller follow a draft that lost the label `ci` for a queued check which only such a start ordered (`Controller.poll_only`): it waits in the ledger until the poll follows the head.
    While the poll does not follow the head by itself the start stays open, and the hub shows `head_not_synced` (`Controller._start_lacks`).
    On a followed head its check causes the fetch of the archive that every queued check causes, and no other (the table of every call is in ADR-4463).
    The ledger keeps for each ordered check the workgroup it was ordered for (`Controller.bearers`), and that check alone waits (`owner`) while the head is attributed to another.

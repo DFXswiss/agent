@@ -581,6 +581,38 @@ def test_the_check_of_such_a_start_waits_in_the_ledger_until_the_poll_follows_th
     assert sorted(name for _number, _sha, name in _started(link)) == ["lint", "unit"]
 
 
+@pytest.mark.parametrize("ordinary", [False, True], ids=["such a start alone", "an ordinary one as well"])
+@pytest.mark.parametrize("at_once", [False, True], ids=["queued before", "queued with the start"])
+def test_a_check_the_label_queued_follows_no_draft_for_such_a_start_after_a_restart(
+    tmp_path: Path, at_once: bool, ordinary: bool
+) -> None:
+    """The label `ci` queued the check, which waits for the Review 1, and such a start names it. The label goes and the
+    controller restarts: only an ordinary start of the check is a reason to follow the draft again and read GitHub."""
+    # `at_once`: the poll follows the draft already, so the poll that sees the label has the start's order as well
+    control, link, github, clock, _logs = _followed(tmp_path, reviewed=False) if at_once else _setup(tmp_path)
+    link.first[SHA] = False
+    labelled = replace(DRAFT, labels=("ci",))
+    github.open = [labelled]
+    if not at_once:
+        _ticks(control, clock, 2)
+    link.hub.starts[OTHER], link.beyond = outside_start(OTHER), {OTHER}
+    _ticks(control, clock, 4)
+    assert (link.hub.ended[OTHER][0], control.poll_only[KEY].light) == ("taken", {"lint"})
+    if ordinary:
+        link.hub.starts[START] = start(checks=("lint",))
+        _ticks(control, clock, 3)
+        assert (link.hub.ended[START][0], control.poll_only[KEY].light) == ("taken", set())
+    github.open = [DRAFT]
+    _ticks(control, clock, 2)
+    counted = Counted(github)
+    control, clock = _restarted(tmp_path, link, counted)
+    _ticks(control, clock, 6)
+    assert (KEY in control.heads, "definition" in counted.reads, _started(link)) == (ordinary, ordinary, [])
+    link.first[SHA], github.open = True, [labelled]
+    _ticks(control, clock, 4)
+    assert sorted(name for _number, _sha, name in _started(link)) == ["lint", "unit"]
+
+
 def test_an_admins_start_in_a_core_repository_needs_no_comparison_of_the_workgroup(tmp_path: Path) -> None:
     """The hub judged the workgroup itself, as for every member's start there, and says that it did (`outside`)."""
     control, link, _github, clock, _logs = _followed(tmp_path)
@@ -612,11 +644,13 @@ def test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workg
 
 
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:
-    kept = controller_module.PollOnly(SHA, {"lint", "!unit"}, {"lint"})
+    kept = controller_module.PollOnly(SHA, {"lint", "!unit"}, {"lint"}, {"unit"})
     assert controller_module.poll_only_of(kept.entry(KEY)) == (KEY, kept)
+    before = {name: part for name, part in kept.entry(KEY).items() if name != "light"}
+    assert controller_module.poll_only_of(before) == (KEY, replace(kept, light=set()))
     # an older controller kept "every heavy check" beside them, which orders nothing any more
     older = {**kept.entry(KEY), "orders": ["*", "!unit", "lint"]}
     assert controller_module.poll_only_of(older) == (KEY, kept)
-    for broken in ({"sha": "x"}, {"orders": "lint"}, {"orders": ["!!"]}, {"runs": "lint"}, {"repo": 7}):
+    for broken in ({"sha": "x"}, {"orders": "lint"}, {"orders": ["!!"]}, {"runs": "lint"}, {"light": 7}, {"repo": 7}):
         assert controller_module.poll_only_of({**kept.entry(KEY), **broken}) is None
     assert controller_module.poll_only_of("x") is None
