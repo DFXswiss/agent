@@ -190,6 +190,44 @@ These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) 
 - They count in the situation `stuck` and in the overview of the tasks without an agent, never in `result`.
 - They start no notification, and a hosted orchestrator hears of the end of the turn once: a device that proves nothing is the usual case until it is updated, so each resting task would tell its owner a second time.
 
+### 9. Everything that keeps a finished task open
+
+The words are those the rules return (`agent_hub.tasks.delivered.held`, `agent_hub.tasks.completion.waits`, `pending`); a rule that finds none of them closes the task.
+"No limit" says that no time ends the reason: the task stays open, visible in the overview, until what the third column names happens.
+For every row a person can close the task at once, and the close by the hub follows within about a minute after the reason ended (after an urgency hold, whose end is no event, within an hour).
+
+| What keeps it open | Holds | Who ends it, and after what time |
+|---|---|---|
+| The quiet time | the delivered result | time, 15 minutes after the end of the turn |
+| A prompt that is not delivered | every rule | the device, once it hands it over; no limit while the device is away |
+| An operation under way | every rule | the machine that runs it. The hub ends one nobody decided after 10 minutes and one nobody began after 30 minutes; one that is `executing` has no limit here, also one of an ended session |
+| A session that runs or starts, subagents included | every rule | the session itself, or the start's own time limits |
+| A refusal of the model provider | every rule | the retry the platform makes, or a prompt of a person once it gave up; no limit |
+| Model quota, the urgency rule | every rule | the quota's reset or the end of the hold; no limit here |
+| A silent device | every rule | the return of the device; a retired one never returns, so a person closes the task |
+| A question, an approval, a refused operation or another record that needs a person | delivered result, ended pull requests | the person; no limit |
+| `ended_early`: the turn stopped before its work was finished | delivered result, ended pull requests | the next turn, or the check's decision that the end was legitimate; no limit |
+| `end_unchecked`: nobody checked the end of the turn | the delivered result | the next checked turn; no limit |
+| `result_unread`: the agent has not read what its turn left at work | delivered result, ended pull requests | the wake and its turn, at the latest 75 minutes after the operation or the subagent ended |
+| `pull_missing` | every later close | a pull request of the task; no limit |
+| `terminal_open` | every later close | the person who closes the terminal; no limit |
+| `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
+| `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
+| `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the VM exists |
+| `files_unknown`, a live subagent | every later close | the end of the subagent: `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
+| `files_unknown`, the device cannot say: an older runner or guest, a guest without the export route, a conversation and a workspace that both cannot be read, a VM that is gone before it answered | every later close | the next turn on an updated device; no limit |
+| An open to-do | every rule | the task, woken for it at most twice for one input of a person; then `pulls_unfinished` shows it to people, no limit |
+| An open pull request, or one whose link is not known yet | every rule | its merge or its close, and the report of its link; no limit |
+| An obligation of a merge | every rule | the review or the fix it asks for; no limit |
+| Review facts of a merge | every rule | the hub's own clean facts (section 1), else the report of a device; no limit |
+| Somebody reopened the task | delivered result, ended pull requests | the next turn that ends normally; for the ended pull requests also a new outcome; no limit |
+| A person stopped the session or interrupted the turn, the turn was cut, or it gave no answer | the delivered result | the next turn that ends normally; no limit |
+| A session that never worked, or a main session that ended | the delivered result | a prompt; no limit |
+| A working mode but `auto_merge`, a hosted orchestrator, a process analysis | the delivered result | the end of the mode or of the analysis; an orchestrator's task is not meant to end |
+
+- "Every later close" are the three rules of section 8; the booking of the agent's own report at the end of its turn asks none of these questions.
+- The rows with no limit are meant so: the hub has no proof there, and a guess could lose work or answer for a person.
+
 ## Consequences
 
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
