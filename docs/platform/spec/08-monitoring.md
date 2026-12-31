@@ -1590,7 +1590,10 @@ A change the hub learns of wakes the collection after its own commit, so it reac
 - a device whose newest sample says for the first time that it is not reachable, or that it is again (the signal `device.reachable`)
 - an operator's change of a device and an enrolment
 - a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction on the channel `hub_job_wake` (`agent_hub.stream.bus.wake_job`)
-- another number of waiting subscriptions: a stored report of what the organization's subscription needs, of its reading or of a failed measurement, the failure the hub names when no device reported in time, a block by the provider and its end, a written record or use, an entry of a log and a decision about the access of sessions each wake the count `health.subscription_state` (`agent_hub.health.signals`), and a new number wakes the collection
+- another number of waiting subscriptions: each of these wakes the count `health.subscription_state` (`agent_hub.health.signals`), and a new number wakes the collection
+  - a stored report of what the organization's subscription needs, of its reading or of a failed measurement, and the failure the hub names when no device reported in time
+  - a block by the provider and its end
+  - a written record or use, an entry of a log and a decision about the access of sessions
 
 Wakes that follow each other closely are one pass: two passes of the count, and two of the collection, begin at least 0.4 seconds apart.
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
