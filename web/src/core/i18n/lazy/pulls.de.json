@@ -562,6 +562,7 @@
   "every.work.step.not_led": "Der Hub führt ihn für seinen Task nicht",
   "every.work.step.not_seen": "Der Hub hat ihn noch nicht entschieden",
   "every.work.step.head_unread": "Der nächste Blick des Hubs auf den neuen Head",
+  "every.work.step.step_failed": "Der Hub kann nicht entscheiden, versucht es weiter",
   "every.work.step.unknown": "Ein Schritt, den diese Seite nicht kennt",
   "every.work.code.copy": "Den Code des Schritts kopieren",
   "every.work.code.copied": "Code kopiert",
