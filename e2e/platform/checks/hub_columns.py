@@ -930,7 +930,7 @@ measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
   beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear text_again_at:time
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
-  device_cores:number total_vms:number total_cores:number renew_hours:number
+  device_cores:number total_vms:number total_cores:number renew_hours:number given_up:clear
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
   fetched_at:time
 merge_freeze: corepulls | org_id:uuid frozen:flag set_by:uuid set_at:time revision:number

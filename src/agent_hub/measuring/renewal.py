@@ -15,7 +15,8 @@
 - A row gets `TRIES` runs per expiry at most, `RETRY` apart. The hub counts them from the runs it keeps: those of this
   job that measured the row and began after the result the list still has. So a new result begins a new count, and no
   counter can be lost or drift. After the last one, or when a person stopped one, the hub starts no further run for that
-  row, and `given_up` names it with the reason of the last run.
+  row, and `given_up` names it with the reason of the last run. Each pass stores these rows as the page shows them
+  (`hub.measuring_setting.given_up`), so that a request only reads them (E-101).
 - One pass looks at a repository in one transaction, which holds the lock of its starts (`store.lock`) before it reads
   anything. So two hubs at the same time start one run, and one that ends in between leaves either a planned run with
   its audit row or nothing.
@@ -30,6 +31,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
+
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
@@ -178,6 +181,26 @@ def given_up(connection: store.Connection, org_id: UUID, lead: timedelta, now: d
     return [row for row in found if row.spent and not row.open(now) and row.due_at <= now + lead]
 
 
+def _keep(connection: store.Connection, org_id: UUID, now: datetime) -> None:
+    """Store the rows given up as the page shows them; an unchanged answer writes nothing."""
+    setting = settings.read(connection, org_id)
+    if setting is None:
+        return
+    lost = given_up(connection, org_id, setting.lead, now)
+    answer = Jsonb({"total": len(lost), "rows": [row.described for row in lost[:SHOWN]]})
+    connection.execute(
+        "UPDATE hub.measuring_setting SET given_up = %(answer)s"
+        " WHERE org_id = %(org)s AND given_up IS DISTINCT FROM %(answer)s",
+        {"org": org_id, "answer": answer},
+    )
+
+
+def shown(connection: store.Connection, org_id: UUID) -> dict[str, Any]:
+    """The rows given up as the last pass stored them, none before the first one and without a setting."""
+    row = connection.execute("SELECT given_up FROM hub.measuring_setting WHERE org_id = %s", (org_id,)).fetchone()
+    return {"total": 0, "rows": []} if row is None or row[0] is None else dict(row[0])
+
+
 def _next_night(now: datetime) -> datetime:
     """When the window of the next night begins."""
     local = now.astimezone(night.ZONE)
@@ -260,12 +283,14 @@ def _renew(connection: store.Connection, org_id: UUID, repo_id: UUID, now: datet
 
 
 def renew_waiting(context: Any) -> int:
-    """The job `measuring.renew`: the number of runs it started, each repository in a transaction of its own."""
+    """The job `measuring.renew`: the number of runs it started, each repository in a transaction of its own; then it
+    stores the rows given up of every organization with a setting."""
     if context.config.features.environment != night.ENVIRONMENT:
         return 0
     now = context.clock()
     with transaction(context.pool) as connection:
         measured = plan.measured(connection)
+        orgs = connection.execute("SELECT org_id FROM hub.measuring_setting ORDER BY org_id").fetchall()
     count = 0
     for org_id, repo_id in measured:
         try:
@@ -273,4 +298,10 @@ def renew_waiting(context: Any) -> int:
                 count += _renew(connection, org_id, repo_id, now)
         except Exception:  # the other repositories renew their rows all the same
             LOG.exception("measuring.renew repository=%s: no run started", repo_id)
+    for (org_id,) in orgs:
+        try:
+            with transaction(context.pool) as connection:
+                _keep(connection, org_id, now)
+        except Exception:  # the page keeps the rows of the pass before, and the next pass stores them again
+            LOG.exception("measuring.renew organization=%s: the rows given up are not stored", org_id)
     return count

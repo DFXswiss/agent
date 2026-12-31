@@ -6399,7 +6399,7 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
     The answer also has `nights:[{id, repo, alias, night, reason}]` and `next_nights_before`: the nights that passed without a run of a measured repository, ten per page, the newest first; `nights_before` is the `next_nights_before` of the page before;
     `nights_sort` is `newest` (as without it) or `oldest`, the order of the nights and of their pages, any other value `400 request_invalid`;
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
-    `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason}]}` are the rows of develop within the lead time, or too old already, that the hub starts no further run for: how many, and the ten that are too old first; `due_at` is when the row is too old;
+    `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason}]}` are the rows of develop within the lead time, or too old already, that the hub starts no further run for, as the last pass of `measuring.renew` stored them: how many, and the ten that are too old first; `due_at` is when the row is too old;
     `reason` is why the last run did not renew it: `no_room`, `too_late`, `not_finished`, `not_entered`, `not_merged`, `pull_closed`, `not_taken`, `stopped`, or the reason of the run or of its VM (ADR-2852, "The renewal between the nights")
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`

@@ -160,7 +160,7 @@ async def get_runs(
     nights_before: str | None = None,
     nights_sort: str | None = None,
 ) -> dict[str, Any]:
-    user, org_id, now = cast(UUID, principal.principal_id), path_id(org), context.clock()
+    user, org_id = cast(UUID, principal.principal_id), path_id(org)
     run, night = _cursor("before", before), _cursor("nights_before", nights_before)
     if nights_sort is not None and nights_sort not in views.SORTS:
         raise HubError("request_invalid", detail={"pointers": ["/nights_sort"]})
@@ -171,14 +171,12 @@ async def get_runs(
         nights, earlier = read.nights(connection, org_id, night, oldest=nights_sort == views.OLDEST)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
         setting = settings.read(connection, org_id)
-        # without a setting no run starts, so none was tried
-        lost = [] if setting is None else renewal.given_up(connection, org_id, setting.lead, now)
         return {
             "runs": runs,
             "next_before": following,
             "nights": nights,
             "next_nights_before": earlier,
-            "given_up": {"total": len(lost), "rows": [row.described for row in lost[: renewal.SHOWN]]},
+            "given_up": renewal.shown(connection, org_id),
             "repositories": measured,
             "setting": None if setting is None else setting.described,
         }

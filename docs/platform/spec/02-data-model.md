@@ -1894,6 +1894,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
   - Bounds: `device_vms` DEFAULT 2 (1-4), `device_cores` DEFAULT 4 (1-6), `total_vms` DEFAULT 8 (1-32), `total_cores` DEFAULT 24 (16-64 since `20261230130300_measuring_bounds_hold`, 1-64 before): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all for the organization (spec 16 §18.1b).
   - Renewal (since `20261231184500_measuring_renewal`): `renew_hours` DEFAULT 12 (4-48), how many hours before a row of develop is too old the hub renews it.
+    `given_up` jsonb NULL, no setting: the rows the hub starts no further run for, `{total, rows}` as `GET /v1/orgs/{org}/measuring-runs` answers them, written by the job `measuring.renew` when it changed; null before its first pass.
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
 - Table: `measuring_night` (migration `20261230102058_measuring_nights`; `left_at` since `20261230123852_measuring_night_left`)
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL, `left_at` timestamptz NULL

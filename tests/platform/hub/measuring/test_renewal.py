@@ -247,7 +247,7 @@ def test_a_run_a_person_stopped_is_not_repeated(desk: Desk, seed: Seed, core: st
 
 
 def test_the_page_names_the_rows_given_up_with_the_reason(desk: Desk, seed: Seed) -> None:
-    """At the time of the hub's clock, as the route reads them."""
+    """The job stores them when they change, and the route only reads what it stored."""
     now = desk.hub.clock()
     [found] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE full_name = %s", CORE)
     for number in range(renewal.SHOWN + 2):
@@ -256,7 +256,13 @@ def test_the_page_names_the_rows_given_up_with_the_reason(desk: Desk, seed: Seed
     for hours in (6, 4, 2):
         assert renewed(desk, now - hours * HOUR) == 1
         fail(seed, now - (hours - 0.5) * HOUR, rules.TOO_LATE)
+    assert listed(desk)["given_up"]["total"] == 0  # no pass has looked since the last run failed
+    assert renewed(desk, now) == 0
+    stored = desk.fleet.rows("SELECT given_up, xmin::text FROM hub.measuring_setting")
+    assert renewed(desk, now) == 0
+    assert desk.fleet.rows("SELECT given_up, xmin::text FROM hub.measuring_setting") == stored  # nothing written again
     shown = listed(desk)["given_up"]
+    assert shown == stored[0][0]
     assert (shown["total"], [one["entry"] for one in shown["rows"]]) == (12, [f"old/{n:02}" for n in range(10)])
     assert shown["rows"][0] == {
         "repo": CORE,
@@ -267,8 +273,29 @@ def test_the_page_names_the_rows_given_up_with_the_reason(desk: Desk, seed: Seed
         "tries": 3,
         "reason": "too_late",
     }
+    fresh = "UPDATE hub.core_list_row SET at = %(at)s WHERE entry LIKE 'old/%%' AND entry <> 'old/11'"
+    seed.run(fresh, {"at": now})
+    assert renewed(desk, now) == 0
+    assert [one["entry"] for one in listed(desk)["given_up"]["rows"]] == ["old/11"]
     seed.run("UPDATE hub.measuring_setting SET org_id = gen_random_uuid()", {})  # another organization's
-    assert listed(desk)["given_up"]["total"] == 0
+    assert listed(desk)["given_up"] == {"total": 0, "rows": []}
+
+
+def test_rows_given_up_that_cannot_be_stored_hold_no_run(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(*_given: Any) -> None:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(renewal, "given_up", fails)
+    assert renewed(desk) == 1
+    assert listed(desk)["given_up"] == {"total": 0, "rows": []}
+
+
+def test_a_setting_that_went_meanwhile_stores_nothing(desk: Desk, seed: Seed) -> None:
+    with transaction(desk.hub.pool) as connection:
+        renewal._keep(connection, UUID(uuid7()), NOON)
+        assert connection.execute("SELECT count(given_up) FROM hub.measuring_setting").fetchone() == (0,)
 
 
 def test_a_row_without_a_result_or_a_red_one_starts_nothing(desk: Desk, seed: Seed, core: str) -> None:

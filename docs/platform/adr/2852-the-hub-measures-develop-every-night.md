@@ -250,6 +250,8 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   The hub counts them from the runs it keeps, those of this job that measured the row and began after the result develop still has, so no counter can be lost and a new result begins a new count.
   After the third, or when a person stopped one, no further run starts for the row by itself, and the page and `measure list` name it with the reason of the last one (`given_up`).
   A start that cannot begin, because no task is set or the hub does not hold the lists, costs no try.
+- The job stores these rows, how many and the first ten, in `measuring_setting.given_up` when they changed, and a request only reads them ([E-101](../KONZEPT.md#e-101)).
+  So the page names a row at the first pass after its last run ended, at most five minutes later: that pass is what decides that no further run starts.
 - One transaction per repository takes the lock of its starts first and then reads, starts and plans, and writes the audit row `measuring_run.start` with the reason `renewal`.
   So two hubs at once start one run, and a hub that ends in between leaves a planned run with its audit row or nothing.
 - The pull request of the branch `measuring/results` still holds the newest results of its last five whole runs, and the renewals since then beside them: a run of a few rows pushes no row of a night out.
@@ -308,6 +310,7 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
 - **An earlier or a second night**: rows get old at every hour, because pull requests renew them all day, and a night that fails would still leave them to turn red.
 - **A table with the tries of each row**: a second record of what the runs already say, which could differ from them.
+  The stored rows given up are only shown; no start is decided from them.
 - **A whole run instead of the due rows**: hours of test VMs for a handful of rows, by day beside the work of people.
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
