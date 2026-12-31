@@ -27,7 +27,7 @@ one of the organization's own devices, and under these rules:
   in full in all, which no setting has below the largest VM (`settings.LEAST_TOTAL_CORES`).
 - **A device stays for the CI** (`stays` of `_admits`): a VM of the largest size of its device's class takes the whole
   device (`_whole`), at most one at a time. Such a VM, and a large one beside another large one, is placed only while a
-  further online device of the workgroup that runs CI checks and test runs (`_serving`) hosts no large measuring VM.
+  further online device of the workgroup that runs CI checks and test runs (`serving`) hosts no large measuring VM.
 - **A VM the hub gave up counts until it has ended** (`_hosted`): after a stop, and when its device went offline, the
   device ends the VM once it reads its orders again and then writes the `ended` row of the VM (`ci.job`). Until the hub
   holds that row the VM counts as a placed one, at most `rules.SILENT` after its start: no VM lives longer.
@@ -155,8 +155,11 @@ def _whole(cores: int, vm_class: str) -> bool:
     return cores >= vm_size.CLASSES[vm_class].cpus[-1]
 
 
-def _serving(connection: store.Connection, found: Iterable[Any]) -> frozenset[str]:
-    """The online devices among the workgroup's (`found`) that take the CI checks and the test runs the hub places."""
+def serving(
+    connection: store.Connection, found: Iterable[Any], features: tuple[str, ...] = (CI_CHECKS, RUN_PLACED)
+) -> frozenset[str]:
+    """The online devices among the workgroup's (`found`) that announced all of `features`; without them those that take
+    the CI checks and the test runs the hub places."""
     online = [
         candidate.device_id
         for candidate in found
@@ -164,7 +167,7 @@ def _serving(connection: store.Connection, found: Iterable[Any]) -> frozenset[st
     ]
     rows = connection.execute(
         "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND features @> %s::text[]",
-        (online, [CI_CHECKS, RUN_PLACED]),
+        (online, list(features)),
     ).fetchall()
     return frozenset(row[0] for row in rows)
 
@@ -185,9 +188,9 @@ def _admits(
     setting: settings.Setting,
     hosted: Mapping[str, Hosted],
     classes: Mapping[str, str],
-    serving: frozenset[str],
+    stay: frozenset[str],
 ) -> Any:
-    """The rules of the module docstring over the candidates with room; `serving` are the devices of `_serving`."""
+    """The rules of the module docstring over the candidates with room; `stay` are the devices of `serving`."""
     large = {device for device, there in hosted.items() if there.large}
     taken = any(
         _whole(cores, classes[device]) for device, there in hosted.items() if device in classes for cores in there.cores
@@ -197,7 +200,7 @@ def _admits(
         """Whether a device stays for CI checks and test runs beside the job on this one."""
         whole = _whole(job.cores, vm_class)
         alone = not whole and (job.cores <= setting.bounds.device_cores or not large)
-        return not (whole and taken) and (alone or bool(serving - large - {device}))
+        return not (whole and taken) and (alone or bool(stay - large - {device}))
 
     def admitted(candidate: Any) -> bool:
         vm_class = classes.get(candidate.device_id)
@@ -253,11 +256,11 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
     awaited = precedence.held(connection, FEATURE, now)
     classes, left_out = _classes(connection, job.cores)
     found: list[Any] | None = None
-    serving: frozenset[str] = frozenset()
+    stay: frozenset[str] = frozenset()
     if job.cores > setting.bounds.device_cores:  # only such a VM may take a whole device
         # `ranked_device` takes this read over and reads the reservations itself
         found = load.candidates(connection, owner["wg_id"], now, online_seconds, reserved_now=False)
-        serving = _serving(connection, found)
+        stay = serving(connection, found)
     device = ranked_device(
         connection,
         owner["wg_id"],
@@ -268,7 +271,7 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
         # `fresh` are the VMs the capacity does not show yet (`_hosted`): placed `now` for the ranking, so each counts
         placed={ident: [(cores, now) for cores in there.fresh] for ident, there in hosted.items()},
         refused=_held_out(job, now) | left_out | awaited,
-        admits=_admits(job, setting, hosted, classes, serving),
+        admits=_admits(job, setting, hosted, classes, stay),
         found=found,
     )
     return None if device is None else store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))

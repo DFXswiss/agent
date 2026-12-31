@@ -1508,6 +1508,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id"],
     },
+    "measuring_run.standstill": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "not_planned",
+                        "not_published",
+                        "no_task",
+                        "no_device",
+                        "checks_first",
+                        "not_started",
+                        "not_placed",
+                        "unknown",
+                    ],
+                }
+            ],
+            "told": [{"type": "boolean"}],
+        },
+        "required": ["reason", "told"],
+    },
+    "measuring_run.standstill_over": {"properties": {"ended": [{"type": "boolean"}]}, "required": ["ended"]},
     "measuring_run.start": {"properties": {}, "required": []},
     "measuring_run.stop": {"properties": {}, "required": []},
     "measuring_setting.set": {

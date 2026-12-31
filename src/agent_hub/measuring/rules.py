@@ -36,6 +36,10 @@ OFFLINE = timedelta(minutes=15)
 """A device offline this long lost the VM it started, as for a placed CI check (`agent_hub.ciplace.store`)."""
 SILENT = timedelta(hours=2)
 """A VM that has no end this long after its start is lost: a test VM lives at most 90 minutes (ADR-1849)."""
+STANDS = SILENT + NOT_STARTED
+"""A run nothing moved for this long stands still (`agent_hub.measuring.standstill`). Every VM that started ends or is
+lost within `SILENT`, and a device gives a VM it did not start back after `NOT_STARTED`: so while one VM of the
+organization runs after the other, something moves its runs more often than this, however long they take."""
 NO_ROOM = timedelta(hours=12)
 """A job that waited this long ends `unfinished` once no device started a VM of its organization within the same time.
 While others start it only waits for its turn within the bounds (`settings.Bounds`)."""

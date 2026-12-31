@@ -124,6 +124,17 @@ def test_a_second_start_joins_whatever_the_hub_knows_by_now(desk: Desk, seed: Se
     assert start(desk, CORE)["runs"] == [{**first, "joined": True}]
 
 
+def test_a_member_reads_since_when_and_why_a_run_stands_still(desk: Desk, seed: Seed) -> None:
+    [begun] = start(desk, CORE)["runs"]
+    assert listed(desk)["runs"][0]["stands"] is None
+    kept = "UPDATE hub.measuring_run SET stands_since = created_at, stands_at = created_at, stands_why = %(why)s"
+    seed.run(kept, {"why": "not_planned"})
+    [run] = listed(desk)["runs"]
+    assert run["stands"] == {"since": run["created_at"], "at": run["created_at"], "reason": "not_planned"}
+    stop(desk, begun["id"])
+    assert listed(desk)["runs"][0]["stands"] is None
+
+
 def test_a_run_keeps_the_heads_of_the_repositories_beside_it(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:

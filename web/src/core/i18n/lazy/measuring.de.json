@@ -92,5 +92,15 @@
   "filter.state": "Status",
   "code": "Code anzeigen",
   "setting.no-task": "Diese Aufgabe gibt es in der Organisation nicht, oder sie hat noch keine Sitzung.",
-  "reason.github": "Der Pull Request mit den Werten konnte auf GitHub nicht geschrieben werden."
+  "reason.github": "Der Pull Request mit den Werten konnte auf GitHub nicht geschrieben werden.",
+  "stands.since": "Kein Fortschritt seit",
+  "stands.reason.not_planned": "Der Hub hat die VMs nicht geplant.",
+  "stands.reason.not_published": "Der Hub konnte den Pull Request noch nicht schreiben.",
+  "stands.reason.no_task": "Die Aufgabe, zu der die VMs gehören, ist nicht genannt, oder sie hat keine Sitzung.",
+  "stands.reason.no_device": "Kein Gerät, das online ist, nimmt VMs der Messläufe.",
+  "stands.reason.checks_first": "Auf jedem Gerät gehen wartende Prüfungen von Pull Requests oder Testläufe vor.",
+  "stands.reason.not_started": "Geräte haben die VMs zurückgegeben, ohne sie zu starten.",
+  "stands.reason.not_placed": "Geräte sind online, aber der Hub hat keine VM auf sie gelegt.",
+  "stands.reason.unknown": "Der Hub konnte den Grund nicht feststellen.",
+  "stands.reason.other": "Der Grund hat auf dieser Seite keinen Satz."
 }
