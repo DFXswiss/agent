@@ -667,7 +667,7 @@ core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sh
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
-  entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:number
+  entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
   pulls_unnamed:number
 core_branch_rule: corepulls | org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
   carriers:clear stuck_minutes:number set_at:time

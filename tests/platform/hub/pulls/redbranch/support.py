@@ -106,7 +106,8 @@ class World:
         self.writer.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, status, linked_numbers,"
             " fact_digest, seq, as_of, written_at, source, owner) VALUES (5, %s, %s, 1, %s, '{}', sha256('f'), 1, %s,"
-            " %s, 'delivery', 'invented-org') ON CONFLICT (id, attempt) DO UPDATE SET status = EXCLUDED.status",
+            " %s, 'delivery', 'invented-org') ON CONFLICT (id, attempt, owner)"
+            " DO UPDATE SET status = EXCLUDED.status",
             (GITHUB_ID, sha(head), status, self.clock(), self.clock()),
         )
 

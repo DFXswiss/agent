@@ -155,7 +155,11 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "done_pull_id",
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
+        # Also the numbers of the pull requests merged before a listed branch of a core repository turned red, in the
+        # clear like `core_pull` (`hub.core_branch_red_cause`, ADR-4679, migration 20261231070500_core_branch_red)
         "pulls",
+        # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
+        "pulls_unnamed",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
