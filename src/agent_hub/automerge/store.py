@@ -661,7 +661,9 @@ def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
 
 def view(link: Link) -> dict[str, Any]:
     """The `auto_merge` of a link answer (`api/objects.json#/$defs/pr_link_auto_merge`, module docstring)."""
-    state = link.state
+    # the hub stopped an older head: nothing of that state says anything about the present one (`Link.done`), which
+    # waits for its first decision
+    state = None if link.moved else link.state
     shown: dict[str, Any] = {
         "state": None if state is None else state.state,
         "reason": None if state is None else state.reason,
@@ -676,7 +678,7 @@ def view(link: Link) -> dict[str, Any]:
     elif gone and (state is None or state.state != MERGED):
         shown = {"state": None, "reason": None, "detail": None}
     elif link.candidate:
-        # before the hub's first decision of the link: no report has reached it yet
+        # before the hub's first decision of the link or of its new head: no report has reached it yet
         shown = {"state": WAITING, "reason": "not_read_yet", "detail": None} if state is None else shown
     elif not link.done:  # wanted, task open, not ended (above) and no candidate: the workgroup holds it (`blocker`)
         shown = {"state": WAITING, "reason": link.blocker, "detail": None}
