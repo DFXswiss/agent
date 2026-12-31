@@ -535,3 +535,4 @@ def test_the_jobs_run_beside_the_core_reader() -> None:
     assert named["pulls.covered_read"].interval_seconds == reader.PASS_SECONDS
     assert named[created.JOB].interval_seconds == created.PASS_SECONDS
     assert named[created.JOB].wakeable
+    assert named[created.READ_JOB].wakeable

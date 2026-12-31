@@ -9,38 +9,48 @@ in the clear by one of two tables: its tag is named by the device (`hub.pr_link_
 registered with its head (`hub.pull_record_pull`). A name a member gives proves no creation. One whose repository no
 device named is an opaque tag to the hub and cannot be kept.
 
-The job `pulls.covered_created` (`run_job`) runs when such a row was registered (`wake`), and every `PASS_SECONDS` as
-the safety net:
+The job `pulls.covered_created` (`run_job`) begins by the event (`wake`): such a row was registered, a link's outcome
+was stored, or the hub can no longer read a repository. Every `PASS_SECONDS` it also runs as the safety net, and what
+such a pass takes in or ends without a wake is logged as a loss of the event path (`LOST_METRIC`), except what the first
+walk after a start of the hub finds.
 
 1. **Take in** (`_take`): it walks over both tables from the oldest row on, `BATCH` rows a statement, so the pull
    requests from before this job are taken in too; at the end it stays `OVERLAP` behind the present, for a registration
    that committed late. A new row says what the hub knows without GitHub: repository, number, the task and, where it is
-   registered, the head. Its `updated_at` is the epoch, so every answer of GitHub is newer, and it is due at once. One
-   the platform already knows as ended is left out.
+   registered, the head. Its `updated_at` is the epoch, so every answer of GitHub is newer, and it is due at once: the
+   reader's job is woken for it. One the platform already knows as ended, with no link that goes on, is left out.
 2. **Its repository** gets a row of `hub.covered_repo`. Without an owner webhook it is `only_created`: the hub reads
-   the platform's own pull requests one by one (`mark`) and never lists the others.
+   the platform's own pull requests one by one (`mark`) and never lists the others. The hub reads only for the
+   organization of its own installation; in any other one the repository is `not_installed`.
 3. **Never ready by an old answer** (`UNREADY`): where the hub cannot read the repository, or its newest answer is too
    old, the stored merge state is not current.
-4. **Ended elsewhere** (`ENDED`): in a repository the hub cannot read, the end a device reported of the link counts.
+4. **Ended elsewhere** (`ENDED`): in a repository the hub cannot read, the end a device reported of the link counts,
+   once no link of the pull request goes on.
 5. A repository whose last such pull request ended is `retired` (`RETIRED`).
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import wake as wake_job
 from agent_hub.pulls.covered import store
 from agent_hub.pulls.sync import new_id
 
+LOG = logging.getLogger("agent_hub.pulls")
 JOB = "pulls.covered_created"
+READ_JOB = "pulls.covered_read"
+"""The job of the reader (`agent_hub.pulls.covered.reader`), which reads a new row at once."""
+LOST_METRIC = "pulls_covered_created_lost"
 PASS_SECONDS = 5.0
 ROLES = frozenset({"created", "adopted"})
 """The involvement roles that say that the platform created the pull request (module docstring)."""
@@ -57,6 +67,8 @@ UNREAD = "unknown"
 """What a row says that GitHub was never asked for."""
 STALE_SECONDS = 600
 """An answer older than this, or than twice the repository's interval, makes no pull request ready."""
+READING_SECONDS = 30
+"""A read GitHub was asked for longer ago than this has ended (`reader.PASS_LIMIT_SECONDS`)."""
 
 INVOLVED: LiteralString = (
     "WITH part AS MATERIALIZED (SELECT i.created_at, i.id, i.wg_id, i.epoch, i.tag, i.at, i.session_id"
@@ -90,16 +102,18 @@ KNOWN: LiteralString = (
     " WHERE (p.id IS NULL OR NOT p.platform OR (p.state = 'open' AND c.state = 'retired'))"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = v.org_id AND r.unlisted_at IS NULL"
     " AND (r.full_name = v.repo OR r.github_id = o.github_id))"
-    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_pull e JOIN hub.pr_link l ON l.wg_id = e.wg_id AND l.epoch = e.epoch"
-    " AND l.tag = e.tag WHERE e.repo = v.repo AND e.number = v.number AND e.org_id = v.org_id"
-    " AND (l.outcome IS NOT NULL OR e.state IN ('merged', 'closed')))"
+    " AND NOT coalesce((SELECT bool_and(l.outcome IS NOT NULL OR coalesce(e.state IN ('merged', 'closed'), false))"
+    " FROM hub.pr_link_pull e JOIN hub.pr_link l ON l.wg_id = e.wg_id AND l.epoch = e.epoch AND l.tag = e.tag"
+    " WHERE e.repo = v.repo AND e.number = v.number AND e.org_id = v.org_id), false)"
 )
 """Those of a batch the hub still has to take in, each with the present name of its repository: not the ones it has, not
-those of a listed core repository, whose reader keeps them, and not those the platform knows as ended."""
+those of a listed core repository, whose reader keeps them, and not those the platform knows as ended, which are the
+ones with a link and none that goes on."""
 KEEP_REPO: LiteralString = (
     "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, state, only_created, due_at, first_seen_at)"
-    " SELECT v.id, v.org_id, v.name, CASE WHEN EXISTS (SELECT 1 FROM hub.installation_reach i"
-    " WHERE i.org_id = v.org_id AND v.name = ANY(i.repos)) THEN 'covered' ELSE 'not_installed' END,"
+    " SELECT v.id, v.org_id, v.name, CASE WHEN coalesce(v.org_id = %(home)s::uuid, true) AND EXISTS (SELECT 1"
+    " FROM hub.installation_reach i WHERE i.org_id = v.org_id AND v.name = ANY(i.repos)) THEN 'covered'"
+    " ELSE 'not_installed' END,"
     " NOT EXISTS (SELECT 1 FROM hub.github_hook h WHERE h.kind = 'owner' AND h.owner = split_part(v.name, '/', 1)"
     " AND (h.retired_at IS NULL OR h.retired_at > %(now)s)), %(now)s, %(now)s FROM "
     + _ROWS
@@ -107,7 +121,8 @@ KEEP_REPO: LiteralString = (
     " SET state = EXCLUDED.state, only_created = EXCLUDED.only_created, due_at = EXCLUDED.due_at, reconciled_at = NULL,"
     " incomplete_since = NULL, read_error = NULL, read_failure = NULL WHERE c.state = 'retired'"
 )
-"""The repository of a new row; one that is no longer retired starts anew, and any other keeps its state."""
+"""The repository of a new row; one that is no longer retired starts anew, and any other keeps its state. `home` is the
+organization the reader reads for (`agent_hub.github_access.scope_of`): in any other one nothing is ever read."""
 KEEP_PULL: LiteralString = (
     "INSERT INTO hub.covered_pull AS p (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
     " created_at, updated_at, changed_at, due_at, platform) SELECT v.id, v.org_id, c.id, v.number, %(title)s,"
@@ -131,10 +146,12 @@ ENDED: LiteralString = (
     " FROM (SELECT p.id, e.outcome, e.at FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
     " CROSS JOIN LATERAL (SELECT l.outcome, coalesce(l.outcome_at, %(now)s) AS at FROM hub.pr_link_pull n"
     " JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag WHERE n.repo = c.full_name"
-    " AND n.number = p.number AND n.org_id = p.org_id AND l.outcome IN ('merged', 'closed')"
-    " ORDER BY l.outcome = 'merged' DESC, l.outcome_at DESC LIMIT 1) e"
-    " WHERE p.platform AND p.state = 'open' AND c.state <> 'covered') f WHERE u.id = f.id AND u.state = 'open'"
+    " AND n.number = p.number AND n.org_id = p.org_id"
+    " ORDER BY l.outcome IS NULL DESC, l.outcome = 'merged' DESC, l.outcome_at DESC LIMIT 1) e"
+    " WHERE p.platform AND p.state = 'open' AND c.state <> 'covered' AND e.outcome IS NOT NULL) f"
+    " WHERE u.id = f.id AND u.state = 'open' RETURNING u.id"
 )
+"""A link that goes on comes first, so it keeps its pull request open."""
 RETIRED: LiteralString = (
     "UPDATE hub.covered_repo c SET state = 'retired' WHERE c.only_created AND c.state <> 'retired' AND NOT EXISTS"
     " (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform"
@@ -149,23 +166,34 @@ class Walk:
     statement: LiteralString
     at: datetime = EPOCH
     ident: UUID = NOBODY
+    caught_up: bool = False
+    """Whether it reached the end since the start of the process: what it finds from then on came with an event."""
 
 
 @dataclass
 class _State:
     walks: tuple[Walk, ...] = field(default_factory=lambda: (Walk(INVOLVED), Walk(REGISTERED)))
+    wakes: int = 0
+    """The wakes so far."""
+    seen: int = 0
+    """The wakes before the newest pass began: while `wakes` differs, an event brought what a pass finds."""
 
 
 STATE = _State()
 
 
 def wake() -> None:
-    """Begin the next pass at once: a pull request the platform created was registered and committed."""
+    """Begin the next pass at once, after the commit of what it is to find: a registration, the outcome of a link, or
+    a repository the hub can no longer read."""
+    STATE.wakes += 1
     wake_job(JOB)
 
 
-def _take(connection: Any, found: Collection[tuple[UUID, str, int, datetime]], now: datetime) -> int:
-    """Take the pull requests `found` (organization, repository, number and time of the registration) in; how many."""
+def _take(
+    connection: Any, found: Collection[tuple[UUID, str, int, datetime]], now: datetime, home: str | None
+) -> list[UUID]:
+    """Take the pull requests `found` (organization, repository, number and time of the registration) in; their rows.
+    `home` as in `KEEP_REPO`."""
     once = {(org, repo, number): at for org, repo, number, at in found}
     asked = [
         {"org_id": str(org), "repo": repo, "number": number, "at": at.isoformat()}
@@ -173,18 +201,18 @@ def _take(connection: Any, found: Collection[tuple[UUID, str, int, datetime]], n
     ]
     missing = connection.execute(KNOWN, {"rows": Jsonb(asked)}).fetchall() if asked else []
     if not missing:
-        return 0
+        return []
     pulls = [
         {"id": new_id(now), "org_id": str(org), "repo": repo, "name": name, "number": number, "at": at.isoformat()}
         for org, repo, name, number, at in missing
     ]
     names = {(pull["org_id"], pull["name"]): {**pull, "id": new_id(now)} for pull in pulls}
-    connection.execute(KEEP_REPO, {"rows": Jsonb(list(names.values())), "now": now})
+    connection.execute(KEEP_REPO, {"rows": Jsonb(list(names.values())), "now": now, "home": home})
     values = {"rows": Jsonb(pulls), "title": UNREAD_TITLE, "unread": UNREAD, "epoch": EPOCH, "now": now}
-    ids = [row[0] for row in connection.execute(KEEP_PULL, values).fetchall()]
+    ids = [cast(UUID, row[0]) for row in connection.execute(KEEP_PULL, values).fetchall()]
     if ids:
         connection.execute(store.TASKS, {"ids": ids})
-    return len(ids)
+    return ids
 
 
 def _floor(at: datetime) -> UUID:
@@ -192,35 +220,51 @@ def _floor(at: datetime) -> UUID:
     return UUID(int=int(at.timestamp() * 1000) << 80)
 
 
-def _step(connection: Any, walk: Walk, now: datetime) -> tuple[int, Walk, bool]:
-    """One batch of a walk: how many pull requests it took in, where the walk stands then, and whether more wait."""
+def _step(connection: Any, walk: Walk, now: datetime, home: str | None) -> tuple[list[UUID], Walk, bool]:
+    """One batch of a walk: the pull requests it took in, where the walk stands then, and whether more wait."""
     rows = connection.execute(walk.statement, {"at": walk.at, "id": walk.ident, "limit": BATCH}).fetchall()
-    done = _take(connection, [tuple(row[2:]) for row in rows if row[2] is not None], now)
+    done = _take(connection, [tuple(row[2:]) for row in rows if row[2] is not None], now, home)
     if len(rows) == BATCH:
-        return done, Walk(walk.statement, rows[-1][0], rows[-1][1]), True
+        return done, replace(walk, at=rows[-1][0], ident=rows[-1][1]), True
     behind = now - OVERLAP
-    return done, Walk(walk.statement, behind, NOBODY if walk.statement is INVOLVED else _floor(behind)), False
+    ident = NOBODY if walk.statement is INVOLVED else _floor(behind)
+    return done, Walk(walk.statement, behind, ident, caught_up=True), False
 
 
 def run_job(context: Any) -> int:
     """One pass (module docstring); how many pull requests it took in."""
-    now, taken = context.clock(), 0
-    walks = list(STATE.walks)
-    for place, start in enumerate(STATE.walks):
+    now, scope = context.clock(), github_access.scope_of(context)
+    home = None if scope is None else scope.org_id
+    wakes, starts = STATE.wakes, STATE.walks
+    taken: list[UUID] = []
+    late: list[UUID] = []  # what came with an event: a loss of the event path when no wake announced it
+    walks = list(starts)
+    for place, start in enumerate(starts):
         walk = start
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:
-                done, walk, more = _step(connection, walk, now)
+                done, walk, more = _step(connection, walk, now, home)
             taken += done
+            late += done if start.caught_up else []
             walks[place] = walk
             STATE.walks = tuple(walks)
             if not more:
                 break
+    if taken:
+        wake_job(READ_JOB)
     with transaction(context.pool) as connection:
         connection.execute(UNREADY, {"now": now, "stale": STALE_SECONDS})
-        connection.execute(ENDED, {"now": now})
+        ended = [cast(UUID, row[0]) for row in connection.execute(ENDED, {"now": now}).fetchall()]
         connection.execute(RETIRED)
-    return taken
+    late += ended if all(start.caught_up for start in starts) else []
+    if late and STATE.wakes == STATE.seen:
+        LOG.warning(
+            "metric %s pulls=%s: a timed pass took in or ended what no wake announced, the event path lost it",
+            LOST_METRIC,
+            ",".join(str(pull) for pull in late),
+        )
+    STATE.seen = wakes  # a wake that came while the pass ran counts for the next one too
+    return len(taken)
 
 
 # ------------------------------------------------------------------------------------- what the other parts ask of them
@@ -237,11 +281,18 @@ NAMES: LiteralString = (
 )
 AMONG: LiteralString = "SELECT p.id FROM hub.covered_pull p WHERE p.id = ANY(%(ids)s) AND p.platform"
 REASONS: LiteralString = (
-    "SELECT p.id, CASE WHEN c.read_failure = 'rate_limited' THEN 'read_throttled' WHEN c.state = 'covered'"
-    " AND c.read_failure IS NULL THEN 'not_read_yet' ELSE 'read_failed' END FROM hub.covered_pull p"
-    " JOIN hub.covered_repo c ON c.id = p.repo_id WHERE p.id = ANY(%(ids)s) AND p.platform"
-    " AND (p.read_at IS NULL OR c.state <> 'covered' OR c.read_failure IS NOT NULL)"
+    "SELECT f.id, f.why FROM (SELECT p.id, CASE WHEN c.read_failure = 'rate_limited' THEN 'read_throttled'"
+    " WHEN c.state <> 'covered' OR c.read_failure IS NOT NULL THEN 'read_failed'"
+    " WHEN p.read_at IS NULL AND p.asked_at < %(ended)s THEN 'read_failed' WHEN p.read_at IS NULL THEN 'not_read_yet'"
+    " WHEN LEAST(p.due_at, CASE WHEN c.only_created THEN c.due_at END) < %(overdue)s THEN 'read_throttled'"
+    " WHEN p.asked_at > p.read_at AND p.asked_at < %(ended)s AND NOT p.mergeable_current THEN 'read_failed' END AS why"
+    " FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id WHERE p.id = ANY(%(ids)s) AND p.platform) f"
+    " WHERE f.why IS NOT NULL"
 )
+"""The repository's own mark first (`store.write_paused`, `store.write_failed`). After its first turn a repository has
+none for one pull request: one that waits for its read longer than `store.READ_SECONDS` is held by the budget or the
+bounds of a pass, and one whose newest read ended without an answer has a merge state that is not current
+(`store.write_unread`)."""
 
 
 def repositories(connection: Any, org_id: UUID) -> list[tuple[str, UUID, bool]]:
@@ -261,10 +312,15 @@ def among(connection: Any, pulls: Collection[UUID]) -> set[UUID]:
     return {row[0] for row in connection.execute(AMONG, {"ids": list(pulls)}).fetchall()}
 
 
-def reasons(connection: Any, pulls: Sequence[UUID]) -> dict[UUID, str]:
+def reasons(connection: Any, pulls: Sequence[UUID], now: datetime) -> dict[UUID, str]:
     """Why the row of a pull request the platform created is not GitHub's present answer, as a step of
     `agent_hub.coordinator.nextstep`: never read, held by the rate limit, or not readable. None for the others."""
-    return dict(connection.execute(REASONS, {"ids": list(pulls)}).fetchall())
+    asked = {
+        "ids": list(pulls),
+        "ended": now - timedelta(seconds=READING_SECONDS),
+        "overdue": now - timedelta(seconds=store.READ_SECONDS),
+    }
+    return dict(connection.execute(REASONS, asked).fetchall())
 
 
 # ------------------------------------------------------------------------------------ the reader of such a repository

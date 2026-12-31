@@ -36,9 +36,18 @@ The registration carries an opaque tag, and two tables say its repository and nu
 
 ### 2. Taking them in
 
-The job `pulls.covered_created` (`src/agent_hub/pulls/covered/created.py`) starts when such a registration was stored, and every 5 seconds as the safety net.
+The job `pulls.covered_created` (`src/agent_hub/pulls/covered/created.py`) is woken by three events:
+
+- such a registration was stored;
+- the outcome of a link was stored, by a device's report or by one of the two jobs that book it;
+- the hub can no longer read a repository, so that a stored outcome counts from then on (section 4).
+
+It wakes the reader for what it took in, so a new pull request is read at once and not at the reader's next turn.
+Every 5 seconds it also runs as the safety net ([E-105](../KONZEPT.md#e-105)).
+What such a pass takes in or ends without a wake is logged as a loss of the event path (`metric pulls_covered_created_lost`).
 It walks over both tables from the oldest row on after every start of the hub, 500 rows a statement, so the open pull requests from before are taken in without a step of a person.
-One the platform already knows as ended is left out.
+What this first walk finds is no loss and is not logged.
+One the platform already knows as ended is left out: it has a link, and none of its links goes on.
 
 A new row of `hub.covered_pull` has `platform` set and says what the hub knows without GitHub: repository, number, responsible task, the time of the registration and, where it is registered, the head.
 Its title says that it is not read yet.
@@ -51,6 +60,16 @@ The reader asks GitHub for the platform's own pull requests one by one and never
 The lanes, the bounds of 30 pull requests a pass and the budget of ADR-4518 section 6 hold for these reads.
 One pull request costs about 1.5 points a read, at most 90 points an hour in the fast lane and 18 in the steady one.
 
+No event of such a repository reaches the hub's readers:
+
+- Its owner has no webhook into the hub.
+- The App's webhook could speak for a repository its installation reaches.
+  A delivery of it for an owner without an owner webhook is refused, or stored and handed to no reader until package S5 of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) (`APP_HOOK_HANDOFF` in `src/agent_hub/webhooks/relay.py`), because the installation's binding is not verified yet.
+
+Asking GitHub in the lanes is therefore the fastest way that remains, and the rate limit bounds how often.
+The rule is: without a webhook the background reader reconciles within the limits of ADR-4518 section 6.
+Once the relay hands such deliveries on, `delivery.py` stores them for these pull requests without a further change.
+
 - With a new webhook the repository is covered as every other one, and without its webhook it becomes `only_created`.
 - It is `retired` when its last pull request of the platform ended, or when it becomes a core repository.
 - A renamed repository keeps its pull requests under GitHub's ID.
@@ -60,11 +79,12 @@ One pull request costs about 1.5 points a read, at most 90 points an hour in the
 | Situation | Shown |
 | --- | --- |
 | not asked yet | the values of the registration, step `not_read_yet` |
-| the budget holds the reader | the last stored state, step `read_throttled` |
-| refused, not reached, archived or failed | the last stored state, step `read_failed` |
+| the budget holds the reader before the first turn of the repository, or a read is due for more than 60 seconds | the last stored state, step `read_throttled` |
+| the repository is refused, not reached, archived or failed, or the newest read of the pull request failed | the last stored state, step `read_failed` |
 
 - It is never ready then: the stored merge state counts as not current, also once an answer is older than 600 seconds or twice the lane.
-- Where the hub cannot read the repository, the end a device reported of the link ends the pull request.
+- A hold or a failure of one pull request leaves the count of its repository as it is.
+- Where the hub cannot read the repository, the end a device reported of the link ends the pull request, once no link of the pull request goes on.
 - Every member sees the repository's name with the reason, because the pull request itself is shown to every member.
   Any other unreadable repository stays named to admins only ([ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md)).
 - Such a pull request counts by itself, and its repository makes no total incomplete.
@@ -73,6 +93,7 @@ One pull request costs about 1.5 points a read, at most 90 points an hour in the
 
 The row of `hub.covered_pull` is a further source of a link's state (`src/agent_hub/contexts/linkstates.py`).
 So an open task's link outside the core repositories is `open` or `ended` and stands in the list of the task.
+In a repository without an owner webhook only the row of a pull request the platform created counts, because nobody reads any other row there.
 
 ### 6. Display only
 
@@ -84,5 +105,6 @@ No merge, auto-merge, Ready, review record or start of a check reads these rows,
 - A pull request that is closed and opened again in a repository without a webhook is not noticed by itself.
 - The CI controller of a device registers no release pull request it opens (`src/agent_runner/ci/controller.py`, `_releases`).
   Outside the core repositories the hub therefore knows such a one only by an owner webhook.
-- The reader reads the organization of the hub's own installation; for another organization the pull request is shown as not reached.
+- The reader reads the organization of the hub's own installation.
+  For another organization the repository is `not_installed`, also where an installation of that organization reaches it, and the pull request is shown as not reached with the step `read_failed`.
 - The chart counts such a pull request only while its repository has a current count.

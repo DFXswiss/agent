@@ -30,7 +30,8 @@ repositories, and `pulls.covered_read` reads their open pull requests, one pass 
 the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
 
 `pulls.covered_created` takes every pull request the platform created outside the core repositories into the same state,
-in whatever repository, as soon as its creation is registered (ADR-4675, `agent_hub.pulls.covered.created`).
+in whatever repository, as soon as its creation is registered, and wakes `pulls.covered_read` for it. It is woken too
+when a link's outcome is stored or a repository can no longer be read (ADR-4675, `agent_hub.pulls.covered.created`).
 """
 
 from __future__ import annotations
@@ -72,10 +73,11 @@ JOBS = (
     skips.JOB,
     Job("pulls.covered_repos", covered_repos.PASS_SECONDS, covered_repos.run_job),
     Job(
-        "pulls.covered_read",
+        covered_created.READ_JOB,
         covered_reader.PASS_SECONDS,
         covered_reader.run_job,
         initial_delay_seconds=covered_reader.PASS_SECONDS,
+        wakeable=True,
     ),
     Job(covered_created.JOB, covered_created.PASS_SECONDS, covered_created.run_job, wakeable=True),
 )

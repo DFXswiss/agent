@@ -108,7 +108,7 @@ def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -
     no workgroup, so every caller sees the same. One the platform created that GitHub did not answer for says so
     instead (`covered.created.reasons`)."""
     facts = {row[0]: shown.facts_of(row) for row in covered_store.facts(connection, pulls)}
-    unread = covered_created.reasons(connection, pulls)
+    unread = covered_created.reasons(connection, pulls, now)
     steps: dict[UUID, shown.Step] = {}
     for ident, item in facts.items():
         work = nextstep.Next(nextstep.IDLE, unread.get(ident, NOT_CORE)).json(now)

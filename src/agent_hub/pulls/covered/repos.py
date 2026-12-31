@@ -179,6 +179,9 @@ class Cover:
     created: frozenset[str] = frozenset()
     """The repositories with an open pull request the platform created (`created.names`): kept without a webhook and
     without an installation as well (ADR-4675)."""
+    read: bool = True
+    """Whether the reader reads for this organization, the one of the hub's scope. In any other one a repository of
+    `created` is `not_installed`: nothing would ever read it."""
 
 
 # ------------------------------------------------------------------------------------------- the names of deliveries
@@ -353,6 +356,8 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
     created = name in cover.created
     if name in cover.listed or (owner_of(name) not in cover.active and not created):
         return RETIRED
+    if created and not cover.read:
+        return NOT_INSTALLED
     if name in reach.repos:
         if row.state in (RETIRED, NOT_INSTALLED) and row.read_at is not None and row.read_at >= reach.read_at:
             return NOT_INSTALLED if created else row.state
@@ -469,13 +474,16 @@ def run_job(context: Any) -> int:
             core = connection.execute(LISTED, (reach.org_id,)).fetchall()
             listed = frozenset(str(name) for name, _ident in core)
             core_ids = frozenset(int(ident) for _name, ident in core if ident is not None)
-            cover = Cover(reach, frozenset(active), owners, listed, core_ids, created.names(connection, reach.org_id))
+            platform, read = created.names(connection, reach.org_id), home in (None, str(reach.org_id))
+            cover = Cover(reach, frozenset(active), owners, listed, core_ids, platform, read)
             changed += settle(connection, cover, facts, now)
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:
                 if not note(connection, cover, now):
                     break
         store.refresh(context, reach.org_id)
+    if changed:
+        created.wake()  # where the hub no longer reads a repository, an end a device reported counts from now on
     with transaction(context.pool) as connection:
         counted = [cast(UUID, row[0]) for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
     for org_id in sorted({*counted, *(reach.org_id for reach in reaches)}):

@@ -2859,6 +2859,7 @@ The backup exports none of them: a restored hub projects its audit again.
     None of the four tables references a table of the core repositories, and only a display reads them.
     Since migration `20261231064500_created_pulls` ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): `only_created` boolean, default false.
     It is true for a repository no owner webhook covers, of which the hub keeps only the pull requests the platform created; the job `pulls.covered_created` writes such a row.
+    Outside the organization of the hub's own installation the repository of such a pull request is always `not_installed`, because the reader never reads there.
     Never deleted: a repository that became core, was deleted or renamed, or lost its webhook is `retired`, the last one unless it holds an open pull request the platform created.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
     Exported with its organization.

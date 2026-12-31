@@ -414,12 +414,13 @@ def _facts_sql() -> str:
         " OR (p.org_id = r.org_id AND p.repo = r.full_name AND p.number = x.number)) d ON true"
         " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at, z.updated_at FROM hub.core_pull z"
         " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
-        # outside the core repositories: an end counts from its write, an open state only from a read of GitHub
+        # outside the core repositories: an end counts from its write, an open state only from a read of GitHub; without
+        # a webhook nobody reads a pull request the platform did not create, so its row says nothing
         " LEFT JOIN LATERAL (SELECT z.state, CASE WHEN z.state = 'open' THEN z.read_at"
         " ELSE greatest(z.read_at, z.changed_at) END AS at FROM hub.covered_repo y JOIN hub.covered_pull z"
         " ON z.repo_id = y.id AND z.number = p.number WHERE d.repo IS NOT NULL"
         " AND (r.id IS NULL OR r.unlisted_at IS NOT NULL) AND y.org_id = p.org_id AND y.full_name = p.repo"
-        " AND (y.state <> 'retired' OR z.state <> 'open') LIMIT 1) o ON true"
+        " AND (y.state <> 'retired' OR z.state <> 'open') AND (z.platform OR NOT y.only_created) LIMIT 1) o ON true"
     ).format(link="l", alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
 
 

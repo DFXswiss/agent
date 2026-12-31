@@ -400,6 +400,30 @@ def test_an_open_tasks_link_outside_the_core_repositories_is_in_its_list(checkpo
     assert tags(page(checkpoints, state="open", task=task)) == []
 
 
+def test_an_open_row_nobody_reads_any_more_opens_no_link(checkpoints: Checkpoints) -> None:
+    """Kept from a time with an owner webhook, of a pull request the platform did not create (ADR-4675)."""
+    task, _session = checkpoints.outbox.session()
+    link, scene, desk = linked(checkpoints, task, 1), checkpoints.scene, checkpoints.outbox.desk
+    now = checkpoints.outbox.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, 'third-org/free', 165, 'device', %s)",
+        scene.wg,
+        link,
+        scene.org,
+        now,
+    )
+    seed = CoveredSeed(checkpoints.outbox.hub.pool, str(scene.org), now)
+    seed.covered_pull(seed.covered("third-org/free", only_created=True), 165)
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link)[0] == "unknown"
+    assert tags(page(checkpoints, state="open", task=task)) == []
+    # with a webhook again its row is read again
+    desk.execute("UPDATE hub.covered_repo SET only_created = false")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("open", None)
+
+
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])
 def test_a_merge_the_watch_kept_stays_final_behind_a_reported_close(checkpoints: Checkpoints, grouped: bool) -> None:
     """A device's outcome `closed` leaves the kept `merged` of the watch as it is (`tasks.completion`). Neither a newer

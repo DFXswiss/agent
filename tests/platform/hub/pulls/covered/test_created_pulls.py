@@ -4,16 +4,30 @@ reaches and in one GitHub refuses; how the ones from before are taken in, how on
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.contexts import jobs as context_jobs
+from agent_hub.contexts import watch
 from agent_hub.pulls import store as core_store
-from agent_hub.pulls.covered import created, reader
-from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, World, fact
-from tests.platform.hub.pulls.covered.test_covered_reader import NAME, QUIET, REVIEWED, STATE, Scene, ready
+from agent_hub.pulls.covered import created, reader, store
+from agent_hub.tasks import completion, hub_booking, hub_outcomes
+from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, OTHER_ORG, World, fact
+from tests.platform.hub.pulls.covered.test_covered_reader import (
+    NAME,
+    QUIET,
+    REVIEWED,
+    STATE,
+    Scene,
+    broken_reads,
+    ready,
+)
 from tests.platform.hub.pulls.github_double import FakeRepo
 
 FREE = "third-org/free"
@@ -78,7 +92,14 @@ def of(scene: Scene, name: str) -> list[tuple[str, int | None]]:
 
 def reason(world: World, number: int) -> str | None:
     (pull,) = world.pull(number, "id")
-    return created.reasons(world.writer, [pull]).get(pull)
+    return created.reasons(world.writer, [pull], world.clock()).get(pull)
+
+
+def outcome(world: World, tag: str, said: str) -> None:
+    """A device reported the end of the link."""
+    now = world.clock()
+    ended = "UPDATE hub.pr_link SET outcome = %s, outcome_at = %s, outcome_seen_at = %s WHERE tag = %s"
+    world.writer.execute(ended, (said, now, now, tag * 42 + "A"))
 
 
 # --- the kinds of repositories
@@ -151,8 +172,7 @@ def test_one_in_a_repository_no_installation_reaches_is_shown_until_a_device_say
     assert world.pull(31, "state, merge_ready, head_sha, responsible_task") == ("open", False, HEAD, task)
     assert reason(world, 31) == "read_failed"
     world.linked(NONE, 31, task, "b")
-    ended = "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = %s, outcome_seen_at = %s WHERE tag = %s"
-    world.writer.execute(ended, (world.clock(), world.clock(), "b" * 42 + "A"))
+    outcome(world, "b", "merged")
     take(world)
     assert world.pull(31, "state, merged_at, merge_ready") == ("merged", world.clock(), False)
     assert world.states()[NONE] == "retired"
@@ -184,7 +204,82 @@ def test_one_github_refuses_keeps_its_last_state_and_is_never_ready(scene: Scene
     assert world.pull(21, STATE) == READY
 
 
+def test_one_of_another_organization_is_shown_as_not_reached(scene: Scene) -> None:
+    """The reader reads for the organization of the hub's own installation alone, so nothing would ever read it."""
+    world = scene.world
+    made(world, FREE, 21, "b")
+    world.writer.execute("UPDATE hub.pr_link_pull SET org_id = %s WHERE number = 21", (OTHER_ORG,))
+    world.reach(FREE, org=OTHER_ORG)
+    assert take(world) == 1
+    for _pass in range(2):
+        assert world.states(OTHER_ORG) == {FREE: "not_installed"}
+        assert reason(world, 21) == "read_failed"
+        world.pass_(60)
+    scene.run()
+    assert of(scene, FREE) == []
+
+
+# --- why the row is not GitHub's present answer, after the first turn of its repository
+
+
+def test_a_failed_read_of_one_pull_request_is_its_reason(scene: Scene) -> None:
+    world = scene.world
+    made(world, FREE, 21, "b")
+    take(world)
+    scene.run(5)
+    broken_reads(scene, 21)
+    scene.run(300)
+    assert scene.failure(FREE) == ("covered", None, None)
+    assert reason(world, 21) is None  # a read that may still run
+    world.clock.advance(created.READING_SECONDS + 1)
+    assert reason(world, 21) == "read_failed"
+    assert world.pull(21, "state, merge_ready") == ("open", False)
+    scene.reader.app = scene.app(scene.github.transport())
+    scene.run(300)
+    assert world.pull(21, STATE) == READY
+    assert reason(world, 21) is None
+
+
+@pytest.mark.parametrize(("name", "number"), [(FREE, 21), (NAME, 11)], ids=["without a webhook", "with a webhook"])
+def test_a_hold_of_the_budget_after_the_first_turn_is_its_reason(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, name: str, number: int
+) -> None:
+    world, held = scene.world, [False]
+    monkeypatch.setattr(reader.Budget, "admits", lambda self, repo, now: not (held[0] and repo == name))
+    made(world, name, number, "b")
+    take(world)
+    scene.run(5)
+    assert reason(world, number) is None
+    held[0] = True
+    store.mark(world.writer, world.repo(name), [number], world.clock())
+    scene.run(store.READ_SECONDS)
+    assert (of(scene, name), reason(world, number)) == ([], None)  # due, and not late yet
+    world.clock.advance(store.READ_SECONDS + 1)
+    assert reason(world, number) == "read_throttled"
+    assert dict(world.countable())[NAME]  # a hold takes no count away
+    held[0] = False
+    scene.run()
+    assert of(scene, name) == [("pull", number)]
+    assert reason(world, number) is None
+
+
 # --- the end
+
+
+def test_a_link_that_goes_on_keeps_the_pull_request(scene: Scene) -> None:
+    """Two links of one pull request: the end of one neither leaves it out nor ends it."""
+    world = scene.world
+    for name, number, first, second in ((FREE, 21, "b", "c"), (NONE, 31, "d", "e")):
+        made(world, name, number, first)
+        world.linked(name, number, world.task(number), second)
+        outcome(world, first, "closed")
+    assert take(world) == 2
+    assert kept(world) == [21, 31]
+    assert world.pull(31, "state") == ("open",)
+    outcome(world, "e", "merged")
+    take(world)
+    assert world.pull(31, "state") == ("merged",)
+    assert world.pull(21, "state") == ("open",)
 
 
 @pytest.mark.parametrize("merged", [True, False])
@@ -331,8 +426,109 @@ def test_a_repository_that_becomes_a_core_one_leaves_these_rows(scene: Scene) ->
     assert take(world) == 0
 
 
+# --- the event path
+
+
 def test_the_registration_begins_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     woken: list[Any] = []
     monkeypatch.setattr(created, "wake_job", woken.append)
     created.wake()
     assert woken == [created.JOB]
+
+
+def test_an_outcome_a_job_books_begins_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both jobs that store the outcome of a link; the device's report has its test beside the states of the links."""
+    woken: list[Any] = []
+    booked: list[bool] = [False]
+    monkeypatch.setattr(created, "wake_job", woken.append)
+    monkeypatch.setattr(context_jobs, "transaction", lambda _pool: nullcontext())
+    monkeypatch.setattr(watch, "reader_ended", lambda _connection, now: [])
+    monkeypatch.setattr(completion, "watched_outcomes", lambda _connection: ["link"])
+    monkeypatch.setattr(completion, "settle_watched", lambda *_given: "booked" if booked[0] else None)
+    monkeypatch.setattr(hub_booking, "book", lambda *_given, over: booked[0])
+    context = SimpleNamespace(pool=None, clock=lambda: FIXED_NOW)
+    connection: Any = SimpleNamespace(transaction=nullcontext)
+    decisions: list[Any] = [SimpleNamespace(book=("key", "outcome"), over=None)]
+    for wakes in (0, 1):
+        booked[0] = bool(wakes)
+        context_jobs.pr_watch_outcomes(context)
+        assert woken == [created.JOB] * wakes
+        woken.clear()
+        hub_outcomes._book(connection, decisions, FIXED_NOW, hub_outcomes.Pass())
+        assert woken == [created.JOB] * wakes
+        woken.clear()
+
+
+def test_a_new_one_begins_a_pass_of_the_reader(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    woken: list[Any] = []
+    monkeypatch.setattr(created, "wake_job", woken.append)
+    made(scene.world, FREE, 21, "b")
+    assert (take(scene.world), woken) == (1, [created.READ_JOB])
+    assert (take(scene.world), woken) == (0, [created.READ_JOB])
+
+
+def test_a_timed_pass_logs_what_no_wake_announced(scene: Scene, caplog: pytest.LogCaptureFixture) -> None:
+    world = scene.world
+
+    def lost() -> list[str]:
+        """The pull requests the last pass logged as lost."""
+        take(world)
+        said = [record.getMessage() for record in caplog.records if created.LOST_METRIC in record.getMessage()]
+        caplog.clear()
+        return said
+
+    def named(number: int) -> str:
+        return f"pulls={world.pull(number, 'id')[0]}:"
+
+    made(world, NONE, 31, "b")
+    assert lost() == []  # from before the start of this process
+    made(world, NONE, 32, "c")
+    created.wake()
+    assert lost() == []
+    made(world, NONE, 33, "d")
+    [said] = lost()
+    assert named(33) in said
+    outcome(world, "b", "merged")
+    created.wake()
+    assert lost() == []
+    outcome(world, "c", "closed")
+    [said] = lost()
+    assert named(32) in said
+    assert lost() == []
+    assert world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open' AND platform") == (1,)
+
+
+def test_a_wake_while_a_pass_runs_counts_for_it_and_for_the_next(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world, step = scene.world, created._step
+    take(world)
+
+    def overtaken(*given: Any) -> Any:
+        created.wake()
+        return step(*given)
+
+    made(world, FREE, 21, "b")
+    monkeypatch.setattr(created, "_step", overtaken)
+    assert take(world) == 1
+    monkeypatch.setattr(created, "_step", step)
+    made(world, FREE, 22, "c")
+    assert take(world) == 1
+    assert created.LOST_METRIC not in caplog.text
+
+
+def test_a_repository_the_hub_can_no_longer_read_begins_a_pass(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An end a device reported before counts from then on."""
+    world = scene.world
+    made(world, FREE, 21, "b")
+    take(world)
+    scene.run(5)
+    woken: list[Any] = []
+    monkeypatch.setattr(created, "wake_job", woken.append)
+    scene.github.errors[FREE] = "FORBIDDEN"
+    scene.run(300)
+    assert woken == [created.JOB]
+    world.reach(NAME, QUIET)
+    world.pass_(60)
+    assert world.states()[FREE] == "not_installed"
+    assert woken == [created.JOB] * 2

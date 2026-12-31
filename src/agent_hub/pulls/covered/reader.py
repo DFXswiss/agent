@@ -262,6 +262,7 @@ class Reader:
             self.waiting.pop(repo.id, None)
             with transaction(context.pool) as connection:
                 store.write_refused(connection, repo, str(refusal), context.clock())
+            created.wake()  # an end a device reported counts from now on
             return 0
         except Exception as error:
             code, kind = failure_of(error), type(error).__name__
