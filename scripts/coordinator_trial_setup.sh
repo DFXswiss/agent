@@ -27,5 +27,5 @@ echo postgres > /tmp/trial-pw && chmod 644 /tmp/trial-pw
 runuser -u postgres -- "$bin/initdb" -D /srv/trial/data -U postgres -A scram-sha-256 --pwfile=/tmp/trial-pw -E UTF8 \
   > /dev/null
 runuser -u postgres -- "$bin/pg_ctl" -w -D /srv/trial/data -l /srv/trial/log \
-  -o '-p 55432 -k /tmp -c listen_addresses=127.0.0.1' start > /dev/null
+  -o '-p 55432 -k /tmp -c listen_addresses=127.0.0.1 -c max_connections=400' start > /dev/null  # hubs side by side
 echo "export AGENT_HUB_TEST_POSTGRES=postgresql://postgres:postgres@127.0.0.1:55432/postgres" >> "$env"
