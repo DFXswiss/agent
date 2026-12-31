@@ -404,10 +404,11 @@ def test_where_the_platform_runs_the_checks_one_read_of_the_tip_serves_both(
     async def end() -> None:
         definition = await hubfacts._definition(read, built.REPO, TIP)
         assert definition is not None
-        await hubfacts._still(
+        found = await hubfacts._still(
             read, built.REPO, NUMBER, pull(), head=HEAD, base_ref="develop", noticing=(), tip=TIP,
             definition=definition, excluded=hubfacts.Excluded(TIP, frozenset({GONE})),
         )  # fmt: skip
+        assert found == {hubfacts.BASE_TIP: MOVED}
 
     if restored:
         with pytest.raises(hubfacts.Moved):

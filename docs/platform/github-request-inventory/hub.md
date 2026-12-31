@@ -226,8 +226,8 @@ One row per distinct call site: one endpoint in one function.
 | H-33 | src/agent_hub/automerge/rules/guard.py | `_files` | REST | `GET …/pulls/{n}/files` | Facts build | Once per build, same address as H-16 | Reader, core bucket, always counted (note 1), once per base and head SHA (note 7) | Markdown-only and carry rules of the reviews | Per head |
 | H-34 | src/agent_hub/automerge/rules/guard.py | `_timeline` | REST | `GET …/issues/{n}/timeline?per_page=100&page=` | Facts build | Once per build × pages ≤ 20 | Reader, core bucket, 304 free (note 1) | Fact `draft_hold` | Seconds to a minute |
 | H-35 | src/agent_hub/automerge/rules/guard_reviews.py | `head_committed_at` | REST | `GET …/commits/{sha}` | Facts build, review counting | Once per head and per declared older head | Reader, core bucket, 304 free (note 1) | Whether a review comment is newer than its head | Per head, immutable |
-| H-36 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/contents/REVIEW.md?ref={base_sha}` | Facts build | Once per build | Reader, core bucket, 304 free (note 1) | Whether review rules bind the base | Per base SHA, immutable |
-| H-37 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/commits/{base_sha}` | Facts build, when REVIEW.md is missing | At most once per build | Reader, core bucket, 304 free (note 1) | Tells a missing file from a missing commit | Immutable |
+| H-36 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/contents/REVIEW.md?ref={base_sha}` | Facts build | Once per build, twice where the tip lacks it (note 7) | Reader, core bucket, 304 free (note 1) | Whether review rules bind the base | Per base SHA, immutable |
+| H-37 | src/agent_hub/automerge/rules/guard_reviews.py | `review_rules_bound` | REST | `GET …/commits/{base_sha}` | Facts build, when REVIEW.md is missing | At most twice per build (note 7) | Reader, core bucket, 304 free (note 1) | Tells a missing file from a missing commit | Immutable |
 | H-38 | src/agent_hub/automerge/rules/guard_reviews.py | `history_relation` | REST | `GET …/compare/{earlier}...{later}` | Facts build, for a review of an older head | 2 per covering review head | Reader, core bucket, 304 free (note 1) | Whether an older review still covers the head | Per pair, immutable |
 | H-39 | src/agent_hub/automerge/rules/visual_copy.py | `_tree` | REST | `GET …/git/trees/{sha}` | Facts build, visual baseline carry via `drive` | Per path step of the baseline directory | Reader, core bucket, 304 free (note 1) | Carry of a review over a baseline-only commit | Immutable |
 | H-40 | src/agent_hub/automerge/rules/visual_copy.py | `_poster` | REST | `GET …/collaborators/{login}/permission` | Same carry | Once per approving comment | Reader, core bucket, 304 free (note 1) | Whether the approver may write | Minutes |
@@ -355,6 +355,10 @@ Notes:
    Amended on 2026-12-26 (#3054): a file a repository does not have (H-18, H-19, H-36, H-45, H-50) answers `404`, which has no ETag and was one counted read per rebuild.
    It is kept (`hubfacts.AppRead._file`): at a commit's SHA for good, once GitHub gave that commit after the `404`; at a branch as long as the listing of its directory, a conditional request, does not name it.
    A listing of `LISTING_MAX` 1000 entries may be cut, so the file is asked for as before.
+   Amended on 2026-12-31 (#4601): `.agent/ci.json` at a commit's SHA is missing for good only at a second `404`, at least `hubfacts.DEFINITION_SETTLES_S` 30 s after the first (`hubfacts.AppRead._defines`), with no request in between.
+   The file is read at the base's tip, and also at the recorded base only while a status or a check run of the App that did not pass stands on a name the tip does not define (`hubfacts._heavy`); a commit's file is kept, so this costs one request per recorded base.
+   So a repository without the file costs at most two counted reads of it and one of the commit for each tip of the base.
+   `REVIEW.md` (H-36) is read at that tip too, and where it is missing there also at the recorded base (`guard_reviews.guard_reviews`): one read of the file and at most one of the commit (H-37) per recorded base, both kept.
    Measured in `tests/platform/hub/automerge/test_hubfacts_requests.py`.
    Amended on 2026-12-27 (#3107): `hubfacts.SETTLED` also keeps git trees and files and directories at a commit's SHA, and keeps of a commit or a comparison only what the rules read.
    After a push to the base the comparison of a pull (H-16, H-33, H-41, H-46) comes from the kept one and the comparison of the two bases, one counted read for all pulls of the base (`hubfacts._rebased`).
@@ -569,11 +573,11 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
   - Written: one row of `hub.core_check`, and the CI rollup is computed again.
   - Queued: an open pull with that head only when its CI state changed, at most once per `CHECK_EVERY` 30 s, reason `check`.
 - **`push` to a listed branch** (`_push`):
-  - Written: the branch's head and CI, and `mergeable_current` false on the open pulls into it.
-  - Queued: the branch (reason `push`) and every open pull into it (reason `base_moved`).
+  - Written: the branch's head and CI.
+  - Queued: the branch, reason `push`.
 - **`push` to any branch** (`_push`):
-  - Written: nothing more.
-  - Queued: every open pull with that head branch, reason `push`.
+  - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch.
+  - Queued: every open pull into it (reason `base_moved`) and every open pull with that head branch (reason `push`).
 - **`issues`** (`_issues`):
   - Written: nothing.
   - Queued: the repository, reason `issues`.
@@ -592,6 +596,7 @@ What each queued read fetches:
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.
+  Where it finds a listed branch at another head than the kept one (a lost or late delivery), it reads every open pull into it once more in the same pass (#4601), as a delivered push would.
 
 Deliveries do not feed the facts build directly.
 A delivery moves `hub.core_pull.changed_at`, which makes the pull due (note 7).
@@ -654,7 +659,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass (note 25) |
 | H-118 | 2 × dispatched runs on such heads, 1 × check runs no row names, within the 380 per hour of the shared budget (note 11) |
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
-| H-124 | 2 × the builds of B of repositories of `light.PLATFORM`; counted once per move of the base and client, else `304` |
+| H-124 | 2 × builds of B of `light.PLATFORM`; one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
 | H-126 | One listing per commit of a base with such a head, ≤ 2 ref reads per build of one, else `304`; 0 without one |
 
