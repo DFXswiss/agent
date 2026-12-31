@@ -75,7 +75,8 @@ again with the transformation `end` uses (`_marked`, `tree.refreshed`). A view t
 the step repeats without an effect. It changes the view alone: neither the verdict nor the blockers nor their history,
 and nothing that merges reads the view. A pull request whose view aged while the hub had built newer facts already is
 decided in the same pass, so its page does not wait for its turn, and so is, in a pass of the batch or after `outdated`,
-one whose marked view rests on facts that can decide again because its repository can be read again (`_readable`). What
+one whose marked view rests on facts that can decide again because its repository can be read again (`_readable`): a
+view of these very facts is stored unmarked at once, a batch in one statement, and the decision follows. What
 depends on the content of the facts and not on a time or a state (`hubfacts.evidenced`, `checks.ROWS`,
 `review_columns.comment_decided`) changes only with a deployment and stays with the next decision.
 
@@ -97,9 +98,9 @@ alone, within `INTERVAL_SECONDS`; what it finds changed in a view that called it
 
 **The pages are told** by the live frame `pulls` of the organization (`agent_hub.pulls.frames`), after the commit and
 only when what they show changed: a decision that differs from the stored one (`_said`, `Decision.tell`, also the one of
-the merge executor), a view the ageing step marked, an ended decision and the reviews of an ended pull request. A
-decision that says the same again sends nothing. While a pass decides many, one frame names the changes of at most
-`TELL_SECONDS`.
+the merge executor), a view the ageing step marked or restored, an ended decision and the reviews of an ended pull
+request. A decision that says the same again sends nothing. While a pass decides many, one frame names the changes of
+at most `TELL_SECONDS`.
 
 Every statement stays within 100 ms on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
 Most are a point read or write by a key, or bounded by `LIMIT` on an index, in a transaction of their own pull request.
@@ -456,8 +457,14 @@ _NEXT_BUILT = (
     f" AND CASE WHEN d.shown_facts_built_at >= %s THEN {_UNMARKED} ELSE false END"
 )
 """The time of the oldest facts a stored view still calls current (`_expires_in`), on `core_pull_decision_live`."""
+_SAME_BUILD = (
+    "f.built_at = d.shown_facts_built_at AND f.base_ref = p.base AND d.shown_rules ->> 'base' = p.base"
+    " AND d.shown_rules ->> 'head' = p.head_sha"
+)
 _READABLE = (
-    "SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
+    f"SELECT d.repo_id, d.number, d.assessed_at, CASE WHEN {_SAME_BUILD} THEN d.shown_rules END, d.org_id,"
+    f" r.full_name, p.head_sha, f.head_sha, CASE WHEN {_SAME_BUILD} THEN f.facts END, f.failure, f.built_at,"
+    " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure FROM hub.core_pull_decision d"
     " JOIN hub.core_repo r ON r.id = d.repo_id AND r.decision_revision > d.repo_revision"
     " JOIN hub.core_pull p ON p.repo_id = d.repo_id AND p.number = d.number AND p.state = 'open'"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = d.repo_id AND f.number = d.number"
@@ -468,11 +475,13 @@ _READABLE = (
 """The other way round (`_readable`): the next marked views after a key whose facts can decide again because their
 repository changed since the decision, for example a reader that is no longer throttled, on `core_pull_decision_live`. A
 decision made since then read the repository's newest revision, so none is found twice; one the switch `records_decide`
-did not write keeps no revision and waits for the cycle."""
+did not write keeps no revision and waits for the cycle. With each come the time of its decision, its organization, the
+repository's name and the row of `hubfacts.fresh`; the view and the facts only while the view is of exactly this build
+and of the present head and base (`_SAME_BUILD`)."""
 _DERIVED = "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
 """The first statement of a decision of the pass, for its transaction alone (as `agent_hub.contexts.linkstates` does for
-derived rows): the commit does not wait for the disk, so an event that concerns every pull request of a repository
-reaches their pages within a second (KONZEPT E-105). Every reader sees the decision at once; one that a crash of the
+derived rows): the commit does not wait for the disk, so many decisions one after the other never add up the waits of a
+slow one (KONZEPT E-105). Every reader sees the decision at once; one that a crash of the
 database loses, the first cycle after it makes again. The merge executor's own transaction keeps waiting."""
 _ENDED_REVIEWS = (
     "SELECT d.shown_rules, d.org_id, "
@@ -934,15 +943,38 @@ def age(pool: Any, now: datetime) -> tuple[int, list[tuple[UUID, int]]]:
         after = (rows[-1][0], rows[-1][1])
 
 
-def _readable(pool: Any, now: datetime) -> list[tuple[UUID, int]]:
-    """The pull requests whose marked view rests on facts that decide again since their repository changed
-    (`_READABLE`), read `AGED_BATCH` at a time."""
+def _restored(row: Sequence[Any], now: datetime, *, records: bool) -> Jsonb | None:
+    """The view of a row of `_READABLE` as it was before it was marked (`tree.before`), when the facts behind it are
+    `hubfacts.fresh` again; None when they are not, or when the row holds no view of theirs."""
+    view, repo, facts = row[3], row[5], row[6:]
+    if view is None or not hubfacts.fresh(facts, now, records=records, repo=repo):
+        return None
+    before = tree.before(view)
+    return Jsonb(dict(before)) if before.get("refreshing") is False else None
+
+
+def _readable(pool: Any, now: datetime, *, records: bool) -> list[tuple[UUID, int]]:
+    """The way back of the ageing step: the pull requests whose marked view rests on facts that decide again since their
+    repository changed (`_READABLE`), for the pass to decide. Before that, each view of the very same facts is stored
+    unmarked, `AGED_BATCH` per transaction in one statement, and the frame `pulls` tells their pages: so all pages of a
+    repository follow the event within a second however long its decisions take (KONZEPT E-105)."""
     oldest, after = now - timedelta(seconds=hubfacts.MAX_AGE_S), FIRST
     found: list[tuple[UUID, int]] = []
     while True:
         keys = {"oldest": oldest, "repo": after[0], "number": after[1], "most": AGED_BATCH}
+        restored = 0
         with transaction(pool) as connection:
             rows = connection.execute(_READABLE, keys).fetchall()
+            made = [
+                (row, _for_page("restored view", str(row[0]), row[1], partial(_restored, row, now, records=records)))
+                for row in rows
+            ]
+            views = [(row, view) for row, view in made if view is not None]
+            if views:
+                params = (*([row[at] for row, _view in views] for at in (0, 1, 2)), [view for _row, view in views])
+                restored = connection.execute(_MARK_AGED, params).rowcount
+        if restored:
+            frames.send({row[4] for row, _view in views})
         found += [(row[0], row[1]) for row in rows]
         if len(rows) < AGED_BATCH:
             return found
@@ -1064,7 +1096,8 @@ class _Pass:
             aged, found = age(self.context.pool, now)
             if aged:
                 self.counted[AGED] = self.counted.get(AGED, 0) + aged
-            return [*found, *(_readable(self.context.pool, now) if look else ())]
+            records = self.switches.enabled(RECORDS_DECIDE)
+            return [*found, *(_readable(self.context.pool, now, records=records) if look else ())]
         except Exception:
             LOG.exception("evaluation.decide ageing of the stored views failed")
             return []

@@ -140,7 +140,7 @@ class FakePool:
         """The rows of `decide._AGED`, found once: the views whose facts can no longer decide."""
         self.next_built: Any = None
         """The answer of `decide._NEXT_BUILT`."""
-        self.readable: list[tuple[UUID, int]] = []
+        self.readable: list[tuple[Any, ...]] = []
         """The rows of `decide._READABLE`: the marked views whose facts can decide again."""
 
     @contextmanager
@@ -331,7 +331,7 @@ def test_an_event_during_a_pass_is_decided_before_its_next_pull_request(monkeypa
         if number == 42:
             decide.again(REPO_ID, 99)
             decide.outdated()
-            pool.readable = [(REPO_ID, 77)]
+            pool.readable = [(REPO_ID, 77, NOW, None, ORG_ID, *(None,) * 11)]
         if number == 99:
             at[0] += decide.SPACING_SECONDS
         return "wait"

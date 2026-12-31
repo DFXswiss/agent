@@ -490,6 +490,40 @@ REPO_SET, PULL_SET, FACTS_SET = (
 )
 
 
+def test_a_repository_that_can_be_read_again_restores_only_the_views_of_facts_that_decide(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """`decide._readable`: the view of the very same facts is stored as before its mark, in one step for all; one of
+    facts of another base, of a newer build or of facts no decision takes (`hubfacts.fresh`) stays marked until its
+    decision, which every one of them gets."""
+    repo, now = _many(owner, hub_pool), NOW + timedelta(seconds=1)
+    owner.execute("UPDATE hub.core_pull_decision SET repo_revision = %s", (_repo_revision(owner, repo),))
+    stored = "SELECT number, shown_rules FROM hub.core_pull_decision WHERE shown_facts_built_at IS NOT NULL"
+    before = dict(owner.execute(stored).fetchall())
+    owner.execute(THROTTLED, (repo,))
+    assert decide.age(hub_pool, now) == (len(before), [])
+    assert decide._readable(hub_pool, now, records=False) == [], "it cannot be read yet"
+    owner.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reader_reset_at = NULL, reconcile_seconds = 60 WHERE id = %s", (repo,)
+    )
+    changed: dict[int, LiteralString] = {
+        LAST: "base_ref = 'main'",
+        LAST - 1: "built_at = built_at + interval '1 second'",
+        LAST - 2: "facts = facts - 'heavy_rows_v2'",
+    }
+    update = sql.SQL("UPDATE hub.core_pull_facts SET {} WHERE repo_id = %s AND number = %s")
+    for number, change in changed.items():
+        owner.execute(update.format(sql.SQL(change)), (repo, number))
+    assert decide._readable(hub_pool, now, records=False) == [(repo, number) for number in sorted(before)]
+    marks = _marks(owner)
+    assert {number for number, marked in marks.items() if marked} == set(changed)
+    after = dict(owner.execute(stored).fetchall())
+    assert {number: after[number] for number in after if number not in changed} == {
+        number: before[number] for number in before if number not in changed
+    }
+    assert decide._readable(hub_pool, now, records=False) == [(repo, number) for number in sorted(changed)]
+
+
 @pytest.mark.parametrize(
     ("statement", "seconds"),
     [

@@ -296,7 +296,9 @@ def _readable_again(
     assert readable() == []  # every one walked, none can decide
     _each_call("readable, all walked", readable)
     owner.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", (repo,))
-    assert [row[1] for row in readable()] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
+    found = readable()
+    assert [row[1] for row in found] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
+    assert all(row[3] is not None and row[8] is not None for row in found), "each with its view and its facts"
     _each_call("readable, a batch", readable)
 
 
@@ -357,7 +359,10 @@ def test_every_statement_of_the_ageing_step_stays_within_100_ms(
     _each_call("aged, all marked", lambda: aged(late, 0))
     assert next_built() == (None,)
     _each_call("next expiry, all marked", next_built)
-    owner.execute("UPDATE hub.core_pull_decision SET repo_revision = 1")
+    owner.execute(  # each view is one of the head of its own pull request
+        "UPDATE hub.core_pull_decision SET repo_revision = 1,"
+        " shown_rules = jsonb_set(shown_rules, '{head}', to_jsonb(head_sha))"
+    )
     quiet(migrated_db, *SEEDED)
     _readable_again(writer, owner, repo, keys(now))
     owner.execute(everything, (unmarked, clock()))

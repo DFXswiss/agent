@@ -351,10 +351,11 @@ def test_an_answer_with_an_outcome_outdates_the_shown_facts_after_its_commit(
     until the next pass of the job that keeps what they show."""
     release = Release(checkpoints)
     envelope = release.ordered(required)
-    seen: list[Any] = []  # the state another reader finds when the views' job is woken
-    monkeypatch.setattr("agent_hub.pulls.told.outdated", lambda: seen.append(release.shown()["state"]))
+    seen: list[Any] = []  # what another connection finds when the views' job is woken
+    outcome = "SELECT outcome FROM hub.release_review"
+    monkeypatch.setattr("agent_hub.pulls.told.outdated", lambda: seen.append(release.desk.rows(outcome)))
     assert release.answer(envelope, "given") == (200, {})
-    assert seen == ["given"]
+    assert seen == [[("given",)]]
 
 
 @pytest.mark.parametrize(("outcome", "wrote"), [("given", True), ("given", False), ("review_refused", True)])

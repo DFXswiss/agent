@@ -28,8 +28,8 @@ REASON = "review"
 
 
 def on_recorded(_name: str, ids: Mapping[str, Any]) -> None:
-    """`pulls.recorded`: the pull request `repo_id`/`number` into the reader's dirty queue and, with its announcement, to
-    the next pass of the stored decisions (module docstring)."""
+    """`pulls.recorded`: the pull request `repo_id`/`number` into the reader's dirty queue and, with its announcement,
+    to the next pass of the stored decisions (module docstring)."""
     handoff.enqueue([handoff.Read(Key.pull(UUID(str(ids["repo_id"])), int(ids["number"])), REASON)])
 
 
