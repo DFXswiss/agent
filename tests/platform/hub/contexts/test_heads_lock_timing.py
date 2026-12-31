@@ -18,8 +18,21 @@ prompt makes it) and the read of another pull request, which waits for the heads
 the holder and one after the other for the audit lock; each of them, and every statement of the hub, must stay within
 the maximum, the first round too. The rounds are printed.
 
-Marked `timing`: only a measuring run of the response times runs it (ADR-3753). The test of every run makes one round of
-each holder in a small seed and judges what is stored, no time."""
+Measured on 2026-12-31 at 766bffe8 in a test VM of 2 cores, the slowest of 10 rounds in ms, the wait included:
+
+    behind            hold    involvement   close   reopen   slowest statement
+    a push            371.4   439.9         448.3   382.8    409.9
+    a reconciliation  374.3   478.8         465.4   379.5    441.4
+    a read             66.7   135.2         155.1    74.7    117.9
+
+Every figure is within 500 ms, the largest by 21 ms only, at this volume. Behind a push and a reconciliation the
+slowest statement is the wait of one route for the audit lock, which another holds while it waits for the rows.
+
+Marked `timing`: only a measuring run of the response times runs it (ADR-3753). Such a run also fails a test for every
+statement of the hub over the 100 ms of `timing.BUDGET_SECONDS` (`tests.platform.hub.statement_budget`), and the waits
+above are over that. So this test ends red there although its own bound holds; nothing here takes its statements out
+of that count. The test of every run makes one round of each holder in a small seed and judges what is stored, no
+time."""
 
 from __future__ import annotations
 
