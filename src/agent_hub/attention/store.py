@@ -83,7 +83,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP
+from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -227,8 +227,7 @@ _INPUTS = (
     " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
     " AS github_wait_until,"
     # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
-    " min(retry_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > %(now)s)"
-    " AS retry_until"
+    f" {retry_until_sql('%(now)s')} AS retry_until"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -665,6 +664,31 @@ def refresh(
     """Derive and store the record of a task in the caller's transaction (module docstring); whether it changed
     (`refresh_all` of the one task)."""
     return bool(refresh_all(connection, [task_id], now, effects, pull_known=pull_known))
+
+
+def moved(
+    connection: Connection, task_ids: Sequence[UUID], now: datetime, *, pull_known: Mapping[UUID, str] | None = None
+) -> list[UUID]:
+    """The tasks of `task_ids` whose record `refresh_all` would change or make, read without any lock (ADR-4716
+    section 7), by ID. The answer is a look, not the decision: `refresh_all` derives everything again under the
+    locks."""
+    ids = sorted(set(task_ids))
+    if not ids:
+        return []
+    stored = {
+        cast(UUID, row[0]): Stored(*row[1:])
+        for row in connection.execute(
+            f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])", (ids,)
+        ).fetchall()
+    }
+    inputs = [row for row in connection.execute(*_inputs_query(ids, now)).fetchall() if row[0] in stored]
+    reads = read_inputs_all(connection, sorted(stored), now, rows=inputs, pull_known=pull_known) if stored else {}
+    return [
+        task_id
+        for task_id in ids
+        if task_id not in stored
+        or _next(stored[task_id], False, derive(reads[task_id].inputs), reads[task_id], now) != stored[task_id]
+    ]
 
 
 _WRITE_ALL = (
