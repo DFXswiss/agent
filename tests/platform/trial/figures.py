@@ -91,6 +91,11 @@ def doubled(github: GitHub) -> list[str]:
     return [f"{w.at:.0f}s {w.kind} {w.target} {w.detail[:90]}" for w in _again(github)]
 
 
+def forbidden(github: GitHub) -> list[str]:
+    """The runs the hub itself started again though it may not (`GitHub.repeats`), each with its time."""
+    return [f"{text} (at {at / 60:.0f}m)" for at, text in github.forbidden]
+
+
 def refused(github: GitHub) -> list[str]:
     """The writes GitHub refused for a reason of its own, each once: they did nothing twice."""
     return [f"{w.at:.0f}s {w.kind} {w.target}: {w.refused}" for w in github.writes if w.refused is not None]
@@ -170,6 +175,7 @@ def first_breaches(driver: Driver, process: HubProcess, crew: Crew) -> list[tupl
         "logged error": left(process.notes.errors, crew.explained),
         "decision fails": [(at, f"{name}: {error}") for name, (at, error) in crew.failing.items()],
         "doubled write": [(w.at, f"{w.kind} {w.target}") for w in _again(crew.github)],
+        "forbidden re-run": crew.github.forbidden,
         "wrong job": crew.wrong_jobs,
         "failed": driver.failed_at,
     }
@@ -222,6 +228,7 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "writes": dict(Counter(write.kind for write in crew.github.writes)),
         "doubled_writes": doubled(crew.github),
         "refused_writes": refused(crew.github),
+        "forbidden_reruns": forbidden(crew.github),
         "wrong_jobs": [f"{text} (at {at / 60:.0f}m)" for at, text in crew.wrong_jobs],
         "unknown_routes": dict(Counter(crew.github.unknown)),
         "failures": dict(driver.failures),
