@@ -473,15 +473,19 @@ def test_a_delivery_that_comes_after_the_reconciliation_outdates_once_more(scene
     assert scene.pull(11, "mergeable_current") == (False,)
 
 
+@pytest.mark.parametrize(
+    ("by_reconcile", "reason"), [(True, "reconcile"), (False, "pull_request")], ids=["reconciliation", "single-read"]
+)
 def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothing_and_is_read_again(
-    scene: Scene,
+    scene: Scene, *, by_reconcile: bool, reason: str
 ) -> None:
     """Follow-up of #4731 and #4777 (to-do 210, MEDIUM): a read of a pull request that began before the hand-off of a
     `pull_request` delivery wrote the row (`read_at` the hub's time of the hand-off, `written_by` `delivery`) wrote its
     older answer over it; after a repository was replaced under its name that answer can be the old pull request of
     the number, whose author and creation time then counted for the new one. Reads are ordered by when they began: the
-    older read writes nothing, is no read its reconciliation counts (`Reader.refused`) and is queued again for the same
-    reason (`store.Written.refused`). Red on develop at 12dfc55b: the row took the older answer's title and author."""
+    older read writes nothing, is no read its reconciliation counts (`Reader.refused`) and is queued again
+    (`store.Written.refused`): a reconciliation's read as `reconcile`, a read that is no reconciliation's as
+    `pull_request`. Red on develop at 12dfc55b: the row took the older answer's title and author."""
     scene.run()
     repo, delivered = scene.repo(), scene.clock() + timedelta(seconds=30)
     with scene.writer.transaction():  # the hand-off of the delivery, after the read below began
@@ -491,14 +495,14 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
             (delivered, repo.id),
         )
     older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: delivered - timedelta(seconds=1)})
-    changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(older, repo, 11, True))
+    changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(older, repo, 11, by_reconcile))
     found = scene.pull(11, "title, author, read_at, written_by")
     assert tuple(found) == ("Replaced", "newcomer", delivered, "delivery"), "the older read wrote over the delivery"
     assert changed is False
     assert Key.pull(repo.id, 11) in scene.reader.refused, "the refused read would count for its reconciliation"
     scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
     again = [item for item in scene.reader.queue.take(1000) if item.key == Key.pull(repo.id, 11)]
-    assert [("reconcile" in item.reasons) for item in again] == [True], "the refused read was not queued again"
+    assert [(reason in item.reasons) for item in again] == [True], "the refused read was not queued again"
 
 
 def test_a_reconciliation_that_began_before_a_delivered_push_never_sets_the_branch_back(scene: Scene) -> None:
@@ -523,6 +527,83 @@ def test_a_reconciliation_that_began_before_a_delivered_push_never_sets_the_bran
     scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
     again = [item for item in scene.reader.queue.take(1000) if item.key == Key.branch_of(repo.id, "develop")]
     assert [("push" in item.reasons) for item in again] == [True], "the refused branch was not queued again"
+
+
+def test_a_check_of_the_head_during_a_reconciliation_refuses_nothing(scene: Scene) -> None:
+    """A check of a listed branch's head moves `hub.core_branch.read_at` as well; a reconciliation that began before
+    it and names the same head still writes the branch, completes and is marked, and never sets the row's time back.
+    Refused, continuous checks would have kept every reconciliation from completing (Review 1 of #4838)."""
+    scene.run()
+    repo, checked = scene.repo(), scene.clock() + timedelta(seconds=30)
+    branch = "SELECT head_sha, read_at FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    head = scene.one(branch, repo.id)[0]
+    with scene.writer.transaction():  # a check of the head, after the read below began
+        scene.writer.execute(
+            "UPDATE hub.core_branch SET read_at = %s WHERE repo_id = %s AND name = 'develop'", (checked, repo.id)
+        )
+    started = checked - timedelta(seconds=1)
+    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: started})
+    scene.reader.loop.run_until_complete(scene.reader.reconcile(older, repo))
+    assert tuple(scene.one(branch, repo.id)) == (head, checked), "the reconciliation set the row's time back"
+    assert scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)[0] == started
+    assert scene.reader.reconciling == {}
+
+
+def test_a_reconciliation_completes_once_its_refused_read_is_read_again(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole way: a reconciliation queues the read of a changed pull request; a `pull_request` delivery writes the
+    row after that read began, so the read is refused and the reconciliation waits; the retry, which began after the
+    delivery, writes the row and completes the reconciliation, marked with its start."""
+    scene.run()
+    repo = scene.repo()
+    pull = scene.github.repos[NAME].pulls[12]
+    pull.title, pull.updated = "01a273cf - Hub pulls: renamed", "2026-11-21T14:01:00Z"
+    answer = scene.github._pull
+    delivered: list[Any] = []
+
+    def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(fake, variables)
+        if not delivered:  # the hand-off of a delivery after the first read began
+            delivered.append(scene.clock() + timedelta(seconds=1))
+            with scene.writer.transaction():
+                scene.writer.execute(
+                    "UPDATE hub.core_pull SET read_at = %s, written_by = 'delivery', delivery_seq = 7"
+                    " WHERE repo_id = %s AND number = 12",
+                    (delivered[0], repo.id),
+                )
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "_pull", late)
+        scene.run(60)
+    started = FIXED_NOW + timedelta(seconds=60)
+    assert delivered, "the reconciliation queued no read of #12"
+    assert _marks(scene) == (started, FIXED_NOW), "the refused read completed the reconciliation"
+    assert Key.pull(repo.id, 12) in scene.reader.reconciling[repo.id].keys
+    assert scene.pull(12, "title, written_by") == ("01a273cf - Hub pulls: an invented change", "delivery")
+    scene.run(3)  # past the queue's least interval: the retry
+    assert scene.pull(12, "title") == ("01a273cf - Hub pulls: renamed",)
+    assert scene.reader.reconciling == {}
+    assert _marks(scene) == (started, started)
+
+
+def test_a_read_error_of_an_older_read_writes_nothing(scene: Scene) -> None:
+    """To-do 223: a read GitHub refused for the repository writes its read error only when it began no earlier than the
+    read the row holds (`store.set_read_error`), so an older refusal never covers a newer successful read."""
+    scene.run()
+    repo = scene.repo()
+    state = "SELECT read_error, read_at FROM hub.core_repo WHERE id = %s"
+    newer = scene.one(state, repo.id)[1]
+    assert newer is not None
+    scene.github.errors[NAME] = "FORBIDDEN"
+    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: newer - timedelta(seconds=1)})
+    assert scene.reader.loop.run_until_complete(scene.reader.reconcile(older, repo)) is False
+    assert tuple(scene.one(state, repo.id)) == (None, newer), "the older read error was written"
+    later = SimpleNamespace(**{**vars(scene.context), "clock": lambda: newer + timedelta(seconds=1)})
+    assert scene.reader.loop.run_until_complete(scene.reader.reconcile(later, repo)) is True
+    error, at = scene.one(state, repo.id)
+    assert (error in store.READ_ERRORS, at) == (True, newer + timedelta(seconds=1))
 
 
 NEXT = "release/next"

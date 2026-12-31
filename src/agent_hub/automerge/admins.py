@@ -55,18 +55,20 @@ def creation_counts(row: LiteralString) -> LiteralString:
     after the replacement, would count for the new one. It never decides whether a row counts against an exemption:
     a row of anybody else always does, whatever pull request it names (`CORE`, `agent_hub.automerge.owners`).
 
-    The mirror's row of the number (`hub.gh_pull`, by its unique key under the repository's GitHub ID) is the present
-    pull request only when GitHub's creation time is the reader's (`hub.core_pull.created_at`) and it names the
-    reader's author (`hub.core_pull.author`, case-insensitively, as `owners._ACCOUNT` compares it): after a replacement
-    a delivery moves the reader's row at once, `hub.core_repo.github_id` only at the next successful read of the
-    repository, so until then the mirror's row under the old GitHub ID is the old pull request and is not compared.
-    The creation is proven when its `pull_id` is the ID of that mirror's row, never when the two differ. Without one of
-    them - a row of an older device or from before the ID was kept, or no matching mirror yet - it is proven only by
-    what the hub proves itself: the hub received the end of the operation (`at`, the hub's receive time
-    `hub.operation.finished_at`) no earlier than GitHub created the present pull request (`CREATION_SKEW` for the
-    clocks), as no operation creates a pull request that does not exist yet, and the mirror holds no pull request of
-    the row's `pull_id` that GitHub created at another time or by another login (by its primary key). Without the pull
-    request's row it is not proven. Every decision reads it again, so a rightful creation the hub cannot compare yet
+    The mirror's row of the number (`hub.gh_pull`, by its unique key under the repository's GitHub ID) is compared only
+    when GitHub's creation time is the reader's (`hub.core_pull.created_at`): after a replacement a delivery moves the
+    reader's row at once, `hub.core_repo.github_id` only at the next successful read of the repository, so until then
+    the mirror's row under the old GitHub ID is the old pull request and is not compared. The login takes no part in
+    finding that row, so a mirror's row of another login still shows that the IDs differ. The creation is proven by its
+    ID when its `pull_id` is the ID of that mirror's row and the row names the reader's author (`hub.core_pull.author`,
+    case-insensitively, as `owners._ACCOUNT` compares it). A known `pull_id` beside a found mirror's row is proven only
+    so: another ID is never proven, whatever login that row names, and neither is the same ID of another login. Only
+    where one of the two IDs is missing - a row of an older device
+    or from before the ID was kept, or no mirror's row of that time yet - is it proven by what the hub proves itself:
+    the hub received the end of the operation (`at`, the hub's receive time `hub.operation.finished_at`) no earlier
+    than GitHub created the present pull request (`CREATION_SKEW` for the clocks), as no operation creates a pull
+    request that does not exist yet, and the mirror holds no pull request of the row's `pull_id` that GitHub created at
+    another time or by another login (by its primary key). Without the pull request's row it is not proven. Every decision reads it again, so a rightful creation the hub cannot compare yet
     counts once the mirror or the row arrives. Two gaps stay (ADR-695, addendum of 2026-12-31): a creation without an
     ID or of a pull request the mirror never held is decided by the times, so an end the hub received late, or within
     `CREATION_SKEW` before GitHub created the replacement, is taken for the creation of the replacement; and an old
@@ -79,13 +81,13 @@ def creation_counts(row: LiteralString) -> LiteralString:
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
         " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"
-        " '/', 1)) AND cg.created_at = cc.created_at AND lower(cg.author_login) = lower(cc.author) WHERE cc.repo_id = "
+        " '/', 1)) AND cg.created_at = cc.created_at WHERE cc.repo_id = "
         + row
         + ".repo_id AND cc.number = "
         + row
-        + ".number AND ("
+        + ".number AND (("
         + row
-        + ".pull_id = cg.id OR (("
+        + ".pull_id = cg.id AND lower(cg.author_login) = lower(cc.author)) OR (("
         + row
         + ".pull_id IS NULL OR cg.id IS NULL) AND "
         + row

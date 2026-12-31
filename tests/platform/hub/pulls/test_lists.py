@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -425,6 +426,32 @@ def test_the_first_pass_reads_every_list_with_one_query(held: Scene) -> None:
     assert _rows(held, "staging", TESTS) == [("a", "run", AT, 12.5, 2, "fail", None)]
     heads = "SELECT count(*) FROM hub.core_branch WHERE head_sha = lists_sha AND name IN ('develop', 'staging')"
     assert held.one(heads) == (2,)  # the commits these files belong to
+
+
+def test_a_refused_branch_keeps_no_list_of_the_same_answer(held: Scene) -> None:
+    """A reconciliation that began before a delivered push of `develop` writes neither that branch's head nor the blob
+    IDs of its lists it was answered with the older head (`store.BranchWritten.older`): `lists_sha` and the lists stay
+    of the same answer, and the branch's next read keeps them. The other branch's lists are kept as before."""
+    held.run()
+    repo, delivered, pushed = held.repo(), held.clock() + timedelta(seconds=30), "9" * 40
+    files = held.github.repos[NAME].files
+    files[("develop", TEST_PATH)] = TEST_HEADER + "b,2026-11-20T10:00:00Z,3,1,pass,\n"
+    files[("staging", TEST_PATH)] = TEST_HEADER + "b,2026-11-20T10:00:00Z,4,1,pass,\n"
+    before = _files(held)
+    with held.writer.transaction():  # the hand-off of the push, after the read below began
+        held.writer.execute(
+            "UPDATE hub.core_branch SET head_sha = %s, read_at = %s WHERE repo_id = %s AND name = 'develop'",
+            (pushed, delivered, repo.id),
+        )
+    older = SimpleNamespace(**{**vars(held.context), "clock": lambda: delivered - timedelta(seconds=1)})
+    held.reader.loop.run_until_complete(held.reader.reconcile(older, repo))
+    after = _files(held)
+    for name in (TESTS, TIMES):
+        assert after[("develop", name)] == before[("develop", name)], f"the refused branch's {name} was kept"
+    assert after[("staging", TESTS)][0] == blob_id(files[("staging", TEST_PATH)])
+    lists_sha = "SELECT head_sha, lists_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert held.one(lists_sha, repo.id)[0] == pushed
+    assert held.one(lists_sha, repo.id)[1] != pushed
 
 
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:

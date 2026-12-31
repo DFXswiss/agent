@@ -222,8 +222,9 @@ def write_repo(
 
     `now` is when the read began. Under the same lock a read that began before the read the row holds (`read_at`,
     also of a read error) writes nothing, whatever it names and whether GitHub answered the tip or not: the row and
-    its default branch stay the newer read's, and the answer says so (`RepoWritten.older`), so the caller counts with
-    the row's branch and takes the older read for no reconciliation (follow-up of #4731, to-do 212). A read that began
+    its default branch stay the newer read's, and the answer says so (`RepoWritten.older`): the caller writes nothing
+    more of that read, returns and counts nothing, and takes it for no reconciliation (follow-up of #4731, to-do 212).
+    A read that began
     at the same time writes, so equal facts stay a write without a change."""
     before = connection.execute(
         "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors, read_at"
@@ -1064,11 +1065,13 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
 
 
 def _default_branch(connection: Any, repo: Repo) -> str | None:
-    """The default branch the repository's row has now, by its primary key; the one `repo` was read with where the row
-    names none (follow-up of #4731, hint of Review 1: `repo` is of the pass's start, before a newer read stored
-    another branch)."""
+    """The default branch the repository's row has now, by its primary key, also none where the row names none; the one
+    `repo` was read with only where the row is missing (follow-up of #4731, hint of Review 1: `repo` is of the pass's
+    start, before a newer read stored another branch or none)."""
     row = connection.execute("SELECT default_branch FROM hub.core_repo WHERE id = %s", (repo.id,)).fetchone()
-    return repo.default_branch if row is None or row[0] is None else str(row[0])
+    if row is None:
+        return repo.default_branch
+    return None if row[0] is None else str(row[0])
 
 
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:

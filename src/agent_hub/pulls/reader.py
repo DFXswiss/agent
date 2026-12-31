@@ -65,9 +65,11 @@ reconciliation of the repository drops the waiting mark, so a pass ended by a ho
 A read is ordered by when it asked GitHub, not by when GitHub answered (follow-up of #4731 and #4777): a reconciliation
 whose first page finds the repository's row held by a read that began later writes nothing more and is no
 reconciliation (`store.RepoWritten.older`), and a read of a pull request whose row a `pull_request` delivery wrote after
-the read began writes nothing and is read again before its reconciliation counts it (`store.Written.refused`); so does
-a listed branch whose row holds a push or read that began later and another head (`store.BranchWritten.older`): the
-branch is queued again and the reconciliation is not marked.
+the read began writes nothing and is read again before its reconciliation counts it (`store.Written.refused`; a read
+that is no reconciliation's is queued again as `pull_request`); so does a listed branch whose row holds a push or read
+that began later and another head (`store.BranchWritten.older`): the branch is queued again, the blob IDs of its lists
+the same answer named are not kept, and the reconciliation is not marked. A check of the branch's head moves the row's
+time as well, but an answer that names the stored head still writes, so continuous checks refuse no reconciliation.
 
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
@@ -701,7 +703,8 @@ class Reader:
         (`store.RepoWritten.older`, follow-up of #4731): this read writes nothing more, neither branches nor lists, and
         the caller ends it without marking a reconciliation, since the newer read's own reconciliation answers it.
         Last, whether a listed branch's row holds a push or read that began later (`store.BranchWritten.older`): that
-        branch is queued again and this reconciliation is not marked."""
+        branch is queued again, the blob IDs of its lists this answer named are not kept, and this reconciliation is not
+        marked."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
@@ -725,20 +728,23 @@ class Reader:
                     heads.decide_again(repo.id)
                 return None
             outdated: frozenset[int] = frozenset()
-            refused = False
+            refused: set[str] = set()
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
                 wrote, moved, older = store.write_branch(connection, repo, branch, now, written=context.clock())
                 changed, outdated = wrote or changed, outdated | moved
                 if older:  # a push or read the row holds began later: read the branch again (`store.BranchWritten`)
-                    refused = True
+                    refused.add(branch.name)
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
-            files = lists.specs(repo.full_name, repo.branches)
-            unnamed = _production(files).keys() - page.production.keys()  # GitHub failed on their values of production
+            every = lists.specs(repo.full_name, repo.branches)
+            unnamed = _production(every).keys() - page.production.keys()  # GitHub failed on their values of production
+            # the blob IDs GitHub named with a refused branch's older head stay unwritten, so `lists_sha` and the lists
+            # stay of the same answer: the branch's next read keeps them (`store.write_branch`)
+            files = tuple(file for file in every if file.branch not in refused)
             objects = {
-                files[index]: (blob, page.entries[index], page.production.get(index))
+                every[index]: (blob, page.entries[index], page.production.get(index))
                 for index, blob in page.lists.items()
-                if index in page.entries and index not in unnamed
+                if index in page.entries and index not in unnamed and every[index].branch not in refused
             }
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
@@ -749,7 +755,7 @@ class Reader:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        return changed or seen, outdated, default_branch, refused
+        return changed or seen, outdated, default_branch, bool(refused)
 
     async def _read_lists(self, context: Any, repos: list[store.Repo], changed: set[UUID]) -> None:
         """Read the changed lists of each repository `lists.reserve` lets the hub ask for, at most every `LISTS_SECONDS`
@@ -912,7 +918,8 @@ class Reader:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
-        if written.refused:  # a delivery wrote the row after this read began: read it again, for the same reason
+        if written.refused:  # a delivery wrote the row after this read began: read it again, a reconciliation's read
+            # as `reconcile`, any other as `pull_request`
             self.refused.add(Key.pull(repo.id, number))
             self.queue.enqueue(Key.pull(repo.id, number), "reconcile" if by_reconcile else "pull_request")
             return False
