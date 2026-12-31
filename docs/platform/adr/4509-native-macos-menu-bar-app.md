@@ -42,8 +42,10 @@ Three things already stand between the platform and a person's computer:
    It holds no credential, logs nothing, and keeps answers and decrypted titles in memory only.
    No read is answered from an earlier one: opening the overview or the window and every refresh read again.
    After a failed read the last values stay visible and marked with their time, as the web client does it ([06-web.md](../spec/06-web.md)); before a first answer there are none.
-   Every refresh first reads the ID of the paired agent.
-   When that is another one, or a read says that the pairing ended, the app drops all of them and what the last notification was about, because the next pairing may belong to another person.
+   Every refresh reads the ID of the paired agent and shows nothing before that answer.
+   The summary and the counts are read beside it, so nobody waits for one command after the other; they count only when the ID is the one of the last read, which the app also remembers over a restart.
+   At another ID, or without a remembered one, they are read after it, because an answer from before could belong to the former pairing.
+   When the ID is another one, or a read says that the pairing ended, the app drops all of them and what the last notification was about, because the next pairing may belong to another person.
    macOS keeps a notification outside the app and shows it on a locked screen, so one about a question carries a fixed sentence and no title, like the push notifications of ADR-456.
    Who used how much, the names of these people, the tokens per hour and the lists of tasks it reads only while their page is shown, and drops them when the page is left; a failure of these reads stays in its place.
    The names come from the member lists of the person's organizations and the person's own agents; anybody else is shown as "Name not known yet", never as an ID.
@@ -51,16 +53,19 @@ Three things already stand between the platform and a person's computer:
    The person who ordered the app decided that the hub delivers the values and the app only shows them, as E-101 and the rule "The frontend shows what the database holds" demand.
    No exception is asked for.
    - The next five releases, the paused urgencies with the lowest share and the time "low" runs again, the tokens of today and the average, and the counts of the distribution are the field `overview` of the summary, which the hub stores ([ADR-4570](https://github.com/DFXswiss/agent/pull/4570)).
-     A hub that does not send the field yet leaves these parts out: the app says so in one sentence each and computes nothing in their place.
+     A hub that does not send the field yet leaves these parts and the chart of the tokens per hour out, whose days the field names: the app says so in one sentence each and computes nothing in their place.
+     The hub renews the field in the background, so these figures can be up to five minutes older than the time the app names.
      A release whose time has come leaves the card by the clock; the others stay as the hub sent them.
    - The days are those of the hub's time zone; when the Mac stands in another one, the card names the zone.
      For a provider the hub names no sum for, the app says so and adds no hours up.
    - The tasks are a list per organization, each filtered, ordered and counted by `GET /v1/orgs/{org}/tasks`, with the hub's next page behind "Show 20 more".
      One order over several organizations, other orders and "n of m loaded" would be figures of the app, so they are left out.
+     A refresh reads one page of the hub per organization, at most 200 tasks: a list opened further begins again with these.
    - Titles are sealed for the hub, so only the Mac can open and search them.
      The agent tool does both, as the web client does it in the browser ([ADR-455](455-jira-like-tickets.md)); a search shows at most 200 matches per organization and names no total.
    - A notification compares the urgencies and questions the hub names now with those it named before, and says what is new.
      It names the lowest share of the hub, and for several new questions no number.
+     It knows the newest 200 questions per organization: where more wait, an older one that moves up again counts as new.
 6. **Texts and kinds.**
    Both languages come from one catalog, `texts.json`; a text the web client has as well names its entry there, and a test compares the two.
    Kinds and their names come from `contracts/subscriptions/kinds.json` and the hub's answers ([ADR-3383](3383-one-registry-names-the-subscription-kinds.md)).
@@ -101,7 +106,10 @@ A signed and notarised download, an updater and a release workflow are not part 
 
 The head `c6c4578d539a7001735ca88fe083bbc8cc0504f0`, which still computed figures itself, was checked on macOS 27.3.1: all 154 tests passed, install and uninstall worked with only the Command Line Tools and Python 3.9.6, the signature is valid, the app read real figures after 3 seconds, and every demo state was rendered in both languages without a failure.
 
-Not checked: the app as this change leaves it, clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
+The head `aa393b679a8211a36bc1d6094ace3ffde52052b3`, which shows the figures of the hub, was checked on the same system: all 140 tests passed, install and uninstall worked with only the Command Line Tools, and the signature is valid.
+Its first figures took 14, 9 and 9 seconds, because every read waited for the ID of the paired agent and perhaps because the hub was slower; since then the reads start beside that question.
+
+Not checked: how long the first figures take since then, clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
 
 ## Alternatives considered
 

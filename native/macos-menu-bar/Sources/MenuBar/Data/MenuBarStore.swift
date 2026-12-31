@@ -211,16 +211,13 @@ final class MenuBarStore: ObservableObject {
         timer?.invalidate()
         let job = Task {
             defer { refresh = nil }
-            guard await checkPairing() else { return }
-            if !unpaired {
-                if visiblePeople != nil, peopleJob == nil { requestPeople() }
-                if visibleTasks != nil, tasksJob == nil { requestTasks() }
-            }
-            async let summary: Void = updateSummary()
-            async let counts: Void = updateCounts()
-            _ = await (summary, counts)
-            if !Task.isCancelled, !offline, readAt != nil, unpaired { unpaired = false }
-            notify()
+            // The pairing of the last read, also of the one before a restart.
+            let known = agent ?? notifier?.pairing
+            let check = Task { await checkPairing() }
+            await withTaskCancellationHandler {
+                if let known, await read(of: known, check) { return }
+                if let agent = await check.value, agent != known { _ = await read(of: agent, check) }
+            } onCancel: { check.cancel() }
         }
         refresh = job
         await job.value
@@ -229,21 +226,37 @@ final class MenuBarStore: ObservableObject {
         schedule()
     }
 
-    /// Every refresh first asks whose pairing it reads with: the tool can have been paired anew since the last read,
-    /// without any error. Without that answer nothing else is read.
-    private func checkPairing() async -> Bool {
+    /// Reads with a pairing, beside the check whether it is still this one. Nothing is shown before that check has
+    /// answered; when it names another pairing or fails, the reads end and their answers are dropped.
+    private func read(of known: String, _ check: Task<String?, Never>) async -> Bool {
+        async let summary: Void = updateSummary(of: known, check)
+        async let counts: Void = updateCounts(of: known, check)
+        guard await check.value == known else { return false }
+        if !unpaired {
+            if visiblePeople != nil, peopleJob == nil { requestPeople() }
+            if visibleTasks != nil, tasksJob == nil { requestTasks() }
+        }
+        _ = await (summary, counts)
+        if !Task.isCancelled, !offline, readAt != nil, unpaired { unpaired = false }
+        notify()
+        return true
+    }
+
+    /// Every refresh asks whose pairing it reads with: the tool can have been paired anew since the last read, without
+    /// any error. Without that answer nothing is shown.
+    private func checkPairing() async -> String? {
         let result = await result(client.fetchPairing)
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled else { return nil }
         switch result {
         case .success(let agent):
             if let known = self.agent, known != agent { forgetPairing() }
             self.agent = agent
-            return true
+            return agent
         case .failure(let error):
             note(error)
             summary.update(.failure(error), now: now())
             counts.update(.failure(error), now: now())
-            return false
+            return nil
         }
     }
 
@@ -279,18 +292,18 @@ final class MenuBarStore: ObservableObject {
         if case ReadError.unpaired = error { endPairing() }
     }
 
-    private func updateSummary() async {
+    private func updateSummary(of known: String, _ check: Task<String?, Never>) async {
         let result = await result(client.fetchSummary)
-        guard !Task.isCancelled else { return }
+        guard await check.value == known, !Task.isCancelled else { return }
         if case .failure(let error) = result { note(error) }
         summary.update(result, now: now())
         // The hub names the days of the chart in this answer.
         if visiblePeople != nil, !unpaired { requestTokenUse() }
     }
 
-    private func updateCounts() async {
+    private func updateCounts(of known: String, _ check: Task<String?, Never>) async {
         let result = await result(client.fetchCounts)
-        guard !Task.isCancelled else { return }
+        guard await check.value == known, !Task.isCancelled else { return }
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
         guard !counts.failed else { return }
