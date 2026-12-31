@@ -88,7 +88,14 @@ class Paths:
         return False
 
     def frame(
-        self, device: UUID, placement: UUID, phase: str, role: str, *, peer: UUID | None = None, renewing: UUID | None = None
+        self,
+        device: UUID,
+        placement: UUID,
+        phase: str,
+        role: str,
+        *,
+        peer: UUID | None = None,
+        renewing: UUID | None = None,
     ) -> str:
         """The frame `run.relay` with the ticket of an admitted end. A role that opens again begins a new stream.
         `peer`: for an end that opens, the device of the other end, only for `peers`.
