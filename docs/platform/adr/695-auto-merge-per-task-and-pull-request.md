@@ -768,7 +768,8 @@ The statement that decides reads both from the hub's own rows, so a hold ends by
 An earlier pull request that was closed without a merge holds nothing: it may never be merged, and a hold on it would never end.
 Reopened, it holds again.
 A number the hub keeps no pull request of holds nothing.
-Two open pull requests that name each other hold both until one text changes; the hub breaks no such tie.
+Two open pull requests that name each other, or a longer ring, hold all of them until one text changes; no merge passes that hold.
+Amended by #4711: while the hub leads them, one of them gets the job to correct its text ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 5).
 
 **What follows from it.**
 The wait is a row of the hub, so its end counts at once; the numbers are a kept fact of the text (`after_pulls`), so a change counts with the reader's next read of the pull request.

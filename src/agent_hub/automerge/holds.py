@@ -19,8 +19,8 @@
 named pull request is no longer open. A named pull request that was closed without a merge holds nothing either, since
 it may never be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing. Two open pull
 requests that name each other, or a longer ring, hold all of them until one text changes: which one comes first is for
-their texts to say, so no merge passes the hold. While the hub leads them, the newest one gets the job to correct its
-text (`agent_hub.coordinator.finish.in_ring`).
+their texts to say, so no merge passes the hold. While the hub leads them, the newest one that can finish gets the job
+to correct its text (`agent_hub.coordinator.finish.in_ring`).
 
 **From where.** The wait is the row of the pull request in `hub.pull_person_wait`. The numbers are the kept fact
 `AFTER_PULLS`, which the build of the facts takes from the text it reads (`agent_hub.automerge.hubfacts.build`); a

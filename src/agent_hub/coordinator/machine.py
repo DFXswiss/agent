@@ -140,8 +140,8 @@ request runs waits longer; a job of another pull request does not hold it (ADR-3
 **A finished pull request** (ADR-3371, while the hub leads): the step `done` waits for the hub's own Ready and merge,
 and reads what keeps the hub from them (`Facts.hold`, `agent_hub.coordinator.finish`). What a session can remove
 (`JOB_HOLDS`) is ordered at once as a job `ask` with that reason (`_finished`): also a link whose merge the hub stopped
-at this head (`MERGE_STOPPED`), and, for the newest pull request of them the hub leads, a ring of pull requests that
-name each other as earlier ones (`MERGE_RING`), which no merge would ever end. What only a person ends
+at this head (`MERGE_STOPPED`), and, for the newest pull request of them the hub leads that can finish, a ring of pull
+requests that name each other as earlier ones (`MERGE_RING`), which no merge would ever end. What only a person ends
 (`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`, a
 head that adds nothing to its base the wait `no_change_yet`, and the quiet time of a link (`QUIET_TIME`) stays
 `merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own step from the finish and from the end of the
