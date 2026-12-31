@@ -453,6 +453,24 @@ def test_a_draft_whose_ready_is_left_to_the_session_gets_the_closing_job_once(ho
     assert step(held, DONE).order is None
 
 
+def test_a_draft_whose_requested_changes_were_ordered_gets_the_closing_job() -> None:
+    """Review 1 of #4711. Red before: only its reviewer ends that hold, so the hub's own Ready never came and nobody
+    asked the session for its own."""
+    records: dict[str, Any] = {"records": True, "records_decide": True, "session_ready": True}
+    held = ended(machine.CHANGES_REQUESTED, head=OTHER, **records)
+    pushed = replace(DONE, step="checks", head=OTHER, closed_head=False)
+    closing = step(held, replace(pushed, changes=(11,)))
+    order = order_of(closing)
+    assert (order.kind, order.recorded, closing.changes, closing.closed_head) == ("closing", True, (11,), True)
+    done = step(held, delivered(closing), MINUTE)
+    assert (done.step, done.waiting, done.wait_reason) == ("done", False, "person_merge")
+    assert not step(held, done, 10 * HOUR).waiting
+    # a request no session got the job of comes first, also beside one that was ordered
+    for changes, requests in (((), (11,)), ((11,), (11, 12))):
+        asked = step(replace(held, requests=requests), replace(pushed, changes=changes))
+        assert (order_of(asked).kind, order_of(asked).requests) == ("ask", (requests[-1],))
+
+
 def test_a_ring_beside_requested_changes_takes_nothing_from_them() -> None:
     """The ring is named first, whatever the request for changes came to; its job waits for the one that is out."""
     ring = ended(machine.MERGE_RING, requests=(11,))

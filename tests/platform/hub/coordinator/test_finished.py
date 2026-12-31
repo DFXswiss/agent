@@ -8,13 +8,15 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import machine, store
+from agent_hub.coordinator import finish, machine, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.merging import policy
 from tests.platform.hub.automerge.support import SEALED, by_admin, creation
 from tests.platform.hub.automerge.test_decision import PASSING
@@ -305,15 +307,15 @@ ATTEMPT = str(uuid7())
 """An attempt of the link `TAG`, whose merge request has the key `auto-<attempt>`."""
 
 
-def request(ops: Ops, state: str, reason: str | None, at: datetime) -> None:
+def request(ops: Ops, state: str, reason: str | None, at: datetime, origin: str = "auto_merge") -> None:
     """The merge request of the hub for the finished head (`ATTEMPT`) in `state`, created - and ended, where it is - at
     `at`."""
     ops.desk.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
         " idempotency_key, state, reason, created_at, updated_at, ended_at) VALUES (%s, %s, %s, %s, %s, 'develop', %s,"
-        " 'hub', 'auto_merge', %s, %s, %s, %s, %s, %s)",
-        *(str(uuid7()), ops.desk.org, ops.desk.wg, REPO.lower(), NUMBER, HEAD, f"auto-{ATTEMPT}", state, reason),
-        *(at, at, None if state == "queued" else at),
+        " 'hub', %s, %s, %s, %s, %s, %s, %s)",
+        *(str(uuid7()), ops.desk.org, ops.desk.wg, REPO.lower(), NUMBER, HEAD, origin, f"auto-{ATTEMPT}", state),
+        *(reason, at, at, None if state == "queued" else at),
     )
 
 
@@ -373,6 +375,14 @@ def test_one_cancel_of_a_person_is_that_persons(ops: Ops) -> None:
     task, _session_id, _repo = linked(ops)
     request(ops, "cancelled", "cancelled", _now(ops))
     refused(ops, "F" * 42 + "A")
+    _stays(ops, task, "person_merge")
+
+
+def test_a_cancel_of_the_handed_over_merge_is_a_persons(ops: Ops) -> None:
+    """Review 1 of #4711. Red before: no state of the open link names the request the orchestration handed over
+    (`requests.COORDINATOR`), so its cancel counted as the hub's own and the job `not_merged` came after an hour."""
+    task, _session_id, _repo = linked(ops)
+    request(ops, "cancelled", "cancelled", _now(ops), "coordinator")
     _stays(ops, task, "person_merge")
 
 
@@ -484,6 +494,31 @@ def test_a_draft_the_hub_does_not_make_ready_gets_the_closing_job(ops: Ops, case
         assert (state.step, state.waiting, state.wait_reason) == ("done", False, "person_merge")
 
 
+def test_a_draft_whose_requested_changes_were_made_gets_the_closing_job(ops: Ops) -> None:
+    """Review 1 of #4711. Red before: the request stands until its reviewer takes it back, so the finished new head
+    waited for a person and stayed a draft."""
+    now = _now(ops)
+    asked: dict[str, Any] = {"changes_requested": True, "changes_by": [11], **NOBODY}
+    task, session, repo = finished(ops, draft=True, **asked)
+    state = machine.State(step=machine.CHECKS, repo=REPO, number=NUMBER, head=HEAD, since=now, changes=(11,))
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state.json(now)), task)
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.recorded) == ("closing", True)
+    assert _post(ops, str(order.id), session).status_code == 200
+    _turn(ops, session)
+    assert _sweep(ops, now + 5 * MINUTE) == 0
+    state = _state(ops, task)
+    assert (state.step, state.waiting, state.wait_reason, state.changes) == ("done", False, "person_merge", (11,))
+    # another reviewer's request is a job of its own
+    build(ops, repo, draft=True, **{**asked, "changes_by": [11, 12]})
+    assert _sweep(ops, now + 6 * MINUTE) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.reason, order.requests) == ("changes_requested", (12,))
+
+
 @pytest.mark.parametrize("case", ["two holds", "earlier"])
 def test_a_ready_the_platform_would_refuse_is_not_asked_for(ops: Ops, case: str) -> None:
     now = _now(ops)
@@ -573,15 +608,59 @@ def test_a_ring_whose_newest_one_is_led_leaves_the_others_waiting(ops: Ops) -> N
     """Only one of them corrects its text: two at once could drop an order the changes need."""
     task, _session_id, repo = finished(ops, after_pulls=[NUMBER + 1])
     beside(ops, repo, NUMBER + 1, [NUMBER])
-    newer, _session = _on(ops)
+    leads_newer(ops, repo)
+    _sweep(ops, _now(ops))
+    state = _state(ops, task)
+    assert (state.order, state.wait_reason) == (None, "earlier_open")
+
+
+def leads_newer(ops: Ops, repo: str) -> None:
+    """The hub leads the pull request `NUMBER + 1` as well, by a task of its own."""
+    newer, _session_id = _on(ops)
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
         " VALUES (%s, %s, %s, %s, %s, 'title', now())",
         *(str(uuid7()), ops.desk.org, repo, NUMBER + 1, newer),
     )
-    _sweep(ops, _now(ops))
-    state = _state(ops, task)
-    assert (state.order, state.wait_reason) == (None, "earlier_open")
+
+
+NO_CHANGE = "UPDATE hub.core_pull SET changed_files = 0, changed_files_head = head_sha WHERE number = ANY(%s)"
+"""The reader counted no changed file of the present heads of these pull requests."""
+
+
+@pytest.mark.parametrize("case", ["no change", "no change in the facts", "fork"])
+def test_a_ring_whose_newest_one_may_never_finish_is_corrected_by_the_next(ops: Ops, case: str) -> None:
+    """Review 1 of #4711. Red before: every other one waited for the text of a pull request that gets no job."""
+    now = _now(ops)
+    task, _session_id, repo = finished(ops, after_pulls=[NUMBER + 1])
+    beside(ops, repo, NUMBER + 1, [NUMBER])
+    leads_newer(ops, repo)
+    if case == "no change":
+        ops.desk.execute(NO_CHANGE, [NUMBER + 1])
+    else:
+        fact = Jsonb({"fork" if case == "fork" else "no_change_yet": True})
+        ops.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE number = %s", fact, NUMBER + 1)
+    _sweep(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("ask", "merge_order_ring")
+
+
+def test_of_a_ring_none_of_which_may_finish_the_newest_is_the_one(ops: Ops) -> None:
+    """Every one of them names the same one, whatever the others miss: never two, and never none."""
+    _task, _session_id, repo = finished(ops, after_pulls=[NUMBER + 1])
+    beside(ops, repo, NUMBER + 1, [NUMBER])
+    leads_newer(ops, repo)
+
+    def corrects() -> list[int]:
+        with transaction(ops.hub.pool) as connection:
+            return [one for one in (NUMBER, NUMBER + 1) if finish.in_ring(connection, UUID(repo), one)]
+
+    assert corrects() == [NUMBER + 1]
+    ops.desk.execute(NO_CHANGE, [NUMBER + 1])
+    assert corrects() == [NUMBER]
+    ops.desk.execute(NO_CHANGE, [NUMBER, NUMBER + 1])
+    assert corrects() == [NUMBER + 1]
 
 
 def test_waiting_for_a_ring_is_no_part_of_it(ops: Ops) -> None:

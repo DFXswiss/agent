@@ -843,7 +843,7 @@ class Facts:
     None when nothing does but the hub's own next step."""
     session_ready: bool = False
     """That hold keeps a draft from the hub's own Ready, but not from the one its session requests
-    (`finish.hold_of`)."""
+    (`finish.hold_of`); of requested changes once a session got the job of each (`_finished`)."""
     merging: bool = False
     """A merge request of exactly this head waits or runs (`finish.merging_of`), read only while nothing holds it."""
     merge_ended: datetime | None = None

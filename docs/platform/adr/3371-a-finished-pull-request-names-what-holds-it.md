@@ -32,7 +32,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    It ends without a new head as soon as the hold is gone, and a job no session got yet is withdrawn then.
    Amended by #4711: so is a link whose merge the hub stopped after refusals of exactly this head (`merge_stopped`), while no other link is left that auto-merge would take.
    The job names the reason of the last merge request, and a new head starts the link again ([ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 6).
-   When a person cancelled the last request of the head, also a first one that stopped no link, the wait is that person's (`person_merge`); the hub's own cancel is none, since it orders the merge again.
+   When a person cancelled the last request of the head, also a first one that stopped no link or one the orchestration handed over, the wait is that person's (`person_merge`); the hub's own cancel is none, since it orders the merge again.
 3. **Requested changes are ordered once per request**, also over a new head, and again at most twice (`REOFFERS`) when nobody works on them.
    Only the reviewer can take the request back, so after that the wait is a person's.
    A request is the review that asks, by GitHub's ID: a second reviewer's gets its own job while the first one still stands.
@@ -55,6 +55,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    Amended by #4711: pull requests that name each other, or a longer ring, would wait for ever.
    The hub finds the ring in its stored facts, and the newest pull request of it that the hub leads gets the job `ask` with the reason `merge_order_ring` to correct its text; the others go on waiting.
    It gets that job also when a person holds its merge or a reviewer requested changes, since the others wait for its text.
+   One that may never reach `done`, where the job comes, is passed over while another one can take it: a head without a change, and a fork's, whose light checks the hub does not start.
    No merge passes the hold meanwhile: which one comes first is for the texts to say.
    Since 2026-12-29 a head that adds nothing to its base is the wait `no_change_yet`, which ends with a new head.
 6. **The hub has one hour (`HUB_WAIT`) when nothing holds it.**
@@ -68,8 +69,9 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 7. **A finished head whose reviews are records gets the closing job only where Ready is left to its session** (#4711).
    Elsewhere the hub keeps the closing record and makes the pull request Ready itself, so the job would be a turn of the session without work.
    The step goes to `done` at once, and the record is written in the same transaction.
-   The hub's own Ready asks for more than the session's: it leaves a draft alone that only a person merges (point 4), while the session's needs the reviews of the head alone ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
+   The hub's own Ready asks for more than the session's: it leaves a draft alone that only a person merges (point 4) or whose reviewer requested changes, while the session's needs the reviews of the head alone ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
    Such a draft gets the job once per head, also when that hold comes only after the finish.
+   With requested changes it comes once a session got the job of each request that stands (point 3).
    Ready stays apart from the merge, which keeps every condition.
    No job comes while the session's Ready would be refused as well: the pull request waits for a person or an earlier one, or its draft is held by more than one account.
    A draft one account alone set back gets the job, since that may be the session's own; the platform decides at its Ready.

@@ -15,7 +15,8 @@ the hub from it, by the functions auto-merge decides with (`agent_hub.automerge.
 - an earlier pull request of the line `Merge order` that is still open (`machine.EARLIER_OPEN`), and the quiet time of
   a link (`machine.QUIET_TIME`): both end by themselves, and the hub's own time starts then. Only a ring of open pull
   requests that name each other never does (`in_ring`): its newest one the hub leads gets the job to correct its text
-  (`machine.MERGE_RING`), also when a person holds its merge, and the others go on waiting;
+  (`machine.MERGE_RING`), also when a person holds its merge, and the others go on waiting; one that may never reach
+  `done`, where that job comes, is passed over;
 - a link of exactly this head whose merge the hub stopped after refusals (`machine.MERGE_STOPPED`), while no other link
   is left to merge it: a session's job, with the reason of the merge executor. A person's cancel of the last request,
   also a first one, is that person's decision (`SET_OFF`). A merge request that waits, runs or just ended is no hold,
@@ -40,6 +41,7 @@ from agent_hub.mergepolicy import constraints
 from agent_hub.merging import conditions as merge_conditions
 from agent_hub.merging import policy
 from agent_hub.merging.requests import OPEN_LINK, off_at
+from agent_hub.pulls.unchanged import known
 
 from . import machine, store
 
@@ -97,7 +99,7 @@ _STATES: LiteralString = (
 )
 """A link of the pull request has a state of auto-merge that the rest of the condition names."""
 _MERGING = (
-    "SELECT m.state, m.reason, m.at, m.origin = 'owner' OR "
+    "SELECT m.state, m.reason, m.at, m.origin IN ('owner', 'coordinator') OR "
     + _STATES
     + "s.state = 'waiting' AND s.facts_key IS NOT NULL AND textcat('auto-', s.ordered::text) = m.idempotency_key), "
     + _STATES
@@ -113,9 +115,10 @@ _MERGING = (
 """The newest merge request of the pull request where it is of its present head, the first row of `merge_request_newest`
 - its state, its reason and when it ended -, whether its cancel would be a person's, whether the hub stopped the merge
 of a link at this head and whether a link is left that auto-merge would take (`OPEN_LINK`). A cancel by a person counts
-against the head as a refusal, whose facts the link keeps (`automerge.store._against_head`), or is of the request no
-link has (`requests.OWNER`), which only a person cancels; after the hub's own stop the link keeps no facts and is
-ordered again."""
+against the head as a refusal, whose facts the link keeps (`automerge.store._against_head`), or is of a request no
+link's state names (`requests.OWNER`, `requests.COORDINATOR`), which only a person cancels: the hub stops those of
+auto-merge alone (`automerge.store._stopped`). After the hub's own stop the link keeps no facts and is ordered
+again."""
 RING_MAX = 200
 """The most pull requests one read of `_NAMED_BY` follows."""
 _NAMED_BY = (
@@ -123,15 +126,21 @@ _NAMED_BY = (
     " JOIN hub.core_pull_facts f ON f.repo_id = %(repo)s AND f.number = d.number"
     " CROSS JOIN LATERAL jsonb_array_elements_text(" + holds.NAMED + ") n"
     " JOIN hub.core_pull e ON e.repo_id = f.repo_id AND e.number = n::integer AND e.state = 'open')"
-    " SELECT d.number, ARRAY(SELECT n::integer FROM hub.core_pull_facts f CROSS JOIN LATERAL"
-    " jsonb_array_elements_text("
+    " SELECT d.number, ARRAY(SELECT n::integer FROM jsonb_array_elements_text("
     + holds.NAMED
-    + ") n WHERE f.repo_id = %(repo)s AND f.number = d.number), "
+    + ") n), "
     + store.led("%(repo)s", "d.number")
+    + ", NOT ("
+    + known("p")
+    + " OR coalesce(f.facts ->> 'fork' = 'true', false))"
     + f" FROM (SELECT number FROM named LIMIT {RING_MAX}) d"
+    " JOIN hub.core_pull p ON p.repo_id = %(repo)s AND p.number = d.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
 )
 """The open pull requests the text of one names as earlier ones, those these name, and so on, each once: its number, the
-numbers its own text names and whether the hub leads it, by the unique keys `(repo_id, number)`."""
+numbers its own text names, whether the hub leads it, and whether nothing may keep its steps from `done` for ever: a
+head without a change gets no job (`unchanged.known`), and a fork's waits for light checks the hub does not start
+(`machine.FORK_HEAD`). By the unique keys `(repo_id, number)`."""
 
 
 class Held(NamedTuple):
@@ -208,8 +217,9 @@ def hold_of(
     text_first = hold in conditions.SESSION_ENDS and hold != machine.CHANGES_REQUESTED
     if not text_first and facts.earlier_open is not False and in_ring(connection, repo_id, number):
         return Held(read=True, hold=machine.MERGE_RING)  # whatever else holds it: the others wait for its text
-    if hold in conditions.SESSION_ENDS:
-        return Held(read=True, hold=hold)
+    if hold in conditions.SESSION_ENDS:  # of requested changes the machine orders each job first (`machine._finished`)
+        ready = hold == machine.CHANGES_REQUESTED and _asks(facts, usable.kept)
+        return Held(read=True, hold=hold, session_ready=ready)
     if off or not (account and policy.hands_over()):
         hold = SET_OFF if off else NO_ACCOUNT
     elif hold == "draft_hold" and facts.draft_hold != "held":
@@ -246,14 +256,17 @@ def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) 
 
 def in_ring(connection: psycopg.Connection[Any], repo_id: UUID, number: int) -> bool:
     """Whether the pull request `number`, which waits for an earlier one, is the one that ends a ring of open pull
-    requests naming each other as earlier ones: the newest of the ring the hub leads (module docstring). The facts of
-    every one are those the hold `earlier_open` is decided by (`holds.FACTS`)."""
+    requests naming each other as earlier ones: the newest of the ring the hub leads (module docstring), one that may
+    never reach `done` only where every other may not either, since the job comes in that step. Each of them finds the
+    same one, so no two correct their texts at once. The facts of every one are those the hold `earlier_open` is
+    decided by (`holds.FACTS`)."""
     rows = connection.execute(_NAMED_BY, {"repo": repo_id, "number": number}).fetchall()
     ring, size = {number}, 0
     while size < len(ring):  # every one of them is named by `number` in the end: those that name it back are the ring
         size = len(ring)
-        ring |= {one for one, names, _led in rows if ring & set(names)}
-    return len(ring) > 1 and number == max(one for one, _names, led in rows if one in ring and (led or one == number))
+        ring |= {one for one, names, _led, _ends in rows if ring & set(names)}
+    led = [(ends, one) for one, _names, leads, ends in rows if one in ring and (leads or one == number)]
+    return len(ring) > 1 and number == max(led)[1]
 
 
 def _handed(connection: psycopg.Connection[Any], wg: UUID, org: UUID, *, frozen: bool) -> str | None:
