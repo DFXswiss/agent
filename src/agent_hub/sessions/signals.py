@@ -5,7 +5,9 @@
   session counts for its task depends on that device (`agent_hub.sessions.derive.works_sql`), and neither a session
   nor an operation of the task is written then. So the states of the tasks with a running operation of a session on
   the device follow now (`agent_hub.sessions.taskstate.settle_all`), with their `task` frames and attention records,
-  and no reader waits for an interval.
+  and no reader waits for an interval. The same holds for a task whose session on the device is being woken for the end
+  of a step (ADR-4685): its record says whether that device can be asked at all (`blocked/wake_pending` or
+  `blocked/wake_unknown`).
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks, from the running operations (the
@@ -29,17 +31,20 @@ from agent_hub.sessions.taskstate import HUB, settle_all
 BATCH = 10
 """Tasks per transaction: every audited writer waits while their states follow under the audit lock."""
 DEVICE_TASKS = (
-    "SELECT DISTINCT o.task_id FROM hub.operation o JOIN hub.session r ON r.id = o.session_id"
-    " WHERE o.state IN ('accepted', 'executing') AND r.device_id = %s ORDER BY o.task_id"
+    "SELECT o.task_id FROM hub.operation o JOIN hub.session r ON r.id = o.session_id"
+    " WHERE o.state IN ('accepted', 'executing') AND r.device_id = %(device)s"
+    " UNION SELECT r.task_id FROM hub.session_ping p JOIN hub.session r ON r.id = p.session_id"
+    " WHERE p.next_at < 'infinity' AND r.device_id = %(device)s ORDER BY task_id"
 )
 """The tasks with a running operation of a session on the device, read from the running operations by the partial
-index `operation_task_running`, whose predicate names the same literal states."""
+index `operation_task_running`, whose predicate names the same literal states, and those of which a session on the
+device is being woken for the end of a step, read from the open wakes by the partial index `session_ping_due`."""
 
 
 def follow_device(context: Any, device_id: UUID) -> int:
-    """Derive again the tasks with a running operation of a session on the device; how many tasks it looked at."""
+    """Derive again the tasks that depend on the device (`DEVICE_TASKS`); how many tasks it looked at."""
     with context.pool.connection() as connection:
-        tasks = [row[0] for row in connection.execute(DEVICE_TASKS, (device_id,)).fetchall()]
+        tasks = [row[0] for row in connection.execute(DEVICE_TASKS, {"device": device_id}).fetchall()]
     for start in range(0, len(tasks), BATCH):
         effects = Effects()
         with context.pool.connection() as connection, connection.transaction():

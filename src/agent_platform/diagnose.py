@@ -204,6 +204,15 @@ REASONS |= {
     "task_closed": "The task is closed; start a new task.",
     "task_waiting": "The task waits for the hub to schedule it; check again in a minute.",
     "task_running": "The task runs; nothing to do.",
+    "task_waking": (
+        "A step the task waited for has ended, and the platform is waking its agent, which goes on by itself; nothing"
+        " to do."
+    ),
+    "task_wake_unknown": (
+        "A step the task waited for has ended, but the device of its agent is not reachable: whether the agent works is"
+        " unknown. The platform wakes it when the device is back. After an hour without the device the task counts as"
+        " stuck; a prompt then continues it."
+    ),
     "session_start_stuck": (
         "The task's session has waited on its device for more than ten minutes without its prompt reaching the agent"
         " (the device may still be catching up on the workgroup's events). The hub ends a start that does not finish"
@@ -244,6 +253,11 @@ HOLDING_RECORDS = frozenset({"quota_wait", "quota_choice", "urgency_hold", "cred
 """The reasons of the task's attention record (`agent_hub.attention.derive`, rules 2a and 6) that name a wait or hold
 of the session in its `ref_id`: the hub's sign of a session that holds its prompts on purpose (its `wait_until`, which
 the task's session rows do not carry, an open urgency hold, a used-up credit)."""
+WAKE_RECORDS = {"wake_pending": "task_waking", "wake_unknown": "task_wake_unknown"}
+"""The finding of a task whose agent the hub is waking for the end of a step, by the reason of its attention record
+(ADR-4685): such a task neither runs nor is it finished (KONZEPT E-106)."""
+GOES_ON = frozenset({"task_running", "task_waking"})
+"""The findings of a healthy task."""
 PROMPT_WAIT_SECONDS = 120
 """How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
 delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes
@@ -494,7 +508,7 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
 
 def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
     """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, else running."""
+    not finish, an agent the hub is waking (`WAKE_RECORDS`), else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
@@ -503,7 +517,9 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
         return finding("task", "prompt_undelivered")
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
-    return finding("task", "task_running")
+    record = answer.get("attention")
+    reason = record.get("reason") if isinstance(record, dict) else None
+    return finding("task", WAKE_RECORDS.get(str(reason), "task_running"))
 
 
 def _task(account: Account, task: str) -> dict[str, str]:
@@ -548,5 +564,5 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
             if error.fields.get("hub_error") != "not_found":
                 raise
             raise PlatformError("invalid_argument", hub_error="not_found") from None
-    ok = all(item["reason"] == "task_running" for item in findings)
+    ok = all(item["reason"] in GOES_ON for item in findings)
     return {"healthy": ok, "model_access": access, "findings": findings}

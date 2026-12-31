@@ -7,8 +7,10 @@
 - `accepted` for `ACCEPTED_LIMIT` (30 min after the decision) without `executing` - `expired` with `timeout`;
 - `executing` for longer than any work of its type takes (ADR-4685) - `expired` with `timeout`: its executor is gone or
   never reported the end, and the task would wait for it forever. The bound is `EXECUTING_LIMIT` (4 h after the hub
-  received `executing`; the longest test run takes 88 min, and a wait for a room or for GitHub's quota ends within
-  2 h), and `LONG_LIMIT` (24 h) for the types that wait for a subagent, a person or an ordered machine (`LONG_TYPES`).
+  received `executing`; the runner's longest wait, for GitHub's quota, ends within 2 h, and its attempts follow each
+  other within seconds), `TEST_LIMIT` (10 h) for a test run (`TEST_TYPES`: the runner attempts it up to four times, each
+  with at most 15 min in the queue and 90 min in its VM, beside a wait of 2 h for GitHub's quota, 9 h together), and
+  `LONG_LIMIT` (24 h) for the types that wait for a subagent, a person or an ordered machine (`LONG_TYPES`).
   An operation of a task whose working mode has a driver of its own has no such bound, as before (`moded_sql`).
 
 Each expiry wakes the task that waits for the operation (`agent_hub.notifications.steps.operation_ended`). It writes the
@@ -21,8 +23,9 @@ in one pass (`agent_hub.attention.store.refresh_all`, ADR-076): the records depe
 one refresh per operation held the audit lock longer than all other writes together (#3049). The task rows are taken
 under the audit lock the job holds; only a transaction without that lock can hold one (a job that tries the lock, a
 work start, a placement), each for a bounded time and none of them waiting for this job. A later
-`operation_transition` of the runner for such an operation is answered by the outbox's state rules (`expired` again
-changes nothing; any other step is refused as `rejected`).
+`operation_transition` of the runner for such an operation is answered by the outbox's state rules
+(`agent_hub.outbox.handlers_operation`): `expired` again changes nothing, the real result of one that expired with
+`timeout` replaces the expiry and wakes the task once more, and any other step is refused as `rejected`.
 
 After the expiries every pass voids each `pending` Mac booking whose creating `mac.request` ended `expired` or `failed`
 (`void_bookings`, ADR-1106: no Mac was booked), so the workgroup can book anew at once and is not blocked until the
@@ -98,6 +101,10 @@ HELD = 0
 """The passes of this process that ended because the audit lock stayed held (module docstring)."""
 _lock = threading.Lock()
 EXECUTING_LIMIT = timedelta(hours=4)
+TEST_LIMIT = timedelta(hours=10)
+TEST_TYPES = ("test.run",)
+"""The type whose attempts together may take longer than `EXECUTING_LIMIT` (`TEST_LIMIT`; a test compares the bound with
+the runner's limits)."""
 LONG_LIMIT = timedelta(hours=24)
 LONG_TYPES = (
     "github.request_connection",
@@ -119,6 +126,7 @@ OVERDUE_SQL = (
 """An operation is overdue (`_limits`); the states are literals, so the index `operation_unstarted` serves it."""
 LOST_SQL = (
     "(state = 'executing' AND started_at <= %(executing)s AND (started_at <= %(long)s OR type <> ALL(%(long_types)s))"
+    " AND (started_at <= %(test)s OR type <> ALL(%(test_types)s))"
     f" AND NOT {moded_sql('hub.operation.task_id')})"
 )
 """An operation has been executing for too long (`_limits`); the index `operation_executing` serves it. Not one of a
@@ -173,6 +181,8 @@ def _limits(now: datetime) -> dict[str, Any]:
         "received": now - RECEIVED_LIMIT,
         "accepted": now - ACCEPTED_LIMIT,
         "executing": now - EXECUTING_LIMIT,
+        "test": now - TEST_LIMIT,
+        "test_types": list(TEST_TYPES),
         "long": now - LONG_LIMIT,
         "long_types": list(LONG_TYPES),
     }

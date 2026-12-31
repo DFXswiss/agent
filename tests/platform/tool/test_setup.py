@@ -15,7 +15,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import account as account_module
-from agent_platform import claude, orgs, subscriptions
+from agent_platform import claude, diagnose, orgs, subscriptions
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -1249,6 +1249,8 @@ def test_diagnose_a_prompt_that_does_not_reach_the_agent(
         ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
         ({"reason": "idle", "ref_kind": None, "ref_id": None}, "prompt_undelivered"),
         (None, "prompt_undelivered"),
+        # a step ended and the agent is being woken for it: neither running nor finished (KONZEPT E-106)
+        ({"reason": "wake_pending", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
     ],
 )
 def test_diagnose_a_prompt_held_by_a_quota_wait(
@@ -1264,6 +1266,26 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
     answer = {"task_id": task_id, "withdrawals": [], **_resolved({"prompts": [_queued("waiting", _at(240))]})}
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
     assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("record", "found", "healthy"),
+    [("wake_pending", "task_waking", True), ("wake_unknown", "task_wake_unknown", False), ("idle", "task_running", True)],
+)
+def test_diagnose_a_task_whose_agent_is_being_woken(
+    tool: Tool, hub: HubFake, account: User, record: str, found: str, healthy: bool
+) -> None:
+    """KONZEPT E-106: a task whose step ended and whose agent is being woken neither runs nor is it finished, and
+    whether its agent works is unknown while its device is away."""
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    sessions = [{"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}}]
+    attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE}
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": attention}
+    answer = {"task_id": task_id, "withdrawals": [], "prompts": []}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    findings = tool.run("diagnose", "--task", task_id)[1]["findings"]
+    assert findings[-1]["reason"] == found
+    assert (findings[-1]["reason"] in diagnose.GOES_ON) is healthy
 
 
 @pytest.mark.parametrize(

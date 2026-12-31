@@ -10,11 +10,20 @@ stores it, wakes a resting main session for it and acknowledges the delivery wit
 **Who is told** (`operation_ended`, in the transaction that ends the operation). The newest main session of the open
 task, for an operation a main session of the task requested:
 
-- the session requested it itself: only while it does not work, since a working session sees the runner's own ping with
-  its next tool call. The ping has the ID the runner gives its own (`ping_id`), so both are one ping and one wake.
+- the session requested it itself and rests: the ping has the ID the runner gives its own (`ping_id`), so both are one
+  ping and one wake;
+- the session requested it itself and works: it sees the runner's own ping with its next tool call, so the hub asks
+  nobody. It keeps the ping all the same (attempt 0, `_keep`): when the session rests or is lost before it saw it, the
+  job wakes it, or the next main session takes it over. Only for an operation that ran longer than the session waits
+  for it (`OWN_PING_AFTER`): the end of a shorter one is the answer of the tool call itself and makes no ping.
   When the hub ends the operation itself (`told` False: it expired, or its device failed), no runner tells anybody and
   the session is told also while it works;
 - an earlier main session requested it: always. No runner tells the new session.
+
+**A late real result** (`late`): the hub had ended the operation `expired`, and its runner reports the real end after
+all (`agent_hub.outbox.handlers_operation`). The session is told once more, with an ID of its own, since the ID of the
+first ping is used up on the device - unless that first ping is still open: whoever reads the operation for it reads the
+real result.
 
 An operation that asks a person, or whose end gives a session nothing to do (`QUIET`), wakes nobody, as at the runner.
 Nothing here reads or needs a setting of the workgroup or a working mode of the task. A task a person put into the
@@ -25,12 +34,14 @@ takes it over (`carry`, called for every new main session, whoever creates it).
 
 **Delivery** (`wake_due`, the job `notifications.wake_steps`). The ping goes out with the hint `ping` right after the
 commit, which is attempt 1. While the session has neither been told nor worked since, the job asks again: attempt 2
-after 2 minutes, attempt 3 after 10 more (`WAITS`). Another 10 minutes later the hub gives up, stores the reason on the
-ping (`gave_up_reason`) and the task shows `blocked/wake_undelivered` (`agent_hub.attention.derive`) until it works
-again. No attempt is counted while the session cannot be woken: it is on its way to a turn of its own, it holds its
-prompts on purpose (credit, budget, model quota, `watchdog.HOLDS_SQL`), or its device is offline - after `OFFLINE_LIMIT`
-the hub gives up with `device_offline`. A ping the hub gave up stays in the desired state, so a device that comes back
-still delivers it, and the next main session of the task takes it over like that of a session that ended. Everything is
+after 2 minutes, attempt 3 after 10 more (`WAITS`). Meanwhile the resting task shows that wait with its cause and its
+beginning: `blocked/wake_pending`, or `blocked/wake_unknown` while its device is away and nobody knows what its session
+does (`agent_hub.attention.derive`, KONZEPT E-106); neither notifies anybody. Another 10 minutes later the hub gives up,
+stores the reason on the ping (`gave_up_reason`) and the task shows `blocked/wake_undelivered` until it works again.
+No attempt is counted while the session cannot be woken: it is on its way to a turn of its own, it holds its prompts on
+purpose (credit, budget, model quota, `watchdog.HOLDS_SQL`), or its device is offline - after `OFFLINE_LIMIT` the hub
+gives up with `device_offline`. A ping the hub gave up stays in the desired state, so a device that comes back still
+delivers it, and the next main session of the task takes it over like that of a session that ended. Everything is
 stored, so a restart of the hub changes nothing.
 
 **The safety net for subagents** (`missed`). The runner tells a parent the end of its subagent's turn at once. Beside
@@ -38,8 +49,8 @@ that path the job looks for a subagent whose turn ended at least `MISSED_AFTER` 
 which the parent was not told: it logs each as a defect of the event path (`MISSED_METRIC`) and writes the ping. It
 reads a subagent once after each of its transitions, not in every pass: the process remembers up to where it looked
 (`_LOOKED`), so a pass without a new transition reads nothing. The first pass of a process looks back `MISSED_WINDOW`,
-so a restart loses none. A turn the runner still wants to continue after a stop by the model provider is no end when the
-pass reads it; when the runner gives it up later, only the runner tells the parent.
+so a restart loses none. A stop by the model provider is no end of the turn, however long ago it was: the runner may
+still continue it. When the runner gives it up, it ends the subagent's session, and that end is found like any other.
 
 Every attempt writes the audit row `session.wake {step, step_id, cause, attempt, attempts}` and giving up the row
 `session.wake_undelivered {step, step_id, reason, attempts}`.
@@ -61,7 +72,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditHeld, AuditRow, append_audit, brief_audit_lock
 from agent_hub.notifications.pings import hint_body
-from agent_hub.sessions.derive import FINAL, MODEL_STOP_REASONS, WORKING, moded_sql
+from agent_hub.sessions.derive import FINAL, WORKING, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.whiteboards.projection import TASK
 
@@ -97,6 +108,12 @@ SOON = timedelta(minutes=2)
 HELD = timedelta(minutes=10)
 """When the job looks again at a session that holds its prompts on purpose."""
 OFFLINE_LIMIT = timedelta(hours=1)
+OWN_PING_AFTER = timedelta(seconds=20)
+"""An operation that ended at least this long after its request was still pending when the session's tool call returned,
+so its runner tells the session the end with a ping of its own (`agent_runner.operations.pipeline.MCP_WAIT_S`, a test
+compares them)."""
+RESULT = "result"
+"""The scope of the ping for a late real result (`operation_ended`, `late`)."""
 UNDELIVERED, DEVICE_OFFLINE = "undelivered", "device_offline"
 MISSED_AFTER = timedelta(minutes=3)
 MISSED_WINDOW = timedelta(hours=1)
@@ -125,7 +142,8 @@ def ping_id(kind: str, ref: UUID, *scope: object) -> UUID:
 
 
 _ASKER = (
-    "SELECT o.type, o.session_id, m.id, m.state, m.device_id, o.org_id, o.wg_id, o.task_id FROM hub.operation o"
+    "SELECT o.type, o.session_id, m.id, m.state, m.device_id, o.org_id, o.wg_id, o.task_id, o.created_at,"
+    " o.decided_at FROM hub.operation o"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed'"
     " JOIN hub.session s ON s.id = o.session_id AND s.depth = 0"
     " JOIN LATERAL (SELECT n.id, n.state, n.device_id FROM hub.session n WHERE n.task_id = o.task_id AND n.depth = 0"
@@ -208,20 +226,57 @@ def _write(
     return True
 
 
-def operation_ended(connection: Connection, operation_id: UUID, now: datetime, effects: Effects, *, told: bool) -> bool:
-    """Tell the task that the operation ended (module docstring, "Who is told"); whether a ping was written. `told`:
-    the runner of the requesting session reported the end, so it tells that session itself while it works. Called in the
-    transaction that ends the operation, under the audit lock."""
+def _keep(connection: Connection, ping: UUID, ref: UUID, session: UUID, now: datetime) -> None:
+    """Keep the ping of an operation whose end the runner tells its working session itself (module docstring, "Who is
+    told"): attempt 0, asked of nobody and listed to no device (`pings.undelivered_read`), since the device has a ping
+    with the same ID. The runner's `ping.delivered` marks it; until then the job looks at it."""
+    connection.execute(
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
+        " VALUES (%s, %s, %s, NULL, %s, %s, 0, %s) ON CONFLICT (id) DO NOTHING",
+        (ping, session, OPERATION, str(ref), now, now + WAITS[0]),
+    )
+
+
+def _open(connection: Connection, ping: UUID) -> bool:
+    """Whether the ping still wakes its session, or waits for the next one: nobody read the operation for it yet."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.session_ping p WHERE p.id = %s AND p.delivered_at IS NULL AND p.next_at IS NOT NULL"
+        f" AND p.gave_up_at IS NULL AND NOT {_WORKED}",
+        (ping,),
+    ).fetchone()
+    return found is not None
+
+
+def operation_ended(
+    connection: Connection,
+    operation_id: UUID,
+    now: datetime,
+    effects: Effects,
+    *,
+    told: bool,
+    at: datetime | None = None,
+    late: bool = False,
+) -> bool:
+    """Tell the task that the operation ended (module docstring, "Who is told"); whether a wake was written. `told`:
+    the runner of the requesting session reported the end (at `at` of its clock), so it tells that session itself while
+    it works. `late`: it reported the real end of an operation the hub had ended `expired`. Called in the transaction
+    that ends the operation, under the audit lock and before the task's attention record is refreshed."""
     row = connection.execute(_ASKER, (operation_id,)).fetchone()
     if row is None or row[0] in QUIET:
         return False
     asker, main, state, device = row[1:5]
-    if asker != main:
-        ping = ping_id(OPERATION, operation_id, main)
-    elif told and state == WORKING:
+    ping = ping_id(OPERATION, operation_id) if asker == main else ping_id(OPERATION, operation_id, main)
+    if late:
+        if _open(connection, ping):
+            return False
+        ping = ping_id(OPERATION, operation_id, RESULT, main)
+    elif told and asker == main and state == WORKING:
+        # by the clock of the device and by the hub's: another device may have executed it, whose clock differs, and a
+        # report may reach the hub late
+        requested, decided = row[8:10]
+        if at is not None and min(at - requested, now - (decided or requested)) >= OWN_PING_AFTER:
+            _keep(connection, ping, operation_id, main, now)
         return False
-    else:
-        ping = ping_id(OPERATION, operation_id)
     return _write(
         connection,
         ping,
@@ -295,8 +350,9 @@ DUE_SQL = "SELECT id FROM hub.session_ping WHERE next_at <= %(now)s ORDER BY nex
 
 def _missed_sql() -> str:
     """The subagents whose turn ended while their parent rested and of which the parent was not told (module docstring,
-    "The safety net"): the end of the newest turn, as the runner tells it - an `idle` that is neither a cut of the
-    platform nor a stop by the model provider the runner continues, or the end of a session that never got there. Not a
+    "The safety net"): the end of the newest turn, as the runner tells it - an `idle` without a reason, neither a cut of
+    the platform nor a stop by the model provider, or the end of a session that never got there: a stop the runner does
+    not continue ends the session (`agent_runner.subagents.turns`), whatever its waits between the attempts are. Not a
     turn a person typed, a subagent the parent stopped itself, or one the hub starts again elsewhere (`retry_of`). A
     parent that cannot be woken now is found too, since the subagent is read only once: `_step` waits for it."""
     return (
@@ -306,8 +362,8 @@ def _missed_sql() -> str:
         " LEFT JOIN LATERAL (SELECT w.seq, w.reason FROM hub.session_transition w WHERE w.session_id = c.id"
         " AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1) w ON true"
         " LEFT JOIN hub.session_transition n ON n.session_id = c.id AND n.seq = w.seq + 1"
-        " CROSS JOIN LATERAL (SELECT CASE WHEN n.state = 'idle' AND (n.reason IS NULL OR (n.reason = ANY(%(stops)s)"
-        " AND c.retry_wait_until IS NULL)) THEN n.received_at ELSE c.ended_at END AS at) e"
+        " CROSS JOIN LATERAL (SELECT CASE WHEN n.state = 'idle' AND n.reason IS NULL THEN n.received_at"
+        " ELSE c.ended_at END AS at) e"
         " WHERE c.parent_session_id IS NOT NULL AND c.active_at > %(looked)s AND c.active_at <= %(to)s"
         " AND e.at > %(from)s AND e.at <= %(to)s AND w.reason IS DISTINCT FROM %(typed)s"
         " AND NOT EXISTS (SELECT 1 FROM hub.session x WHERE x.retry_of = c.id)"
@@ -336,14 +392,16 @@ def _missed_params(context: Any, now: datetime) -> dict[str, Any]:
         "looked": max(start, _LOOKED.get(context.pool, start)),
         "from": start,
         "to": now - MISSED_AFTER,
-        "stops": sorted(MODEL_STOP_REASONS),
         "typed": TYPED_TURN,
         "batch": BATCH,
     }
 
 
 def _missed(connection: Connection, params: dict[str, Any], now: datetime, effects: Effects) -> int:
-    """Write the pings of the turn ends the event path lost (`_missed_sql`), each logged as a defect of that path."""
+    """Write the pings of the turn ends the event path lost (`_missed_sql`), each logged as a defect of that path, and
+    show the wait for each wake on its task."""
+    from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads sessions
+
     rows = connection.execute(_missed_sql(), params).fetchall()
     for child, ended_at, session, state, device, org, wg, task in rows:
         LOG.warning(
@@ -356,6 +414,8 @@ def _missed(connection: Connection, params: dict[str, Any], now: datetime, effec
         parent = (session, state, device)
         scope = (org, wg, task)
         _write(connection, ping, SUBAGENT, child, parent, scope=scope, now=now, effects=effects, cause=MISSED)
+    if rows:
+        attention.refresh_all(connection, [row[7] for row in rows], now, effects)
     return len(rows)
 
 
@@ -392,10 +452,15 @@ def _give_up(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
 
 
 def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: Effects) -> bool:
-    """One due ping (module docstring, "Delivery"); whether its device was asked again."""
-    ping, session, kind, ref, created, attempts, state, device, org, wg, task, closed, worked, held, online = row
+    """One due ping (module docstring, "Delivery"); whether its device was asked. The hour of an offline device counts
+    from the ping, or from the rest of a session that still worked then."""
+    from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads sessions
+
+    ping, session, kind, ref, created, attempts, state, device, org, wg, task, closed, worked, held, online = row[:15]
     if closed or worked:
         _look_again(connection, ping, None)
+        if not worked:  # its working mode wakes it from now on: this wait is over
+            attention.refresh(connection, task, now, effects)
     elif state in FINAL:
         connection.execute("UPDATE hub.session_ping SET next_at = 'infinity' WHERE id = %s", (ping,))
     elif held:
@@ -403,7 +468,7 @@ def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: 
     elif state not in RESTS:
         _look_again(connection, ping, now + SOON)
     elif not online:
-        if now - created >= OFFLINE_LIMIT:
+        if now - max(created, row[15]) >= OFFLINE_LIMIT:
             _give_up(connection, row, DEVICE_OFFLINE, now, effects)
         else:
             _look_again(connection, ping, now + SOON)
@@ -423,7 +488,7 @@ def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: 
             now,
             step=STEPS[kind],
             step_id=ref,
-            cause=AGAIN,
+            cause=AGAIN if attempts else ENDED,  # attempt 0: until now its own runner was to tell it (`_keep`)
             attempt=attempt,
             attempts=MAX_ATTEMPTS,
         )
@@ -440,8 +505,8 @@ def _pass(context: Any, now: datetime, params: dict[str, Any], missed: dict[str,
         brief_audit_lock(connection)
         rows = connection.execute(
             "SELECT p.id, p.session_id, p.kind, p.ref, p.created_at, p.attempts, s.state, s.device_id, t.org_id,"
-            f" t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_WORKED}, {_holds()}, {_ONLINE}"
-            " FROM hub.session_ping p"
+            f" t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_WORKED}, {_holds()}, {_ONLINE},"
+            " s.active_at FROM hub.session_ping p"
             " JOIN hub.session s ON s.id = p.session_id JOIN hub.task t ON t.id = s.task_id"
             f" WHERE p.id IN ({DUE_SQL}) AND p.next_at <= %(now)s ORDER BY p.next_at, p.id FOR UPDATE OF p SKIP LOCKED",
             params,

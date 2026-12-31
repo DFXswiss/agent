@@ -48,6 +48,7 @@
     "attention.reason.urgency_hold": "state",
     "attention.reason.vm_set_aside": "state",
     "attention.reason.wake_undelivered": "state",
+    "attention.reason.wake_unknown": "state",
     "attention.search.none": "empty",
     "attention.subscriptions.orgs": "label",
     "attention.urgency.hint": "state",

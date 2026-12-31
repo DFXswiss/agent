@@ -1203,12 +1203,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Tile: `stuck`
     - English: Stuck
     - Deutsch: Steckt fest
-    - Counter: records: `open_stuck`: `blocked` except `quota_wait` and `urgency_hold` (what somebody must push; its restart is HOT-51's); cards "Failed"
+    - Counter: records: `open_stuck`: `blocked` except the reasons of `paused` (what somebody must push; its restart is HOT-51's); cards "Failed"
   - Tile: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused"
     - Counter: `open_paused` also counts `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
+    - Counter: `open_paused` also counts `blocked/wake_pending` and `blocked/wake_unknown`, whose agent the hub is waking for the end of a step (ADR-4685); `open_stuck` does not.
   - Tile: `pull`
     - English: Pull request open
     - Deutsch: Pull Request offen
@@ -1761,12 +1762,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
-    - When (the hub's record): every `blocked` record except `quota_wait` and `urgency_hold`
+    - When (the hub's record): every `blocked` record except `quota_wait`, `urgency_hold`, `wake_pending` and `wake_unknown`
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
+    - When (the hub's record): also `blocked/wake_pending` and `blocked/wake_unknown`, whose agent the hub is waking for the end of a step (ADR-4685).
     - When (the hub's record): also `working/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
   - State: `closed`
     - English: Closed
@@ -1823,6 +1825,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `model_refused` (category `blocked`, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `wake_undelivered` (category `blocked`, ADR-4685) says that a step the task waited for ended and that the platform could not wake its agent for it; it too offers nothing but the link to its task.
+  `wake_pending` and `wake_unknown` (category `blocked`, ADR-4685) say that such a step ended and the platform is still waking the agent; `wake_unknown` that the agent's computer is not reachable, so whether the agent works is unknown.
+  Both have the state word "Paused", count as `open_paused`, continue by themselves and send no notification.
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
   Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
   Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 minutes." /

@@ -34,7 +34,9 @@
         "urgency_hold",
         "pulls_unfinished",
         "model_refused",
-        "wake_undelivered"
+        "wake_undelivered",
+        "wake_pending",
+        "wake_unknown"
       ]
     },
     {

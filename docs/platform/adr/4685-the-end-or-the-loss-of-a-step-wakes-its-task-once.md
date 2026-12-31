@@ -1,9 +1,9 @@
 # ADR-4685: The end or the loss of a step wakes its task exactly once
 
 Status: Proposed (2026-12-31).
-Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (the wake after an operation, the bound of `executing`), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (a resting session with open work) and [ADR-076](076-situation-view-and-attention-categories.md) (rule 6 with the reason `blocked/wake_undelivered`).
+Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (the wake after an operation, the bound of `executing`), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (a resting session with open work) and [ADR-076](076-situation-view-and-attention-categories.md) (rule 6 with the reasons `blocked/wake_undelivered`, `blocked/wake_pending` and `blocked/wake_unknown`).
 
-- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76) and [E-88](../KONZEPT.md#e-88) (the hub coordinates, a device does not), [E-66](../KONZEPT.md#e-66) (the hub deletes nothing)
+- [KONZEPT](../KONZEPT.md): [E-106](../KONZEPT.md#e-106) (a wait is neither work nor an end), [E-76](../KONZEPT.md#e-76) and [E-88](../KONZEPT.md#e-88) (the hub coordinates, a device does not), [E-66](../KONZEPT.md#e-66) (the hub deletes nothing)
 - Deviates from DESIGN.md: no
 - Summary: The hub writes the durable ping of a step's end for the newest main session of the task, whoever ended the step and whatever became of the session that asked for it.
   A step that is lost ends within a bound, a wake has at most three attempts, and a wake that reached nobody is stored with its reason and shown on the task.
@@ -41,7 +41,9 @@ What the three tasks show:
 - This is the mechanism of the whiteboard pings: the device finds the row in the section `pings` of its desired state, stores it, wakes the resting session and acknowledges with `ping.delivered`.
   Every runner in use does this already, so no runner changes.
 - For the session that requested the operation the ping has the ID the runner gives its own ping, so a device that holds both holds one, and an end that arrives twice writes one.
-- The requesting session gets no row of the hub while it works and its runner reported the end: the runner's own ping reaches it with its next tool call.
+- The hub asks nobody while the requesting session works and its runner reported the end: the runner's own ping reaches it with its next tool call.
+  It keeps the ping all the same when the operation ran longer than the session waits for it (20 seconds): without an attempt, without an audit row and not listed to the device, which has it already.
+  When the session rests before it saw the ping, the job wakes it after 2 minutes; when it is lost, the ping counts as open work and goes to the next main session.
 - When the hub ended the operation itself, no runner tells it, so the session is told also while it works.
 - An operation that asks a person, or whose end gives nothing to do (`steps.QUIET`), wakes nobody, as at the runner.
 
@@ -54,9 +56,14 @@ What the three tasks show:
 
 ### 3. The loss of a step is an end
 
-- The job `operations.expire` ends an operation that has been `executing` for longer than any work of its type takes: 4 hours after the hub received `executing`, and 24 hours for the types that wait for a subagent, a person or an ordered machine (`jobs.LONG_TYPES`).
+- The job `operations.expire` ends an operation that has been `executing` for longer than any work of its type takes: 4 hours after the hub received `executing`, 10 hours for a test run (`jobs.TEST_LIMIT`), and 24 hours for the types that wait for a subagent, a person or an ordered machine (`jobs.LONG_TYPES`).
   It ends `expired` with `timeout`.
-- The longest test run takes 88 minutes and a wait for quota at most two hours, so no running work is ended.
+- A wait for GitHub's quota takes at most two hours, so 4 hours end no running work of the other types.
+- The runner attempts a test run up to four times, each with at most 15 minutes in the queue and 90 minutes in its VM; with a wait of two hours for GitHub's quota that is 9 hours.
+- The bound is an assumption, and a runner may still report the real end after it.
+  `succeeded` or `failed` then replaces the `expired` the hub had set, with the reported error code, and the task is told once more under an ID of its own, also while its session works.
+  It is not told twice when nobody has read the operation for the first ping yet: that wake reads the real result.
+- An `expired` a device reported stays final, and so does that of `mac.request`, whose booking the hub voids with it.
 - An operation of a failed device ends `failed` with `device_failed`, as before, and now wakes its task.
 
 ### 4. A wake has a bounded number of attempts and an end
@@ -74,7 +81,8 @@ What the three tasks show:
 - The end of a subagent's turn is told by the runner at once, as before.
 - The job looks for a turn that ended at least 3 minutes ago while the parent rested and of which the parent was not told, logs each as a defect of that path (`agent_step_wake_missed_total`) and writes the ping.
 - It reads a subagent once after each of its transitions and never again in a later pass; the first pass of a hub process looks back an hour, so a restart loses none.
-- A turn the runner still wants to continue after a stop by the model provider is no end when the job reads it; when the runner gives it up later, only the runner tells the parent.
+- A stop by the model provider is never the end of a turn for the job, however long ago it was, since the runner may still continue it; the job therefore depends on none of the runner's waits between its attempts.
+  When the runner gives the turn up it ends the subagent's session, and the job finds that end like any other.
 - It leaves out turns a person typed, subagents the parent stopped itself, and those the hub starts again elsewhere.
 
 ### 6. No mode and no setting
@@ -82,11 +90,23 @@ What the three tasks show:
 - Everything above acts for a task without a working mode in a workgroup without a setting, and reads neither to decide a wake.
 - A task a person put into the working mode that has a driver of its own is left exactly as it was: that driver wakes it, so no ping, no bound of `executing` and no further repeated instruction applies to it (`sessions.derive.moded_sql`).
 
+### 7. The wait for the wake is shown as what it is
+
+- Between the end of the step and the next turn no agent works, and the task is not finished ([E-106](../KONZEPT.md#e-106)).
+  Before, such a task showed `done/idle`, `done/pull_*` or `needs_decision/merge`.
+- The one derivation (`agent_hub.attention.derive`) gives it a reason of its own in the category `blocked`: `wake_pending`, with the main session as reference and the end of the step as `since`.
+- While the device of the main session is offline or retired the reason is `wake_unknown`: whether the agent works is unknown, and it is never shown as working.
+  The record follows the event of the device, not a timer.
+- Both have the state word `paused`; the page, the lists, the counters, the command line with `task wait` and `diagnose`, and the Agent API read the stored record.
+- Neither notifies a person or wakes a hosted orchestrator, since the wait ends by itself; `wake_undelivered` follows only after the hub gave up.
+- A task is not closed as finished during that wait, and the hub's supervision waits for its end.
+- The ping is written before the record is derived, so no record in between calls the task finished.
+
 ## Consequences
 
 - A restart of the hub or of the runner loses no wake: the row is in the database of the hub, and the device finds it again until it acknowledged it.
 - Nothing is sent to a session whose step runs.
-- There is no feature switch, no change of the contract with the device and no new runner version.
+- There is no feature switch, no new runner version, and only additive changes of the contracts (`contracts/changes/STEP-WAKE.md`).
 - The hub's supervision ([ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md)) does not act on a task with `blocked/wake_undelivered`; its device does not answer.
 
 ## Bounds
@@ -97,6 +117,9 @@ What the three tasks show:
 - A wake that nobody takes ends with its stored reason after 22 minutes on an online device, after an hour on one that is offline, and within 90 minutes on one that comes back in between, each plus one look of at most two minutes and one pass.
   While the session holds its prompts on purpose the wait has no bound of its own: the task shows that reason instead.
 - A step that ended costs at most one model turn more: a repeated attempt carries the same ping, the ends that wait together go out with one prompt, and a working session gets no prompt.
+  Only a real result after the hub's expiry can cost a second one.
+- The record reads two more lookups per refresh, by `session_ping_undelivered` and by the primary key of the device.
+- An offline or returning device adds the tasks with an open wake on it to those whose record follows, read by `session_ping_due`.
 - The search for lost operations reads the partial index `operation_executing`.
 - A runner wakes a session for a ping for one hour after it stored it; after that the session sees the ping with its next prompt, and the task shows the reason of the hub meanwhile.
 

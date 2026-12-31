@@ -926,6 +926,13 @@ RECORDS = {
         " least 15 minutes; a higher urgency lifts the pause at once when the quota reaches its threshold, and urgent"
         " always does (agent-platform task edit --task {task} --urgency urgent)."
     ),
+    ("blocked", "wake_pending"): (
+        "A step the session waited for has ended; the platform is waking the session, which goes on by itself."
+    ),
+    ("blocked", "wake_unknown"): (
+        "A step the session waited for has ended, but the session's device is not reachable: whether the session works"
+        " is unknown. The platform wakes it when the device is back; after an hour without it the task counts as stuck."
+    ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for

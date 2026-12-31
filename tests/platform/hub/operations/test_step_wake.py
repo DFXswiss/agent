@@ -7,21 +7,33 @@ it and wherever the session went, asks the device at most three times and stores
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_core.record.connection import parse_connection_string
+from agent_hub import signals
+from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.db.pool import open_pool
+from agent_hub.device import decisions
 from agent_hub.failover import sweep as failover
 from agent_hub.failover import watchdog
 from agent_hub.notifications import steps
 from agent_hub.operations import jobs
-from agent_hub.sessions import prompts
+from agent_hub.sessions import prompts, recovery, run_lifetime
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.signals import follow_device
 from agent_hub.stream.publish import MemoryPublisher
+from agent_runner.operations import pipeline
 from agent_runner.pings import note, send
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -108,6 +120,50 @@ def newest_main(ops: Ops, task: str) -> str:
 def record(ops: Ops, task: str) -> tuple[str, str]:
     [found] = ops.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
     return found[0], found[1]
+
+
+def delivered(ops: Ops, session: str, ping: UUID) -> None:
+    """The device acknowledges the delivery of the ping."""
+    detail = {"ping_id": str(ping), "kind": steps.OPERATION, "via": "hook"}
+    ops.outbox.ok(ops.outbox.audit(ops.outbox.position() + 1, "ping.delivered", detail, session_id=session))
+
+
+def expired(ops: Ops, operation: str, limit: timedelta = jobs.EXECUTING_LIMIT) -> None:
+    """The hub ends the operation, whose end nobody reported within its bound."""
+    ops.desk.execute("UPDATE hub.operation SET started_at = %s WHERE id = %s", ops.hub.clock() - limit, operation)
+    assert jobs.expire(context(ops)) == 1
+    assert ops.operation(operation)[:2] == ("expired", "timeout")
+
+
+def real_end(ops: Ops, operation: str, state: str) -> tuple[str, str]:
+    """The runner reports the end of an operation the hub ended already: the status of the report and the result's ID."""
+    event = ops.scene.wg_event(ops.device, "operation.result", ref=operation)
+    result = str(event["header"]["id"])
+    ops.outbox.ok(ops.outbox.event(ops.outbox.position() + 1, event))
+    extra = {"error_code": "upstream_error", "retryable": True} if state == "failed" else {}
+    return ops.step(operation, state, result_event_id=result, **extra)[0][1], result
+
+
+def succeeded_by(ops: Ops, task: str, session: str) -> str:
+    """The main session ends and the next prompt starts its successor, placed on the scene's device."""
+    ops.desk.transition(session, "stopped")
+    later(ops, 1)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code < 300
+    found = newest_main(ops, task)
+    assert found != session
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, found)
+    return found
+
+
+@pytest.fixture
+def occasions() -> Iterator[list[dict[str, Any]]]:
+    """Every signal `task.attention` that would notify a person (the discovered subscribers stay)."""
+    seen: list[dict[str, Any]] = []
+    found = {name: list(items) for name, items in signals.configure().items()}
+    found.setdefault(attention_store.SIGNAL, []).append(lambda _name, ids: seen.append(dict(ids)))
+    signals.configure(found)
+    yield seen
+    signals.configure()
 
 
 def child_of(ops: Ops, parent: str, turn: str | None = None) -> str:
@@ -716,9 +772,273 @@ def test_tasks_01a2c75a_and_01a2c659_learn_the_end_of_a_step_of_a_stalled_sessio
     assert causes == ["ended"] + ["carried"] * (chain - 1)
 
 
+# --- the bounds of a step that still runs ---
+
+
 def test_the_limits_stay_apart() -> None:
-    """The bound of an executing operation lies above the longest one the platform lets run: a test run of 5280 s that
-    first waited two hours for a quota."""
-    longest = timedelta(seconds=5280) + timedelta(hours=2)
-    assert longest < jobs.EXECUTING_LIMIT
-    assert jobs.LONG_LIMIT > jobs.EXECUTING_LIMIT
+    """The bound of an executing operation lies above the longest one the platform lets run: a wait for GitHub's quota
+    beside its attempts, for a test run each of them with its wait in the queue and the lifetime of its VM."""
+    quota = timedelta(seconds=pipeline.QUOTA_HOLD_S)
+    pauses = timedelta(seconds=sum(pipeline.RETRY_DELAYS))
+    assert quota + pauses + timedelta(hours=1) < jobs.EXECUTING_LIMIT
+    attempts = len(pipeline.RETRY_DELAYS) + 1
+    queue = decisions.FORMER_DEFAULTS[None, "queue.workvm_s"]
+    assert isinstance(queue, int)
+    one = timedelta(seconds=queue + run_lifetime.LIMIT_SECONDS)
+    assert quota + pauses + attempts * one < jobs.TEST_LIMIT
+    assert jobs.EXECUTING_LIMIT < jobs.TEST_LIMIT < jobs.LONG_LIMIT
+
+
+def test_a_test_run_that_still_has_attempts_is_not_ended(ops: Ops) -> None:
+    _task, session = main_of(ops)
+    operation = step_of(ops, session)
+    ops.desk.execute("UPDATE hub.operation SET type = 'test.run' WHERE id = %s", operation)
+    later(ops, jobs.EXECUTING_LIMIT.total_seconds() + 1)
+    assert jobs.expire(context(ops)) == 0
+    assert ops.state(operation) == "executing"
+    later(ops, (jobs.TEST_LIMIT - jobs.EXECUTING_LIMIT).total_seconds())
+    assert jobs.expire(context(ops)) == 1
+
+
+# --- a late real result ---
+
+
+@pytest.mark.parametrize("state", ["idle", "working"])
+@pytest.mark.parametrize("read", [True, False])
+def test_a_late_real_result_replaces_the_expiry_and_wakes_once(ops: Ops, state: str, read: bool) -> None:
+    """The hub ended the operation for want of a report, and its runner reports the real end after all: the hub takes
+    it. A session that was told the expiry already is told once more; one whose wake is still open reads the real
+    result with that wake."""
+    _task, session = main_of(ops)
+    operation = step_of(ops, session)
+    if state == "idle":
+        rest(ops, session)
+    expired(ops, operation)
+    if read:
+        delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(operation)))
+        assert listed(ops, session) == []
+    status, result = real_end(ops, operation, "succeeded")
+    assert status == "ok"
+    assert ops.operation(operation)[:2] == ("succeeded", None)
+    assert listed(ops, session) == [operation]
+    told = [(operation, "ended", 1)] * (2 if read else 1)
+    assert wakes(ops) == told
+    # the runner repeats its report: nothing more
+    assert ops.step(operation, "succeeded", result_event_id=result)[0][1] == "ok"
+    assert wakes(ops) == told
+    assert jobs.expire(context(ops)) == 0
+
+
+def test_a_late_failure_carries_its_own_reason(ops: Ops) -> None:
+    _task, session = main_of(ops)
+    operation = step_of(ops, session)
+    rest(ops, session)
+    expired(ops, operation)
+    assert real_end(ops, operation, "failed")[0] == "ok"
+    assert ops.operation(operation)[:2] == ("failed", "upstream_error")
+
+
+def test_a_late_real_result_reaches_the_next_main_session(ops: Ops) -> None:
+    """The session that asked for the step is over: its successor was told the expiry and learns the real result."""
+    task, first = main_of(ops)
+    operation = step_of(ops, first)
+    rest(ops, first)
+    expired(ops, operation)
+    second = succeeded_by(ops, task, first)
+    assert [row[1:4] for row in pings(ops, second)] == [(operation, 1, True)]
+    delivered(ops, second, steps.ping_id(steps.OPERATION, UUID(operation), UUID(second)))
+    assert real_end(ops, operation, "succeeded")[0] == "ok"
+    assert [row[1:4] for row in pings(ops, second)] == [(operation, 1, False), (operation, 1, True)]
+    assert [cause for _step, cause, _attempt in wakes(ops)] == ["ended", "carried", "ended"]
+
+
+@pytest.mark.parametrize("case", ["the device gave it up", "a booking the hub voided"])
+def test_an_expiry_that_stands_takes_no_late_result(ops: Ops, case: str) -> None:
+    _task, session = main_of(ops)
+    operation = step_of(ops, session)
+    if case == "the device gave it up":
+        ops.finish(operation, "expired")
+    else:
+        ops.desk.execute("UPDATE hub.operation SET type = 'mac.request' WHERE id = %s", operation)
+        expired(ops, operation, jobs.LONG_LIMIT)
+    before = pings(ops, session)
+    assert real_end(ops, operation, "succeeded")[0] != "ok"
+    assert ops.state(operation) == "expired"
+    assert pings(ops, session) == before
+
+
+# --- an end while the session works ---
+
+
+def kept(ops: Ops) -> tuple[str, str, str]:
+    """`(task, session, operation)`: a long operation ended while its session worked, so the runner tells the end."""
+    task, session = main_of(ops)
+    operation = step_of(ops, session)
+    later(ops, 60)
+    ended(ops, operation)
+    assert pings(ops, session) == [("operation.finished", operation, 0, True, None)]
+    assert (wakes(ops), listed(ops, session)) == ([], [])
+    assert record(ops, task)[0] == "working"
+    return task, session, operation
+
+
+def test_only_an_end_the_runner_pings_is_kept() -> None:
+    """An operation that ended within the wait of its tool call was answered there: no ping of it exists."""
+    assert steps.OWN_PING_AFTER.total_seconds() >= pipeline.MCP_WAIT_S
+
+
+def test_an_end_the_working_session_saw_wakes_nobody_later(ops: Ops) -> None:
+    task, session, operation = kept(ops)
+    delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(operation)))
+    assert pings(ops, session) == [("operation.finished", operation, 0, False, None)]
+    rest(ops, session)
+    assert record(ops, task) == ("done", "idle")
+    later(ops, 7200)
+    assert steps.wake_due(context(ops)) == 0
+    assert wakes(ops) == []
+
+
+def test_an_end_the_working_session_never_saw_wakes_it_when_it_rests(ops: Ops) -> None:
+    """The runner lost its own ping: the hub kept the end, shows the wait and wakes the session once."""
+    task, session, operation = kept(ops)
+    later(ops, steps.WAITS[0].total_seconds())
+    assert steps.wake_due(context(ops)) == 0  # it still works: no attempt counts
+    rest(ops, session)
+    assert record(ops, task) == ("blocked", "wake_pending")
+    later(ops, steps.SOON.total_seconds())
+    assert steps.wake_due(context(ops)) == 1
+    assert wakes(ops) == [(operation, "ended", 1)]
+    assert listed(ops, session) == [operation]
+
+
+def test_an_end_the_lost_session_never_saw_goes_to_the_next_one(ops: Ops) -> None:
+    task, first, operation = kept(ops)
+    second = succeeded_by(ops, task, first)
+    assert pings(ops, second) == [("operation.finished", operation, 1, True, None)]
+    assert wakes(ops) == [(operation, "carried", 1)]
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_session_that_failed_in_its_rest_left_an_untold_end_open(ops: Ops, seen: bool) -> None:
+    """A main session that fails while it rests only rests, unless an ended step nobody told it is open: then the task
+    needs its next session."""
+    task, session, operation = kept(ops)
+    if seen:
+        delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(operation)))
+    rest(ops, session)
+    with ops.hub.pool.connection() as connection:
+        assert recovery.open_below(connection, UUID(session)) is not seen
+    ops.desk.transition(session, "suspended", "device_restart")
+    ops.desk.transition(session, "failed", "agent_exited")
+    with ops.hub.pool.connection() as connection:
+        assert recovery.rests(connection, UUID(task), UUID(session)) is seen
+
+
+# --- the wait is shown as a wait (KONZEPT E-106) ---
+
+
+def since(ops: Ops, task: str) -> Any:
+    return ops.desk.rows("SELECT since FROM hub.task_attention WHERE task_id = %s", task)[0][0]
+
+
+def test_the_wait_for_the_wake_has_its_cause_and_beginning_and_notifies_nobody(
+    ops: Ops, occasions: list[dict[str, Any]]
+) -> None:
+    """From the end of the step to the next turn the task shows neither work nor a result: it waits for its agent,
+    since the step ended, and unknown while the agent's device is away. Only giving up tells a person."""
+    task, session = main_of(ops)
+    operation = step_of(ops, session)
+    rest(ops, session)
+    assert record(ops, task)[0] == "working"  # the step runs
+    ended(ops, operation)
+    [(began,)] = ops.desk.rows("SELECT created_at FROM hub.session_ping WHERE session_id = %s", session)
+    assert (record(ops, task), since(ops, task)) == (("blocked", "wake_pending"), began)
+    device = UUID(ops.device.id)
+    later(ops, 30, online=False)
+    ops.desk.offline(ops.device)
+    assert follow_device(context(ops), device) == 1
+    assert (record(ops, task), since(ops, task)) == (("blocked", "wake_unknown"), began)
+    later(ops, 30)
+    assert follow_device(context(ops), device) == 1
+    assert (record(ops, task), since(ops, task)) == (("blocked", "wake_pending"), began)
+    assert occasions == []
+    for wait in steps.WAITS:
+        later(ops, wait.total_seconds())
+        steps.wake_due(context(ops))
+    assert record(ops, task) == ("blocked", "wake_undelivered")
+    assert [found["reason"] for found in occasions] == ["wake_undelivered"]
+    assert follow_device(context(ops), device) == 0  # nothing is due any more
+
+
+def test_a_delivered_wake_ends_the_wait(ops: Ops) -> None:
+    task, session = main_of(ops)
+    operation = step_of(ops, session)
+    rest(ops, session)
+    ended(ops, operation)
+    later(ops, 1)
+    ops.desk.transition(session, "working")
+    assert record(ops, task)[0] == "working"
+    delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(operation)))
+    rest(ops, session)
+    assert record(ops, task) == ("done", "idle")
+
+
+# --- a stop by the model provider, and two processes ---
+
+
+@pytest.mark.parametrize("end", ["continued", "given up"])
+def test_a_stop_by_the_provider_is_no_end_while_it_may_continue(ops: Ops, end: str) -> None:
+    """The model provider stopped the subagent's turn and the runner continues it, however long the pauses between its
+    attempts are: the parent is told at the real end - the end of the continued turn, or of the session the runner
+    gave up."""
+    _task, session = main_of(ops)
+    child = child_of(ops, session)
+    rest(ops, session)
+    later(ops, 60)
+    ops.desk.transition(child, "idle", "model_rate_limit")
+    due = ops.hub.clock() + 2 * steps.MISSED_AFTER
+    ops.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, child)
+    later(ops, steps.MISSED_AFTER.total_seconds() + 1)
+    assert steps.wake_due(context(ops)) == 0
+    ops.desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", child)
+    later(ops, steps.MISSED_AFTER.total_seconds() + 1)
+    assert steps.wake_due(context(ops)) == 0
+    assert pings(ops, session) == []
+    if end == "continued":
+        ops.desk.transition(child, "working")
+        later(ops, 60)
+        ops.desk.transition(child, "idle")
+    else:
+        ops.desk.transition(child, "stopped")
+    later(ops, steps.MISSED_AFTER.total_seconds())
+    assert steps.wake_due(context(ops)) == 1
+    assert steps.wake_due(context(ops)) == 0
+    assert wakes(ops) == [(child, "missed", 1)]
+
+
+def test_two_hub_processes_in_one_pass_wake_once(ops: Ops, migrated_db: HubDatabase) -> None:
+    """During a deployment two processes run the job at the same time: a due ping and a missed end of a subagent are
+    each asked for once."""
+    _task, session = main_of(ops)
+    operation, child = step_of(ops, session), child_of(ops, session)
+    rest(ops, session)
+    later(ops, 60)
+    ended(ops, operation)
+    ops.desk.transition(child, "idle")
+    later(ops, steps.MISSED_AFTER.total_seconds())
+    own = context(ops)
+    pool = open_pool(parse_connection_string(migrated_db.writer_url))
+    try:
+        other = SimpleNamespace(clock=own.clock, config=own.config, pool=pool)
+        start = threading.Barrier(2)
+
+        def one(process: Any) -> int:
+            start.wait(timeout=30)
+            return steps.wake_due(process)
+
+        with ThreadPoolExecutor(max_workers=2) as threads:
+            asked_for = list(threads.map(one, (own, other)))
+    finally:
+        pool.close()
+    assert sum(asked_for) == 2
+    assert sorted(wakes(ops)) == sorted([(operation, "ended", 1), (operation, "again", 2), (child, "missed", 1)])
