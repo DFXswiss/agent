@@ -77,9 +77,7 @@ def volume(keys: Keys) -> list[str]:
         _admits(keys, keys.device)
         private = {person: _private_org(keys, keys.device) for person in (scene.writer.id, *people)}
         for person, org in private.items():
-            keys.execute(
-                "UPDATE hub.org_member SET principal_id = %s WHERE org_id = %s AND kind = 'user'", person, org
-            )
+            keys.execute("UPDATE hub.org_member SET principal_id = %s WHERE org_id = %s AND kind = 'user'", person, org)
         for variant in ("general", OPENAI):
             for org in private.values():
                 _kept(keys, org, PRIVATE_FREE, variant)
