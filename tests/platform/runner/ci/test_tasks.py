@@ -136,6 +136,7 @@ def test_checks_taken_up_are_left_again_when_the_socket_cannot_be_opened(
     for name in ("pulls_for", "placer_for"):
         monkeypatch.setattr(tasks, name, lambda _context, _env: None)
     monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
+    monkeypatch.setattr(tasks, "reports_for", lambda _context: None)
     monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: None)
     from agent_runner.sessions import service  # noqa: PLC0415
 
@@ -190,6 +191,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
     monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
     monkeypatch.setattr(tasks, "placer_for", lambda _context, _env: None)
     monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
+    monkeypatch.setattr(tasks, "reports_for", lambda _context: None)
     folder, steps = object(), list[str]()
     monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: folder)
 

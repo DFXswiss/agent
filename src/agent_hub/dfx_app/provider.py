@@ -32,7 +32,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
   (`scope_mismatch`, `token_refused`) is never kept or used, so there is no downgrade to a personal token or another
   App. Tokens are kept in memory only, per `TokenKey` (App and role, installation, tenant, repository, permissions), and
-  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key. A token whose permissions
+  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key, and
+  the request, of which GitHub did nothing, is sent once more with a new one. A token whose permissions
   name `workflows: write` (`UNKEPT`, the operation `merge.workflows`) is never kept: it is minted for each use - the
   one write that needs it, every request of a client made before - and forgotten, so GitHub judges the installation's
   present grant at that moment (`422`, a permission it no longer grants: `not_granted`; `403`, a suspended
@@ -672,6 +673,20 @@ class DfxAppProvider:
         """The rate guard of the head read installation, from memory; one without a reading while none is verified."""
         head = self._head  # read once: another thread may end it meanwhile
         return RateGuard() if head is None else self.guard_of(head.installation_id)
+
+    def guards(self) -> dict[int, RateGuard]:
+        """The rate guard of every installation the provider sent a request for, its own always, from memory: what the
+        hub and the mirror process tell each other of the quota they share (`agent_hub.mirror.quota`, ADR-4716)."""
+        return {**dict(self._guards), self._app.installation_id: self.guard}
+
+    @property
+    def ledger_hold(self) -> float:
+        """Until when a rate limit answer holds the requests of the ledger (`_send`), 0 without one."""
+        return self._ledger_hold
+
+    def hold_ledger(self, until: float) -> None:
+        """Hold the ledger's requests until `until` at least: a rate limit another process of the hub was answered."""
+        self._ledger_hold = max(self._ledger_hold, until)
 
     def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False, installation: int | None = None) -> None:
         now = self._clock()
@@ -2007,25 +2022,31 @@ class ScopedClient:
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
     ) -> Answer:
+        """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
+        `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`."""
         provider = self._provider
-        try:
-            token = provider._token(self._key, self.repo, self.operation.permissions)
-        except DfxAppError as error:  # whatever happened to the mint, this request was not sent
-            error.unsent = True
-            raise
-        status, headers, body = provider._send(
-            method,
-            path,
-            f"Bearer {token}",
-            json=json,
-            params=params,
-            etag=etag,
-            installation=self._key.installation_id,  # the head read installation's requests count for it (ADR-1914)
-        )
-        del token
-        if status == 401:
+        for last in (False, True):
+            try:
+                token = provider._token(self._key, self.repo, self.operation.permissions)
+            except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
+                error.unsent = True
+                raise
+            status, headers, body = provider._send(
+                method,
+                path,
+                f"Bearer {token}",
+                json=json,
+                params=params,
+                etag=etag,
+                installation=self._key.installation_id,  # the head read installation's requests count for it (ADR-1914)
+            )
+            del token
+            if status != 401:
+                break
             provider._drop(self._key)
-            raise DfxAppError("unauthorized", status)
+            if last:
+                raise DfxAppError("unauthorized", status)
         data = _json(body) if body.strip() else None
         return Answer(
             status,

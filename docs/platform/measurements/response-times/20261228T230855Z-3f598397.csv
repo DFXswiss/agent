@@ -1,9 +1,0 @@
-3f598397,2026-12-28T23:07:07.199Z,1.0,,GET /v1/device-requests/{id}
-3f598397,2026-12-28T23:06:52.635Z,2.3,,GET /v1/github-identities/{id}
-3f598397,2026-12-28T23:08:33.556Z,2.0,,GET /v1/me
-3f598397,2026-12-28T23:07:18.829Z,2.6,,GET /v1/me/agents
-3f598397,2026-12-28T23:06:58.837Z,1.6,,GET /v1/me/devices
-3f598397,2026-12-28T23:08:05.493Z,5.5,,GET /v1/orgs/{org}
-3f598397,2026-12-28T23:08:22.726Z,40.2,,GET /v1/orgs/{org}/catch-up
-3f598397,2026-12-28T23:08:42.327Z,3.4,,GET /v1/vault/items
-3f598397,2026-12-28T23:07:14.795Z,14.8,,GET /v1/workgroups/{wg}/device-candidates

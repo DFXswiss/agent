@@ -79,6 +79,7 @@ from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.placement.service import AUTOMATIC, Requested
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import lists
 from agent_hub.release import review_page
 from agent_hub.scheduler import settings as scheduler_settings
@@ -1016,7 +1017,7 @@ def _task(context: HubContext, user: UUID, task: UUID, tz: str | None = None) ->
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        body = read.get_task(connection, task)
+        body = read.get_task(connection, task, context.clock())
         if context.config.features.enabled(WORK_MANAGEMENT):
             body["reader"] = reader.readers(connection, user, [task], reader.reading(tz, context.clock()))[0]
         if context.config.features.enabled(URGENCY_QUOTA_PAUSE):
@@ -1108,6 +1109,8 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
             booking=context.config.features.enabled(PR_OUTCOMES_BOOK),
             reported=reported,
         )
+    if reported:
+        created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
     linkstates.store_report(context.pool, reported, now=now, online=context.config.device_online_seconds)
     effects.flush()
     return body

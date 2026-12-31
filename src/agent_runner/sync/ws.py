@@ -215,6 +215,7 @@ FEATURES = (
     "subscriptions.own_words",
     "child.refusal",
     "idle.live",
+    "rerun.heavy",
     "ci.central_build",
     "ci.placed_check",
     "ci.measuring",
@@ -348,6 +349,8 @@ contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent
 only to such a device;
 `idle.live` - it takes new idle times of sessions and session VMs without a restart (`decisions.READ_AT_USE`,
 contracts/changes/IDLE-LIVE.md), so the hub shortens them while sessions wait for room only for such a device;
+`rerun.heavy` - it reads the reason `heavy_workflow` of a refused `github.rerun` (`github.rerun_facts`,
+contracts/changes/RERUN-HEAVY.md), so the hub names it only to such a device;
 `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
 places (`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"

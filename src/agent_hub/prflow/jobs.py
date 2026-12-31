@@ -140,7 +140,7 @@ def decide(
     of the light checks is planned with its mark, which the hub carries out itself (`store.read_done`,
     `plan.hub_starts`, `prflow.dispatch`). While the hub leads the pull requests of the workgroup of the pull request's
     responsible task (`store.Pull.leads`, read with the pull request; none without a responsible task), a light run that
-    only its time limit ended is started once more (`plan.TIME_LIMIT`)."""
+    only its time limit or a failure of a runner ended is started once more (`plan.TIME_LIMIT`)."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0

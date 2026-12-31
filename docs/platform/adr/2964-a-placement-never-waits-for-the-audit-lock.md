@@ -91,3 +91,9 @@ So no wait for the audit lock stands in front of a placement.
 - A request that books in its own transaction still waits for the audit lock.
 - While hub processes of a release before #2805 run beside new ones, the old ones take only the audit lock for a booking; a placement may then count one booking too few until the last old process ends.
   The next heartbeat and the device's own refusal for lack of capacity correct it.
+
+## Amendment (2026-12-31, #4773): a placed CI check
+
+A placed CI check moves from the first kind of section 1 to the third: its decision (`agent_hub.ciplace.jobs.step`) appends no audit row, so it takes the placement lock alone (`occupancy.lock_alone`) and then its row with `SKIP LOCKED`.
+Until then the job tried the audit lock, and on 2026-12-31 the checks of the hub's own queue waited an hour while devices had room.
+A step that gets no lock is no judgement of the devices any more: the check run names the reason a check waits for (spec 16 §18.1c).
