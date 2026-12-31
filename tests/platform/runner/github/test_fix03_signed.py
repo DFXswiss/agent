@@ -370,11 +370,11 @@ def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatc
     writer = identity.Keyed(Identity("w", ORG_A, "org", False, 1, {}), identity.TASK_ORG, 103, "octo-bot")
     scanned: list[bool] = []
 
-    async def keyed(*_args: Any, listed: bool = False) -> list[identity.Keyed]:
+    async def keyed(*_args: Any, listed: bool = False, **_named: Any) -> list[identity.Keyed]:
         scanned.append(listed)
         return [writer]
 
-    async def may_write(*_args: Any, through_fork: bool = False) -> bool:
+    async def may_write(*_args: Any, **_named: bool) -> bool:
         return True
 
     monkeypatch.setattr(identity, "keyed", keyed)
@@ -400,6 +400,12 @@ def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatc
         assert len(scanned) == 4
         assert find("octo-org/none", skip="any", fork=True) is writer  # through a fork: its own scan
         assert len(scanned) == 5
+        args = (nothing, nothing, nothing, nothing, "octo-org/none")
+        # the kept None may stand for a failure of the moment: who must be sure scans again
+        assert asyncio.run(identity.keyed_writer(*args, skip="any", sure=True)) is writer
+        assert len(scanned) == 6
+        assert find("octo-org/none", skip="any") is writer  # and the step after it finds the same writer
+        assert len(scanned) == 6
     finally:
         identity.SCANS.reset(token)
 

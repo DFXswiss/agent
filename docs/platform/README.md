@@ -31,6 +31,8 @@ must not contradict it, and every new rule of the client is entered there first.
   - Content: The mission of a user's local and hosted orchestrator: per duty the rights and tools it needs and what gave them
 - Document: [coordinator-investigation.md](coordinator-investigation.md)
   - Content: How the hub leads a pull request from publishing to the merge: every step, job and wait with its end, the disturbances, and the gaps before the mode may be switched on
+- Document: [coordinator-figures.md](coordinator-figures.md)
+  - Content: The figures of the pull request process of named tasks, with and without the working mode `coordinator`: the command, what each figure means, and what is not measured
 - Document: [github-events.md](github-events.md)
   - Content: The GitHub events the hub receives through its webhook: every event and action, what it says, who uses it today, and the periodic reads that still ask GitHub
 - Document: [adr/](adr/README.md)

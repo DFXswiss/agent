@@ -90,6 +90,9 @@ export interface PullLink {
   readonly openedAt?: string | null;
   /** Whether `openedAt` is when GitHub opened the pull request; else it is the time of the link. */
   readonly openedKnown?: boolean;
+  /** The open pull request's branch is in a fork, so the hub starts none of its checks and does not merge it
+   *  (contracts/changes/PR-LINK-FORK.md); absent for every other link and from an older hub. */
+  readonly fork?: true;
 }
 
 export type LinkState = 'open' | 'ended' | 'unknown';
@@ -489,6 +492,8 @@ export interface PullsState {
 export interface Arrived {
   readonly watch: PullWatch | null;
   readonly untold: PullUntold | null;
+  /** Only when the frame says it (PR-LINK-FORK). */
+  readonly fork?: true;
 }
 
 declare module '../store' {
@@ -536,12 +541,13 @@ function applyWatch(store: Store, data: unknown): void {
   const untold = parseUntold(data.untold);
   if (watch === undefined || untold === undefined) return;
   const id = `${data.wg_id} ${data.epoch as number} ${data.tag}`;
+  const frame: Arrived = { watch, untold, ...(data.fork === true ? { fork: true as const } : {}) };
   store.update('pulls', (before) => {
     const reading = Object.values(before.lists).some((list) => list.status === 'loading');
-    const state = reading ? { ...before, arrived: { ...before.arrived, [id]: { watch, untold } } } : before;
+    const state = reading ? { ...before, arrived: { ...before.arrived, [id]: frame } } : before;
     const link = state.links[id];
     if (link === undefined) return state;
-    const changed = withFrame(link, watch, untold);
+    const changed = withFrame(link, frame);
     return {
       ...state,
       links: { ...state.links, [id]: changed },
@@ -551,7 +557,7 @@ function applyWatch(store: Store, data: unknown): void {
 }
 
 /** `link` with what a frame says of it (`applyWatch`). */
-function withFrame(link: PullLink, watch: PullWatch | null, untold: PullUntold | null): PullLink {
+function withFrame(link: PullLink, { watch, untold, fork }: Arrived): PullLink {
   const { watch: old, untold: _oldUntold, ...rest } = link;
   const again = watch !== null && old?.state === watch.state && old.checkedAt === watch.checkedAt;
   const ends = !again && (watch?.state === 'merged' || watch?.state === 'closed');
@@ -560,6 +566,8 @@ function withFrame(link: PullLink, watch: PullWatch | null, untold: PullUntold |
     ...rest,
     ...(watch === null ? {} : { watch: live ? { ...watch, live } : watch }),
     ...(untold === null ? {} : { untold }),
+    // a frame without it says nothing of the fork: the row keeps what it knows (PR-LINK-FORK)
+    ...(fork === true ? { fork } : {}),
   };
 }
 
@@ -567,7 +575,7 @@ function withFrame(link: PullLink, watch: PullWatch | null, untold: PullUntold |
  *  arrived after the read of the row began (`seen`: the frame kept then). The time of the check decides nothing: a
  *  changed `untold` comes with the same one or with none, and no frame `pr_links` follows it. */
 export function caughtUp(row: PullLink, frame: Arrived | undefined, seen: Arrived | undefined): PullLink {
-  return frame === undefined || frame === seen ? row : withFrame(row, frame.watch, frame.untold);
+  return frame === undefined || frame === seen ? row : withFrame(row, frame);
 }
 
 /**
