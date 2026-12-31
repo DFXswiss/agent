@@ -19,11 +19,14 @@ account, or whose task ended, has no link auto-merge would still take and so was
   request holds it (`merging.requests.off_at`), a release base too (`RELEASE`), and so do the conditions of a link
   that outlived its task (`merging.requests.CONDITIONS`: required approvals, a quiet time, named checks;
   `link_conditions`), which this path does not judge. A finished draft gets the hub's Ready
-  (`agent_hub.operations.readying.ordered`, once per head key); a head that misses nothing is handed to the merge
-  executor (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `KEY` of the
-  head), which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head, assessment) and
-  asks again for a link that is open again, the merge account and a link's conditions (`merging.requests.owner_hold`)
-  and for the merge owner's authority right before the write (`merging.executor._owner_gone`).
+  (`agent_hub.operations.readying.ordered`, `paced`: the next one of a head only once the one before ended without the
+  write, after a failure that passes by itself only once its growing wait ended, or once the reader recorded a change
+  back to draft after a written one); a head that misses nothing is handed to the merge executor
+  (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `key_of` the head),
+  which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head,
+  assessment) and asks again for a link that is open again, the merge account and a link's conditions
+  (`merging.requests.owner_hold`) and for the merge owner's authority right before the write
+  (`merging.executor._owner_gone`).
 - **Once per head** (`head_asked`): while a request of the head waits or runs, after it merged, after a person's cancel
   and after a refusal of exactly the head (`LASTING`, `store.HEAD_REFUSALS`, the distinction a link's decision makes)
   this path asks nothing more for it, and a link's decision orders nothing for it either (`store._HELD`), also when a
@@ -323,7 +326,10 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
     missing = first_missing(decided, conditions, now, enabled=bool(enabled), account=bool(account))
     if missing is not None:
         if ready_wanted(decided, conditions, now, missing):
-            outcome = readying.ordered(connection, repo_id, number, str(head), head_key=decided.head_key, now=now)
+            # no link's state marks the head readied: its newest hub Ready says whether the next one waits (`paced`)
+            outcome = readying.ordered(
+                connection, repo_id, number, str(head), head_key=decided.head_key, now=now, paced=True
+            )
             if outcome == readying.HELD:
                 missing = "draft_hold"
         _told(connection, row, number, missing, now)

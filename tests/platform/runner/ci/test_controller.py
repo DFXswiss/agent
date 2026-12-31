@@ -1891,7 +1891,7 @@ def test_failures_at_github_are_retried(tmp_path: Path) -> None:
 
 def test_an_unreachable_runner_delays_the_decision(tmp_path: Path) -> None:
     control, link, _github, _clock, logs = _controller(tmp_path)
-    link.fail["pull"] = [LinkDown("x")]
+    link.fail["pull"] = [LinkDown("x"), LinkDown("x")]  # the poll's question and the one the same tick asks again
     link.fail["audit"] = [LinkRefused("request_invalid")]
     _tick(control)
     assert control.heads == {}
@@ -2703,7 +2703,7 @@ def test_the_calls_that_do_real_work_get_the_longer_bound(tmp_path: Path) -> Non
 def test_a_pull_the_runner_never_answers_ends_the_poll_and_is_counted(tmp_path: Path) -> None:
     """The owner of a pull request is asked through the bounded link (`Controller.pulls`, `BoundedLink`): a `pull` the
     runner takes and never answers costs the poll one bound, is logged and counted, and the head is asked again on
-    the next poll. On a link that is not bounded the poll waits for ever."""
+    the next tick. On a link that is not bounded the poll waits for ever."""
     control, link, github, clock, logs = _hanging(tmp_path)
     link.hang["pull"] = None
     asyncio.run(asyncio.wait_for(control.poll(), 2.0))
@@ -2713,11 +2713,82 @@ def test_a_pull_the_runner_never_answers_ends_the_poll_and_is_counted(tmp_path: 
     assert control.heads == {}
     assert link.ops("check") == []
     text = control.metrics.render(list(control.heads.values()), clock[0])
-    assert 'agent_ci_link_failures_total{op="pull"} 1' in text
+    assert 'agent_ci_link_failures_total{op="pull"} 2' in text  # the poll's question and the tick's
     del link.hang["pull"]
-    _tick(control)
+    _tick(control, poll=False)  # without a poll: on the code before #4746 the head waits for the next one
     assert (REPO, 7) in control.heads
     assert github.statuses != []
+    assert control.missed == {}
+
+
+@pytest.mark.parametrize("failure", ["no_answer", "refused", "unread"])
+def test_a_missed_answer_about_review_1_is_asked_again_on_the_next_tick(tmp_path: Path, failure: str) -> None:
+    """Regression of 2026-12-31: on a busy device no poll met an answer of `review` in time, and drafts whose Review 1
+    had passed stayed without checks. The next tick asks again, so its checks start without another poll."""
+    control, link, github, _clock, _logs = _hanging(tmp_path)
+    link.records = True
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    if failure == "no_answer":
+        link.hang["review"] = None
+    elif failure == "refused":
+        link.fail["review"] = [LinkRefused("not_ready")]
+    else:
+        link.unread = "unreachable"
+    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
+    assert control.heads == {}
+    assert list(control.missed) == [(REPO, 7)]
+    link.hang.clear()
+    link.unread = None
+    _advance_within(control)
+    assert (REPO, 7) in control.heads
+    assert control.missed == {}
+    _advance_within(control)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]
+
+
+def test_a_tick_waits_for_one_missed_answer_and_every_pull_request_has_its_turn(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _hanging(tmp_path)
+    link.records = True
+    first, second = "3" * 40, "4" * 40
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.open = [Pull(3, first, "develop", draft=True), Pull(4, second, "develop", draft=True)]
+    link.hang["review"] = None
+    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
+    link.hang["review"] = {first}  # the runner answers for the second alone
+    _advance_within(control)
+    assert list(control.missed) == [(REPO, 4), (REPO, 3)]
+    _advance_within(control)
+    assert (REPO, 4) in control.heads
+    assert list(control.missed) == [(REPO, 3)]
+
+
+def test_an_answer_that_no_review_counts_or_an_older_runner_is_not_asked_again_by_the_tick(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.records, link.first[SHA] = True, False
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    asyncio.run(control.poll())
+    assert control.missed == {}
+    link.fail["review"] = [LinkRefused("unknown_op")]
+    asyncio.run(control.poll())
+    assert control.missed == {}
+
+
+def test_a_head_that_moved_on_is_never_taken_again_from_a_missed_answer(tmp_path: Path) -> None:
+    """The poll that lists the newer head, or no longer lists the pull request, drops the missed one."""
+    control, link, github, _clock, _logs = _hanging(tmp_path)
+    link.records, link.hang["review"] = True, None
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
+    newer = Pull(7, "9" * 40, "develop", draft=True)
+    github.open = [newer]
+    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
+    assert [pull for _repository, pull in control.missed.values()] == [newer]
+    github.open = []
+    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
+    assert control.missed == {}
+    link.hang.clear()
+    _advance_within(control)
+    assert control.heads == {}
 
 
 def test_a_check_ordered_again_names_githubs_quota_until_its_archive_is_fetched(tmp_path: Path) -> None:

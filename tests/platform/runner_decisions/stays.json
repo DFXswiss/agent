@@ -94,6 +94,7 @@
       "POLL_S": "SE-60"
     },
     "agent_runner.billing.meter": {
+      "ITEM_S": "CR-35",
       "TICK_S": "CR-35"
     },
     "agent_runner.ci.area": {
