@@ -359,6 +359,8 @@ Those reviews name exactly that head; every check run and status of the head and
 The one exception to the head they name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the reviews name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
 A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
+Left out as well is a run GitHub concluded `skipped` of a workflow the base branch no longer has: an older branch still starts it ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-31).
+It stays a check when the pull request changes that file itself, when the trusted file names the workflow as required, conditional or light, and when the base's workflows or the changed files do not read.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
 The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when its merge executor refused the merge (GitHub's rules, a stale head, the workgroup's criteria or a person's cancel), and why a finished head cannot be merged.
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.

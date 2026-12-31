@@ -80,6 +80,13 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   that run and its check wherever the lifecycle is read (`_stands_in`: `lifecycle_open`, `light_missing`,
   `not_started`, `checks.RUNNING`, `triage`, and the light-check rule through `judged`); a run of it that exists, or
   another or renamed job of it, decides as before. The judgement alone is no check that ran.
+- **Skipped runs of deleted workflows** (ADR-695, addendum of 2026-12-31): a branch from before its base deleted a
+  workflow still starts it. The check suite of such a run is left out like one of an ignored workflow (`_left_out`) only
+  when GitHub concluded the run `skipped`, the listing of the workflows at the tip of the base (`_base_workflows`) read
+  and does not name its file, the complete list of the changed files names the path neither as new nor as old name, and
+  the trusted lifecycle names it nowhere as one that counts (`_configured`). Whatever is unknown keeps the run a check
+  of the head, and so does any other conclusion. Every fact of the checks takes the same set of suites. A push to the
+  base makes the kept facts due like every change of it ("Due"), so a held pull request needs no push of its own.
 - **Light checks the platform runs** (ADR-3826, amendment of 2026-12-28): a head of a repository of
   `coordinator.light.PLATFORM` needs the aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head
   itself, whatever its lifecycle requires. It counts only from the controller's account (`light.controller`) and only
@@ -1656,6 +1663,77 @@ def _ignored_suites(
     )
 
 
+async def _base_workflows(read: Any, repo: str, tip: str | None) -> frozenset[str] | None:
+    """The paths of the workflow files the base has at `tip`, the commit its branch points to; None where they are not
+    known: no tip, a listing that does not read (a `404` too: it does not tell a base without workflows from a commit
+    GitHub does not serve yet), is empty, may be cut (`LISTING_MAX`) or is out of form.
+    Read at the SHA, never by the base's name, as `_definition_file` says; kept in `SETTLED`, so all pull requests of
+    the base share one request per commit of it."""
+    if tip is None:
+        return None
+    try:
+        listing = await read.get(f"/repos/{repo}/contents/{WORKFLOWS_DIR.rstrip('/')}", {"ref": tip})
+    except GitHubAppError as error:
+        _swallow(error)
+        return None
+    if not isinstance(listing, list) or not 0 < len(listing) < LISTING_MAX:
+        return None
+    names = [_obj(entry).get("name") for entry in listing]
+    if not all(isinstance(name, str) and name for name in names):
+        return None
+    return frozenset(f"{WORKFLOWS_DIR}{name}" for name in names)
+
+
+def _configured(config: Mapping[str, Any]) -> set[str]:
+    """Every workflow the trusted lifecycle names as one that counts: required, required under a condition - whether or
+    not it holds for this pull request -, light, or with required checks. It names no heavy one (ADR-4554)."""
+    lifecycle = _obj(config.get("lifecycle"))
+    return {
+        *lifecycle.get("required_workflows", []),
+        *(condition["workflow"] for condition in lifecycle.get("conditional_workflows", [])),
+        *lifecycle.get("light_workflows", []),
+        *lifecycle.get("required_checks", {}),
+    }
+
+
+async def _left_out(
+    read: Any,
+    repo: str,
+    base_ref: str,
+    tip: str | None,
+    *,
+    config: Mapping[str, Any],
+    ignored_names: set[str],
+    files: list[dict[str, Any]] | None,
+    runs: list[dict[str, Any]] | None,
+    others: list[dict[str, Any]],
+) -> frozenset[int] | None:
+    """The check suites that are no check of the head: those of the ignored workflows (`_ignored_suites`), and those of
+    the skipped runs of workflows the base deleted (module docstring, "Skipped runs of deleted workflows"); None when
+    the workflow runs did not read. `tip` is the base's tip where the build read it already (`_at_tip`). Without a
+    skipped run that may be left out nothing is asked of GitHub."""
+    ignored = _ignored_suites(ignored_names, runs, others)
+    changed = paths_of(_judged_files(files))
+    if ignored is None or runs is None or changed is None:
+        return ignored
+    counted = {*ignored_names, *_configured(config), *changed}
+    skips = [
+        (run["path"], run["suite"])
+        for run in (*runs, *others)
+        if checks.skipped(run)
+        and run["suite"] is not None
+        and isinstance(run["path"], str)
+        and guard_config.WORKFLOW_PATH_RE.fullmatch(run["path"]) is not None
+        and run["path"] not in counted
+    ]
+    if not skips:
+        return ignored
+    present = await _base_workflows(read, repo, tip or await _tip(read, repo, base_ref))
+    if present is None:
+        return ignored
+    return ignored | {suite for path, suite in skips if path not in present}
+
+
 def _stands_in(
     notice: database_notice.Judged,
     workflows: tuple[str, ...],
@@ -2161,8 +2239,8 @@ async def _check_facts(
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations` (the hub's own judgement of
     the changed `files`, `rules.migrations.state`), what the lifecycle still waits for by name
-    (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
-    when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
+    (`checks.LIFECYCLE_OPEN`, only when something is open), the checks that are left out (`_left_out`: `checks.IGNORED`,
+    only when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
     name), and `LIGHT_UNREAD`, `MIGRATIONS_UNREAD` and `MERGEABLE_UNREAD` where they did not read; `checks.ROWS`, the
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
@@ -2232,7 +2310,10 @@ async def _check_facts(
         unread = bool(workflows) and runs is None
         light_missing = runs is not None and bool(checks.not_run(workflows, runs))
         required, required_workflows = _required(workflows, names, runs, *both)
-        ignored = _ignored_suites(ignored_names, runs, others)
+        ignored = await _left_out(
+            read, repo, base_ref, tip, config=config, ignored_names=ignored_names, files=files, runs=runs,
+            others=others,
+        )  # fmt: skip
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
@@ -4079,7 +4160,7 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
         return {} if read.for_good(path) else None
     of_pull = (f"{root}/pulls/{held.number}", f"{root}/pulls/{held.number}/files", f"{root}/activity")
     of_repo = (root, f"{root}/rules/branches/{base}")
-    if _defined(held, path, query):  # the definition at the base's tip (`_definition`, `_heavy`)
+    if _defined(held, path, query):  # the definition or the workflows at the base's tip (`_definition`, `_heavy`)
         ref = dict(query)["ref"]
         return {base: ref} if job.tips.get(base) == ref else None
     if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
@@ -4094,14 +4175,17 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
 
 def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> bool:
     """Whether a read is the definition of the checks at a SHA (`_definition_file`) in a repository whose light checks
-    the platform runs: it stands on the base only where that SHA is the base's proven tip (`_covers`), so a build that
-    judged the definition of an older or newer commit than the proven one is not remembered, and one whose base moved
-    since is built again (`unchanged.Seen.same` compares the tips). The read of the tip itself (`_tip`) is no read a
-    build stands on: it only names this SHA."""
-    ref = dict(query).get("ref")
+    the platform runs, or the listing of the base's workflows at a SHA (`_base_workflows`) in any: it stands on the
+    base only where that SHA is the base's proven tip (`_covers`), so a build that judged the definition or the listing
+    of an older or newer commit than the proven one is not remembered, and one whose base moved since is built again
+    (`unchanged.Seen.same` compares the tips). The read of the tip itself (`_tip`) is no read a build stands on: it
+    only names this SHA."""
+    ref, root = dict(query).get("ref"), f"/repos/{held.repo}/contents/"
     return (
-        platform_light.platform_runs(held.repo)
-        and path == f"/repos/{held.repo}/contents/{gate.PATH}"
+        (
+            path == f"{root}{WORKFLOWS_DIR.rstrip('/')}"
+            or (platform_light.platform_runs(held.repo) and path == f"{root}{gate.PATH}")
+        )
         and len(query) == 1
         and ref is not None
         and _SHA_IN.fullmatch(ref) is not None

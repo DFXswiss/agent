@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-125 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-126 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -147,6 +147,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each pass, every 30 seconds, first calls `Scope.refresh_installed` (E2 or E3) like the jobs above; all share one scope, and the first caller asks GitHub again once 300 seconds have passed since the start of the request that gave the last answer, or 30 seconds since the start of one that failed or gave a partial answer.
   No new exit.
 - Amended on 2026-12-31: #4629 wakes `cicontrol.statuses` and `cicontrol.plan` by the event, so a check that ended before its start was written costs two writes instead of one, and lets a facts build read the lists of a name in two more cases (note 8).
+- Amended on 2026-12-31: a facts build of a head with a skipped run no list names asks for the tip of the base and its workflow listing (H-126, ADR-695); no new caller and no new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -309,6 +310,7 @@ One row per distinct call site: one endpoint in one function.
 | H-123 | src/agent_hub/cicontrol/releases.py | `Opener.ahead`, `Opener.open` | REST | `GET …/compare/{base}...{head}?per_page=1`, `POST …/pulls` | `cicontrol.releases` 30 s, no open release pull request and two different commits (#4534) | Per pair of commits, again after 10 min | WRITE; DFX Agent App `pull.release` | The release pull request | Not replaceable |
 | H-124 | src/agent_hub/automerge/hubfacts.py | `_tip` | REST | `GET …/git/ref/heads/{base}` | Facts build of a repository of `light.PLATFORM` (#4579) | Twice per build, at first and at its last read | Reader, core bucket, 304 free (note 1) | The commit at which the definition of the checks is read | Now: a push may change the definition |
 | H-125 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `cicontrol.statuses`, by event or 5 s: a changed check or head, a run a device left (ADR-4550) | Four per name and head, one per change of words; budget of note 11 | WRITE; DFX Agent App `ci.checks` | The check runs `agent/<check>` and `agent/ci` | Not replaceable |
+| H-126 | src/agent_hub/automerge/hubfacts.py | `_base_workflows`, `_tip` | REST | `GET …/contents/.github/workflows?ref={sha}`, `GET …/git/ref/heads/{base}` | Facts build of a head with a skipped run no list names (ADR-695, 2026-12-31) | Listing once per base commit, ref once per such build | Reader, core bucket; ref 304 free (note 1) | Whether the base still has the workflow | Now: a push may delete a workflow |
 
 Notes:
 
@@ -652,6 +654,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
 | H-124 | 2 × the builds of B of repositories of `light.PLATFORM`; counted once per move of the base and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
+| H-126 | One listing per commit of a base with such a head, one `304` ref read per build of such a head; 0 without one |
 
 Notes to the formulas:
 
@@ -885,6 +888,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-123 | `write` | Its own `pull_request` delivery confirms it | The write; its comparison runs only when the two heads the deliveries gave differ | - |
 | H-124 | `b` | `push` (the ref and `after`) | At the last read of a build, since a lost delivery would leave an old definition | S8 |
 | H-125 | `write` | Its own `check_run` delivery confirms it, and names the check run of a creation without an answer | The write | - |
+| H-126 | `c-key` | No delivery carries a listing | Once per base commit, kept | S6 |
 
 Notes to the verdicts:
 
@@ -959,9 +963,9 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + c-key` | 1 |
 | `b` | 9 |
 | `c-event` | 10 |
-| `c-key` | 29 |
+| `c-key` | 30 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 14 |
 | `none` | 9 |
-| Total | 112 |
+| Total | 113 |

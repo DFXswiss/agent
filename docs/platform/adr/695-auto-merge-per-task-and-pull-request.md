@@ -143,6 +143,7 @@ All of them are read fresh right before the merge call; the driver passes `head_
    runs of the trusted lifecycle's `ignored_workflows`, the cancellers' `nothing to run` job, the unexpanded matrix
    placeholder), and a head with nothing but those and the verdicts is `none`, which never passes (addendum of
    2026-12-15 below) -, and `agent/migrations` `success`.
+   Since 2026-12-31 a skipped run of a workflow the base no longer has is a documented skip as well (addendum of 2026-12-31 below).
 5. GitHub `mergeable` true and `mergeable_state` `clean`; no review `CHANGES_REQUESTED` that is still current.
 6. The workgroup's merge criteria and separate duties of [ADR-094](094-rights-profiles-and-agent-roles.md) §5–§6, as
    for every `github.merge`.
@@ -718,6 +719,7 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    Skipped, neutral, cancelled and every other conclusion fail, except the documented skips, which are left out (`documented_skip`).
    Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957, plus the placeholder of a matrix job that never expanded.
    Since 2026-12-29 such a run is left out also when GitHub links it only to another pull request, for example one stacked on this branch, because its check run stands at the same head.
+   Since 2026-12-31 a skipped run of a workflow the base no longer has is left out as well (addendum of 2026-12-31 below).
    A required workflow still needs a run that GitHub does not link only to others.
    A head with nothing but such runs and the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
    Workflow runs that do not read keep `checks` `failure`.
@@ -1161,6 +1163,33 @@ It now counts a link only while the hub can act on it (contracts/changes/PULLS-L
 
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.
+
+## Addendum of 2026-12-31: a skipped run of a workflow the base deleted holds no head
+
+DFXswiss/app#2688 and #2705 deleted six canceller workflows and their entries in `lifecycle.ignored_workflows`.
+Branches from before still start them, and the only job of each is always skipped.
+Such a run was no documented skip any more, so the finished heads of #2700, #2716 and #2720 stayed held with the reason `checks`.
+
+The check suite of a workflow run is left out like one of an ignored workflow (addendum of 2026-12-15 "two reviews on the head", point 2) when all of this holds (`agent_hub.automerge.hubfacts._left_out`):
+
+1. The run is completed and GitHub concluded it `skipped`.
+2. Its workflow file is not in the tree of the base branch at the commit the branch points to now, and that read succeeded.
+3. The pull request does not change that path, also not as the old path of a rename, and the list of its changed files is complete and in form.
+4. The trusted lifecycle does not name the workflow as required, conditional (whether or not the condition holds for the pull request) or light, nor with required checks.
+   It names no heavy workflow since [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md).
+
+What is unknown or did not read counts as before, and so does every other conclusion of such a run: a failed or cancelled run of a deleted workflow still holds the head.
+A base without any workflow file cannot be told from a commit GitHub does not serve yet, so its answer `404` leaves nothing out.
+A skipped run in general stays no pass.
+
+- **One rule for every fact:** `checks`, the light checks alone, the running checks, the helper jobs, the ignored checks of the release page and the triage of the coordinator take the same set of check suites.
+- **Reads:** the hub asks for the tip of the base and the listing of `.github/workflows` at that commit only for a head with a skipped run that may be left out.
+  The listing is read at the commit and not by the branch's name, whose answer may be up to 30 seconds old; at a commit it never changes, so all pull requests of the base share one read per commit.
+- **No push is needed:** the push that deletes the workflow makes the facts of the open pull requests of the base due at once where their merge state was current.
+  Otherwise the facts of a finished pull request are due five minutes after their last build (`REBUILD_S`), and a remembered build never outlives a moved base.
+- **The entries of a deleted workflow** in `ignored_workflows` may go with it, as long as its runs on older branches are skipped.
+
+`tests/platform/hub/automerge/test_hubfacts_deleted_workflows.py` holds the three heads and each case that stays held.
 
 ## Consequences
 
