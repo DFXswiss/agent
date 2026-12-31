@@ -184,6 +184,37 @@ def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, 
     assert named() is None
 
 
+def test_the_hub_keeps_when_a_heartbeat_last_named_a_session_at_work(hub: HubHarness, scene: Scene) -> None:
+    """ADR-371, second addendum of 2026-12-31: the time stays when a later frame names the session in another state or
+    not at all and over a reconnect, every frame adds its share, and an old entry goes."""
+    device = UUID(scene.device.id)
+    first, second = (UUID(f"01a20000-0000-7000-8000-00000000000{n}") for n in (4, 5))
+
+    def worked(session: UUID) -> datetime | None:
+        with hub.pool.connection() as connection:
+            return watchdog.named_working(connection, device, session)
+
+    connected, _ = _connect(hub, device, ONE)
+    assert worked(first) is None
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    at = hub.clock.advance(1)
+    assert _do(hub, presence.heartbeat, device, now=at, states={str(first): "working"}, **beat).current
+    assert worked(first) == at
+    later = hub.clock.advance(15)
+    states = {str(first): "idle", str(second): "working"}
+    assert _do(hub, presence.heartbeat, device, now=later, states=states, **beat).current
+    assert (worked(first), worked(second)) == (at, later)
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), **beat).current  # names no session at all
+    assert (worked(first), worked(second)) == (at, later)
+    connected, _ = _connect(hub, device, TWO)
+    assert worked(first) == at
+    beat |= {"instance": TWO, "connected_at": connected}
+    hub.clock.advance(presence.WORKED_KEPT_SECONDS + 1 - (hub.clock() - at).total_seconds())
+    assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={}, **beat).current
+    assert (worked(first), worked(second)) == (None, later)
+    assert presence.WORKED_KEPT_SECONDS > watchdog.HELD_SECONDS + watchdog.PROMPT_SECONDS
+
+
 def test_a_changed_capacity_is_kept(hub: HubHarness, scene: Scene) -> None:
     """Rule E-66: a heartbeat with another capacity overwrites `device.capacity` (`presence.heartbeat`); the old
     capacity stays in `hub.row_history` (scope: the device) and the device list serves the new one."""

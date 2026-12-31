@@ -108,10 +108,14 @@ every hub process) ends a session that stays longer:
   bounded. The heartbeat names the state of every open session every 15 s and does not pass the outbox
   (`device_presence.reported_states`, `agent_hub.stream.presence`), so it needs no clock of the device:
   a session it names `working` works and is never ended here; one it names in another state than the hub reads has
-  moved on (`moved_on`), and its limit runs out `LAG_CAP_SECONDS` later at the earliest, so a device whose outbox never
+  moved on (`moved_on`), and its limit runs out `HELD_SECONDS` later at the earliest, so a device whose outbox never
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
-  judged as above. `stopping` is judged as before. A session the newest heartbeat frame does not name (a heartbeat
-  split into several frames keeps the last one's share) is judged by the rules above alone.
+  judged as above. A waiting session the device names waiting again may have taken its prompt and ended the turn
+  meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
+  prompt came holds its limit back as long (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
+  unseen there and only the delay above covers it. `stopping` is judged as before. A session the
+  newest heartbeat frame does not name (a heartbeat split into several frames keeps the last one's share) is judged by
+  the rules above alone.
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -209,8 +213,7 @@ _WATCHED = (
 @dataclass(frozen=True)
 class Watched:
     """A watched session, locked: its device, state, since when, its depth, whether it holds its prompts, whether
-    it is suspended for model quota (`QUOTA_PAUSED`) and how far the hub's knowledge of its prompts runs behind
-    (`Judged.behind`)."""
+    it is suspended for model quota (`QUOTA_PAUSED`) and its judgment from before the locks (`Judged`)."""
 
     id: UUID
     device_id: UUID
@@ -219,7 +222,7 @@ class Watched:
     depth: int
     holds: bool
     quota_paused: bool = False
-    behind: timedelta = timedelta(0)
+    judgment: Judged | None = None
 
 
 def overdue(state: str, since: datetime, now: datetime) -> bool:
@@ -295,6 +298,10 @@ LAG_CAP_SECONDS = 1800
 """The longest delay a limit is moved by, above the 20 minutes measured on 2026-12-30: the device's time of a report
 is the device's own word and not bounded when the hub takes it, so the delay it yields is. A start that hangs on a
 device whose reports run behind is therefore placed again or ended at most this much later than its limit."""
+HELD_SECONDS = 3600
+"""How much later a limit runs out for a session whose device's heartbeat proves that its reports are late (`moved_on`,
+`Judged.prompt_behind`): above the 38 minutes measured on 2026-12-30. It is longer than `LAG_CAP_SECONDS`, because the
+proof is the hub's own observation of the heartbeats, and bounded, because an outbox may never empty again."""
 LAGGING = frozenset({"requested", "vm_ready"})
 """The transitional states whose age the hub counts from a moment the device acts on at once, so the report that ends
 them is late by the whole delay: `requested` (since the hub placed the session) and `vm_ready` (the device creates
@@ -341,6 +348,20 @@ def named_state(connection: Connection, device_id: UUID, session_id: UUID) -> st
     return None if found is None else cast(str | None, found[0])
 
 
+NAMED_WORKING_SQL = (
+    "SELECT to_timestamp((p.worked_at ->> %s::text)::float8) FROM hub.device_presence p"
+    " WHERE p.device_id = %s AND p.disconnected_at IS NULL"
+)
+"""The hub's time of the last heartbeat that named a session `working`, by the primary key of the row."""
+
+
+def named_working(connection: Connection, device_id: UUID, session_id: UUID) -> datetime | None:
+    """When a heartbeat of the device last named the session `working`; None when none did lately
+    (`agent_hub.stream.presence.WORKED_KEPT_SECONDS`)."""
+    found = connection.execute(NAMED_WORKING_SQL, (str(session_id), device_id)).fetchone()
+    return None if found is None else cast(datetime | None, found[0])
+
+
 def moved_on(state: str, named: str | None) -> bool:
     """The device names the session (`named`) in a state that shows that what the watchdog waits for in `state` went
     on, while the report of it is still on its way: for a state of the start chain and `resuming` any other state, for
@@ -355,12 +376,23 @@ def moved_on(state: str, named: str | None) -> bool:
 @dataclass(frozen=True)
 class Judged:
     """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
-    from, how far the hub's knowledge of a waiting session's prompts runs behind, and whether the device names the
-    session `working`, which ends the judgment."""
+    from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device names the
+    session `working`, which ends the judgment, and when it last named a waiting session so (`named_working`)."""
 
     since: datetime
     behind: timedelta = timedelta(0)
     works: bool = False
+    worked: datetime | None = None
+
+    def prompt_behind(self, waited: datetime | None) -> timedelta:
+        """How far the hub's knowledge of the prompt a waiting session holds since `waited` runs behind: `HELD_SECONDS`
+        when the device named the session `working` after the prompt came and after the hub read it waiting - a turn
+        the hub holds no report of took the prompt -, else `behind`. A heartbeat sent while the last known turn ended
+        may reach the hub just after the report of that end, so the first `ON_TIME_SECONDS` prove nothing."""
+        if waited is None or self.worked is None:
+            return self.behind
+        taken = self.worked > max(waited, self.since) + timedelta(seconds=ON_TIME_SECONDS)
+        return timedelta(seconds=HELD_SECONDS) if taken else self.behind
 
 
 def judged(
@@ -383,11 +415,11 @@ def judged(
     lags = {} if lags is None else lags
     if device_id not in lags:
         lags[device_id] = report_lag(connection, device_id, now)
-    lag, late, cap = lags[device_id], moved_on(state, named), timedelta(seconds=LAG_CAP_SECONDS)
+    lag, late, held = lags[device_id], moved_on(state, named), timedelta(seconds=HELD_SECONDS)
     if state in WAITING:
-        return Judged(since, behind=cap if late else lag)
+        return Judged(since, behind=held if late else lag, worked=named_working(connection, device_id, session_id))
     counted = judged_since(state, since, worked_since(connection, session_id, state, since, now), lag)
-    return Judged(max(counted, since + cap) if late else counted)
+    return Judged(max(counted, since + held) if late else counted)
 
 
 def _evidence(
@@ -473,7 +505,7 @@ def monitor_runs(connection: Connection, task_id: UUID, session_id: UUID, since:
 
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
     """The locked session is still to be ended now (module docstring); what the hub's knowledge of a waiting session
-    runs behind (`Watched.behind`) was read before the locks (`_evidence`)."""
+    runs behind (`Watched.judgment`) was read before the locks (`_evidence`)."""
     if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, task.id, found.id, found.since, now):
         return False
     if found.state in WAITING:
@@ -483,7 +515,9 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
             # credit first (ADR-081 section 4 point 6): the quota wait was lifted, but the device keeps the session
             # suspended while the organization's credit is used up
             return False
-        return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now, found.behind)
+        waited = undelivered_since(connection, task.id, found.id)
+        behind = timedelta(0) if found.judgment is None else found.judgment.prompt_behind(waited)
+        return lost_prompt(waited, found.since, now, behind)
     if found.state == PROMPT_DELIVERING and found.depth == 0:
         # read again under the lock: a prompt routed meanwhile makes the waiting start a delivery that must end
         waited = undelivered_since(connection, task.id, found.id)
@@ -616,7 +650,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
         read, judgment = evidence
         if (found.device_id, found.state, found.since) != read:
             return False  # it moved on since the evidence was read: the next pass judges it anew
-        found = replace(found, since=judgment.since, behind=judgment.behind)
+        found = replace(found, since=judgment.since, judgment=judgment)
     if _again(connection, task, found, now, effects, room_beside=beside, full=full, move=planned):
         return True
     if not _due(connection, task, found, now):
@@ -684,7 +718,7 @@ def run(context: Any) -> int:
             if judgment.works:
                 due = False
             elif state in WAITING:
-                due = lost_prompt(waited, since, now, judgment.behind)
+                due = lost_prompt(waited, since, now, judgment.prompt_behind(waited))
             elif judgment.since != since:
                 counted = delivering_since(judgment.since, waited)
                 late = overdue(state, counted, now) and not at_terminal(state, depth, waited)
