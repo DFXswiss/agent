@@ -148,7 +148,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   No new exit.
 - Amended on 2026-12-31: #4629 wakes `cicontrol.statuses` and `cicontrol.plan` by the event, so a check that ended before its start was written costs two writes instead of one, and lets a facts build read the lists of a name in two more cases (note 8).
 - Amended on 2026-12-31: a facts build of a head with a skipped run no list names asks for the tip of the base and its workflow listing, and where the workflow is gone for the comparison and the trusted configuration at that commit (H-126, ADR-695); no new caller and no new exit.
-  A build that left such a run out asks for the tip once more at its end, and for the listing at a new tip; H-124 answers that read of the tip where the build makes it already.
+  A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
@@ -312,7 +312,7 @@ One row per distinct call site: one endpoint in one function.
 | H-123 | src/agent_hub/cicontrol/releases.py | `Opener.ahead`, `Opener.open` | REST | `GET …/compare/{base}...{head}?per_page=1`, `POST …/pulls` | `cicontrol.releases` 30 s, no open release pull request and two different commits (#4534) | Per pair of commits, again after 10 min | WRITE; DFX Agent App `pull.release` | The release pull request | Not replaceable |
 | H-124 | src/agent_hub/automerge/hubfacts.py | `_tip` | REST | `GET …/git/ref/heads/{base}` | Facts build of a repository of `light.PLATFORM` (#4579) | Twice per build, at first and at its last read | Reader, core bucket, 304 free (note 1) | The commit at which the definition of the checks is read | Now: a push may change the definition |
 | H-125 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `cicontrol.statuses`, by event or 5 s: a changed check or head, a run a device left (ADR-4550) | Four per name and head, one per change of words; budget of note 11 | WRITE; DFX Agent App `ci.checks` | The check runs `agent/<check>` and `agent/ci` | Not replaceable |
-| H-126 | src/agent_hub/automerge/hubfacts.py | `_base_workflows`, `_changed_at`, `_configured_at`, `_tip` | REST | `GET …/contents/.github/workflows?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/contents/.github/pr-guard.json?ref={sha}`, `GET …/git/ref/heads/{branch}` | Facts build of a head with a skipped run no list names (ADR-695); comparison and configuration only where the workflow is gone | Listing and configuration once per commit, comparison once per head and commit, ref ≤ 2 per such build, ≤ 4 where the default branch is not the base | Reader, core bucket; ref 304 free (note 1) | Whether the base has the workflow, the head changes it or the lifecycle names it | Now: a push may change each |
+| H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}` | Facts build of a head with a skipped run (note 27) | Files once per commit, ref ≤ 4 per such build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
 
 Notes:
 
@@ -661,7 +661,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
 | H-124 | 2 × builds of B of `light.PLATFORM`; one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
-| H-126 | One listing and one configuration per commit of a base with such a head, one comparison per such head and commit, ≤ 4 ref reads per build of one, else `304`; a missing listing or configuration one more and its commit; 0 without such a head |
+| H-126 | 2 per commit of a base with such a head, 1 per such head and commit, ≤ 4 ref reads per build of one (note 27) |
 
 Notes to the formulas:
 
@@ -684,6 +684,10 @@ Notes to the formulas:
     The repository's settings and the rules of the base are judged apart from the same answers, so no request is sent twice for it.
     A read GitHub does not answer is made once more at once, but not after a throttle.
 26. H-104 sends `POST …/statuses/{sha}` with the operation `status.hub` for a head whose entry is a commit status from before ADR-3794, until its next push.
+27. H-126 is sent only by a build of a head with a skipped run no list names (ADR-695, addendum of 2026-12-31); any other head costs nothing.
+    It reads the listing of `.github/workflows` once per commit of the base, and only where the workflow is gone the comparison, once per head and commit, and `.github/pr-guard.json`, once per commit.
+    The tip is read at first and, where a run was left out, again at the end: at most two reads per build, four where the default branch is not the base, each `304` while the branch stands.
+    A listing or configuration GitHub does not find costs one more read of it and one of the commit.
 
 ### Figures in the repository
 
