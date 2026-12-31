@@ -1,14 +1,14 @@
 // The app header, the design's topbar (06-web.md section 12.3a): 64 px, the surface with a 1 px line below it and an
-// inset of 16 px. Signed in it stands in the content column beside the sidebar (full width below `md`): the organization
-// switcher at its left, directly after it the place for the one control of the open page (`PageTools.tsx`, ADR-4707;
-// nothing while the page has none), then at its right the further discovered header items (`shell/header/<area>.tsx`,
-// e.g. the credit and the notification bell) and the account entry with its menu (`AccountMenu`). Where the bar is too
-// narrow the search gives up width first (from `lg`, down to 160 px), then the page's control, then the switcher and,
-// below `lg`, the credit are cut, down to a touch target; nothing lies over anything. The state of the live
-// connection is in the account menu, as in the design; the header keeps its polite live region
-// (`ConnectionAnnouncer`), which announces each change while the menu is closed. Signed out, without a sidebar, it spans the
-// page with the brand at its left and the sign-in link at its right; on the sign-in page itself (`/login`) that link
-// is left out, the page's own button signs in. The header holds no navigation (ADR-765): the
+// inset of 16 px. Signed in it stands in the content column beside the sidebar (full width below `md`): the
+// organization switcher at its left, directly after it the place for the one control of the open page (`PageTools.tsx`,
+// ADR-4707; nothing while the page has none), then at its right the further discovered header items
+// (`shell/header/<area>.tsx`, e.g. the credit and the notification bell) and the account entry with its menu
+// (`AccountMenu`). Where the bar is too narrow the search gives up width first (from `lg`, down to 160 px), then the
+// page's control, then the switcher and, below `lg`, the credit are cut, down to a touch target; nothing lies over
+// anything. The state of the live connection is in the account menu, as in the design; the header keeps its polite live
+// region (`ConnectionAnnouncer`), which announces each change while the menu is closed. Signed out, without a sidebar,
+// it spans the page with the brand at its left and the sign-in link at its right; on the sign-in page itself (`/login`)
+// that link is left out, the page's own button signs in. The header holds no navigation (ADR-765): the
 // account entry is the one way to the category "Account" (`/settings` and its pages). Its notice row is the next
 // shell-grid item, directly below the bar. The header items and the account entry are shown only while signed in: they
 // load with the first signed-in screen (`HeaderSignedIn.tsx`), not with the first load of the app (06-web.md section
