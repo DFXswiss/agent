@@ -165,10 +165,11 @@ def on_log(_name: str, ids: Mapping[str, Any]) -> None:
 def on_workgroup(wg_id: UUID) -> None:
     """One workgroup's waiting sessions, for a request that must not re-run the scheduler itself (ADR-2431; rule E-92
     while the hub switch `child_anywhere` is on): only queued, like a signal, on the thread of the starts requests ask
-    for (`_STARTING`), one pending entry per workgroup; nothing before a hub context is bound (the job's sweep places them at its next run). The
-    request does not wait for the pass. Called by `on_waiting`, the subscriber of `sessions.waiting`, which such a
-    request records (`core.after_answer`: `PUT /v1/tasks/{task}/placement`, the attempts after a model credential, the
-    starts of `POST /v1/device/pr-watch`), so the pass runs after the request's commit."""
+    for (`_STARTING`), one pending entry per workgroup; nothing before a hub context is bound (the job's sweep places
+    them at its next run). The request does not wait for the pass. Called by `on_waiting`, the subscriber of
+    `sessions.waiting`, which such a request records (`core.after_answer`: `PUT /v1/tasks/{task}/placement`, the
+    attempts after a model credential, the starts of `POST /v1/device/pr-watch`), as does an automatic attempt whose
+    time is now (`agent_hub.sessions.recovery`), so the pass runs after the commit."""
     _queue(run, BY_WG, (wg_id,), lane=_STARTING)
 
 
