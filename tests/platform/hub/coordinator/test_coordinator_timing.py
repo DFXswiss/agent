@@ -28,10 +28,12 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import carry, enrol, machine, store
+from agent_hub.automerge.rules import checks
+from agent_hub.coordinator import carry, enrol, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.modes import catalog
+from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.prflow.facts import time_limited
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
@@ -219,6 +221,73 @@ def test_the_coordinator_jobs_stay_below_100_ms(
     _measure(ops, monkeypatch, routes)
     if turn == "late report":
         _late_statements(ops, both)
+
+
+def _rows(ops: Ops) -> None:
+    """Every job of `_jobs` and `_others` is one for the rows of the heavy runs that stands (`store.rows_waited`): the
+    older pull requests are kept and linked too, and the facts of each say that its head waits for these rows alone."""
+    order = '{"kind": "fix_checks", "reason": "rows_open", "run": null}'
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order}', driver_state -> 'order'"
+        " || %s::jsonb) || '{\"step\": \"fixing\"}' WHERE mode = 'coordinator'",
+        order,
+    )
+    _others(ops)
+    for table in ("core_pull", "core_pull_task"):
+        ops.desk.execute(
+            f"INSERT INTO hub.{table} SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(),"
+            f" 'number', p.number + 1000))).* FROM hub.{table} p"
+        )
+    kept = {
+        "checks": "pending",
+        "red_checks": False,
+        "light_missing": False,
+        "light_alone": {"red": False, "checks": "success"},
+        checks.ROWS: checks.OPEN,
+        "text": "x" * 4_000,  # facts as large as those of a long pull request
+    }
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s,"
+        " GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p",
+        Jsonb(kept),
+        _now(ops),
+    )
+
+
+@pytest.mark.timing
+def test_the_listing_of_jobs_for_the_rows_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing reads the kept facts of every job for the rows of the heavy runs once more (`store._ROWS_NOW`,
+    ADR-3478): the whole route and that statement by itself, with 200 such jobs that stand (Review 1 of #4539)."""
+    _seed(ops, owner, monkeypatch)
+    _jobs(ops)
+    _rows(ops)
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *JOBS_SEEDED, "core_pull_facts")))
+    device = ops.fleet.client(ops.device)
+    notices = ok(device.get("/v1/device/notices"))["notices"]
+    listed = [item for item in notices if item["kind"] == "coordinator"]
+    assert len(notices) == 100
+    assert sum(len(item["covers"]) for item in listed) >= JOBS - 1
+    assert all(texts.ROWS_READ in item["text"] for item in listed)
+    states = [
+        (UUID(task), state)
+        for task, value in ops.desk.rows(
+            "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = %s", store.MODE
+        )
+        for state in coordinator_notices._states(value)
+    ]
+
+    def standing() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert len(store.rows_waited(connection, states, _now(ops), triage=False)) == 2 * JOBS
+
+    routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
+        "GET /v1/device/notices (jobs for the rows)": (lambda: ok(device.get("/v1/device/notices")), lambda: None)
+    }
+    _measure(ops, monkeypatch, routes)
+    _timed((("_ROWS_NOW (200 jobs)", standing, lambda: None),))
 
 
 def _late_statements(ops: Ops, item: dict[str, Any]) -> None:

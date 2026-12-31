@@ -24,7 +24,7 @@ TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
 	platform-test-hub platform-test-runner platform-test-affected platform-volume platform-web-check platform-static-web \
 	platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py contracts-version runner-crypto-copy \
-	runner-crypto-copy-check native-opaque launcher-check
+	runner-crypto-copy-check native-opaque menu-bar-app menu-bar-app-uninstall launcher-check
 
 platform-ci: $(PLATFORM_CI_STEPS)
 
@@ -169,6 +169,14 @@ runner-crypto-copy-check:
 # pinned Cargo.lock and installs it into the active environment. The platform tests of the crypto need it.
 native-opaque:
 	$(PYTHON) -m pip install ./native/opaque
+
+# The macOS menu bar app (native/macos-menu-bar/README.md, ADR-4509): builds it on this Mac with Apple's Command Line
+# Tools and puts it into ~/Applications, or removes it. It runs with the python3 of those tools, not with $(PYTHON).
+menu-bar-app:
+	python3 scripts/menu_bar_app.py install
+
+menu-bar-app-uninstall:
+	python3 scripts/menu_bar_app.py uninstall
 
 # E2E orchestrator and specs (07-testing.md section 5): lint, types, unit tests with 100 % coverage, traceability.
 platform-e2e:

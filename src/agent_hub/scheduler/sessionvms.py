@@ -27,7 +27,11 @@ new or a restarted VM.
 
 A session placed on a device without a named VM is **awaited** there until its VM is ready, for `AWAIT` at most - the
 time the runner lets another start of the workgroup wait for the VM it makes (`agent_runner.vm.lifecycle.JOIN_WAIT_S`):
-the next sessions of its program join that VM instead of asking for one more (`core.Candidate.awaiting`).
+the next sessions of its program join that VM instead of asking for one more (`core.Candidate.awaiting`). The time
+counts from the **oldest** session of the program that waits there: a session that joins the awaited VM waits for the
+same one and starts no time of its own. Otherwise each new session kept a VM on its way that never came, and starts
+piled up on a full device while another one was free (2026-12-30). Once it is over the device is judged by its real
+room, so the next session goes where a VM can be made or waits in the queue.
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ FRESH = timedelta(seconds=60)
 """How long a sample of a VM or a session counts: the monitoring's bound of a fresh sample (`agent_hub.monitoring.read.
 STALE_SECONDS`, which imports this area; `tests/platform/hub/scheduler/test_sessionvms.py` keeps the two equal)."""
 AWAIT = timedelta(seconds=30)
-"""How long a session placed without a named VM is taken to have a VM on the way others can join."""
+"""How long after the oldest session placed without a named VM a VM is taken to be on its way that others can join."""
 REFUSED_FOR = timedelta(seconds=120)
 """How long a VM takes no session after its device refused one the hub named it for."""
 STARTING = (
@@ -108,12 +112,12 @@ def _statement(fresh: str, sample: str) -> str:
         " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'vm' AND l.entity_id = v.id AND l.ts > %(fresh)s"
         " LEFT JOIN work ON work.vm_id = v.id LEFT JOIN back ON back.vm_id = v.id"
         # the sessions on their way to a VM the hub named, and the ones whose own new VM others wait for (`AWAIT`)
-        " UNION ALL SELECT s.device_id::text, NULL, json_build_object('join', s.join_vm_id, 'program', "
+        " UNION ALL SELECT s.device_id::text, NULL, json_build_object('join', s.join_vm_id,"
+        " 'late', coalesce(s.placed_at, s.created_at) <= %(await)s, 'program', "
         + program_sql("s")
         + ") FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
         " AND s.state IN ('requested', 'vm_assigning')"
         " AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
-        " AND (s.join_vm_id IS NOT NULL OR coalesce(s.placed_at, s.created_at) > %(await)s)"
     )
 
 
@@ -147,7 +151,8 @@ class Found:
     vms: dict[str, list[Vm]] = field(default_factory=dict)
     """The live VMs of the workgroup by device, ordered by VM ID."""
     awaiting: dict[str, dict[str, int]] = field(default_factory=dict)
-    """By device and program the sessions placed there within `AWAIT` that wait for a VM of their own."""
+    """By device and program the sessions placed there that wait for a VM of their own; none of a program whose oldest
+    one waits `AWAIT` or longer (module docstring)."""
     per_task: bool = False
     """The workgroup is a test workgroup: every VM belongs to one task."""
 
@@ -209,6 +214,7 @@ def read(connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | st
     ).fetchall()
     found = Found(per_task=any(vm_id is not None and body["per_task"] for _device, vm_id, body in rows))
     joining: dict[str, list[str]] = {}
+    late: set[tuple[str, str]] = set()
     for device_id, vm_id, body in rows:
         if vm_id is not None:
             continue
@@ -217,6 +223,10 @@ def read(connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | st
         else:
             programs = found.awaiting.setdefault(device_id, {})
             programs[body["program"]] = programs.get(body["program"], 0) + 1
+            if body["late"]:
+                late.add((device_id, body["program"]))
+    for device_id, program in late:
+        del found.awaiting[device_id][program]  # the VM on its way did not come: nobody joins it any more
     for device_id, vm_id, body in sorted((row for row in rows if row[1] is not None), key=lambda row: row[1]):
         found.vms.setdefault(device_id, []).append(_vm(vm_id, body, joining.get(vm_id, [])))
     if found.per_task:

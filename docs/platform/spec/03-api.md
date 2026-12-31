@@ -19,6 +19,8 @@ deletes, purges, prunes or replaces a row, the answers of the API change as desc
 unreadable by any API (`02-data-model.md` principle 6 and §2.10; each such place below says what is kept); the exempt
 places and their reasons are listed there.
 
+Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
+
 ## 1. Conventions
 
 - Topic: Base path
@@ -814,7 +816,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/orgs/{org}/merge-rules?limit=` / `PUT /v1/orgs/{org}/merge-rules` **(ADR-1153, amendment of 2026-12-26)**
   - Right: org:member / org:admin
   - Request → Response: → `{rules:[{repo, base, merge_after, pulls, repair_ignores, verified_rows, database_notice, set_by, set_at}], total, repos}` / `{repo, base, merge_after, pulls, repair_ignores?, verified_rows?, database_notice?}` → the answer of `GET`: when the hub merges a finished pull request, per repository and base (`hub.core_merge_rule`).
-    `merge_after` is `review1` (after a clean Review 1, Review 2 follows the merge) or `both` (after both reviews, as without a rule); `pulls` is `all` or, with `review1` only, `admins` (the creating task belongs to an admin of the organization).
+    `merge_after` is `review1` or `both` (also the meaning of no rule); `pulls` is `all` or, with `review1` only, `admins`.
+    What these values mean for the reviews of a pull request is in `docs/a38.md`, "Which reviews Ready and a merge need".
     `repair_ignores` says whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374); without it in the body the stored value stays, false without a rule and never true for `main`.
     `verified_rows` says whether the repository's light workflow names the verdict on its heavy test rows and no head is Ready or merged without a green one (ADR-3478); one rule with it holds for every pull request of the repository, and it is stored and refused like `repair_ignores`.
     `database_notice` says whether the hub judges the database change notice of a pull request into that base itself (ADR-3826, amendment of 2026-12-28); likewise kept without it in the body, false without a rule and never true for `main`.
@@ -974,7 +977,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `act` is `merge` while the pull request is open, else `rollout`, the approval of a release that was merged on GitHub; `refusal` is why it is refused, null when it is not; `conditions` (at most 80) are what the person passes over with it, a check that did not pass as `<state>: <name>`.
     `right` is the account's right as in `GET /v1/orgs/{org}/person-acts`.
     `refusal` of a merge is `not_open`, `facts_missing`, `not_mergeable`, `github_unclear`, `account_unknown`, `right_unread` or `right_missing`; what GitHub's own rules hold is a condition, and GitHub judges it at the write.
-    `refusal` of a rollout is `not_merged`, `facts_missing`, `request_ordered` (the release of this head was ordered already) or, without a release grant, the missing right or `account_unconfirmed`.
+    `refusal` of a rollout is `not_merged`, `facts_missing`, `request_ordered` (the release of this head was ordered already under a text that is still valid; once every such text expired, a valid text may roll the recorded merge out again, ADR-1660 note 14) or, without a release grant, the missing right or `account_unconfirmed`.
     With `limit` (1 to 200) alone (contracts/changes/LISTS-RELEASE.md) `pulls`, `migrations` (both series together), `switches`, `checks`, `open` and the names in `exception` hold at most that many entries, and the totals are `pulls_total`, `migrations_total` over both series beside the `total` of each, `switches_total`, `checks_total`, `open_total` and `checks_total` in `exception`.
     `checks` then begins with the ones that did not pass, followed by those `open` names, by the release gate and the ones GitHub requires on `main` and by the others; `checks_not_passed` counts the failed, missing and running ones.
     What the hub refuses is decided over every check, never over a shortened list.
@@ -2195,7 +2198,8 @@ A VM without such a session takes any program, and one with two programs takes n
 The VM must have the size of the workgroup's session VM and real room by the runner's own formula (`agent_hub.scheduler.sessionroom.takes`, `05-runner.md` §3.3.1), judged from the newest samples of the VM and its sessions, at most 60 s old; no number of sessions decides.
 A VM younger than 60 s without a sample is judged by its size, any other VM without one takes nothing, and a VM whose device refused a session the hub named it for takes none for 120 s.
 A session that joins a VM is charged no CPU, RAM and disk of the device.
-Without such a VM a session waits for the one a session of its workgroup and program placed there within the last 30 s gets, while that VM holds one more; it is charged nothing either.
+Without such a VM a session waits for the one on its way to the sessions of its workgroup and program there, while the oldest of them waits for less than 30 s and that VM holds one more; it is charged nothing either.
+A session that joins such a VM does not prolong that wait (ADR-4588).
 Else it needs a stopped VM or a new one, and only then the device is asked for the room of a whole VM.
 A VM its device reports outdated (`vm.upgrade`) takes a session only where no new VM can be had.
 The devices are compared in this order: a VM to join, a VM on its way, a stopped VM, a new VM; the devices that offer less than the best are left out (`running_vm_elsewhere`), before the strain of point (7).
@@ -2696,6 +2700,12 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `stopped` with `stalled`.
   **A start without a VM goes on elsewhere (ADR-2928):** a session 2 min in `requested` or 5 min in `vm_assigning` (`watchdog.PLACE_SECONDS`) on a device that announced `start.confirmed` is ended `stalled` as soon as another device has room for it, and its next attempt starts at once with the same prompt, never as the end of the task, however often.
   Without such a device the start goes on until its maximum; then its attempt is created as well.
+  **A late report ends no start (2026-12-30):** the watchdog counts these times from two more facts than the hub's clock.
+  An operation the session requested since its state began proves that the start or the resume has ended, so the time counts from the newest such operation (`watchdog.worked_since`; not for `stopping`).
+  The time in `requested` and `vm_ready`, and of a state such an operation moved, counts later by what the reports of the session's device run behind: the hub's time less the device's time of the newest transition the device reported for one of its open sessions (`watchdog.report_lag`), none up to 10 s, 30 min at most, and only from a report received within the last 20 min.
+  So a start that really hangs on a device whose reports are late is placed again or ended at most 30 min later than its maximum, and a device that reports nothing is judged by the hub's clock alone.
+  **A start that only waits for room (ADR-4588):** when the device of such a session has no room for its VM now, the session is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, and its attempt goes to a device with room or waits in the queue; one in `requested` after 2 min also without another device with room.
+  A session that joins a running VM needs no room and is judged as before.
   Such a runner opens the session only after the hub took its `vm_ready`, so a start the hub ended runs nothing (`05-runner.md` §3).
   A subagent that never worked gets its next attempt after `stalled` in any state of the start chain, as after a refusal for capacity (`agent_hub.sessions.child_retry`), and leaves the device out while another one has room.
   A main session whose resume began after its turn had ended (`idle` after its newest `working`) and that the
@@ -5283,6 +5293,7 @@ A support person holds `wg:read`/`task:read` on a released workgroup and – on
 Every other route answers as for an outsider (`404`/`403`).
 The browser live channel stays members-only: the support
 view reads by polling, each read recorded in the read log.
+That polling is a defect against [E-105](../KONZEPT.md#e-105).
 Notifications `support.release`, `support.access`,
 `support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5).
 
@@ -6283,6 +6294,7 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
+Every event has to reach the pages of the web client over it, in under one second and never by an interval; a page that still depends on an interval today is a defect ([E-105](../KONZEPT.md#e-105)).
 The stream stays open, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).
@@ -7206,6 +7218,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    With `{ticket, session_id, cpus, reason}` the source settles a request whose answer was lost (`agent_hub.ciplace.store.withdraw`): a `requested` or `placed` check ends the same way, a `running`, `ended` or `gone` one is answered as it stands and gets no cancel.
+    A ticket without a row gets one that ended, so its request never places a check any more; `ended` without `result_sealed` proves that nothing ran and nothing will.
     `404 not_found` for a placement that is not the caller's; served whatever the feature `ci_check_anywhere`.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device
@@ -8960,7 +8974,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     whoever asks (ADR-1905): a pull request the session's task works on, an open draft at that head, no person's
     draft hold as ADR-1905 reads it (only a person's Ready ends a person's `convert_to_draft`; the `actor`'s, bots'
     and apps' draft events hold nothing, `hubfacts.READY_HOLD`), a Review 2 model it could decide, and the reviews
-    Ready needs at the head (`docs/a38.md`, "Which reviews Ready and a merge need"), a Review 2 among them with that model;
+    Ready needs at the head (`docs/a38.md`, "Which reviews Ready and a merge need"), a Review 2, where one is among them, with that model;
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
     `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
     `waits_for` - the hub keeps that it waits for a person -, `earlier_open` - an earlier pull request the line `Merge order` of
@@ -9142,7 +9156,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
     `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt;
     the review rule of ADR-1153 decision 1 and the light-check rule of ADR-1153 decision 10 are, since WP-29c (ADR-1932, amendment of 2026-12-21), no check of the runner: the hub's merge executor judges them on its kept facts of exactly the pinned head and refuses with its reason (ADR-1660);
-    the reviews the merge needs (`docs/a38.md`, "Which reviews Ready and a merge need"), a Review 2 among them of the model the hub decided for the base, must name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
+    the reviews the merge needs (`docs/a38.md`, "Which reviews Ready and a merge need"), a Review 2, where one is among them, of the model the hub decided for the base, must name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
     the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
     the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head;
     a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuses in its pre-check with `review_rule=<code>` or `checks_rule=<code>`, with the Review 2 model of its own policy or of `review2_models` (fail closed)
@@ -9721,9 +9735,9 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend
-  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820)
+  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820); at most 5 min while sessions wait for room in a workgroup of the device (ADR-4588)
 - Item: VM idle → stop
-  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820)
+  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820); at most 5 min while sessions wait for room in a workgroup of the device (ADR-4588)
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
     (beside them `…_MAX_TASK_LIVE` per task: 20, 1 to 1000, no 0, the sessions not ended while a first child waits for a device, and `…_MAX_DEVICE_WAITING` per parent's device: 100, 1 to 1000, no 0, the first children waiting without a device, rule E-92, #2046; published there as the optional `subagent_max_task_live` and `subagent_max_device_waiting`)

@@ -32,7 +32,7 @@ Top-level directories and files:
 - `e2e/`: calls GitHub only in the live test (rows X-195 to X-199); every other scenario runs against the doubles.
 - `examples/`: no request (`P1`: 0 files).
 - `images/`: no API request; the guest image build downloads two archives from `github.com` (rows X-234 and X-235); `P1` finds 1 file, the session rules text.
-- `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index).
+- `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index, and `macos-menu-bar/` only runs `agent-platform`).
 - `pilots/`: no request (`P1`: 0 files; `browser_use/bench.py` opens public web pages, none of GitHub's API).
 - `scripts/`: calls GitHub at run time (rows X-175 to X-194, X-233, X-251 and X-252 below).
 - `skills/`: no request (`P1`: 0 files).
@@ -126,7 +126,8 @@ Files of `deploy/` and `e2e/`:
 
 Workflows:
 
-- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (X-201 to X-224, X-230, X-231, X-239 to X-241, X-250, X-253 to X-259, X-261; X-225 to X-229 went with their workflow, ADR-2559, and X-242 to X-249 and X-260 with the workflows of the heavy suites, ADR-4554).
+- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (X-201 to X-224, X-230, X-231, X-239 to X-241, X-250, X-253 to X-259, X-261).
+  X-225 to X-229 went with their workflow (ADR-2559), X-242 to X-249 and X-260 with the workflows of the heavy suites (ADR-4554).
 - `platform-static.yml`, `platform-pr-check.yml`: `actions/checkout`, the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.

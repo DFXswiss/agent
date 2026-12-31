@@ -74,14 +74,16 @@ def _definitions(pulls: Iterable[store.Pull]) -> Definitions:
 
 
 class Pass:
-    """One pass of `cicontrol.plan`: what it read, and one transaction for each head it changes."""
+    """One pass of `cicontrol.plan`: what it read, and one transaction for each head it changes. GitHub is asked between
+    the two, so another hub process may be ahead: a change to a head is made only while its pull request still stands as
+    this pass read it (`_change`), else it is left to the next pass."""
 
     def __init__(self, context: Any) -> None:
         self.context = context
         self.done = 0
-        records = context.config.features.enabled(RECORDS_DECIDE)
+        self.records = context.config.features.enabled(RECORDS_DECIDE)
         with transaction(context.pool) as connection:
-            found = store.pulls(connection, records)
+            found = store.pulls(connection, self.records)
             self.bearers = store.bearers(connection, found)
         self.pulls = {pull.key: pull for pull in found}
         self.definitions = _definitions(found)
@@ -106,21 +108,21 @@ class Pass:
         return None
 
     def heads(self, *, led: bool) -> None:
-        """End the heads that are over; a hub that leads also takes new ones and lets the reviewed ones go."""
+        """End the heads that are over and let the reviewed ones go; a hub that leads also takes new ones."""
         now = self.context.clock()
         for head in self._standing().values():
             reason = self._over(head)
             if reason is not None:
-                self._change(store.end_head, head.id, reason, now)
-            elif led and self.pulls[head.key].cleared:
-                self._change(store.clear, head.id)
+                self._change(store.end_head, head.id, reason, now, of=head.key)
+            elif self.pulls[head.key].cleared:
+                self._change(store.clear, head.id, of=head.key)
         if not led:
             return
         taken = self._standing()
         for key, pull in self.pulls.items():
             found, bearer = self.wanted(pull), self.bearers.get(key)
             if key not in taken and found is not None and bearer is not None:
-                self._change(store.open_head, pull, bearer, found, now)
+                self._change(store.open_head, pull, bearer, found, now, of=key, new=True)
 
     def starts(self) -> None:
         now, standing = self.context.clock(), self._standing()
@@ -132,9 +134,9 @@ class Pass:
                 continue  # over: `cistart.ended` ends it
             found = self.wanted(pull)
             if start.key not in self.bearers:
-                self._change(store.refuse, start, "not_from_session", now)
+                self._change(store.refuse, start, "not_from_session", now, of=start.key, new=True)
             elif head is not None and head.sha == start.sha and found is not None and found.digest == head.digest:
-                self._change(store.take, start, head, found, cleared=pull.cleared, now=now)
+                self._change(store.take, start, head, found, cleared=pull.cleared, now=now, of=start.key, new=True)
 
     def follow(self) -> None:
         self._change(store.follow, self.context.clock())
@@ -146,12 +148,18 @@ class Pass:
         with transaction(self.context.pool) as connection:
             return {head.key: head for head in store.open_heads(connection)}
 
-    def _change(self, work: Any, *args: Any, **named: Any) -> None:
+    def _change(
+        self, work: Any, *args: Any, of: tuple[UUID, int] | None = None, new: bool = False, **named: Any
+    ) -> None:
         """One change in a transaction of its own, None from it says there was nothing to do; nothing while another hub
-        process makes its changes. A failure is logged and never stops the other heads."""
+        process makes its changes, and nothing once the pull request `of` moved on since this pass read it. A `new` head
+        or start is taken only while the hub still leads (`lead.holds`): a device's controller may have come back since
+        this pass began. A failure is logged and never stops the other heads."""
         try:
             with transaction(self.context.pool) as connection:
-                if not store.locked(connection):
+                if not store.locked(connection) or (new and not lead.holds(connection)):
+                    return
+                if of is not None and store.pull(connection, self.records, of) != self.pulls.get(of):
                     return
                 told = work(connection, *args, **named)
         except Exception:
@@ -180,7 +188,8 @@ def plan(context: Any) -> int:
 
 
 def links(context: Any) -> int:
-    """Fetch the download link of every placed check that has none or an old one; the number fetched."""
+    """Fetch the download link of every placed check that has none or an old one; the number fetched. One that never got
+    any for `sources.GIVE_UP` leaves its device."""
     now = context.clock()
     with transaction(context.pool) as connection:
         waiting = store.without_link(connection, now - LINK_FRESH)
@@ -196,6 +205,10 @@ def links(context: Any) -> int:
                 LOG.warning("cicontrol.links check=%s not_fetched=%s", check, error.code)
         url = known[commit]
         if url is None:
+            with transaction(context.pool) as connection:
+                freed = store.give_up_link(connection, check, now - sources.GIVE_UP, now)
+            if freed is not None:
+                _tell([freed])
             continue
         with transaction(context.pool) as connection:
             kept = store.keep_link(connection, check, url, now)

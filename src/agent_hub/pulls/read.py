@@ -219,8 +219,8 @@ PULL_SELECT: LiteralString = (
 )
 """`reviews` holds the review comments only (rows with a comment ID): a row with a review record as its source
 (`hub.core_review.record_id`, pull request records) is no comment and is served as a record (`head_records`).
-`heavy` of a check is false for every one: no heavy suite runs in the CI (ADR-4554), whatever a row from before says; the
-answer keeps the field because its contract requires it."""
+`heavy` of a check is false for every one: no heavy suite runs in the CI (ADR-4554), whatever a row from before says;
+the answer keeps the field because its contract requires it."""
 PULL_FROM: LiteralString = " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id" + SHOWN_JOIN
 PULL_WHERE: LiteralString = (
     TASK_JOIN + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name = %(name)s"

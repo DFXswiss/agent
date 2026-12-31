@@ -62,7 +62,8 @@ PLATFORM_PREFIXES = (
     "images/",
     "deploy/monitoring/",
     "web/",
-    # the repository's own native bindings (AUTH-02: native/opaque, the OPAQUE binding of 04-crypto.md section 1)
+    # the repository's own native parts: native/opaque (AUTH-02, the OPAQUE binding of 04-crypto.md section 1) and
+    # native/macos-menu-bar (ADR-4509, the macOS menu bar app)
     "native/",
     # the launcher of a runner device, the one program on its macOS (ADR-2020, package ML-04)
     "launcher/",

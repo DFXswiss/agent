@@ -27,7 +27,7 @@ from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.sessions.moving import MOVING
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
-from agent_runner.workvm import journal
+from agent_runner.workvm import journal, runfiles
 from agent_runner.workvm.journal import Calls
 from agent_runner.workvm.manager import NOT_ENABLED, CallFailed, WorkVms
 
@@ -146,6 +146,7 @@ ACCEPTED: list[tuple[str, Json]] = [
     ("workvm_sync", {"direction": "to_vm"}),
     ("workvm_sync", {"direction": "from_vm", "path": "src/a b.py"}),
     ("workvm_sync", {"direction": "from_vm", "path": "a" * 4096}),
+    ("workvm_sync", {"direction": "from_run", "path": "out", "run_id": "tr-0123456789ab"}),
     ("workvm_browse", {"url": "https://example.com/"}),
     ("workvm_browse", {"url": "http://a"}),
     ("workvm_browse", {"url": "https://example.com/" + "a" * (4096 - 20)}),
@@ -265,6 +266,8 @@ REFUSED_ARGUMENTS: list[tuple[str, Json]] = [
     ("workvm_sync", {"direction": "to_vm", "path": "a\x01b"}),
     ("workvm_sync", {"direction": "to_vm", "path": "a" * 4097}),
     ("workvm_sync", {"direction": "to_vm", "path": 5}),
+    ("workvm_sync", {"direction": "from_run", "path": "out", "run_id": "j-0123456789ab"}),
+    ("workvm_sync", {"direction": "from_run", "path": "out", "run_id": 5}),
     (
         "workvm_browse",
         {},
@@ -450,6 +453,43 @@ def test_a_call_with_target_vm_goes_to_the_work_vm_without_the_target() -> None:
     env, workvms, macs = FakeEnv(), FakeWorkVms(), FakeWorkVms()
     answer_of(Calls(cast(WorkVms, workvms), None, cast(Any, macs)), env, "workvm_status", {"target": "vm"})
     assert (workvms.calls, macs.calls) == ([(env, SESSION_A, "workvm_status", {})], [])
+
+
+@pytest.mark.parametrize("target", [{}, {"target": "vm"}, {"target": "mac"}])
+def test_the_files_of_a_test_run_ask_no_machine(monkeypatch: pytest.MonkeyPatch, target: Json) -> None:
+    """`from_run` and a `run_id` with another direction go to `runfiles`, whatever `target` says (ADR-4574)."""
+    asked: list[Any] = []
+
+    async def bring(deps: Any, files: Any, env: Any, local: Any, arguments: Json) -> Json:
+        asked.append((deps, files, env, local.id, arguments))
+        if arguments["direction"] == "to_vm":
+            raise CallFailed("params_invalid", "No.")
+        return {"direction": "from_run"}
+
+    monkeypatch.setattr(runfiles, "bring", bring)
+    env, macs, workvms = FakeEnv(), FakeWorkVms(), SimpleNamespace(deps="deps")
+    calls = Calls(cast(WorkVms, workvms), None, cast(Any, macs), lambda: cast(Any, "kept"))
+    given = {"direction": "from_run", "path": "out", "run_id": "tr-0123456789ab"}
+    assert answer_of(calls, env, "workvm_sync", {**given, **target}) == {
+        "status": "ok",
+        "result": {"direction": "from_run"},
+    }
+    env = FakeEnv()
+    answer = answer_of(calls, env, "workvm_sync", {**given, **target, "direction": "to_vm"})
+    assert answer["error"]["error"] == "params_invalid"
+    assert [item[1] for item in asked] == ["kept", "kept"]
+    assert asked[0][0] == "deps"
+    assert asked[0][4] == given
+    assert macs.calls == []
+
+
+def test_the_files_of_a_test_run_without_a_store_of_them_are_unavailable() -> None:
+    given = {"direction": "from_run", "path": "out", "run_id": "tr-0123456789ab"}
+    for calls in (calls_with(FakeWorkVms()), Calls(cast(WorkVms, FakeWorkVms()), files=lambda: None), Calls(None)):
+        assert answer_of(calls, FakeEnv(), "workvm_sync", given) == {
+            "status": "error",
+            "error": {"error": "unavailable", "message": NOT_ENABLED},
+        }
 
 
 def test_target_mac_without_dedicated_macs_and_its_failures() -> None:
@@ -909,8 +949,13 @@ def test_calls_for_creates_once_per_context(monkeypatch: pytest.MonkeyPatch) -> 
     assert cast(Any, first.browsers) is browsers
     assert journal.calls_for(context) is first
     assert seen == [context]
+    # the kept files of the daemon's test runs, looked up at a call
+    monkeypatch.setattr(journal, "runs_of", lambda context, vms: SimpleNamespace(files=(context, vms)))
+    assert first.files is not None
+    assert cast(Any, first.files()) == (context, workvms)
     monkeypatch.setattr(journal, "workvms_for", lambda context: None)
-    assert journal.calls_for(SimpleNamespace()).workvms is None
+    bare = journal.calls_for(SimpleNamespace())
+    assert (bare.workvms, bare.files) == (None, None)
 
 
 @dataclass

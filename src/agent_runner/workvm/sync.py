@@ -60,7 +60,8 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
 
 `write_export(out, pieces)` writes a tar in the form of a guest export from pieces of other archives or from bytes, and
 `scan_export` answers a checked export with its data offsets: the archive of a run's result files and the workspace
-with the files of earlier runs (`workvm.resultfiles`, ADR-2488).
+with the files of earlier runs (`workvm.resultfiles`, ADR-2488). `write_pack(out, pieces)` writes them as a pack tar
+instead, for `merge_from_vm`: the files of an earlier run on their way into the workspace (ADR-4574).
 
 Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_invalid` (name `archive_invalid`,
 `path_invalid`, `manifest_invalid`, `content_mismatch`, `prefix_invalid`) and `workvm_sync_too_large` (name
@@ -422,6 +423,20 @@ def write_export(
     ]
     counted = {"excluded": excluded} if excluded else {}
     manifest = _json_bytes({"files": files, "skipped": [dict(item) for item in skipped], **counted})
+    _write_pieces(out_path, EXPORT_MANIFEST, manifest, pieces)
+
+
+def write_pack(out_path: Path | str, pieces: Sequence[Piece]) -> None:
+    """Write `pieces` as a pack tar that names no modes, for `merge_from_vm`: files that lie on this device already
+    come into a workspace by the rules of the ones from a VM. Refused like `write_export`."""
+    if len(pieces) > MAX_ENTRIES or sum(item.entry.size for item in pieces) > MAX_BYTES:
+        raise _too_large()
+    manifest = _json_bytes({"files": [item.path for item in pieces], "excluded": []})
+    _write_pieces(out_path, PACK_MANIFEST, manifest, pieces)
+
+
+def _write_pieces(out_path: Path | str, name: str, manifest: bytes, pieces: Sequence[Piece]) -> None:
+    """Write a tar of the member `name` with `manifest` and the files of `pieces` after it."""
     with contextlib.ExitStack() as opened:
         sources: dict[Path, BinaryIO] = {}
         for item in pieces:
@@ -429,7 +444,7 @@ def write_export(
                 sources[item.source] = opened.enter_context(sealfile.open_read(item.source))
         out = opened.enter_context(sealfile.open_write(out_path))
         archive = opened.enter_context(tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT))
-        head = _info(EXPORT_MANIFEST, file=True, size=len(manifest), mode=MERGE_FILE_MODE, mtime=0)
+        head = _info(name, file=True, size=len(manifest), mode=MERGE_FILE_MODE, mtime=0)
         archive.addfile(head, io.BytesIO(manifest))
         for item in pieces:
             info = _info(item.path, file=True, size=item.entry.size, mode=MERGE_FILE_MODE, mtime=0)

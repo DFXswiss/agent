@@ -1079,7 +1079,7 @@ A verified author A38 report on this head may treat a matching required check th
 Independently required GitHub-only checks, technical merge restrictions, review gates, and human merge remain required.
 Stay draft until the applicable rules hold.
 Both review runs are required, with the one exception named above.
-One comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
+One comment whose lanes are the first review run, and, when required, a later comment whose lanes are the second review run.
 The first comment stays valid when a later commit still contains that head, that head is after the pull request base, and every file changed between it and the current head ends with `.md`.
 Then mark Ready for review (`isDraft=false`).
 A retry reuses the existing draft.

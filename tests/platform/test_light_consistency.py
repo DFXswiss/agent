@@ -155,6 +155,7 @@ LISTED = {
         "tests/platform/test_light_consistency.py",
         "tests/platform/test_list_checks.py",
         "tests/platform/test_list_entries.py",
+        "tests/platform/test_menu_bar_app.py",
         "tests/platform/test_migration_files.py",
         "tests/platform/test_modes_no_default.py",
         "tests/platform/test_moved_target_rule.py",
