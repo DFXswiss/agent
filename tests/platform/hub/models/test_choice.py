@@ -62,6 +62,13 @@ def _summary(found: Json, model: str) -> tuple[str, str | None, bool]:
     return entry["state"], entry["until"], entry["selectable"]
 
 
+def _unpinned(found: Json, model: str) -> tuple[str, str | None, bool] | None:
+    """The hub's result of `model` for a task without a pinned combination, None where it names none."""
+    [entry] = [item for item in found["models"] if item["model_id"] == model]
+    walks = entry.get("unpinned")
+    return None if walks is None else (walks["state"], walks["until"], walks["selectable"])
+
+
 def _record(keys: Keys, owner: str, kind: str) -> None:
     now = keys.hub.clock()
     keys.execute(
@@ -644,7 +651,10 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
     for model in PLATFORM:  # every model of DFX access only, the further one of 2026-12-31 included
         assert _access(found, model)["platform"] == (False, "dfx_setting", None)
         assert _summary(found, model) == ("available", None, True)
+        # a task without a pin walks the settings: the hub names its result apart
+        assert _unpinned(found, model) == ("dfx_setting", None, False)
     assert FLASH_1214 in PLATFORM
+    assert _unpinned(found, "claude-opus-4-8") is None  # only a model of DFX access alone has two results
     assert _access(found, "claude-opus-4-8")["operator"] == (False, "dfx_setting", None)
     assert _summary(found, "claude-opus-4-8") == ("available", None, True)  # the own API key serves it
     # a preference for the own accesses bars it no more than the crossing rules do
@@ -656,6 +666,7 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
     found = _models(keys)
     assert _access(found, FLASH_1214)["platform"] == (False, "not_preferred", None)
     assert _summary(found, FLASH_1214) == ("available", None, True)
+    assert _unpinned(found, FLASH_1214) == ("not_preferred", None, False)
     keys.execute("DELETE FROM hub.user_settings WHERE user_id = %s", writer.id)
     keys.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
@@ -665,6 +676,7 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
     found = _models(keys)
     assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
     assert _summary(found, PLATFORM[0]) == ("available", None, True)
+    assert _unpinned(found, PLATFORM[0]) == ("available", None, True)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
 
 
@@ -682,6 +694,7 @@ def test_off_a_model_of_dfx_access_only_is_judged_by_the_settings_as_before(
     found = _models(keys)
     assert _access(found, FLASH_1214)["platform"] == (False, "dfx_setting", None)
     assert _summary(found, FLASH_1214) == ("dfx_setting", None, False)
+    assert _unpinned(found, FLASH_1214) is None  # one result: nothing is pinned
     keys.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
         " VALUES (%s, 'api_key', NULL, 'en', now())",

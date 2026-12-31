@@ -43,7 +43,7 @@ import { type OrgModels, parseOrgModels, setTaskModel } from '../../../src/core/
 import { prepareTask } from '../../../src/core/tasks/send';
 import older from '../../../../contracts/fixtures/api/config.response/valid/basic.json';
 import FAMILIES from '../../../../contracts/fixtures/api/org-models.response/valid/families.json';
-import { access, model as modelRow, MODELS, summary } from './models-fixtures';
+import { access, model as modelRow, MODELS, summary, UNTIL } from './models-fixtures';
 import { taskRow, taskWorld } from './world';
 
 /** The further model of DFX access the catalog gained on 2026-12-31. */
@@ -476,23 +476,23 @@ describe('the models of a family', () => {
     ]);
   });
 
-  it('offers a task without a pin a model of DFX access only as its owner’s settings allow, by the hub’s entry', () => {
-    // the hub's result of such a model is the one of a new task, which the model pins to DFX access; its entry
-    // `platform` says what the settings do, and a task without a pin walks those
-    const dfx = (id: string, platform: null | 'dfx_setting' | 'not_preferred', extra: object = {}) => ({
-      ...modelRow(id, id, [access('api_key', 'not_offered'), { ...access('platform', platform), ...extra }]),
+  it('shows a task without a pin the result the hub names for it', () => {
+    // the hub's result of a model of DFX access only is the one of a new task, which the model pins to DFX access;
+    // `unpinned` is its result for a task without a pin, which walks its owner's settings
+    const dfx = (id: string, unpinned?: object) => ({
+      ...modelRow(id, id, [access('api_key', 'not_offered'), access('platform', null)]),
       provider_family: 'openrouter',
+      ...(unpinned !== undefined && { unpinned }),
     });
     const list = parseOrgModels({
       ...MODELS,
       models: [
         ...MODELS.models.map((item) => ({ ...item, provider_family: 'claude' })),
         { ...modelRow('gpt-6.2-sol', 'Sol', [access('subscription', null)]), provider_family: 'openai' },
-        dfx('served', null),
-        dfx('barred', 'dfx_setting'),
-        dfx('outside', 'not_preferred'),
-        dfx('unnamed', null, { available: false }),
-        { ...modelRow('listless', 'listless', [access('api_key', 'not_offered')]), provider_family: 'openrouter' },
+        dfx('served', summary('available')),
+        dfx('barred', summary('dfx_setting')),
+        dfx('waiting', summary('quota_used_up', UNTIL)),
+        dfx('unnamed'),
       ],
     });
     const found = unpinnedModels(list);
@@ -500,16 +500,24 @@ describe('the models of a family', () => {
     const claude = MODELS.models.length;
     // the Claude models stay as the hub judged them, and no model of another program is offered
     expect(found.models.slice(0, claude)).toEqual(list.models.slice(0, claude));
-    expect(found.models.slice(claude).map((item) => [item.modelId, item.state, item.selectable, item.available])).toEqual(
-      [
-        ['served', 'available', true, true],
-        ['barred', 'dfx_setting', false, false],
-        ['outside', 'not_preferred', false, false],
-        // an entry without a reason, and a model without the entry, keep the hub's result
-        ['unnamed', 'available', true, false],
-        ['listless', 'available', true, false],
-      ],
-    );
+    const shown = found.models.slice(claude);
+    expect(shown.map((item) => [item.modelId, item.state, item.selectable, item.available, item.until])).toEqual([
+      ['served', 'available', true, true, null],
+      ['barred', 'dfx_setting', false, false, null],
+      ['waiting', 'quota_used_up', true, false, Date.parse(UNTIL)],
+      // a model the hub names no such result for keeps its own
+      ['unnamed', 'available', true, true, null],
+    ]);
+    // a malformed result leaves the model out, as every malformed row
+    for (const unpinned of [
+      null,
+      { ...summary('available'), state: 'unknown' },
+      { state: 'available', until: null },
+      { ...summary('available'), until: 'soon' },
+    ]) {
+      const parsed = parseOrgModels({ ...MODELS, models: [dfx('broken', unpinned as object)] });
+      expect(parsed.models).toEqual([]);
+    }
   });
 });
 

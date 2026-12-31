@@ -33,5 +33,5 @@
     "mac_packages": 12,
     "mac_minimum_hours": 24
   },
-  "note": "The list of 2026-12-22 plus the one model the example catalog gained through DFX access on 2026-12-31: deepseek/deepseek-v4.1-flash-1214 at the catalog's price (the provider's list price read on 2026-12-31: input 0.15, output 0.60, cache read 0.003 USD per million tokens; no cache write price is listed, so it stands at the input price as for the 1017 model), so price-list add takes it. The provider's own endpoint doubles these prices on weekdays from 01:00 to 04:00 and from 06:00 to 10:00 UTC; the list has one price per model and names the ordinary one. Everything else as 2026-12-22. No valid_from: billing is off and no list is in force; it is added only with the owner's order to switch billing on, or where a list is already in force."
+  "note": "The list of 2026-12-22 plus deepseek/deepseek-v4.1-flash-1214, the model the example catalog gained through DFX access on 2026-12-31, at the catalog's price (the provider's list price of that day; cache write at the input price), so price-list add takes it. Everything else as 2026-12-22. No valid_from: billing is off and no list is in force; it is added only with the owner's order to switch billing on, or where a list is already in force."
 }

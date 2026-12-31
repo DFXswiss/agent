@@ -66,8 +66,9 @@
   picker: its `state` is `available` and it is `selectable` whenever DFX access is there for the organization, also
   for a caller with an own subscription or API key and without `fallback_own_to_dfx` (`_model`). Its entry `platform`
   still says what the preference and the crossing rules do (`not_preferred`, `dfx_setting`): a task without a pin
-  walks its owner's settings, so a client offers such a task the model only while that entry is available. The models
-  of the relayed families
+  is never pinned later and walks its owner's settings, so the model also names `unpinned`, the result for such a
+  task (`state`, `until`, `selectable`, judged with the preference and the crossing rules as before ADR-1027), which
+  a client shows for a task without a pinned combination. The models of the relayed families
   (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's. For `openai` the accesses
   `subscription`, `operator` and `api_key` are judged by the rules above, over the family's records (`_family_access`):
   the caller's own records under `CK`, and as the pool the records the organization - and for an admin's private
@@ -679,11 +680,18 @@ def _model(
     found = _crossing([_preferred(entry, walked) for entry in found], walked, accesses)
     # a model of DFX access only pins its new task to that access (`pinning.of_model`), so neither the caller's
     # preference nor the crossing rules decide whether it may be chosen - only whether DFX access is there; its
-    # entries still say what those settings do, which is what a task without a pin walks
-    state, until = _summary(there if named == combinations.OPENROUTER else found)
+    # entries still say what those settings do, which is what a task without a pin walks: `unpinned` names the
+    # result for such a task, so no client derives it (KONZEPT E-58)
+    dfx_only = named == combinations.OPENROUTER
+    state, until = _summary(there if dfx_only else found)
     family = {} if named is None else {"provider_family": named}
+    walking: dict[str, Any] = {}
+    if dfx_only:
+        walks, release = _summary(found)
+        walking = {"unpinned": {"state": walks, "until": release, "selectable": walks in (AVAILABLE, QUOTA)}}
     return {
         **family,
+        **walking,
         "model_id": model,
         "label": info.get("label", model),
         "retires": info.get("retires"),

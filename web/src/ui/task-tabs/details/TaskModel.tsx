@@ -73,8 +73,9 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const owner = useStore((state) => state.me.userId, app.store) === row.owner_id;
   const name = (id: string) => modelLabel(list, id) ?? modelName(id);
   // why the owner's chosen model is not offered now, where the owner reads it without the select (a closed task); the
-  // select says it itself
-  const known = owner && !writer ? list?.models.find((item) => item.modelId === chosen) : undefined;
+  // select says it itself; from the list as it is judged for this task, so a model of DFX access the owner's settings
+  // bar for a task without a pin names that reason
+  const known = owner && !writer ? offered?.models.find((item) => item.modelId === chosen) : undefined;
   const why = known === undefined ? null : text.reason(modelState(known));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);

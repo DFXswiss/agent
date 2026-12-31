@@ -275,6 +275,9 @@ export const SECOND_FAMILY = 'openai';
 /** The access kind of DFX access, the one access kind of the family `openrouter`. */
 export const PLATFORM_KIND = 'platform';
 
+/** The family of the models that run on DFX access only. */
+export const DFX_FAMILY = 'openrouter';
+
 /** The hub lists an access `platform` for the model that the catalog offers (any reason but `not_offered`). */
 const runsOnPlatform = (item: OrgModels['models'][number]): boolean =>
   item.access.some((entry) => entry.kind === PLATFORM_KIND && entry.reason !== 'not_offered');
@@ -303,26 +306,21 @@ export function familyModels(list: OrgModels, family: string, kind?: string): Or
   if (kind === undefined) return { ...list, models: catalog };
   // the withheld models are those of the Claude provider: they belong to no list of DFX access
   if (kind === PLATFORM_KIND) return { ...list, models: catalog.filter(runsOnPlatform), withheld: [] };
-  return { ...list, models: catalog.filter((item) => item.family === FIRST_FAMILY) };
+  return { ...list, models: catalog.filter((item) => item.family !== DFX_FAMILY) };
 }
-
-/** The family of the models that run on DFX access only. */
-export const DFX_FAMILY = 'openrouter';
 
 /**
  * The models of the first program for a task without a pin. The hub's result for a model of DFX access only says what
  * a new task gets, which that model pins to DFX access; a task without a pin is never pinned later and walks its
- * owner's settings instead. What those settings do, the hub says in the model's access `platform`, so here that entry
- * is the result: a model it bars is listed with the hub's reason and cannot be chosen.
+ * owner's settings instead. The hub names the result for such a task itself (`unpinned` of the model, KONZEPT E-58),
+ * and here it takes the place of the model's own: a model the settings bar is listed with the hub's reason and cannot
+ * be chosen.
  */
 export function unpinnedModels(list: OrgModels): OrgModels {
   const offered = familyModels(list, FIRST_FAMILY);
-  const models = offered.models.map((item) => {
-    const entry = item.family === DFX_FAMILY ? item.access.find((found) => found.kind === PLATFORM_KIND) : undefined;
-    const reason = entry?.available === false ? entry.reason : null;
-    if (reason === null) return item;
-    return { ...item, available: false, state: reason, until: null, selectable: false };
-  });
+  const models = offered.models.map((item) =>
+    item.unpinned === undefined ? item : { ...item, ...item.unpinned, available: item.unpinned.state === 'available' },
+  );
   return { ...offered, models };
 }
 

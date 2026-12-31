@@ -464,12 +464,9 @@ def test_only_a_family_with_one_access_kind_lets_its_model_decide_the_access_kin
     for default in (pinning.FIRST, pinning.SECOND, ALLOWED[1]):
         assert pinning.of_model(catalog, default, FLASH_1214, None) == DFX
         assert pinning.of_model(catalog, default, FLASH_1214, combinations.FULL_PROGRAMS) == DFX
-        for refused in (
-            lambda default=default: pinning.of_model(catalog, default, FLASH_1214, None, strict=True),
-            lambda default=default: pinning.of_model(catalog, default, FLASH_1214, frozenset({"codex-app-server"})),
-        ):
+        for among, strict in ((None, True), (frozenset({"codex-app-server"}), False)):
             with pytest.raises(HubError) as error:
-                refused()
+                pinning.of_model(catalog, default, FLASH_1214, among, strict=strict)
             assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/model_id"]})
     with pytest.raises(HubError) as error:
         pinning.of_model(catalog, DFX, SUBSCRIPTION_MODEL, None)

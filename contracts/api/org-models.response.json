@@ -147,6 +147,42 @@
             "type": "boolean",
             "description": "a person may choose the model for a task: state available or quota_used_up"
           },
+          "unpinned": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "available",
+                  "quota_used_up",
+                  "dfx_setting",
+                  "not_preferred",
+                  "no_access",
+                  "not_offered"
+                ]
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "selectable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state",
+              "until",
+              "selectable"
+            ],
+            "additionalProperties": false,
+            "description": "only for a model of the provider family openrouter: the result for a task without a pinned combination, which is never pinned later and walks its owner's settings - state, until and selectable judged with the caller's access preference and fallback settings, as the access entries are; a client shows it in place of state, until and selectable for such a task (ADR-1027, amendment of 2026-12-31); absent for every other model and while the feature multi_agent is off"
+          },
           "access": {
             "type": "array",
             "items": {

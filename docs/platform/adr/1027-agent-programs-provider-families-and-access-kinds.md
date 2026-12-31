@@ -986,7 +986,8 @@ Decided by the pull request, each with its reason:
    Reason: the list said "not selectable" for a model the creation accepts, and the settings guard the silent change of the access, not a person's own choice.
    **A task without a pin is the exception.**
    It is never pinned later, so its sessions walk its owner's settings, and a model of DFX access those settings bar would end in `model_access_unavailable`.
-   A client offers such a task the model by its entry `platform`: barred there, it is listed with that reason and cannot be chosen (the web client: `unpinnedModels`).
+   The hub names the result for such a task itself, as `unpinned` of the model (`state`, `until`, `selectable`, judged with the preference and the fallback settings), so no client derives it (rule E-58).
+   The web client shows it in the model switch of a task without a pin, so a barred model is listed with that reason and cannot be chosen (`unpinnedModels`); the agent tool shows it with `models`.
 3. **The pin holds in both directions.**
    A task pinned like this runs every session and subagent on DFX access; a model of another family is refused with `409 combination_fixed`, and a subagent that names one is refused by its device.
    A task pinned to another family never takes a model of DFX access either.
