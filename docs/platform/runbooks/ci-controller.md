@@ -793,8 +793,8 @@ What to expect and to look for:
 
 `DFXswiss/agent` can let the platform CI check the heads of its pull requests: its `.agent/ci.json` runs
 `scripts/agent_ci_check.py`.
-Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
-no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
+Its GitHub workflows no longer hand anything over: none of them runs a heavy suite, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)), so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
 No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
@@ -865,6 +865,10 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   It has no run and posts no status, `agent/ci` does not count it, and the merge gate neither requires nor counts its `agent/<name>`.
   A heavy check a controller from before this rule left running, queued or waiting for a retry ends with the first poll: its status reads "stopped: heavy checks never run in the CI".
   A release rule (section 2) serves the light checks of its head only.
+  **Mixed versions:** a controller from before ADR-4552 still starts heavy checks: those of a release head, those a comment names, and a start or rerun of the hub that names one.
+  Stop or upgrade every such controller; only then does the rule hold.
+  The hub refuses a start that names a heavy check (`unknown_check`) only where its kept facts of the head name the check heavy; without them it hands the start on.
+  That the hub sends no retry schedule for heavy checks (`ci_retry.heavy`) ends only their automatic retries.
 - A running check normally outlives a restart of the runner: the next runner goes on with it in its VM.
   One the restart still cut (`runner_restarted`) runs again on the same head by itself, each time (`uncounted` of `ci_retry`).
 - A newer head ends every check of the older head in the same poll (`superseded`).
@@ -978,8 +982,8 @@ applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check aga
 seeding, also across restarts, and applies no command.
 A command posted shortly before that start, whose checks had not
 started yet, is not applied either: post it again.
-GitHub Actions' heavy suites start separately with
-`gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
+On GitHub Actions no heavy suite starts, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md); CONTRIBUTING.md, "Heavy test suites").
 
 **The merge gate** (spec 16 §18.1 step 7) requires every light check; a status of a heavy check, from a run before
 ADR-4552, is neither required nor counted, whatever it says.

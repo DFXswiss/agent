@@ -4,7 +4,7 @@
 `create` checks a request on the hub's own facts and stores it `queued`, within the request and without GitHub:
 
 - the user is a member of the organization (`404 not_found` otherwise), in person or through an own agent; the agent of
-  a session is refused (`403 mode_needs_instruction`), as for the starts of heavy checks and the merge requests: a
+  a session is refused (`403 mode_needs_instruction`), as for the starts of checks and the merge requests: a
   session has its own narrower operations (ADR-1259);
 - the workflow is an entry of the reviewed list for the action and the branch, and the target allows it
   (`target.check`);
@@ -54,7 +54,7 @@ from .models import RunRequest
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.workflow_run"
 OPEN_FOR = timedelta(hours=1)
-"""How long a request waits for the hub's writer; an older one ends `expired`, as a start of heavy checks does."""
+"""How long a request waits for the hub's writer; an older one ends `expired`, as a start of checks does."""
 SHOWN = 30
 """The newest kept runs `overview` answers; `cut` says when older ones were left out."""
 COLUMNS = (

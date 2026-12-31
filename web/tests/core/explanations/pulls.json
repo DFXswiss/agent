@@ -118,6 +118,7 @@
     "pulls.deeplink.locked.one": "state",
     "pulls.deeplink.none": "empty",
     "pulls.deeplink.release.empty": "empty",
+    "pulls.deeplink.release.unread": "error",
     "pulls.deeplink.unchecked": "error",
     "pulls.deeplink.unchecked.one": "error",
     "pulls.deeplink.unverified": "state",
