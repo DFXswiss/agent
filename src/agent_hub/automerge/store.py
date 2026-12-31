@@ -558,9 +558,10 @@ the link's pull request (its newest involvement row with a task link among its `
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
 `merging.requests.PULL_OFF`), or a link named as the same pull request (`hub.pr_link_pull`, one range of
 `pr_link_pull_number`) and not tied to another core one (`merging.requests.tie_allows`), which is how the links of a
-repository outside the core list are found (`merging.requests.OUTSIDE_OFF`); false for a link with neither a core pull request nor a name. An opt-out
-holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
-merge order through an older session's link left `inherit` while the newest one was `off`)."""
+repository outside the core list are found (`merging.requests.OUTSIDE_OFF`); false for a link with neither a core pull
+request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22:
+DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest one was
+`off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"

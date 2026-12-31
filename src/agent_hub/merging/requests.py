@@ -833,8 +833,8 @@ def off_at(alias: str, repo: str, number: str) -> str:
 
 
 def tie_allows(setting: str, pull: str) -> str:
-    """Whether the link of the setting row aliased `setting` may be the pull request its name says (`pull`, an alias with
-    `org_id`, `repo` and `number`): the row keeps no core pull request (`hub.pr_link_auto_merge.repo_id`), or exactly
+    """Whether the link of the setting row aliased `setting` may be the pull request its name says (`pull`, an alias
+    with `org_id`, `repo` and `number`): the row keeps no core pull request (`hub.pr_link_auto_merge.repo_id`), or exactly
     this one, as after the organization took the repository off its list. The tie comes from what the link's task did
     there, while a name may be given by hand, so a link tied to another pull request is that one's whatever its name
     says (`off_at` finds it there). One probe of the primary key of `hub.core_repo`, and only for a tied link."""
@@ -895,13 +895,13 @@ OUTSIDE_OFF = (
 and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
 pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
 (`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`). A
-link without a name may be this pull request's as well - one made
-before its device named pull requests, or under an older key epoch -, so an `off` of it holds too while it is marked
-same as a named link (`pr_link_root`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`):
-the row's, a named link's, one in a working role under a named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that
-gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A
-name (`agent-platform pr name`) ends that doubt. Once the organization lists the repository only the named links count
-here: the row is a leftover then, and the core pull request has its own (`off_at`)."""
+link without a name may be this pull request's as well - one made before its device named pull requests, or under an
+older key epoch -, so an `off` of it holds too while it is marked same as a named link (`pr_link_root`) or belongs to a
+task the hub knows worked on the pull request (`pr_link_task`): the row's, a named link's, one in a working role under a
+named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that gave a record of it (`pull_record_outside_by_pull`). In
+doubt the hub does not merge, a person still can. A name (`agent-platform pr name`) ends that doubt. Once the
+organization lists the repository only the named links count here: the row is a leftover then, and the core pull request
+has its own (`off_at`)."""
 PULL_OFF = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
     + off_at("p", "r.id", "%(number)s")
