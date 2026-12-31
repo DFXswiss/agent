@@ -20,32 +20,39 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
 2. **Consecutive parts, each complete in one transaction** (`part_of`). Every append of a workgroup waits for the
    transaction that holds its scope head, so no item may wait for a lock - the audit lock above all, which the writers
-   of every other scope hold - while the push holds a head. The push therefore ends a transaction where such an item
-   meets an event: a part never holds both. Each part is a small push of its own, in request order: it holds the
-   device's stream row, claims its work VMs, stores its events, runs its items and writes its receipts and the stream
-   position, and commits all of that together. So an event is stored exactly when its receipt is (a second push of the
-   device finds both, whatever it carries), and nothing behind the item a push ends at is stored. The route runs at
-   most `PARTS` parts a push, then answers what they stored: `acked_through` = the last stored item, no later result,
-   as after a reseal, and the runner pushes the rest from there. A failure of the first part fails the push; one of a
-   later part ends it at the part before, and the runner's next push meets the failure as its first part. A part never
-   acknowledges an item behind it, also when another push of the device stored that `origin_seq` meanwhile: only the
-   part that takes the item compares its text with the receipt.
+   of every other scope hold - while the push holds a head. A part that holds events and items therefore takes the
+   heads last (rule 2a), and the push ends a transaction where an event meets an item that cannot stand before them.
+   What a device reports of its operations and sessions - events, steps, transitions, audit rows, instructions of
+   children on another device (`child_prompt`) - alternates all the time and shares a part (`JOINING_KINDS`,
+   `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the kind stored a few items a push, and a
+   busy device fell minutes behind. Each part is a small push of its own, in request order: it holds the device's
+   stream row, claims its work VMs, stores its events, runs its items and
+   writes its receipts and the stream position, and commits all of that together. So an event is stored exactly when
+   its receipt is (a second push of the device finds both, whatever it carries), and nothing behind the item a push
+   ends at is stored. The route runs at most `PARTS` parts a push, then answers what they stored: `acked_through` =
+   the last stored item, no later result, as after a reseal, and the runner pushes the rest from there. A failure of
+   the first part fails the push; one of a later part ends it at the part before, and the runner's next push
+   meets the failure as its first part. A part never acknowledges an item behind it, also when another push of the
+   device stored that `origin_seq` meanwhile: only the part that takes the item compares its text with the receipt.
    What is left to wait for under a head are the common rows of rule 5, which pushes of other devices may write too.
 2a. **A part with events takes the scope heads last.** It only checks its events first (`check_events`: the
    organizations' rows, no scope head), runs its items and takes the heads in its last pipeline, with the statement
    that stores the events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the
-   answer of the last statement (ADR-1191). Its items take no lock another push waits for (`_free`), its events have no
-   audit row of their own. The lock order: organization rows, the audit lock (only for a rejected item), scope heads,
-   the common rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
+   answer of the last statement but the audit rows of its events (ADR-1191), which name the seqs. Its items take no
+   lock another push waits for, or only behind the audit lock (`_free`): a part with such `REPORTS` takes that lock
+   before its first item. An item that names an event before it in the part finds it in `PushContext.arriving`. The
+   lock order is the one of a registration (`agent_hub.operations.register`): organization rows, the audit lock (for
+   `REPORTS`, a rejected item or an event with an audit row of its own), the rows of the items, scope heads, the common
+   rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
    one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
    again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
-2b. **A part of nothing but events** that cannot do that (an audited or a refused event) stores them in one call
-   (`store_events`), behind the audit lock when an audit row is to come. If the events are refused, the checks alone
-   find the refused ones, before any head is locked: the first event whose refusal is `epoch_stale` (E6) gets
-   `status:"reseal"` and processing stops there (`acked_through` = the previous item, no later item is processed and
-   none is answered); any other content refusal (as in rule 3) rejects that event. Resealing is only offered for E6:
-   the checks of `append_events` stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7
-   is rejected after its reseal.
+2b. **A part of nothing but events** that cannot do that (one outside `JOINING_KINDS` or a refused one) stores them
+   in one call (`store_events`), behind the audit lock when an audit row is to come. If the events are
+   refused, the checks alone find the refused ones, before any head is locked: the first event whose refusal is
+   `epoch_stale` (E6) gets `status:"reseal"` and processing stops there (`acked_through` = the
+   previous item, no later item is processed and none is answered); any other content refusal (as in rule 3) rejects
+   that event. Resealing is only offered for E6: the checks of `append_events` stop at the first failing rule, and
+   E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -61,6 +68,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
    items; refusing them would write an audit row each and keep the push from rule 2a.
+3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
+   (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
+   scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
 4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
@@ -110,6 +120,7 @@ from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushCont
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor, settle_all
 from agent_hub.sessions.transitions import TransitionRefused
 
 if TYPE_CHECKING:
@@ -494,10 +505,23 @@ def _kind(event: object) -> str | None:
     return kind if isinstance(kind, str) else None
 
 
-def _batched(event: object) -> bool:
-    """The event gets no audit row of its own (`BATCHED_KINDS`), as its unchecked header says: storing it takes no
-    lock another scope's writer holds."""
-    return _kind(event) in BATCHED_KINDS
+JOINING_KINDS = BATCHED_KINDS | {
+    "session.status",
+    "session.error",
+    "test.run",
+    "browser.action",
+    "browser.state",
+    "mac.state",
+}
+"""The event kinds a part may store beside its items (rule 2a): what a device reports of its sessions and operations.
+Those outside `BATCHED_KINDS` get an audit row of their own, so their part takes the audit lock before the scope heads
+(`agent_hub.events.store.send_events`). Every other kind stands only beside events (rule 2b): a `ci.check` is checked
+again under the lock of its run, and a handler may read a `prompt` or a `task.*` event, which has to be stored then."""
+
+
+def _joins(event: object) -> bool:
+    """The event may be stored after the items of its part (`JOINING_KINDS`), as its unchecked header says."""
+    return _kind(event) in JOINING_KINDS
 
 
 def _unlogged(body: object) -> bool:
@@ -509,28 +533,38 @@ PARTS = 4
 """The most parts one push runs (rule 2). A part costs about ten statements, so the time of a push that alternates
 between events and items that may wait stays bounded; what is left comes with the runner's next push. Eight parts took
 up to 130.3 ms in an idle test VM, over the 100 ms of a request."""
+REPORTS = frozenset({"audit", "child_prompt", "operation_transition", "session_transition"})
+"""The items that lock rows behind the audit lock and share a part with events all the same (rule 2a): the part takes
+that lock before the first of them and the scope heads last. A `child_prompt` locks the instruction's row, which the
+next attempt of a refused child writes behind the audit lock as well (`agent_hub.sessions.child_retry`), and a routed
+one the child's task and session."""
+REPORTS_MOST = 16
+"""The most `REPORTS` of a part with events: the part holds the audit lock, which is one for the whole hub, for their
+statements."""
 
 
 def part_of(
     items: Sequence[RawItem], last: int, free: Callable[[RawItem], bool], unlogged: Callable[[RawItem], bool]
 ) -> int:
     """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
-    with those before it. An event with an audit row of its own stands only beside events; every other event also beside
-    items that are `free` of locks other writers wait for. A resend (at or below `last`) and an `unlogged` event (rule
-    3a) take no lock at all."""
-    events = audited = others = False
+    with those before it. An event outside `JOINING_KINDS` stands only beside events; every other event also beside
+    items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS`. A resend (at or
+    below `last`) and an `unlogged` event (rule 3a) take no lock at all."""
+    events = alone = others = False
+    reports = 0
     unasked: list[RawItem] = []  # `free` may read the device's row: asked only where an event meets an item
     for at, item in enumerate(items):
         if item.origin_seq <= last or unlogged(item):
             continue
         if item.item_kind == "event":
-            own = not _batched(item.body.get("event"))
-            if (own and others) or not all(free(before) for before in unasked):
+            own = not _joins(item.body.get("event"))
+            if (own and others) or reports > REPORTS_MOST or not all(free(before) for before in unasked):
                 return at
-            events, audited = True, audited or own
+            events, alone = True, alone or own
             unasked.clear()
         else:
-            if audited or (events and not free(item)):
+            reports += item.item_kind in REPORTS
+            if alone or (events and (reports > REPORTS_MOST or not free(item))):
                 return at
             others = True
             if not events:
@@ -718,14 +752,15 @@ def _leave_rows(item: ItemContext) -> None:
         item.push.batches.setdefault(write, []).extend(rows)
 
 
-FREE_KINDS = frozenset({"event", "metrics", "runtime", "usage"})
+FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
 """The kinds that may share a part with an event (`_free`)."""
 
 
 def _free(push: PushContext, item: RawItem, body: object) -> bool:
-    """The item takes no lock other writers wait for before the end of its part, so it may share the part with events
-    (rule 2a): a `metrics` item, a `runtime` item that runs no statement (`PushContext.quiet`) and a `usage` item that
-    books no charge and no cost of a device's key."""
+    """The item may share its part with events (rule 2a). It takes no lock other writers wait for before the end of the
+    part - a `metrics` item, a `job_memory` item (it adds a row of the pushing device alone), a `runtime` item that
+    runs no statement (`PushContext.quiet`) and a `usage` item that books no charge and no cost of a device's key - or
+    only locks behind the audit lock, which the part takes before the first of them (`REPORTS`)."""
     if item.item_kind not in FREE_KINDS:
         return False
     if isinstance(body, Unparsed):  # refused in its place, by nothing but its rejection
@@ -763,6 +798,35 @@ def _check_first(push: PushContext, new: Sequence[Planned], parsed: dict[int, ob
     """Rule 2a: the checks of the part's events (`_checked`), their `origin_seq`s first."""
     events = [(entry.origin_seq, cast(EventBody, parsed[entry.origin_seq]).event) for entry in new]
     return [seq for seq, _event in events], _checked(push, events)
+
+
+def _arriving(new: Sequence[Planned], parsed: dict[int, object]) -> dict[str, tuple[int, str, str]]:
+    """`PushContext.arriving` of the part's checked events; of two with one ID the first."""
+    found: dict[str, tuple[int, str, str]] = {}
+    for entry in new:
+        header = cast(EventBody, parsed[entry.origin_seq]).event["header"]
+        found.setdefault(header["id"], (entry.origin_seq, header["kind"], header["ref"]))
+    return found
+
+
+def _take_events(
+    push: PushContext, new: Sequence[Planned], parsed: dict[int, object], phase: EventPhase, *, mixes: bool
+) -> tuple[EventPhase, tuple[list[int], Ready] | None]:
+    """The events among the part's `new` items: checked alone, to be stored behind the items (rule 2a: the second
+    value), or stored here when the part holds nothing else (rule 2b: the phase). `EventsFirst` for a refused event
+    beside other items."""
+    events = [entry for entry in new if entry.item.item_kind == "event"]
+    if not events:
+        return phase, None
+    bodies = [parsed[entry.origin_seq] for entry in events]
+    if mixes and all(isinstance(body, EventBody) and _joins(body.event) for body in bodies):
+        push.heads_last = True
+        checked = _check_first(push, events, parsed)
+        push.arriving = _arriving(events, parsed)
+        return phase, checked
+    if len(events) < len(new):
+        raise EventsFirst
+    return store_events(push, events, parsed), None
 
 
 class RowsRefused(Exception):
@@ -878,6 +942,14 @@ def _run_items(
     return handled
 
 
+def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
+    """Rule 3b: the tasks of the reported operation steps settled, each once; what to send of them after the commit."""
+    effects = Effects()
+    tasks = {task for _entry, item in kept for task in item.settles}
+    settle_all(push.connection, sorted(tasks), push.now, Actor("device", push.device), effects)
+    return effects
+
+
 def _shortened(planned: Sequence[Planned], limit: int) -> int:
     """How many of `planned` a part of at most `limit` new items takes: up to the first new item over it."""
     taken = 0
@@ -965,22 +1037,16 @@ def process(
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]
-    events = [entry for entry in new if entry.item.item_kind == "event"]
     phase = EventPhase(rejected=dict.fromkeys(refused, REFUSED_CODE))  # never an event: an event leaves no rows
-    checked: tuple[list[int], Ready] | None = None
-    if events:
-        bodies = [parsed[entry.origin_seq] for entry in events]
-        if mixes and all(isinstance(body, EventBody) and _batched(body.event) for body in bodies):
-            push.heads_last = True  # rule 2a
-            checked = _check_first(push, events, parsed)
-        elif len(events) == len(new):
-            phase = store_events(push, events, parsed)  # rule 2b
-        else:
-            raise EventsFirst  # a refused event beside other items
+    phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
+    if checked is not None and any(entry.item.item_kind in REPORTS for entry in new):
+        # before the first item: whatever the items lock is behind the audit lock, the scope heads last
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
     outcome = handled.outcome
+    settled = _settle(push, handled.kept)
     if handled.receipts:
         columns = [list(column) for column in zip(*handled.receipts, strict=True)]
         seqs, ready = ([], None) if checked is None else checked
@@ -991,6 +1057,7 @@ def process(
             item.stored = phase.stored[entry.origin_seq]
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
         _keep(outcome, item)
+    outcome.effects.extend(settled)
     outcome.reads = push.reads
     if phase.reseal is None and len(planned) == size < len(rest):
         outcome.following = begun + size

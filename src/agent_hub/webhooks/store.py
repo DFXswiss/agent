@@ -11,6 +11,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
 - `retire_hook`: ends a hook now (its row stays, E-66).
 - `active_secrets`: the hooks a delivery may be signed with at `now`, newest first (bounded by `MAX_ACTIVE`), with
   their kind and an `app` hook's App - the one statement the route made before (`ACTIVE_SECRETS`).
+- `active_hook`: one hook by its key while it is active, without its secret (`ACTIVE_HOOK`), for the delivery ledger.
 - `bound`: after the signature verified, `RAW_LOCK` and whether a public organization of the platform bound the
   delivery's installation to the `app` hook's App, in one statement (`BOUND_LOCK`, which says what that unverified
   binding protects and what not).
@@ -19,6 +20,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   relay never passes a row committed later; a known delivery ID is a replay (None). Append-only (E-66).
 - `store_received`: `store_raw` and the delivery's count `received` by its event in the same statement
   (`STORE_RECEIVED`), as the webhook route stores an accepted delivery (ADR-1191: one statement fewer).
+- `announce`: tells the relays of every hub process, with the commit, that this transaction stored a delivery.
 - `next_step`, `advance`: the relay's next stored delivery after its position and the move of that position
   (`hub.github_delivery_relay`, `agent_hub.webhooks.relay`); `relay_lock` keeps two relays from handing one delivery
   on twice, without waiting.
@@ -56,6 +58,8 @@ from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.http.timing import TimedConnection
+from agent_hub.stream.bus import DELIVERY, DELIVERY_CHANNEL
 from agent_hub.webhooks.deliveries import Delivery
 
 SECRET_BYTES = 32
@@ -204,6 +208,21 @@ def store_received(connection: Any, raw: Raw, now: datetime, *, locked: bool = F
     return None if row is None else int(row[0])
 
 
+ANNOUNCE = "SELECT pg_notify(%s, %s)"
+
+
+def announce(connection: Any) -> None:
+    """Announce the delivery this transaction stored to the relays of every hub process (`agent_hub.webhooks.jobs`),
+    with its commit and never on a rollback: in a hub process the live bus sends the message right after the commit
+    (`TimedConnection.hold`, `agent_hub.stream.bus`: a transaction that notifies itself holds one lock of the whole
+    server until its commit is on the disk, ADR-1191), so the request runs no statement for it; a connection without a
+    bus notifies in the transaction, and PostgreSQL delivers it at the commit (as `agent_hub.events.notify`)."""
+    if isinstance(connection, TimedConnection) and connection.carrier is not None:
+        connection.hold([DELIVERY])
+    else:
+        connection.execute(ANNOUNCE, (DELIVERY_CHANNEL, DELIVERY))
+
+
 def relay_lock(connection: Any) -> bool:
     """Take the relay's lock for this transaction; False when another relay holds it (`RELAY_LOCK`)."""
     return bool(connection.execute(RELAY_LOCK).fetchone()[0])
@@ -265,6 +284,20 @@ def active_secrets(connection: Any, now: datetime) -> list[Hook]:
         Hook(UUID(str(row[0])), str(row[1]), bytes(row[2]), str(row[3]), None if row[4] is None else int(row[4]))
         for row in rows
     ]
+
+
+ACTIVE_HOOK = "SELECT id, owner, kind, app_id FROM hub.github_hook WHERE id = %(id)s AND {where}"
+"""One active hook by its key (`active_hook`)."""
+
+
+def active_hook(connection: Any, hook_id: UUID, now: datetime) -> Hook | None:
+    """The hook `hook_id` while it is active at `now`, None otherwise; without its secret, for a reader that checks no
+    signature (`agent_hub.deliveryledger.contents`)."""
+    where, params = _active(now)
+    row = connection.execute(ACTIVE_HOOK.format(where=where), {**params, "id": hook_id}).fetchone()
+    if row is None:
+        return None
+    return Hook(UUID(str(row[0])), str(row[1]), b"", str(row[2]), None if row[3] is None else int(row[3]))
 
 
 BOUND_LOCK = (

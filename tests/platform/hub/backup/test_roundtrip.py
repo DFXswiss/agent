@@ -424,6 +424,21 @@ def test_a_restored_hub_serves_the_same_heads_and_continues(
     assert result["head"]["seq"] > restored_audit[0]
 
 
+def test_the_turns_of_the_covered_pull_requests_continue_after_the_restored_generations(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """Review 1 of #4657: `covered_pull.generation` keeps a turn of the sequence `hub.covered_turn`, which no column
+    owns, so the restore left it at its start while the generations came back: a reconciliation's mark and the next
+    delivery's generation stood below the restored ones, and a stale list looked newer than a restored delivery. The
+    restore sets the sequence to the highest restored generation. Red before: the next turn was 1."""
+    with estate.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.covered_pull SET generation = 41")
+    restored(target, [estate.export(), estate.export(estate.other_org)])
+    with target.connect(target.owner_role, autocommit=True) as copy:
+        assert copy.execute("SELECT max(generation) FROM hub.covered_pull").fetchone() == (41,)
+        assert copy.execute("SELECT nextval('hub.covered_turn')").fetchone() == (42,)
+
+
 FUTURE = 3_000_000_000_000_000
 """A head ahead of the database's clock (microseconds since 1970: the year 2065)."""
 

@@ -17,13 +17,15 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_data_volume_free_bytes` | gauge | - (what an unprivileged writer may still use) |
 | `agent_hub_data_volume_used_ratio` | gauge | - (1 - free / size, 0 to 1) |
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
-| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`routes.REFUSALS`, ADR-798 A1) |
+| `agent_hub_github_deliveries_refused_total` | counter | `reason` (`intake.REFUSALS`, ADR-798 A1) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
 | `agent_hub_device_prompts_waiting` | gauge | `device` (prompts over 10 s late, waiting or delivered, worst of 4 min) |
 | `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waited) |
+| `agent_hub_device_operations_waiting` | gauge | `device` (accepted over 2 min ago, no start reported) |
+| `agent_hub_device_operation_wait_seconds` | gauge | `device` (how long the oldest of them waits) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
 | `agent_hub_github_budget_floor` | gauge | `identity`, `resource`, `lane` (`read`, `background`: it waits below) |
@@ -61,10 +63,11 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_hook_compared_age_seconds` | gauge | `hook` (since its list of deliveries was compared) |
 | `agent_hub_github_hook_open_gaps` | gauge | `hook`, `reason` (`failed`, `signature`) |
 | `agent_hub_github_delivery_gaps_total` | counter | `hook`, `reason` (listed deliveries the hub did not hold) |
-| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `expired`, `import`) |
+| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `settled`, `expired`, ...) |
 | `agent_hub_github_delivery_lists_total` | counter | `hook`, `outcome` (`ok` or a failure code) |
 | `agent_hub_github_delivery_gaps_beyond_margin_total` | counter | `hook`, `reason` (gaps found below a walk's floor) |
 | `agent_hub_github_redeliveries_total` | counter | `hook`, `outcome` (redeliveries asked, by GitHub's answer, S1c) |
+| `agent_hub_github_delivery_contents_total` | counter | `hook`, `outcome` (reads of a lost delivery's content) |
 | `agent_hub_github_redelivery_seconds_sum`, `_count` | counter | `hook` (listing to stored redelivery, S1c) |
 | `agent_hub_github_redelivery_seconds_max` | gauge | `hook` (the longest of them) |
 | `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
@@ -156,6 +159,10 @@ The alert rule `agent-hub-device-prompts-late` fires after a prompt waited longe
 device: the runner there is delayed, whatever the load of the machine. The two lines come from the memory of the
 process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst of the last 4 minutes, so a delay
 between two writes of this file still reaches the rule, which needs two minutes.
+
+The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
+minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,
+or it does not run them. The rows of the device lists show the same count and age (`operations_waiting`).
 
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
@@ -423,6 +430,7 @@ def render(
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
     prompt_waits: Mapping[str, delivery.Waits] | None = None,
+    operations_waiting: Sequence[str] = (),
     budgets: Sequence[view.View] = (),
     quota_waits: Sequence[tuple[str, str, str, int]] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
@@ -464,6 +472,7 @@ def render(
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
         *delivery.lines(prompt_waits or {}),
+        *operations_waiting,
         *_budgets(budgets),
         *(_quota_waits(quota_waits) if quota_waits else []),
         *_webhook_alarms(apps, owners),
@@ -518,6 +527,7 @@ def write(
     from agent_hub.coordinator import passes as coordinator_passes  # noqa: PLC0415 - as above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
+    from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
     from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
@@ -535,6 +545,7 @@ def write(
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
             prompt_waits=delivery.STATE.worst(now),
+            operations_waiting=waiting.lines(waiting.by_device(connection, now)),
             budgets=budgets,
             quota_waits=defects.totals(
                 connection, [*((item.identity, item.resource) for item in budgets), *hub_meter.METER.known()]

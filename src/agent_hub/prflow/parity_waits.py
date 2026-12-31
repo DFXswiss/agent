@@ -87,8 +87,9 @@ LET_GO = frozenset({machine.HANDED_BACK, OFF})
 """Those by which it let go of a pull request that may still be open; the row of the close comes with the end itself."""
 ABOUT_JOB = frozenset({"undelivered", "session_ended"})
 """The reasons that say something of the job that stands (`coordinator.store._rows`)."""
-BESIDE = frozenset({"review_late", "light_late"})
-"""The errors named beside the reason of a wait, which goes on."""
+BESIDE = frozenset({"review_late", "light_late", "step_failed"})
+"""The errors named beside the reason of a wait, which goes on. A decision that fails (`coordinator.failing`) is no
+excuse for an order that did not come: the state before it stands, and the missing order counts."""
 
 RETRY = "ci_rerun"
 """The re-run of a red light check, which a session gets as the coordinator's job `rerun` where the hub does not send
@@ -144,7 +145,7 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
         },
     ),
     # a question to a person ends by its reason, which no row keeps (`_asked_out`, `_cause_over`); without a Review 1
-    # none of them ends it: the questions of a finished head (`machine.SESSION_HOLDS`, `NOT_MERGED`) come after one
+    # none of them ends it: the questions of a finished head (`machine.JOB_HOLDS`, `NOT_MERGED`) come after one
     machine.PERSON_ASKED: (_held("review_1", unsure=ALL - {"review_1"}), {}),
     # before the first job of a review
     machine.MERGE_UNKNOWN: (_held("review_1", "review_2"), {}),

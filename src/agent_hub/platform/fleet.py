@@ -31,10 +31,10 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   that gets no work, `agent_hub.device.runner_version.state_json`), `runner_commit` (the release commit its runner
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
-  `agent_hub.scheduler.health.state_json`), `feature_difference` (rule E-78: the features by which a platform device
-  differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
-  not differ or is not compared), the capacity
-  fields of
+  `agent_hub.scheduler.health.state_json`), `operations_waiting` (the accepted operations whose start it has not
+  reported for over two minutes, `agent_hub.operations.waiting.state_json`), `feature_difference` (rule E-78:
+  the features by which a platform device differs from the common ones of the listed platform devices,
+  `agent_hub.device.parity`; null for a device that does not differ or is not compared), the capacity fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
   `capacity` is the number of CPUs), `name_hint` (absent while none is known), `host_name` (the host name of a platform
@@ -60,7 +60,7 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
     workgroup; `sessions` null;
   - CI VMs (16-ci-runners.md section 17): a work VM the hub knows as a CI VM (`CI_SQL`) is kind `ci` instead of `work`,
     never both, with the same fields. The runner samples a CI VM as a work VM; its `runtime` items name it a CI VM
-    (`vm_kind` `ci`, every 5 s of the runner's meter), which the hub adds up in `hub.reservation_counter` as they
+    (`vm_kind` `ci`, about every 120 s), which the hub adds up in `hub.reservation_counter` as they
     arrive and records in `hub.ci_vm` with the next rollup pass. Until its first `runtime` item has arrived, a new CI
     VM is listed as `work` - unless its metric samples named the purpose `ci` (`hub.test_vm`, ADR-1836);
   - test VMs (ADR-1836): a work VM `hub.test_vm` names with its session is of the kind `ci` (the VM of one CI check,
@@ -171,6 +171,7 @@ from agent_hub.monitoring.read import (
     share,
 )
 from agent_hub.monitoring.rollup import cores
+from agent_hub.operations import waiting as backlog
 from agent_hub.platform import fleet_series, fleet_state
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity, Load
@@ -624,6 +625,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
     ids = [row[0] for row in rows]
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)
+    late = backlog.by_device(connection, now, ids)
     samples = newest_samples(connection, "device", ids)
     # rule E-78: the platform's runner devices announce the same features; no statement of its own
     apart = parity.differences({row[0]: row[18] for row in rows if parity.compared(row[1], row[2], row[18])})
@@ -655,6 +657,8 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
+                # the accepted operations whose start it has not reported for over two minutes
+                "operations_waiting": backlog.state_json(late.get(row[0])),
                 # the features by which the device differs from the other platform devices; None: it does not
                 "feature_difference": apart.get(row[0]),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),

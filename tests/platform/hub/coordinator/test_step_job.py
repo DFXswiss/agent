@@ -3,6 +3,7 @@ what an event notes, one decision per task and pass, the reads and locks of a st
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
+    monkeypatch.setattr(jobs, "_alarm", [math.inf])
     monkeypatch.setattr(jobs, "_unread", [0])
     monkeypatch.setattr(passes, "PASSES", passes.Passes())
 
@@ -134,9 +136,55 @@ def test_every_build_of_a_push_reaches_a_step_within_a_second(
     assert all(min(at for at in decided if at >= built) - built < 1 for built in builds)
 
 
+@pytest.mark.parametrize("gaps", [(0.0,), (0.25,), (0.0, 0.7)], ids=["at once", "a little later", "another meanwhile"])
+def test_an_event_during_the_rest_and_the_retry_of_a_step_is_decided_within_a_second(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, gaps: tuple[float, ...]
+) -> None:
+    """Events `gaps` seconds after a step of the task: the pass they wake finds the task at rest, and the pass after the
+    rest finds it held by another transaction. Both waits together, on a clock of the test's own, leave the step of each
+    event under a second, also of one that comes while the task is held."""
+    now = base._now(ops)
+    task, _session, repo = _task(ops)
+    steps, clock, due = _steps(monkeypatch), [100.0], cast(list[float], [])
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+    for module in (noted, jobs):
+        monkeypatch.setattr(module, "wake", lambda _name, after=0.0: due.append(clock[0] + after))
+    _built(repo, base.NUMBER)
+    jobs.step_noted(_context(ops, now))
+    assert len(steps) == 1
+    due.clear()  # the timer of the pass that just ran
+    events = [clock[0] + gap for gap in gaps]
+    rested = clock[0] + jobs.REST_S
+    left, ways, decided = list(events), cast(list[str], []), cast(list[float], [])
+    while left or due:
+        if left and (not due or left[0] <= min(due)):
+            clock[0] = left.pop(0)
+            _built(repo, base.NUMBER)
+            continue
+        due.remove(earliest := min(due))
+        clock[0] = max(clock[0], earliest + 1e-6)  # a timer never ends early
+        before = len(steps)
+        if clock[0] >= rested and "held" not in ways:
+            with transaction(ops.hub.pool) as other:
+                other.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+                jobs.step_noted(_context(ops, now))
+            assert len(steps) == before
+            ways.append("held")
+            continue
+        jobs.step_noted(_context(ops, now))
+        if len(steps) > before:
+            decided.append(clock[0])
+        ways.append("stepped" if len(steps) > before else "rests" if jobs._waiting else "nothing noted")
+    assert ways[:3] == ["rests", "held", "stepped"]
+    assert set(ways[3:]) <= {"nothing noted"}  # the timer of an event the retry took along
+    assert len(decided) == 1
+    assert all(0 < decided[0] - event < 1 for event in events)
+
+
 def test_no_wait_of_the_job_adds_up_to_a_second() -> None:
     assert noted.SETTLE_S + jobs.REST_S < 1
     assert noted.SETTLE_S + jobs.HELD_S < 1
+    assert jobs.REST_S + jobs.HELD_S < 1
 
 
 def test_a_failed_read_of_the_tasks_loses_no_note(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,18 +232,79 @@ def test_a_task_just_decided_waits_and_is_not_forgotten(ops: Ops, monkeypatch: p
     assert [found[0] for found in steps] == [task, task]
 
 
-def test_a_task_another_transaction_holds_is_tried_again(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_task_another_transaction_holds_is_tried_again_only_when_it_is_due(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Events of another task and of the held one itself wake the job in between. Red before: each of these passes tried
+    the held task again and asked for one more wake."""
     now = base._now(ops)
     task, _session, repo = _task(ops)
-    woken: list[float] = []
+    other, other_session = base._on(ops)
+    base._session(ops, other_session, "idle")
+    clock, woken, tried = [100.0], cast(list[float], []), cast(list[tuple[str, float]], [])
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
     monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: woken.append(after))
+    plain = jobs._step
+
+    def step(context: Any, job: str, task_id: UUID, *args: Any, **named: Any) -> bool:
+        tried.append((str(task_id), clock[0]))
+        return plain(context, job, task_id, *args, **named)
+
+    monkeypatch.setattr(jobs, "_step", step)
     _built(repo, base.NUMBER)
-    with transaction(ops.hub.pool) as other:
-        other.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+    due = [100.0, 100.0 + jobs.HELD_S, 100.0 + jobs.HELD_S + jobs.HELD_S]
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
         assert jobs.step_noted(_context(ops, now)) == 0
-    assert len(woken) == 1
-    assert 0 < woken[0] <= jobs.HELD_S
+        for between in (0.05, 0.1, 0.15):
+            clock[0] = 100.0 + between
+            noted.note_task(UUID(other))
+            _built(repo, base.NUMBER)
+            jobs.step_noted(_context(ops, now))
+        assert [at for found, at in tried if found == task] == due[:1]
+        assert [at for found, at in tried if found == other] == [100.05]  # the other one is decided meanwhile
+        assert woken == [pytest.approx(jobs.HELD_S)]
+        clock[0] = due[1]
+        jobs.step_noted(_context(ops, now))
+        assert [at for found, at in tried if found == task] == due[:2]
+        assert woken == [pytest.approx(jobs.HELD_S)] * 2
+    clock[0] = due[1] + 0.1
+    assert jobs.step_noted(_context(ops, now)) == 0  # free by now, but not due
+    clock[0] = due[2]
     assert jobs.step_noted(_context(ops, now)) == 1
+    assert [at for found, at in tried if found == task] == due
+
+
+def test_only_completed_decisions_of_a_task_are_counted(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: a task held twice and decided then counted three decisions, and a failed one counted too."""
+    now = base._now(ops)
+    task, _session, _repo = _task(ops)
+    clock = [100.0]
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+
+    def counted(name: str) -> int:
+        start = f'agent_hub_coordinator_pass_{name}{{job="{noted.JOB}"}} '
+        [line] = [line for line in passes.PASSES.lines() if line.startswith(start)]
+        return int(line.removeprefix(start))
+
+    def broken(*_args: Any, **_named: Any) -> None:
+        raise RuntimeError("an invented failure")
+
+    noted.note_task(UUID(task))
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+        for _ in range(2):
+            jobs.step_noted(_context(ops, now))
+            clock[0] += jobs.HELD_S
+    assert (counted("tasks_total"), counted("seconds_count")) == (0, 2)
+    assert jobs.step_noted(_context(ops, now)) == 1
+    assert (counted("tasks_total"), counted("seconds_count")) == (1, 3)
+    clock[0] += jobs.REST_S
+    noted.note_task(UUID(task))
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "newest_main", broken)
+        jobs.step_noted(_context(ops, now))
+    assert (counted("tasks_total"), counted("seconds_count")) == (1, 4)
 
 
 def test_a_ready_of_the_hub_is_left_alone_beside_other_pull_requests(ops: Ops) -> None:
@@ -228,14 +337,41 @@ def test_the_notes_have_a_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(noted, "NOTES_MAX", 2)
     kept, tasks = noted.Noted(), [UUID(int=number) for number in (1, 2, 3)]
     assert [kept.task(task) for task in tasks] == [True, False, False]
-    assert kept.take() == (set(), {tasks[1], tasks[2]})
+    assert kept.take() == ([], tasks[1:])
     assert kept.pull((tasks[0], 7))  # the first note after a pass took them wakes the job again
     kept.take()
     kept.task(tasks[2])
     kept.back([], tasks[:2])
-    assert kept.take() == (set(), {tasks[1], tasks[2]})  # what is put back counts as older than a note since
+    assert kept.take() == ([], tasks[1:])  # what is put back counts as older than a note since
     kept.back([(tasks[0], 7)], [])
     assert kept.pull((tasks[0], 8))  # and the next note still wakes the job
+
+
+@pytest.mark.parametrize("queue", [0, 1], ids=["pull requests", "tasks"])
+def test_at_the_bound_no_note_put_back_drops_a_fresh_one(monkeypatch: pytest.MonkeyPatch, queue: int) -> None:
+    """Red before: one noted again kept the old place of the note put back, so the bound dropped it first."""
+    monkeypatch.setattr(noted, "NOTES_MAX", 3)
+    kept = noted.Noted()
+    ids = [UUID(int=number) for number in range(1, 5)]
+    items: list[Any] = [(found, 7) for found in ids] if queue == 0 else [*ids]
+    note = cast(Any, (kept.pull, kept.task)[queue])
+    first, second, third, fourth = items
+
+    def back(found: list[Any]) -> None:
+        kept.back(*((found, []) if queue == 0 else ([], found)))
+
+    for item in (third, first, second):
+        note(item)
+    taken = kept.take()[queue]
+    assert taken == [third, first, second]  # in the order they were noted
+    note(fourth)
+    note(third)
+    back(taken)
+    assert kept.take()[queue] == [second, fourth, third]
+    back(taken)
+    note(third)
+    note(fourth)
+    assert kept.take()[queue] == [second, third, fourth]
 
 
 def test_every_task_of_a_pass_is_decided_at_its_own_time(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -391,5 +527,5 @@ def test_a_pass_records_its_time_its_tasks_and_its_pull_requests(
 
 def test_a_pass_without_a_task_is_not_counted() -> None:
     figures = passes.Passes()
-    figures.ended(passes.SWEEP, 1.0, tasks=0, pulls=0)
+    figures.ended(passes.SWEEP, 1.0, tried=0, tasks=0, pulls=0)
     assert f'{passes.SECONDS_NAME}_count{{job="{passes.SWEEP}"}} 0' in figures.lines()

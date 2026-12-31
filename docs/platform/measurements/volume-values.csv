@@ -1,1 +1,6 @@
 endpoint,duration_ms,measured_at
+GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards,129.4,2026-12-31T16:59:58.072Z
+
+GET /v1/orgs/{org}/boards/{board}/view,170.7,2026-12-31T16:59:53.379Z
+
+POST /v1/tasks,131.5,2026-12-31T17:08:23.467Z

@@ -24,6 +24,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, Repo
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubdecide, hubfacts, reads, selfmerge
+from agent_hub.contexts import linkstates
 from agent_hub.features import HUB_SELF_MERGE, MERGE_EXECUTOR, Switches
 from agent_hub.jobs import runner as job_runner
 from agent_hub.merging import jobs as merging_jobs
@@ -739,6 +740,20 @@ def test_a_request_that_waits_for_facts_is_due_once_they_are_kept(
         assert not merge_requests.facts_kept(
             connection, scene.repo.org_id, "invented-org/invented-core", support.NUMBER
         )
+
+
+@pytest.mark.parametrize("fork", [True, False])
+def test_the_facts_of_a_pull_request_from_a_fork_wake_the_job_that_marks_its_link(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, fork: bool
+) -> None:
+    """contracts/changes/PR-LINK-FORK.md: the row says at once that the hub starts no checks for it."""
+    scene = told_scene(checkpoints, monkeypatch)
+    _row(scene, support.NUMBER, **FINISHED)
+    woken: list[str] = []
+    monkeypatch.setattr(hubfacts, "wake", woken.append)
+    assert hubfacts.LINK_STATES_JOB == linkstates.JOB
+    assert lane(scene, built({**built().facts, "fork": fork})) == 1
+    assert (linkstates.JOB in woken) is fork
 
 
 # ------------------------------------------------------------------------------------------------------ the job

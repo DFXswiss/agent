@@ -192,6 +192,29 @@ def test_review_1_is_ordered_retried_once_and_then_asked() -> None:
     assert step(facts(), delivered(asked), timedelta(days=1)) == delivered(asked)  # asked: waits for a person
 
 
+def test_a_state_nobody_can_read_goes_on_as_the_wait_for_a_review_that_may_run() -> None:
+    """`machine.rebuilt` (ADR-1417, addendum "One failing pull request stops no other")."""
+    stored = delivered(replace(step(facts(), State()), rounds=3, closed_head=True, conflict_given=True)).json(NOW)
+    broken = {key: value for key, value in stored.items() if key != "since"} | {"carry": "no list of runs"}
+    found = machine.rebuilt(broken, facts(), NOW)
+    assert (found.step, found.order, found.tries, found.since) == ("review_1", None, 1, NOW)
+    assert (found.rounds, found.closed_head, found.conflict_given, found.carry) == (3, True, True, ())
+    assert State.of(found.json(NOW)) == found
+    assert step(facts(), found, timedelta(hours=1)).order is None  # the hub does not know that no review runs
+    again = step(facts(), found, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.tries) == ("review_1", 2)
+    # a result the hub holds moves it on: Review 2 may be running then
+    second = machine.rebuilt(broken, facts(review1=clean(1)), NOW)
+    assert (second.step, second.order) == ("review_2", None)
+    # another head: nothing of the head before counts for it
+    other = machine.rebuilt(broken, facts(head=OTHER), NOW)
+    assert (other.head, other.closed_head, other.conflict_given, other.rounds) == (OTHER, False, False, 3)
+    assert machine.rebuilt(broken, None, NOW) == State()
+    assert machine.rebuilt({}, facts(), NOW).step == "review_1"
+    assert step(facts(open=False), found).step == "closed"
+
+
 def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
     """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
     `DELIVERY_BOUND`; then a review comment of its run posted after the job counts as its delivery, else it is

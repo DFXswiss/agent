@@ -20,7 +20,9 @@ and the statements of the hub's merge
 `outside_merge.BUILD_DUE` and `outside_merge.KEEP`, the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
 `outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`; and
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
-whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person.
+whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
+and the statements that look for an `off` of any link of a pull request (`requests.OUTSIDE_OFF`, #4723), with a named
+link per pull request and `UNNAMED` unnamed links of the task every row belongs to.
 Every request and every statement must hold the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
 measuring run."""
@@ -38,12 +40,20 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, store
 from agent_hub.http import timing
 from agent_hub.merging import requests
 from agent_hub.operations import limits
 from agent_hub.prflow import live
-from agent_hub.records import outside, outside_light, outside_merge, outside_read, outside_ready, outside_write
+from agent_hub.records import (
+    outside,
+    outside_hold,
+    outside_light,
+    outside_merge,
+    outside_read,
+    outside_ready,
+    outside_write,
+)
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
@@ -387,11 +397,13 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         found, ms = _timed(partial(connection.execute, requests.OUTSIDE_PULL, pulled))
         assert found.fetchone() is not None
         took.setdefault("outside pull", []).append(ms)
-        head = {"id": row[0], "head": row[5], "failure": "held:review2"}
+        head = {"id": row[0], "head": row[5], "failure": "held:review2", "who": "hub"}
         _cursor, ms = _timed(partial(connection.execute, outside_merge.HOLD, head))
         took.setdefault("hold", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_merge.ASKED, head))
         took.setdefault("asked", []).append(ms)
+        _orgs, ms = _timed(partial(outside_hold.moved, connection))
+        took.setdefault("hold moved", []).append(ms)
 
 
 OWNER_EVERY = 4
@@ -481,6 +493,86 @@ def _owner_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("owner row", []).append(ms)
         assert row is not None
         assert row[outside_merge.OWNED] is False  # outside the core repositories never (`owners.OUTSIDE`, #4172)
+
+
+LINK_TASKS, UNNAMED = 20, 500
+LINK_SEED = (
+    # each pull request with its named link of one of the other tasks, every tenth set `off`
+    "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT p.wg_id, 1,"
+    " substr(md5(p.id::text) || md5(p.number::text), 1, 42) || 'A', (%(tasks)s::uuid[])[1 + p.number %% %(count)s],"
+    " gen_random_uuid(), %(now)s FROM hub.pull_record_pull p WHERE p.org_id = %(org)s",
+    "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+    " SELECT p.wg_id, 1, substr(md5(p.id::text) || md5(p.number::text), 1, 42) || 'A', p.org_id, p.repo, p.number,"
+    " 'device', %(now)s FROM hub.pull_record_pull p WHERE p.org_id = %(org)s",
+    # links without a name of the task every row belongs to, none `off`: all of them are looked at
+    "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT %(wg)s, 2,"
+    " substr(md5(n::text) || md5((n + 7)::text), 1, 42) || 'A', %(task)s, gen_random_uuid(), %(now)s"
+    f" FROM generate_series(1, {UNNAMED}) n",
+    "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+    " SELECT n.wg_id, n.epoch, n.tag, CASE WHEN n.number %% 10 = 0 THEN 'off' ELSE 'inherit' END, '{}', %(user)s,"
+    " %(now)s FROM hub.pr_link_pull n",
+    "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+    " SELECT l.wg_id, l.epoch, l.tag, 'inherit', '{}', %(user)s, %(now)s FROM hub.pr_link l WHERE l.epoch = 2",
+    # every open pull request is ready for the merge with an old build: with an `off` held for it, else for good
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha),"
+    " merge_head = head_sha, merge_base = 'develop', merge_facts = '{}'::jsonb,"
+    " merge_failure = CASE WHEN number %% 10 = 0 THEN 'held:opt_out' ELSE 'held:release_base' END,"
+    " merge_built_at = %(now)s - interval '20 minutes', updated_at = %(now)s - interval '1 day'"
+    " WHERE org_id = %(org)s AND state = 'open'",
+)
+"""The links of the pull requests with their names and settings (`requests.OUTSIDE_OFF`)."""
+
+
+@pytest.mark.timing
+def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The statements that look for an `off` of any link: `outside_merge.ROW`, the merge executor's
+    `requests.PULL_OFF`, `outside_merge.BUILD_DUE` over every row held for an `off` (Review 1 of #4723), the settings of
+    50 links as a report reads them (`store.links`) and a person's take-back (`store._TAKE_BACK_NAMED`), each on another
+    pull request per round."""
+    task, _session = ops.session()
+    tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    for statement in LINK_SEED:
+        owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    owner.execute("ANALYZE " + ", ".join(seeded))
+    quiet(migrated_db, *seeded)
+    links = owner.execute("SELECT wg_id::text, epoch, tag, repo, number FROM hub.pr_link_pull LIMIT 1000").fetchall()
+    took: dict[str, list[float]] = {}
+    with ops.hub.pool.connection() as connection:
+        for round_ in range(ROUNDS):
+            wg, epoch, link_tag, repo, number = links[round_ * 50]
+            found, ms = _timed(partial(connection.execute, outside_merge.ROW, (ops.desk.org, repo, number)))
+            row = found.fetchone()
+            assert row is not None
+            assert row[outside_merge.OFF] is (number % 10 == 0)
+            took.setdefault("row", []).append(ms)
+            pull = {"org": ops.desk.org, "repo": repo, "number": number}
+            found, ms = _timed(partial(connection.execute, f"SELECT {requests.PULL_OFF}", pull))
+            assert found.fetchone() == (number % 10 == 0,)
+            took.setdefault("executor", []).append(ms)
+            stale = now - timedelta(seconds=hubfacts.MAX_AGE_S)
+            due = {"org": ops.desk.org, "stale": stale, "limit": outside_merge.PER_PASS}
+            found, ms = _timed(partial(connection.execute, outside_merge.BUILD_DUE, due))
+            assert round_ > 0 or found.fetchall() == []  # the first round before any take-back: every `off` stands
+            took.setdefault("build due, all held", []).append(ms)
+            keys = [(key[0], key[1], key[2]) for key in links[round_ * 50 : round_ * 50 + 50]]
+            shown, ms = _timed(partial(store.links, connection, keys))
+            assert len(shown) == 50
+            took.setdefault("report", []).append(ms)
+            key = {"wg": wg, "epoch": epoch, "tag": link_tag}
+            setting = {"setting": "inherit", "user": ops.scene.writer.id, "now": now}
+            _cursor, ms = _timed(partial(connection.execute, store._TAKE_BACK_NAMED, {**setting, **key}))
+            took.setdefault("take back", []).append(ms)
+    for case, times in took.items():
+        print(f"{case}: {len(times)} calls, slowest {max(times):.1f} ms, median {sorted(times)[len(times) // 2]:.1f}")
+    slowest = max(max(times) for times in took.values())
+    assert slowest <= BOUND_MS, f"a statement took {slowest:.1f} ms ({took})"
 
 
 def _report(

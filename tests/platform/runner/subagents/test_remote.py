@@ -24,13 +24,14 @@ from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.inbox.pull import inbox_for
 from agent_runner.model import access, orders, retry
+from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations import records as operation_records
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.prompts import retention as prompt_retention
 from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions.desired import FIRST_PROGRAM, Desired, Program
-from agent_runner.subagents import consumers, instructions, remote, store, turns
+from agent_runner.subagents import consumers, guest_features, instructions, remote, retries, store, turns
 from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
 from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync import outbox
@@ -2054,6 +2055,53 @@ def test_a_request_waits_for_the_start_and_fails_with_the_reason_of_a_child_that
         )
         found.env.clock.on_sleep = None
         assert (op.state, op.error_code) == ("failed", "upstream_error")
+
+    run(rig, body)
+
+
+def test_a_waiting_start_says_why_in_the_pending_answer(rig: Rig) -> None:
+    """SUBAGENT-START-WAITING: red before - the pending answer of a request whose child did not run yet named no
+    reason. It names the hub's reason for the child, else that the other device starts it, and nothing once the start
+    is over; an older guest gets the answer without `waiting`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        pipeline = found.ops.pipeline
+        pipeline_module.install(found.env.context, pipeline)
+        answers: list[Any] = []
+        waits = iter(
+            [
+                [{**listed(child, parent, "requested"), "reason": retries.UNDECIDED}],
+                [listed(child, parent, "requested")],
+                [listed(child, parent, "agent_starting")],
+            ]
+        )
+
+        async def looked(_seconds: float) -> None:
+            [(operation,)] = await env.rows("SELECT id::text FROM runner.operation WHERE child_session_id = %s", child)
+            answers.append(await pipeline.answer(operation))
+            state(found, remote_children=next(waits))
+
+        found.controller.sleep = looked
+        state(found, remote_children=next(waits))
+        decision = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        op = await found.subagent(parent, child=child, decision=decision)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        undecided, starting = answers
+        assert undecided["status"] == "pending"
+        assert undecided["waiting"]["reason"] == "subagent_start"
+        assert undecided["waiting"]["message"].startswith(
+            retries.CAUSE_WAITING_ACCESS.format(code="access_pending") + " The platform looks again by itself."
+        )
+        assert starting["waiting"]["message"].startswith(retries.CAUSE_STARTING)
+        for answer in answers:
+            assert SCHEMAS.errors("mcp/objects.json#/$defs/operation_waiting", answer["waiting"]) == []
+        assert pipeline._start_waits == {}
+        older = guest_features.without_subagent_start(undecided)
+        assert older == {"operation_id": op.id, "status": "pending"}
+        assert guest_features.without_subagent_start(older) == older
 
     run(rig, body)
 

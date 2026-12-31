@@ -120,9 +120,14 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The head of a fork waits in `checks` with `fork_head` for at most 15 minutes while the hub leads, then with `person_merge`: only a person may start its light checks (ADR-1417, addendum "A branch in a fork gets no light checks from the hub").
   A finished pull request waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
   What a session can remove is a job `ask` at once, and `ready_pending` or `merge_pending` lasts at most one hour before that job comes, counted after the quiet time of a link where there is one.
+  A merge request of the head that waits or runs holds that hour, and its end starts it again, both at most six hours; a link whose merge the hub stopped at the head is a job at once (`merge_stopped`).
+  Of pull requests that name each other in a ring as earlier ones, the newest one the hub leads gets the job to correct its text (`merge_order_ring`); one that may never finish is passed over (ADR-3371 point 5).
+  A finished draft that the hub does not make Ready itself because only a person merges it, or because requested changes stand whose jobs were given, gets the job `closing` once, whose session requests Ready (ADR-3371 point 7).
+  While the facts of a finished head are only stale, it stays in `done` with their read reason, and that time does not count to the hour.
   The wait of a pull request for a person (`agent_hub.personwaits`) holds only Ready and the merge: every job before them comes as without it, and the finished head waits with `person_wait` (ADR-3398).
   While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
+  The reason `step_failed` names a decision of the hub that failed three times in a row, with the class of the error in `error`; it is written once, and the first decision that works ends it (ADR-1417, addendum "One failing pull request stops no other").
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
@@ -170,7 +175,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   For the coordinator the hub sends the mode's turn rules in `turns` instead: no turn end is answered (the hub's moved-target decision, `agent_hub.movedtarget.store`, since ADR-1316 P9b), and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
   While the machine drives no open pull request with a change for the task, `turns` is null: the hub answers its turn ends (`agent_hub.movedtarget.store` reads the same condition) and every such end wakes the session, as without the mode (ADR-1417, "The hand-back" and "An early stop no job continues").
   The hub's continuation of an early stop (ADR-2194, `agent_hub.earlystop.store`, the switch `work_through`) reads the same condition.
-  While the machine drives such a pull request, an early stop is `final` `unanswered` only after a job handed to the session since the person's last instruction, or when no person gave one; every other one is decided like that of any other task, and the machine orders its next job after it.
+  While the machine drives such a pull request, an early stop is `final` `unanswered` only when a job was handed to the session after the reported turn ended, whose own turn is about to begin, or when no person ever instructed the session.
+  Every other one is decided like that of any other task, also after an earlier job of the mode, and the machine orders its next job after it.
 
 ## 8. The mode `auto_merge`
 

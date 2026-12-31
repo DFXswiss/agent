@@ -39,7 +39,7 @@ def refusal(github: GitHub, *changes: Change) -> str:
 def test_the_first_run_writes_one_commit_on_develop_and_opens_the_pull_request() -> None:
     github = GitHub(FILES)
     written = write(github, A)
-    assert written == writer.Written(github.refs[BRANCH], 7)
+    assert written == writer.Written(github.refs[BRANCH], 7, "newer: []")
     assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
     assert github.branch().parents == (github.refs["develop"],)
     [pull] = github.pulls

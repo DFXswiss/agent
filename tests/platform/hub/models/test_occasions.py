@@ -127,8 +127,8 @@ def _on_file(keys: Keys, device: Actor, applied: bool = True) -> str:
 
 def test_the_periodic_job_gives_a_session_on_a_token_file_a_new_order(keys: Keys) -> None:
     """ADR-538 as amended on 2026-12-27: a token file is no access any more. A session whose order still names one gets
-    a new order by the normal walk within one pass of the periodic job - the subscription with the most free quota, or
-    no access where nothing else serves it -, its device reconciles, and the next pass changes nothing more. A leftover
+    a new order by the normal walk within one pass of the periodic job - the subscription KONZEPT E-73 names, or no
+    access where nothing else serves it -, its device reconciles, and the next pass changes nothing more. A leftover
     snapshot that reads the file free keeps no session on it."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
@@ -645,9 +645,8 @@ def test_a_renewed_record_locks_every_task_row_after_the_audit_lock_before_its_f
     monkeypatch.setattr(occasions, "lock_task", lock_task)
     assert sorted(_stored(keys, writer)) == sorted([one, other])
     tasks = sorted([_task_of(keys, one), _task_of(keys, other)])
-    # both task rows before the rows `renewed`, then each session's own decision with its task row first
-    decided = [_task_of(keys, session) for session in sorted([one, other])]
-    assert locked == [(tasks[0], False), (tasks[1], True), *((task, False) for task in decided)]
+    # both task rows before the rows `renewed`; each session is then looked at without a lock, and its order stays
+    assert locked == [(tasks[0], False), (tasks[1], True)]
     assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 
@@ -840,7 +839,7 @@ def test_a_further_subscription_that_changes_is_an_occasion(keys: Keys) -> None:
     assert _current(keys, waiting)[1:5] == ("subscription", SHARED, first, None)
     # the release of the record ends (its use is sealed in the record and mirrored with it): the sessions on it are
     # moved at once - also the session of another owner
-    second = _further(keys, writer, 25)
+    second = _further(keys, writer, 80)  # less than a third of the first one's 80, on which two sessions run
     other = _session(keys, model_id=OPUS)
     keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", keys.bill.scene.reader.id, other)
     assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", SHARED, first)

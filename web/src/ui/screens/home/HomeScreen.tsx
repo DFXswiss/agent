@@ -29,7 +29,7 @@
 // opening its target). While the hub has the start page of net free on (ADR-1189) the route shows `NetFreeScreen.tsx`
 // instead (`routes.tsx`), the same Home without the composer; the sub-pages stay.
 import '../../../core/i18n/lazy/home';
-import { useId, useMemo, useState } from 'react';
+import { type ReactNode, useId, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, shownTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
@@ -138,16 +138,19 @@ export function HomeScreen() {
   const [search] = useSearchParams();
   const former = formerTarget(org, search);
   if (former !== null) return <Navigate to={former} replace />;
-  // the one period of every chart of the page, in the header (ADR-3861, ADR-4707); it stays there while the page loads
-  // another organization
-  const filter = <PeriodFilter period={period} onPeriod={setPeriod} />;
-  const loading = (
+  // the one period of every chart of the page, in the header (ADR-3861, ADR-4707), at one place of the tree beside the
+  // content: it stays there while the page loads another organization, and an open menu and the focus outlast the end
+  // of the loading
+  const withPeriod = (content: ReactNode) => (
     <>
-      {filter}
-      <p className="p-4" data-testid="home.loading">
-        {t('home.loading')}
-      </p>
+      <PeriodFilter period={period} onPeriod={setPeriod} />
+      {content}
     </>
+  );
+  const loading = withPeriod(
+    <p className="p-4" data-testid="home.loading">
+      {t('home.loading')}
+    </p>,
   );
   // two checks (KOR-32): each condition on its own
   if (state === null) return loading;
@@ -213,7 +216,7 @@ export function HomeScreen() {
       )}
     </section>
   );
-  return (
+  return withPeriod(
     <main className={PAGE} data-testid="home.screen">
       {/* the design's head: "Home" with "Capture task" (the capture form of the Tasks page) and "New task with agent",
           the one control of the composer (06-web.md section 12.3a) */}
@@ -244,7 +247,6 @@ export function HomeScreen() {
         }
         testId="home.head"
       />
-      {filter}
       {/* the first tile: the deploy requests that wait for the reader's approval (ADR-849 section 7) */}
       <DeployTile org={org} />
       {/* the composer near the head, reachable without scrolling (ADR-796 C2: with its model, device and attachment
@@ -274,7 +276,7 @@ export function HomeScreen() {
         <SituationsLink org={org} />
         <MilestoneLine org={org} />
       </div>
-    </main>
+    </main>,
   );
 }
 

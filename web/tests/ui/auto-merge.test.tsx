@@ -9,6 +9,7 @@ import en from '../../src/core/i18n/lazy/pulls.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import {
   AUTO_MERGE_CLASS_REASONS,
+  AUTO_MERGE_NEXT,
   AUTO_MERGE_REASONS,
   AUTO_MERGE_SETTINGS,
   AUTO_MERGE_STATES,
@@ -64,10 +65,11 @@ const opened = () => {
   return screen;
 };
 
-async function tab(t: TaskWorld, links: unknown[], wg = t.wg) {
+async function tab(t: TaskWorld, links: unknown[], wg = t.wg, locale: 'en' | 'de' = 'en') {
   base(t, wg);
   t.client.on(`GET /v1/workgroups/${wg}/pr-links`, () => ({ items: links, next_cursor: null }));
-  mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+  const page = { path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> };
+  mount(t, [page], `/o/${t.org}/t/${TASK}`, locale);
   await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(links.length));
 }
 
@@ -90,7 +92,7 @@ describe('the auto-merge of a linked pull request', () => {
     // the settings stand in the row's dialog with the line
     details();
     expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveTextContent(
-      /^Auto-merge: waiting – the checks are not green, or the hub could not read them at GitHub$/,
+      /^Auto-merge: waiting – the checks are not green, or the hub could not read them at GitHub\. Next: the task waits for the running checks and repairs a red one$/,
     );
     expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveClass('sm:hidden');
     // "Details" stands with the pull request, before the responsible person of the column "Author"
@@ -263,6 +265,73 @@ describe('the auto-merge of a linked pull request', () => {
     );
   });
 
+  it.each([
+    [
+      'en',
+      'heavy test runs are open or red. Next: the task enters the results of the heavy test runs',
+      'the text lacks a required summary. Next: the task adds the summary to the text',
+      'Next: a person sets auto-merge again, or a new head comes',
+      [
+        'Next: the task repairs what a first review found, if there is one, and gets one without a merge blocker',
+        'Next: the task resolves the conflict with the base, if GitHub reports one',
+        'still a draft: the hub cannot write for this organization right now. Next: a person marks it ready, or the hub once it can write again',
+        'in three tries. Next: a person marks it ready',
+        'which approval rules apply or how the heavy test runs ended. Next: the hub reads it again, or a person marks it ready',
+        'the pull request is a draft. Next: the hub marks it ready once nothing else holds it',
+        "Next: a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again",
+      ],
+    ],
+    [
+      'de',
+      'schwere Testläufe sind offen oder rot. Als Nächstes: der Task trägt die Ergebnisse der schweren Testläufe ein',
+      'im Text fehlt eine verlangte Zusammenfassung. Als Nächstes: der Task ergänzt die Zusammenfassung im Text',
+      'Als Nächstes: eine Person stellt Auto-Merge neu ein, oder ein neuer Stand kommt',
+      [
+        'Als Nächstes: der Task behebt, was ein erster Review fand, falls es einen gibt, und holt einen ohne Merge-Blocker',
+        'Als Nächstes: der Task löst den Konflikt mit der Basis, falls GitHub einen meldet',
+        'der Hub kann für diese Organisation gerade nicht schreiben. Als Nächstes: eine Person nimmt ihn aus dem Entwurf, oder der Hub, sobald er wieder schreiben kann',
+        'nicht aus dem Entwurf nehmen. Als Nächstes: eine Person nimmt ihn aus dem Entwurf',
+        'welche Freigaberegeln gelten oder wie die schweren Testläufe ausgingen. Als Nächstes: der Hub liest es erneut, oder eine Person nimmt ihn aus dem Entwurf',
+        'der Pull Request ist ein Entwurf. Als Nächstes: der Hub nimmt ihn aus dem Entwurf, sobald ihn nichts anderes mehr aufhält',
+        'Als Nächstes: eine Person erlaubt auf der Basis einen Merge-Commit oder einen Squash in den Einstellungen von GitHub, oder der Hub liest sie erneut',
+      ],
+    ],
+  ] as const)(
+    'names what holds a draft, and what comes next and who does it (%s)',
+    async (locale, rows, summary, again, steps) => {
+      const t = await taskWorld();
+      const links = [
+        { ...MERGE, reason: 'heavy_rows' },
+        { ...MERGE, reason: 'summary_missing' },
+        { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 },
+        { ...MERGE, reason: 'refused', refusals: 1 },
+        ...[
+          'review1',
+          'not_mergeable',
+          'ready_writer_unavailable',
+          'ready_stopped',
+          'ready_unread',
+          'draft',
+          'merge_method',
+        ].map((reason) => ({ ...MERGE, reason })),
+      ];
+      const served = [];
+      for (const [at, auto_merge] of links.entries()) {
+        served.push({ ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 + at } })), auto_merge });
+      }
+      await tab(t, served, t.wg, locale);
+      const [first, second, third, fourth, ...others] = opened().getAllByTestId('pulls.auto-merge.state');
+      expect(first!.textContent).toContain(rows);
+      expect(second!.textContent).toContain(summary);
+      expect(third!.textContent).toContain(again);
+      // the words of a refused attempt say themselves what the hub does next
+      expect(fourth!.textContent).not.toMatch(/Next:|Als Nächstes:/);
+      // true for a review that is missing and one that found defects, and for a draft the hub does not mark ready
+      expect(others).toHaveLength(steps.length);
+      for (const [at, step] of steps.entries()) expect(others[at]!.textContent).toContain(step);
+    },
+  );
+
   it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {
     const t = await taskWorld();
     const throttled = await sealedRow(t, { task: TASK, ref: REF });
@@ -322,6 +391,7 @@ describe('the auto-merge of a linked pull request', () => {
     for (const catalog of catalogs) {
       for (const why of AUTO_MERGE_CLASS_REASONS) expect(catalog[`auto-merge.class-reason.${why}`], why).toBeTruthy();
       for (const reason of AUTO_MERGE_REASONS) expect(catalog[`auto-merge.reason.${reason}`], reason).toBeTruthy();
+      for (const reason of AUTO_MERGE_NEXT) expect(catalog[`auto-merge.next.${reason}`], reason).toBeTruthy();
       for (const code of [...READ_DETAIL_CODES, 'other']) {
         expect(catalog[`auto-merge.detail.code.${code}`], code).toBeTruthy();
       }

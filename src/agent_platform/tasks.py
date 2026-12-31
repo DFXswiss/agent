@@ -75,9 +75,9 @@ KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses worki
 
 The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent as the hub derives
 it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `result`, `question`, `merge`,
-`pull`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
-(`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
-hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
+`pull`, `assigned`, `starting`, `failed`, `paused`, `unknown`, `closed`, `none`; null without a record), the record's
+next step (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its
+`last_change` (the hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
 TASK-SESSION-FACTS.md). The runtime (`runtime_s`, `agent_platform.sessions.runtime_seconds`) is the hub's as well.
 The tool computes none of them (contracts/changes/ATTENTION-STATE.md). It also names the number of the task's linked
 pull requests and of those without an outcome as the row carries them (`pr_links`, `pr_open`; null from an older hub;
@@ -548,19 +548,20 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def main_refused(answer: dict[str, Any]) -> bool:
-    """Whether the last turn of the task's main session ended because the model provider refused the request: its row
-    carries the stop. The hub keeps the reason on the row while the session rests, is suspended or resumes without a
-    reason of that state (`agent_hub.sessions.transitions`), read over the session's whole history, so the answer does
-    not depend on the newest 100 transitions the hub serves of a session.
+    """Whether the last turn of the task's main session ended because the model provider refused the request. The hub
+    says so itself, as `main_stop` of the task answer: the class of the refusal, or null (`agent_hub.tasks.read`,
+    ADR-4581 section 2). It reads the session's whole history, whatever reason the session row names, so the answer
+    depends neither on a pause or a wake that names its own reason on the row nor on the newest 100 transitions the hub
+    serves of a session. An answer that carries the field is decided by it alone.
 
-    The served transitions decide in three cases only, in which the row names something else: a main session
-    suspended with a reason of its own after the refused turn (a pause for model quota, credit or the cost bound, which
-    the hub's readers of that pause need on the row); a main session that is `resuming` with a wake reason
-    (`terminal_wake`, `telegram_wake`, `platform_wake`), which its row names until its next `idle`; and a row a hub
-    before the kept reason wrote, which the session's next transition repairs. There the newest of the served
-    transitions that is `working` or an `idle` with a stop decides, as the hub reads it for the task
-    (`agent_hub.sessions.derive.model_stop_sql`); a stop older than the served ones is then not seen, and `task wait`
-    waits the grace of the turn's final message (`ANSWER_GRACE_S`) and answers `timed_out` true."""
+    Only an answer of a hub before that field is read as before: the row of the main session decides when it carries
+    the stop, and else the newest of the served transitions that is `working` or an `idle` with a stop, as the hub
+    reads it for the task (`agent_hub.sessions.derive.model_stop_sql`). Against such a hub a stop older than the served
+    transitions is not seen while the row does not name it. For a main session that rests so (`idle`, a row written
+    before the hub kept the stop on it) `task wait` then waits the grace of the turn's final message
+    (`ANSWER_GRACE_S`) and answers `timed_out` true; a suspended one never holds the wait (`NO_FINAL_STATES`)."""
+    if "main_stop" in answer:
+        return answer["main_stop"] in MODEL_STOPS
     item = _main_item(answer)
     if item is None:
         return False
@@ -1276,6 +1277,16 @@ def asks_person(answer: dict[str, Any]) -> bool:
     return row.get("state") in SETTLED and record_field(row, answer.get("attention"), "next_action") in ASKED_ACTIONS
 
 
+WAKES = frozenset({"wake_pending", "wake_unknown"})
+"""The reasons of the hub's attention record while it wakes the task's agent for the end of a step (ADR-4685)."""
+
+
+def being_woken(answer: dict[str, Any]) -> bool:
+    """Whether the hub is waking the agent of the task of `answer` (its `GET /v1/tasks/{task}`) for the end of a step it
+    waited for (`WAKES`)."""
+    return record_field(answer["task"], answer.get("attention"), "reason") in WAKES
+
+
 def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     """Waits up to `timeout` seconds until the task no longer works (`SETTLED`) and answers once.
 
@@ -1317,6 +1328,11 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     settled and the wait goes on, `timed_out` true when the time runs out first; a stop nothing continues settles the
     wait at once when the main session's own turn was refused, without waiting for a final message that never comes;
     after a stop of a subagent the final message of the main turn is waited for as for every turn.
+
+    A task whose agent the hub is waking for the end of a step (`being_woken`, ADR-4685) has not settled either: its
+    session rests, but its next turn follows by itself. The wait goes on until that turn ended or the hub gave the wake
+    up (`agent_reason` `wake_undelivered`); when the time runs out first, `timed_out` is true and `agent_reason` names
+    the wait.
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -1345,8 +1361,10 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         asks = asks_person(found)
         # a prompt still in the queue holds the wait also for a task that asks a person: its answer is yet to come
         stop = provider_stop(found)
-        # a turn the model provider refused that the platform continues by itself has not settled (ADR-4581)
-        settled = row.get("state") in SETTLED and not pending and not (stop is not None and stop["continues"])
+        # a turn the model provider refused that the platform continues by itself has not settled (ADR-4581), nor has a
+        # task whose agent is being woken for the end of a step (ADR-4685): the next turn follows by itself
+        goes_on = (stop is not None and stop["continues"]) or being_woken(found)
+        settled = row.get("state") in SETTLED and not pending and not goes_on
         # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
         # starts the grace anew - never for a task that waits for a person's answer, and never for a turn of the main
         # session the provider refused, which has no final message; a subagent's stop leaves the main turn's message due

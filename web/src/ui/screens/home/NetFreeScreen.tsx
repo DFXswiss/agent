@@ -19,8 +19,8 @@
 //   "Devices: net free" with its charts).
 //
 // The figures of "Model availability" come from the reads of the user's subscriptions, with the same rights
-// (`useAvailabilityRead`: the subscriptions, the hub's summary with the course of the page's period and, beside them, the
-// token use per hour); a locked session signs in again. An address of the situation view of before (`?show=…`,
+// (`useAvailabilityRead`: the subscriptions, the hub's summary with the course of the page's period and, beside them,
+// the token use per hour); a locked session signs in again. An address of the situation view of before (`?show=…`,
 // `?by=person`) opens the sub-page of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
 import '../../../core/i18n/lazy/home';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';

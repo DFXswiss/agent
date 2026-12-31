@@ -65,10 +65,14 @@ def creation_counts(row: LiteralString) -> LiteralString:
     no earlier than GitHub created the present pull request (`CREATION_SKEW` for the clocks), as no operation creates
     a pull request that does not exist yet, and the mirror holds no pull request of the row's `pull_id` that GitHub
     created at another time (by its primary key). Without the pull request's row it is not proven. Every decision
-    reads it again, so a rightful creation the hub cannot compare yet counts once the mirror or the row arrives. One
-    gap stays (ADR-695, addendum of 2026-12-31): a creation without an ID or of a pull request the mirror never held
+    reads it again, so a rightful creation the hub cannot compare yet counts once the mirror or the row arrives. Two
+    gaps stay (ADR-695, addendum of 2026-12-31): a creation without an ID or of a pull request the mirror never held
     is decided by the times, so an end the hub received late, or within `CREATION_SKEW` before GitHub created the
-    replacement, is taken for the creation of the replacement."""
+    replacement, is taken for the creation of the replacement; and an old pull request GitHub created in the same
+    second as the replacement passes the comparison of the times while `hub.core_repo.github_id` is stale, so its ID
+    proves the old creation for the replacement. The reader keeps no immutable ID of the present pull request or of
+    the repository at its read that the mirror's row could be compared with (`hub.core_pull.node_id` is GitHub's node
+    ID, which the mirror does not keep), so closing it needs a new column and a change of the reader."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
         " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"

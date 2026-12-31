@@ -59,7 +59,8 @@ from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import carry, store
-from .machine import FULL, SCOPED, Found, Scope, State
+from .failing import readable
+from .machine import FULL, SCOPED, Found, Scope
 
 Connection = psycopg.Connection[Any]
 FILES_MAX = 100
@@ -232,8 +233,8 @@ def keep(connection: Connection, task_id: UUID, head: str, found: Scope, now: da
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return False
-    state = State.of(row[0])
-    if state.head != head or state.scope is not None:
+    state = readable(row[0])  # None: the coordinator's own pass counts and shows it; the other tasks' scopes go on
+    if state is None or state.head != head or state.scope is not None:
         return False
     after = replace(state, scope=found)
     kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay

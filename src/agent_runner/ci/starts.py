@@ -2,8 +2,9 @@
 the hub's side: `agent_hub.cistart`, switch `ci_start_action`).
 
 A member with write rights asks the hub to start light checks of a pull request head; the hub stores the start and
-answers at once. The CI area relays the controller's two calls to the hub over the device's hub client
-(`agent_runner.ci.area.Area`, ops `starts` and `start_end`):
+answers at once. The runner relays the controller's two calls to the hub: `starts` in the thread of the controller's
+socket with a hub client of that thread (`agent_runner.ci.beside.answers`), `start_end` in the main loop
+(`agent_runner.ci.area.Area`):
 
 - `HubStarts.open`: `GET /v1/device/ci-starts`, the open starts of the workgroups the device is assigned to whose head
   is still the head of the open pull request, the members' before the hub's own, each oldest first, at most
@@ -242,6 +243,14 @@ class HubStarts:
         self.past_review = _past(answer.get("past_review"))[:left]
         self.poll_only = _polled(answer.get("poll_only"))[: left - len(self.past_review)]
         return starts
+
+    async def relayed(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """The answer of the op `starts` (`Area.hub_starts`): every list of `open`, and as `action` whether the hub
+        offers the starts. `fresh` true asks the hub also while the read rests."""
+        found = await self.open(fresh=body.get("fresh") is True)
+        lists = {"starts": found, "automatic": self.automatic, "reruns": self.reruns}
+        apart = {"session_reruns": self.session_reruns, "past_review": self.past_review}
+        return {**lists, **apart, "poll_only": self.poll_only, "action": self.on}
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:
         """End one start at the hub (module docstring): its state after the end, and whether the hub ordered it

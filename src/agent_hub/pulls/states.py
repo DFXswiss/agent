@@ -10,7 +10,9 @@ name one without an outcome only grow in number, so a read of them had no bound 
 
 An open pull request the platform created has a row here in every repository, whatever the hub can read of it (ADR-4675,
 `agent_hub.pulls.covered.created`), and every member finds its repository in `repos` with the reason: the page shows
-that pull request to each of them already. An archived repository has the reader `failing`.
+that pull request to each of them already. An archived repository has the reader `failing`, and one of an organization
+whose own installation this hub has no reader for has the reader `not_configured` and no read error, unlike one no
+installation reaches (`read_error` `not_installed`).
 
 A repository stands here once: from the moment it is a listed core repository its rows are the core ones, also while
 the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pulls.covered.repos.UNLISTED`).
@@ -34,6 +36,7 @@ the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pu
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -108,8 +111,9 @@ REPOS: LiteralString = (
     " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL UNION ALL"
     " SELECT c.full_name, true,"
     " CASE WHEN c.state = 'archived' THEN 'failing' WHEN c.read_failure IS NULL THEN 'ok'"
-    " WHEN c.read_failure = ANY(%(held)s) THEN 'throttled' ELSE 'failing' END,"
-    " CASE WHEN c.state IN ('covered', 'archived') THEN NULL ELSE c.state END, c.read_at FROM hub.covered_repo c"
+    " WHEN c.read_failure = ANY(%(held)s) THEN 'throttled' WHEN c.read_failure = 'not_configured'"
+    " THEN 'not_configured' ELSE 'failing' END, CASE WHEN c.state NOT IN ('covered', 'archived')"
+    " AND c.read_failure IS DISTINCT FROM 'not_configured' THEN c.state END, c.read_at FROM hub.covered_repo c"
     " WHERE c.org_id = %(org)s AND ((c.state = ANY(%(states)s) AND (c.state <> 'covered' OR"
     " (c.reconciled_at IS NOT NULL AND NOT c.only_created))) OR (c.state <> 'retired' AND EXISTS (SELECT 1"
     " FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform AND p.state = 'open')))"
@@ -174,11 +178,12 @@ def _repos(connection: Connection, org_id: UUID, names: bool) -> list[dict[str, 
 
 
 def states(
-    connection: Connection, org_id: UUID, user: UUID, *, after: UUID | None, records: bool, names: bool
+    connection: Connection, org_id: UUID, user: UUID, *, after: UUID | None, records: bool, now: datetime, names: bool
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/states` (module docstring) for the caller `user`; `400 request_invalid`
-    for an `after` that is no pull request of the organization. `records` is the switch `records_decide`
-    (`review_source.params`), `names` whether the caller is an admin of the organization."""
+    for an `after` that is no pull request of the organization. `records` is the switch `records_decide`,
+    `now` the time of the request (`review_source.params`) and `names` whether the caller is an admin of the
+    organization."""
     place: Sequence[Any] = (UUID(int=0), 0)
     if after is not None:
         found = connection.execute(PLACE, {"after": after, "org": org_id}).fetchone()
@@ -188,7 +193,7 @@ def states(
     wgs = frozenset(overview.readable(connection, org_id, user))
     connection.execute(overview.NO_JIT)
     asked = {"org": org_id, "repo": place[0], "number": place[1], "limit": STATES_MAX + 1}
-    rows = connection.execute(STATES, {**asked, **review_source.params(records)}, prepare=False).fetchall()
+    rows = connection.execute(STATES, {**asked, **review_source.params(records, now)}, prepare=False).fetchall()
     page = [_row(row, wgs) for row in rows[:STATES_MAX]]
     more = len(rows) > STATES_MAX
     left = shown.outside(connection, org_id, names) if after is None else dict.fromkeys(shown.OUTSIDE)

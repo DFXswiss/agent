@@ -15,7 +15,10 @@ pending and not withdrawn: it was delivered meanwhile).
 received it carries `undelivered {since, reason}`: the person sees on the task - in the web and with the tool
 (`agent task queue`) - that the instruction has not reached the AI and why. The period is the watchdog's
 `PROMPT_SECONDS` (5 minutes, `agent_hub.failover.watchdog`), after which the watchdog moves an idle or suspended
-session's undelivered prompt to a next attempt; the mark tells the person about it, it changes nothing. `since` is the
+session's undelivered prompt to a next attempt - later by what the reports of the session's device run behind, and
+later still where the device's heartbeat shows that the prompt was taken (`watchdog.report_lag`,
+`watchdog.Judged.prompt_behind`, with their bounds in ADR-371); the mark comes at the end of the period all the same,
+it tells the person about it and changes nothing. `since` is the
 end of the period, `reason` - in this order - `device_offline` (the session's device is offline or there is none),
 `session_held` (the session holds its prompts on purpose: a model-quota wait while the hub's order waits, its
 `wait_until` or the wait of its current access order, a credit or budget stop - the watchdog's `HOLDS_SQL`; a session
@@ -85,8 +88,9 @@ PAGE_MAX = 200
 """The largest `limit` of a page of the queue (`q_limit_list` of `contracts/common.json`)."""
 UNDELIVERED_AFTER = timedelta(seconds=watchdog.PROMPT_SECONDS)
 """A prompt still in the queue this long after the hub received it is shown as not delivered, with its reason: the
-period after which the watchdog takes an idle or suspended session's undelivered prompt to a next attempt (reused, so
-the person learns of a stuck instruction when the platform acts on it)."""
+period after which the watchdog takes an idle or suspended session's undelivered prompt to a next attempt at the
+earliest (reused, so the person learns of a stuck instruction no later than the platform acts on it; module
+docstring)."""
 RECONCILE_HINT = "reconcile"
 CONFLICT = "version_conflict"
 

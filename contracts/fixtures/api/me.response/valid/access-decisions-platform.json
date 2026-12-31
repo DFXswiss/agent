@@ -25,6 +25,14 @@
       "pending": 2,
       "oldest_requested_at": "2026-12-18T19:33:48.120Z",
       "failed": 1
+    },
+    "children": {
+      "pending": 0,
+      "oldest_requested_at": null
+    },
+    "all_children": {
+      "pending": 3,
+      "oldest_requested_at": "2026-12-31T08:34:42.120Z"
     }
   }
 }

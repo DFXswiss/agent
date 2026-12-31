@@ -26,8 +26,10 @@ export const COVERS = [
 const TITLE = 'Volume milestone';
 /** The widths the head of the overview is measured at: phones, a tablet, desktops, the breakpoint `md` (861 px) and both
  *  sides of the widths at which its tools begin to stand in one line and beside the heading (323 and 509 px in English,
- *  355 and 564 px in German). */
-const HEAD_WIDTHS = [320, 322, 323, 354, 355, 390, 508, 509, 560, 563, 564, 600, 620, 768, 860, 861, 1280];
+ *  355 and 564 px in German; "Every milestone" alone beside it from 356 and 389 px), where the line is shortest. */
+const HEAD_WIDTHS = [
+  320, 322, 323, 354, 355, 356, 370, 388, 389, 390, 508, 509, 530, 560, 563, 564, 590, 600, 620, 768, 860, 861, 1280,
+];
 
 /** The address of the first milestone of the full list; one is created through the form while there is none. */
 async function aMilestone(volume: VolumeUser): Promise<string> {
@@ -94,6 +96,8 @@ test('route:/o/:org/milestones', async ({ volume }, info) => {
   for (const read of await headHeights(page, HEAD_WIDTHS)) {
     const at = `${read.locale} at ${read.width} px`;
     expect(read, at).toMatchObject({ withButton: read.without, clear: true, overflow: 0, beyond: 0 });
+    // nor does its target take anything of the target of the heading's (i)
+    expect(read, at).toMatchObject({ info: [44, 44], shared: 0 });
     // the tools stand where they stand without it, but where the line is up to 28 px too short for both
     expect(read.moved, at).toBeLessThanOrEqual(read.width < 600 ? 28 : 0);
   }

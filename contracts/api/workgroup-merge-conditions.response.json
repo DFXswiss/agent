@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-conditions.response.json",
   "title": "GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions (contracts/changes/HUB-MERGE-REQUESTS.md, \"The tree of the merge conditions\"): every condition of the hub's merge of the pull request at its current head, at most three levels with at most ten entries each. judged is false while the hub's stored decision does not judge exactly this head; done counts the points that are met or not needed. A pull request that is not linked to a task of the workgroup is 404 not_found.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions (contracts/changes/HUB-MERGE-REQUESTS.md, \"The tree of the merge conditions\"): every condition of the hub's merge of the pull request at its current head, at most three levels with at most ten entries each. judged is false while the hub's stored decision does not judge exactly this head for this base; with a state other than open the entries are the last ones the hub read before the pull request ended; done counts the points that are met or not needed. A pull request that is not linked to a task of the workgroup is 404 not_found.",
   "type": "object",
   "properties": {
     "repo": {
@@ -52,7 +52,7 @@
       ]
     },
     "facts_built_at": {
-      "description": "When the facts of this head behind the entries were read; null while the hub never read any of it.",
+      "description": "When the facts of this head and base behind the entries were read, as the hub stored it with them; null while it never read any.",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/time"
@@ -63,7 +63,7 @@
       ]
     },
     "facts_outdated": {
-      "description": "Whether these facts are too old to decide a merge on and the hub reads them again.",
+      "description": "Whether the hub reads these facts again, as its background stored it with them.",
       "type": "boolean"
     },
     "done": {
@@ -97,7 +97,7 @@
   "additionalProperties": false,
   "$defs": {
     "entry": {
-      "description": "One condition, or a group of conditions with children. kind names its words in the client, key its place in an address, name a name of its own (a check, else null), found the code of what was found and its values, read_at when the hub read or judged it, refreshing whether what it says is of facts the hub reads again now (never met then; of a group, whether one below it is), link where it can be looked at: the pull request, its files, its checks, a check run by its ID, a review record by its run, or the workgroup's settings.",
+      "description": "One condition, or a group of conditions with children. kind names its words in the client, key its place in an address, name a name of its own (a check, else null), found the code of what was found and its values, read_at when the hub read or judged it, refreshing whether what it says is of facts the hub reads again now (never met then, and always false for a group), link where it can be looked at: the pull request, its files, its checks, a check run by its ID, a review record by its run, or the workgroup's settings.",
       "type": "object",
       "properties": {
         "key": {
@@ -166,6 +166,7 @@
           ]
         },
         "refreshing": {
+          "description": "What the entry says is of facts the hub reads again, by the stored flag; always false for a group.",
           "type": "boolean"
         },
         "link": {

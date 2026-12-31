@@ -12,9 +12,10 @@
 //   `3d`, `7d`) and the bar shows no age of its own (ADR-1516 section 11): one age filter for the whole page.
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
-//   and changed last, its state in words with its tone, what else blocks it in plain words, who acts next, and what
-//   happens next on it: the step, who has it, since when and until when, or that nothing is running (ADR-3368). Each is
-//   the hub's stored word; the row says each fact once and combines none.
+//   and changed last, its state in words with its tone, what else blocks it in plain words, the condition of the hub's
+//   merge that holds one whose reviews and checks are clean (`MergeHoldLine`), who acts next, and what happens next on
+//   it: the step, who has it, since when and until when, or that nothing is running (ADR-3368). Each is the hub's stored
+//   word; the row says each fact once and combines none.
 //
 // The client computes no figure, state or order (CONTRIBUTING "The frontend shows what the database holds").
 import { useCallback, useMemo } from 'react';
@@ -44,6 +45,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { MergeHoldLine } from '../../merges/MergeHoldLine';
 import { personName } from '../../names/names';
 import { PULL_GRID, PullColumns } from '../../pulls/columns';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -391,6 +393,7 @@ export function OpenRow({ item }: RowProps<OpenAllPull>) {
           testId="pulls.every.state"
         />
         <Blockers item={item} />
+        <MergeHoldLine hold={item.mergeHold} testId="pulls.every.hold" />
       </div>
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-xs text-gray-600 md:hidden">{t('pulls.col.next')}</span>

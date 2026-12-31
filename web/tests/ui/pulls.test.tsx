@@ -515,6 +515,24 @@ describe('row variants', () => {
     return t;
   }
 
+  it('says at once what will not run for a pull request whose branch is in a fork', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const open = { state: 'open', state_reason: null };
+    const items = [
+      { ...(await sealedRow(t, { task: TASK, ref: A })), ...open, fork: true },
+      { ...(await sealedRow(t, { task: TASK, ref: B })), ...open },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    // the hub's stored word, before any read of the pull request itself
+    const note = within(item(A)).getByTestId('pulls.fork-checks');
+    expect(note).toHaveTextContent('the hub starts no light checks for it');
+    expect(note).toHaveTextContent('Create the branch in the repository itself');
+    expect(within(item(B)).queryByTestId('pulls.fork-checks')).toBeNull();
+  });
+
   it('shows forks, drafts, closed and unreadable pull requests', async () => {
     const refs = [1, 2, 3, 4, 5].map((number) => ({ repo: 'o/r', number }));
     await rows([
@@ -2346,9 +2364,16 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       'review',
       'fix',
     ]);
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).map((call) => call.target)).toContain(
-      `/v1/workgroups/${t.wg}/pr-links?state=obligation&limit=100`,
-    );
+    // the hub makes both orders of the list
+    const owedReads = () =>
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/pr-links`)
+        .map((call) => Object.fromEntries(new URLSearchParams(call.target.split('?')[1])))
+        .filter((query) => query.state === 'obligation');
+    expect(owedReads().at(-1)).toMatchObject({ sort: 'newest', limit: '50' });
+    fireEvent.change(screen.getByTestId('pulls.obligations.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(owedReads().at(-1)).toMatchObject({ sort: 'oldest', limit: '50' }));
+    await waitFor(() => expect(shown()).toEqual(['o/r#2', 'o/r#3']));
     // the search matches the pull request's address; the way back leads to the landing page
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#3' } });
     await waitFor(() => expect(shown()).toEqual(['o/r#3']));
@@ -2607,8 +2632,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // without a stored total of the hub there is no number, and never that of the rows it holds
     expect(screen.queryByTestId('task.pulls.page.total')).toBeNull();
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
-    // the hub's one order: the page orders nothing itself
-    expect(screen.queryByTestId('task.pulls.page.sort')).toBeNull();
+    // the hub's two orders by time: the page orders nothing itself
+    const sort = screen.getByTestId('task.pulls.page.sort');
+    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'oldest']);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
     await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();

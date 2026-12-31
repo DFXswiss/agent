@@ -16,6 +16,7 @@
 //   means the same pull requests by the query (`formerlyKnown`); else the read fails and no wider list is shown.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
+import { holdOf, type MergeHold } from '../merges/tree';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import { FORM, setPerson, unknownParameter } from './openCounts';
@@ -107,6 +108,7 @@ export const WORK_STEPS = [
   'not_led',
   'not_seen',
   'head_unread',
+  'step_failed',
   'unknown',
 ] as const;
 export type WorkStep = (typeof WORK_STEPS)[number];
@@ -125,7 +127,7 @@ export interface OpenWork {
   readonly kind: WorkKind;
   /** Null only for `hidden`. */
   readonly step: WorkStep | null;
-  /** The hub's own word of a step that is `unknown`. */
+  /** The hub's own word of a step that is `unknown`, the class of the error of `step_failed`. */
   readonly unknown: string | null;
   readonly by: { readonly kind: WorkActor; readonly id: string | null } | null;
   readonly since: string | null;
@@ -152,6 +154,8 @@ export interface OpenAllPull {
   readonly changedAt: string;
   readonly state: OpenState;
   readonly blockers: readonly Blocker[];
+  /** The condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are clean. */
+  readonly mergeHold: MergeHold | null;
   /** The responsible task of a workgroup the reader reads, null without one. */
   readonly task: { readonly id: string; readonly number: number | null } | null;
   /** The responsible task lies in a workgroup the reader does not read. */
@@ -256,6 +260,8 @@ function pull(value: unknown): OpenAllPull {
   ) {
     invalid();
   }
+  const mergeHold = holdOf(value.merge_hold);
+  if (mergeHold === undefined) invalid();
   return {
     id: value.id,
     repo: value.repo,
@@ -270,6 +276,7 @@ function pull(value: unknown): OpenAllPull {
     changedAt: value.changed_at,
     state: value.state,
     blockers: value.blockers as Blocker[],
+    mergeHold,
     task: task(value.task),
     taskHidden: value.task_hidden,
     personId: value.person_id,

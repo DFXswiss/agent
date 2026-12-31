@@ -4,6 +4,55 @@
   "title": "Common definitions",
   "description": "Named formats and shared structures of all contracts (03-api.md section 1, 04-crypto.md sections 1 and 4).",
   "$defs": {
+    "merge_hold": {
+      "description": "the condition of the hub's merge that holds a pull request whose reviews, checks and merge state are clean, as the tree of the merge conditions names it (contracts/changes/PULL-MERGE-HOLD.md); null while nothing holds it and for every pull request whose own state says why it waits; absent from a hub before that change",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "found": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "values": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "values"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "found"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "milestone_day": {
       "type": "string",
       "description": "ADR-1049: the target day of a milestone, YYYY-MM-DD between 1900-01-01 and 2999-12-31",
@@ -810,6 +859,36 @@
         "state",
         "running",
         "expected"
+      ],
+      "additionalProperties": false
+    },
+    "device_operations_waiting": {
+      "type": "object",
+      "description": "Task 01a2cba7: the operations the hub accepted for the device more than limit_seconds ago whose start the device has not reported (count), and how long the oldest of them waits (oldest_seconds, null without one). Judged by the hub; an older hub does not send it.",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "oldest_seconds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "count",
+        "oldest_seconds",
+        "limit_seconds"
       ],
       "additionalProperties": false
     },

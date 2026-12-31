@@ -706,8 +706,9 @@ def test_a_start_its_device_names_further_on_is_not_placed_again_for_reports_38_
     assert [row[0] for row in mains(desk, task)] == [first]
 
 
-def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
-    """One frame of a heartbeat of the session's device, as its live channel stores it."""
+def beats(desk: Desk, session: str, states: dict[str, str], *, first: bool = True) -> None:
+    """One frame of a heartbeat of the session's device, as its live channel stores it: the first one of a regular
+    heartbeat, which alone carries the load measurement, or a later one."""
     device = UUID(str(desk.session(session)["device_id"]))
     # a heartbeat counts only for a device bound to its organization, as an enrollment stores it
     desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, device)
@@ -723,7 +724,7 @@ def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
             instance=instance,
             connected_at=connected_at,
             now=desk.hub.clock(),
-            capacity=capacity,
+            capacity={**capacity, "cpu_use_pct": 20, "memory_use_pct": 30} if first else capacity,
             states=states,
         )
     assert beat.current
@@ -768,7 +769,7 @@ def test_a_split_heartbeat_does_not_hide_that_a_start_moved_on(desk: Desk) -> No
     desk.hub.clock.advance(2280)
     keep_online(desk)
     beats(desk, first, {first: "idle"})
-    beats(desk, first, {})
+    beats(desk, first, {}, first=False)
     assert run(desk) == 0
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
@@ -811,6 +812,8 @@ def test_the_limit_from_an_operation_stands_still_without_a_complete_heartbeat(d
     that requested an operation after that heartbeat was ended while its device connected without one."""
     task, first = desk.started()
     desk.transition(first, "agent_starting")
+    # past its limit before the first heartbeat, so only the operation holds the start back
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"] + 15)
     keep_online(desk)
     beats(desk, first, {})
     desk.hub.clock.advance(15)
@@ -837,7 +840,7 @@ def test_a_pass_between_the_first_frames_of_a_connection_ends_no_session(desk: D
     assert run(desk) == 0
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
-    beats(desk, first, {first: "working"})
+    beats(desk, first, {first: "working"}, first=False)
     assert run(desk) == 0
     assert [row[0] for row in mains(desk, task)] == [first]
     # no frame ever names it: it is held back until a second heartbeat proves the first one complete

@@ -21,7 +21,8 @@
     ["head_sha", "text"],
     ["class_reason", "text"],
     ["handed", "uuid"],
-    ["untold", "jsonb"]
+    ["untold", "jsonb"],
+    ["noted", "ARRAY"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
@@ -41,7 +42,8 @@
       "20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts",
       "20261216021500_auto_merge_class_reason",
       "20261219082642_auto_merge_handed (ADR-1660 section 3)",
-      "20261228174507_auto_merge_untold (ADR-695 section 10 point 9, amendment of 2026-12-28)"
+      "20261228174507_auto_merge_untold (ADR-695 section 10 point 9, amendment of 2026-12-28)",
+      "20261231064218_auto_merge_draft_holds (ADR-695, addendum of 2026-12-31)"
     ],
     "indexes": [
       "the link of an ordered attempt by the key of the hub's request (migration 20261228225500_auto_merge_state_refused)"

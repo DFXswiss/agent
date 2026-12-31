@@ -28,7 +28,7 @@ import {
   runState,
   selectCiEntries,
 } from '../../../core/ci/checks';
-import { keepCiEvents, listedRun, readCiRun, readCiRuns, RUNS_COUNTED } from '../../../core/ci/runs';
+import { keepCiEvents, type ListedRun, listedRun, readCiRun, readCiRuns, RUNS_COUNTED } from '../../../core/ci/runs';
 import { parseTime } from '../../../core/encoding/time';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { EventEntry } from '../../../core/store/slices/events';
@@ -38,6 +38,7 @@ import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { NameWithId } from '../../calm/NameWithId';
+import type { AskedView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
@@ -339,25 +340,38 @@ function useLiveChecks(taskId: string) {
   return { app, wg, live: useStore(select, app.store) };
 }
 
-/** The runs of a task as the hub lists them, newest first, ten a page, with the number of them all. The live channel
- *  adds new states to the runs shown; a run that begins meanwhile has the pages read so far read again. */
-export function useCiRuns(orgId: string, taskId: string) {
+/** The newest of the runs `rows` and of those read behind their pages, in whatever order the hub listed them; '' for
+ *  none. */
+const newestOf = (rows: readonly ListedRun[]): string =>
+  rows
+    .flatMap(({ run, later }) => [run, ...later.map((found) => found.run)])
+    .reduce((newest, run) => (run > newest ? run : newest), '');
+
+/** The runs of a task as the hub lists them, newest first or in the order the page `asked` for, ten a page, with the
+ *  number of them all. The live channel adds new states to the runs shown; a run that begins meanwhile has the pages
+ *  read so far read again. With the oldest first the runs behind a page (`later`) are not shown: they only name what
+ *  replaced a run of it. */
+export function useCiRuns(orgId: string, taskId: string, asked?: AskedView) {
   const { app, wg, live } = useLiveChecks(taskId);
   // the newest run the live channel named that the pages did not hold
   const [begun, setBegun] = useState('');
+  const { view, took } = asked ?? {};
   const read = useCallback(
     // read only once the task's row names its workgroup
-    (before: string | null) => readCiRuns(app.tasks, orgId, wg!, taskId, before),
-    [app, orgId, wg, taskId],
+    async (before: string | null) => {
+      const page = await readCiRuns(app.tasks, orgId, wg!, taskId, before, view);
+      return took === undefined ? page : took(page);
+    },
+    [app, orgId, wg, taskId, view, took],
   );
   const list = usePagedList(read, listedRun, begun, wg !== undefined);
   const { rows, code } = list;
-  const known = useMemo(
-    () => ciRuns(rows?.flatMap((row) => row.entries) ?? [], live, wg ?? '', taskId),
-    [rows, live, wg, taskId],
-  );
+  const known = useMemo(() => {
+    const held = rows?.flatMap((row) => [...row.entries, ...row.later.flatMap((found) => found.entries)]) ?? [];
+    return ciRuns(held, live, wg ?? '', taskId);
+  }, [rows, live, wg, taskId]);
   const newest = known[0]?.run ?? '';
-  if (rows !== null && newest > (rows[0]?.run ?? '') && newest !== begun) setBegun(newest);
+  if (rows !== null && newest > newestOf(rows) && newest !== begun) setBegun(newest);
   const runs = useMemo(() => {
     const byId = new Map(known.map((run) => [run.run, run]));
     return (rows ?? []).flatMap(({ run: id, whole }) => {

@@ -264,6 +264,10 @@ UNLISTED: LiteralString = (
 """That the organization of a row `q` of `hub.pull_record_pull` does not list its repository at all, not even for the
 overview (one probe of `core_repo_listed_name`); the start of the platform's checks reads it (`agent_hub.cistart.store`,
 ADR-4463)."""
+UNLISTED_PULL: LiteralString = UNLISTED.replace("q.", "p.")
+"""`UNLISTED` of a row `p`; the `off` of a link without a name reads it (`agent_hub.merging.requests.OUTSIDE_OFF`)."""
+RECORDED_BY: LiteralString = "SELECT x.task_id FROM hub.pull_record x WHERE x.pull_id = p.id"
+"""The tasks that gave a record of the row `p` (one range of `pull_record_outside_by_pull`), for `OUTSIDE_OFF` too."""
 SEVERAL_BY_NUMBER: LiteralString = (
     "SELECT p.id, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p WHERE p.org_id = ANY(%(orgs)s)"
     " AND p.repo = %(name)s AND p.number = %(number)s" + _UNLISTED

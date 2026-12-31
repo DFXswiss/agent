@@ -2029,8 +2029,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52)
-  - Decides: whether a write goes to the repository or to a fork, which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (54), `_stays` (77), `changes_here` (104)
+  - Decides: whether a write goes to the repository or to a fork (`branch_home.writes_here`: the repository while any record of the task writes it, except for a branch already in the task's fork), which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+    A pull request that record opened is changed with it (`branch_home.changes_here`).
   - Package: WP-27
 - ID: GA-39
   - Risk: medium
@@ -2520,6 +2521,7 @@ covers that.
   - Where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
   - Decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times;
     dropped when a person's prompt waits.
+    After a refused login only a subagent is continued, by the hub's schedule (`model_fallback.child_login`), never without it.
     Since 2026-12-11 the device reports the time it continues (`session_wait` cause `model_retry`): a report, no new decision.
   - Package: WP-22
 - ID: MQ-43
@@ -4187,7 +4189,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, local-state
   - Where: `src/agent_runner/billing/meter.py` `metering` (204), `tick` (210), `run` (235)
-  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s; when not metering it forgets where it stood.
+  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s, and reports what continues unchanged in items of 120 s; when not metering it forgets where it stood.
   - Package: -
 - ID: CR-51
   - Risk: low
@@ -5342,6 +5344,8 @@ covers that.
   - Items: MQ-03
 - Module: `src/agent_runner/ci/bounds.py`
   - Items: MQ-05
+- Module: `src/agent_runner/ci/beside.py`
+  - Items: none - serves the controller's socket in a thread beside the main loop and keeps an answer that came too late for the next question; `LATE_KEEP_S` and `STARTS_KEEP_S` are transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/budgets.py`
   - Items: none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides)
 - Module: `src/agent_runner/ci/central_build.py`
@@ -5701,6 +5705,8 @@ covers that.
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
   - Items: none - merges nothing since WP-29a (RG-04 removed); it reports the stored outcomes of attempts and carries out the hub's `dispatch` and `ready` orders, whose Ready rule is the item of `ready_rule.py`
+- Module: `src/agent_runner/github/branch_home.py`
+  - Items: GA-29
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
 - Module: `src/agent_runner/github/budgets.py`
@@ -6127,9 +6133,11 @@ covers that.
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`
-  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`); a prompt the guest accepted before is reported `delivered`, a fact
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the bound attempt (#2335); a prompt the guest accepted before is reported `delivered`, a fact; a job waits for the guest's answer to the prompt that holds it, at most `PENDING_S`, a timeout of the VM
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+- Module: `src/agent_runner/notices/session_state.py`
+  - Items: none - wakes the fetch once the guest answered to a prompt that holds jobs, and measures the session's rest
 - Module: `src/agent_runner/notices/tasks.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/operations/failures.py`

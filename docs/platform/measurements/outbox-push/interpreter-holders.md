@@ -117,7 +117,7 @@ Each runs in a thread of the serving process (`agent-hub-job`), none in the even
   - Every: 2 s.
   - What it computes: The same ranking for every waiting CI check.
   - Python time: **Estimate**: about 25 ms per check at 303 devices.
-- `models.access_review`, `models.access_pending`
+- `models.access_review`, `models.access_pending`, `models.access_children`
   - Every: 60 s, 30 s.
   - What it computes: The access decision for each session they look at.
   - Python time: **Estimate**: as above, per session.

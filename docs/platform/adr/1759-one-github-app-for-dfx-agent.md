@@ -81,6 +81,7 @@ The App stays the organization's, and the provider goes on serving one organizat
   The job `deliveryledger.compare` of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) S1a sends it through `DfxAppProvider.hook_page` while the provider is verified.
   No token is minted for it and no operation of `dfx_app.json` changes; the redelivery, a write at GitHub, comes with S1c.
   Amended on 2026-12-23 (#2187): S1c sends the redelivery (`POST /app/hook/deliveries/{id}/attempts`) the same way, through `DfxAppProvider.hook_redeliver`, with the App's JWT and without a token, while the switch `github_delivery_redelivery` is on.
+  Amended on 2026-12-31 (#4715): the same job reads one delivery with its content (`GET /app/hook/deliveries/{id}`) the same way, through `DfxAppProvider.hook_content`, once the redeliveries did not bring it.
 
 ### 3. Least privilege per operation and repository
 
@@ -207,6 +208,9 @@ The App stays the organization's, and the provider goes on serving one organizat
   Amended on 2026-12-31 (#4652): that look authorizes the two writes once each, the branch and then the text.
   The provider asks the record again before each of them, and a refusal, a failure, any other write of the client or the finished text ends the authorization.
   It asks for the repository of the token's key and refuses a client that names another one by then, and the record names no refresh of a run that ended 72 hours ago or more.
+  Amended on 2026-12-31 (#4689): when a client begins to finish a refresh, refused or not, it loses every ID GitHub gave it before, the commit it made among them.
+  So afterwards the same client can neither move the branch nor write a text, until it starts anew with its reads and a new commit.
+  For every operation the key of the token alone says which repository a client reaches, on each request and when the token is renewed; the name a client carries decides nothing.
 
 ### 4. Protected ref updates
 

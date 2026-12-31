@@ -22,10 +22,11 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubdecide, hubfacts, jobs, selfmerge, store
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from tests.platform.hub.automerge.support import NUMBER, by_admin, kept_facts
-from tests.platform.hub.automerge.test_decision import facts, full, merge_item, ready, setting, switch
+from tests.platform.hub.automerge.test_decision import READ, facts, full, merge_item, ready, setting, switch
 from tests.platform.hub.automerge.test_executor_handover import core_repo, kept, request_of
 from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, Scene, built
@@ -156,8 +157,8 @@ def test_the_job_runs_the_pass_every_few_seconds(checkpoints: Checkpoints) -> No
 def test_a_decision_without_an_order_is_rolled_back_and_left_to_the_report(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The guard is pending in the hub's facts: the decision would wait, so the hub keeps nothing of it - no state, no
-    audit row, no notice marked told - and does not decide the same build again."""
+    """The guard is red in the hub's facts, and the link waits for it already: the decision would wait, so the hub keeps
+    nothing of it - no state, no audit row, no notice marked told - and does not decide the same build again."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts(guard="failure"))
@@ -245,23 +246,22 @@ def test_a_finished_draft_is_left_to_the_devices_report_for_its_ready(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The Ready of a draft is decided in the device's report, which tells the task: since WP-29b (#1939) the hub writes
-    it itself there (`readying.ordered`) and orders the device nothing. The hub's own pass keeps nothing of it - it
-    marks nothing readied, its Ready intent is rolled back with the decision -, and the device's next report records
-    it."""
+    it itself there (`readying.ordered`) and orders the device nothing. The hub's own pass keeps nothing of it but the
+    reason the link waits for - it marks nothing readied, its Ready intent is rolled back with the decision -, and the
+    device's next report records it."""
     recorded: list[str] = []
 
     def ordered(*_args: Any, **_kwargs: Any) -> str:
         recorded.append("ready")
         return readying.RECORDED
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
     ready(checkpoints)
     core_repo(checkpoints)
-    finished(checkpoints, facts(draft=True, checks="pending"))
-    before = state_of(checkpoints)
+    finished(checkpoints, facts(draft=True, checks="pending", **READ))
     assert hub_pass(checkpoints) == 0
-    assert state_of(checkpoints) == before
-    assert before[4] is None  # nothing readied
+    assert state_of(checkpoints)[:7] == ("waiting", "draft", False, False, None, None, None)  # nothing readied or told
     recorded.clear()
     [found] = full(checkpoints, merge_item(facts(draft=True, checks="pending")))
     assert (found["ready"], found["tell"]["event"], recorded) == (None, "readied", ["ready"])
@@ -293,7 +293,10 @@ def test_every_rule_of_the_report_holds(checkpoints: Checkpoints, held: str) -> 
         policy.set_hand_over(False)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
-    assert hub_rows(checkpoints) == []
+    # the head in no class waits for another reason than the report before named: said once, and nothing ordered
+    assert hub_rows(checkpoints) == ([("waiting", "hub", None, None)] if held == "no_class" else [])
+    if held == "frozen":  # nothing is missing: the order was taken back, which no audit row says
+        assert state_of(checkpoints)[1] == "outdated"
 
 
 def test_an_off_of_another_link_of_the_pull_request_holds_the_hubs_path(checkpoints: Checkpoints) -> None:
@@ -319,6 +322,64 @@ def test_a_merge_order_covers_a_head_in_no_class_on_the_hubs_path(checkpoints: C
     finished(checkpoints, facts(**UNCLASSED))
     assert hub_pass(checkpoints) == 1
     assert request_of(checkpoints)[1] == "merge_order"
+
+
+def released(checkpoints: Checkpoints, head: str | None = None) -> Any:
+    """A kept release of the pull request's present head (or of `head`) by an admin of the repository (ADR-4767); the
+    repository's row ID."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    [(repo, present)] = desk.rows("SELECT repo_id, head_sha FROM hub.core_pull WHERE number = %s", NUMBER)
+    desk.execute(
+        "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) VALUES (%s, 101, %s, 'admin', %s)"
+        " ON CONFLICT DO NOTHING",
+        repo,
+        desk.org,
+        now,
+    )
+    desk.execute(
+        "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at,"
+        " released_at) VALUES (%s, %s, %s, %s, %s, %s, 101, %s, %s)",
+        uuid7(),
+        desk.org,
+        repo,
+        NUMBER,
+        head or present,
+        checkpoints.scene.admin.id,
+        now,
+        now,
+    )
+    return repo
+
+
+def test_the_release_of_rules_documents_merges_a_members_pull_request(checkpoints: Checkpoints) -> None:
+    """ADR-4767: an admin decided on exactly this change, so the hub's own pass selects and merges it though its task is
+    a member's and its head in no class. Without the release, and with one of another head, it waits."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    by_admin(checkpoints, task, admin=False)
+    finished(checkpoints, facts(**UNCLASSED, rules_files="only"))
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[1] == "not_admin"
+    hubdecide.again(repo=released(checkpoints, "e" * 40))
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+    hubdecide.again(repo=released(checkpoints))
+    assert hub_pass(checkpoints) == 1
+    assert request_of(checkpoints)[1] == "auto_merge"
+
+
+@pytest.mark.parametrize("held", ["protected", "mixed"])
+def test_the_release_of_rules_documents_lifts_nothing_else(checkpoints: Checkpoints, held: str) -> None:
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    by_admin(checkpoints, task, admin=False)
+    changes: dict[str, Any] = {"rules_files": "mixed"}
+    if held == "protected":
+        changes = {"rules_files": "only", "protected": True}
+    finished(checkpoints, facts(**UNCLASSED, **changes))
+    released(checkpoints)
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
 
 
 def test_a_reader_pass_that_builds_finished_facts_hands_the_merge_over_at_once(

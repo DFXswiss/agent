@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ends a subagent as failed when the model provider refuses its login once, and its waiting instructions are lost"}

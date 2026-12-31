@@ -30,7 +30,6 @@ Each write takes its room from the one budget the hub's writes to GitHub share (
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -151,21 +150,10 @@ class Words:
     description: str
     starts: tuple[datetime, ...] = ()
     """When the check began, or for the aggregate when each of its checks did; none for one that never ran."""
-    detail: str = ""
-    """What only the check run says, below the description: a commit status has no room for it."""
 
     @property
     def text(self) -> str:
         return f"{self.state} {self.description}"
-
-    @property
-    def said(self) -> str:
-        """What `hub.ci_report.said` keeps: the text, with a digest of the detail where there is one."""
-        return f"{self.text} #{hashlib.sha256(self.detail.encode()).hexdigest()[:12]}" if self.detail else self.text
-
-    @property
-    def summary(self) -> str:
-        return f"{self.description}\n\n{self.detail}" if self.detail else self.description
 
 
 @dataclass(frozen=True)
@@ -244,7 +232,7 @@ def _phase_of(newest: Run | None) -> str | None:
 
 
 def _says(newest: Run | None, phase: str, words: Words) -> bool:
-    return newest is not None and newest.ident is not None and (newest.phase, newest.said) == (phase, words.said)
+    return newest is not None and newest.ident is not None and (newest.phase, newest.said) == (phase, words.text)
 
 
 def unseen(words: Words, newest: Run | None) -> datetime | None:
@@ -258,7 +246,7 @@ def unseen(words: Words, newest: Run | None) -> datetime | None:
         return min(words.starts, default=None)
     since = newest.asked_at
     if words.context == texts.AGGREGATE:
-        if newest.phase == IN_PROGRESS or (newest.phase == COMPLETED and newest.said == words.said):
+        if newest.phase == IN_PROGRESS or (newest.phase == COMPLETED and newest.said == words.text):
             return None
         since = newest.ended_at or since
     elif newest.phase == QUEUED:
@@ -302,14 +290,14 @@ def _keep(writes: Writes, run: Run, *, failure: str | None = None) -> Run:
 def _change(writes: Writes, target: Target, run: Run, words: Words, phase: str, *, conclusion: str | None) -> bool:
     """Bring the check run to `words`; False where GitHub changes it no more, which ends it for the hub."""
     writes.room()
-    body = _body(run.name, words.summary, phase, conclusion, now=writes.now, target=target)
+    body = _body(run.name, words.description, phase, conclusion, now=writes.now, target=target)
     outcome, _ = writes.send(target.org, target.repo, run.ident, body)
     if outcome in GONE:
         _keep(writes, replace(run, phase=COMPLETED, said=""))
         return False
     if outcome != DONE:
         raise NotShown(outcome)
-    _keep(writes, replace(run, phase=phase, said=words.said))
+    _keep(writes, replace(run, phase=phase, said=words.text))
     return True
 
 
@@ -330,13 +318,13 @@ def _create(
     ident = newest.id if newest is not None and again else UUID(uuid7(int(writes.now.timestamp() * 1000)))
     count = 1 if newest is None else newest.n + (0 if again else 1)
     asked = writes.now if began is None else max(writes.now, began)  # `unseen` compares the two
-    run = Run(ident, words.context, count, None, phase, words.said, asked, SENDING)
+    run = Run(ident, words.context, count, None, phase, words.text, asked, SENDING)
     row = {"id": run.id, "head": target.id, "org": target.org, "name": run.name, "n": run.n, "phase": phase}
     row |= {"said": run.said, "now": asked, "failure": SENDING}
     with transaction(writes.pool) as connection:
         if connection.execute(_ASK_AGAIN if again else _ASK, row).fetchone() is None:
             raise NotShown("held:another_pass")
-    body = _body(run.name, words.summary, phase, conclusion, now=writes.now, target=target)
+    body = _body(run.name, words.description, phase, conclusion, now=writes.now, target=target)
     body["head_sha"] = target.sha
     if phase == IN_PROGRESS:
         body["started_at"] = stamp(writes.now if began is None else began)

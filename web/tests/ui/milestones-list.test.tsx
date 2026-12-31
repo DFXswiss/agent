@@ -130,6 +130,8 @@ describe('the overview', () => {
     expect(screen.getByTestId('milestones.head').nextElementSibling).toBe(panel);
     expect(panel.nextElementSibling).toBe(screen.getByTestId('milestones.tiles'));
     expect(screen.getByTestId('milestones.head')).toContainElement(toggle);
+    // the (i) stands where the stylesheet keeps its target clear of the magnifier's
+    expect(screen.getByTestId('milestones.info').parentElement).toHaveClass('filter-head-lead');
     const reads = t.client.of(`GET ${listPath(t)}`).length;
     fireEvent.click(toggle);
     expect(screen.getByRole('search', { name: 'Filter milestones' })).toBeVisible();

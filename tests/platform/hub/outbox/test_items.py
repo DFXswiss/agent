@@ -563,6 +563,27 @@ def test_ping_delivered_of_a_runner_ping_is_audited_without_a_hub_row(outbox: Ou
     assert outbox.desk.rows("SELECT delivered_at FROM hub.session_ping WHERE id = %s", foreign_ping) == [(None,)]
 
 
+@pytest.mark.parametrize("kind", ["subagent.finished", "operation.finished"])
+def test_ping_delivered_ends_the_delivery_of_a_step_the_hub_follows(outbox: Outbox, kind: str) -> None:
+    """ADR-4685: the hub wrote the ping of a step's end itself; the device's report marks it and nothing is due."""
+    _task, session = outbox.session()
+    ping = new_id()
+    outbox.desk.execute(
+        "INSERT INTO hub.session_ping (id, session_id, kind, ref, created_at, attempts, next_at)"
+        " VALUES (%s, %s, %s, %s, %s, 1, %s)",
+        ping,
+        session,
+        kind,
+        new_id(),
+        outbox.hub.clock(),
+        outbox.hub.clock(),
+    )
+    delivered = {"ping_id": ping, "kind": kind, "via": "hook"}
+    assert outbox.statuses(outbox.audit(1, "ping.delivered", delivered, session_id=session)) == [(1, "ok", None)]
+    found = outbox.desk.rows("SELECT delivered_at, next_at, attempts FROM hub.session_ping WHERE id = %s", ping)
+    assert found == [(outbox.hub.clock(), None, 1)]
+
+
 def test_audit_item_rights_and_form(outbox: Outbox) -> None:
     task, session = outbox.session()
     other_task, foreign_session = outbox.session(outbox.scene.other_device)

@@ -38,13 +38,20 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
-   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions),
+   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions)
+   with the condition that holds the head (`tree.HOLD`, `_hold`: no page and no command calls a pull request merge ready
+   while the decision holds it, `agent_hub.pulls.review_source.held_by`),
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). Beside
-   them, for the page alone, stand the outcomes of the rules on the newest kept facts of the head, also of facts too old
-   to decide on, with the time of these facts (`Decision.shown`, `shown_of`, `SHOWN_KEPT`); they change nothing of the
-   decision. A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as
-   `unknown` with `decision_contradictory` first (fail closed).
+   them, for the page alone, stands the view of the merge conditions (`view_of`, KONZEPT E-101): the outcomes on the
+   newest kept facts of the head in the form the page shows them, the checks the passed rule of all checks excused
+   (`_EXCUSED`), the approvals, whether the hub reads these facts again, and their time, and, while the switch
+   `records_decide` is on, the entries of Review 1, Review 2 and the reviews of a release by the review columns with the
+   time they were read (`tree.reviewed`). It changes nothing of the decision, and an error while it is built costs only
+   the view (`page_view`). So no request works any of it out, and the view turns to "read again" with the decision that
+   finds the facts too old, at most one cycle after they are.
+   A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as `unknown`
+   with `decision_contradictory` first (fail closed).
    While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
    stored. While it is on - the only state in which the merge executor writes decisions too - the write, also the first
    one, stores the decision only while the head, `p.changed_at`, `f.built_at`, the freeze's revision (`z.revision`,
@@ -56,7 +63,16 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    the reader waits for it. A write with the switch off (`_WRITE`) leaves `freeze_revision` and `repo_revision` of the
    row as they are, so they do not describe such a decision;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
-   no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`).
+   no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`), and marks
+   by its key each of their views that still says its facts are current as being read again (`end`): a pull request
+   opened again at the same head then never shows old outcomes as current.
+
+A review record that was stored changes what the page says of the reviews. Its signal after the commit
+(`agent_hub.pulls.signals.on_recorded`) names the pull request to the job (`again`), which begins its next pass at once
+and decides that pull request first, so the view follows the record without waiting for the pull request's turn in the
+cycle. For a pull request that is not open any more nothing is decided; the pass writes the entries of its reviews alone
+into the view it kept (`review_after_end`). The names are kept in memory only: after a restart, or a write of the review
+columns that sends no signal, the cycle finds an open pull request as before.
 
 Every statement is a point read or write by a key, or bounded by `LIMIT` on an index, and runs in a transaction of its
 own pull request (ADR-1191). While the switches `records_decide` and `e93_agent_db_authority` are on, the merge executor
@@ -71,16 +87,19 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from itertools import dropwhile
 from typing import Any, cast
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge import check_details, holds, review_columns
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import (
     E93_AGENT_DB_AUTHORITY,
@@ -90,13 +109,16 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
+from agent_hub.jobs import wake
 from agent_hub.mergepolicy import contract, engine, tree
-from agent_hub.mergepolicy.assess import assess
+from agent_hub.mergepolicy.assess import assess, branch_rules
 from agent_hub.merging import policy
-from agent_hub.merging.policy import Pinned
+from agent_hub.merging.policy import Generation, Pinned
 
 LOG = logging.getLogger("agent_hub.evaluation")
 
+JOB = "evaluation.decide"
+"""The job of the pass (`agent_hub.evaluation.jobs`), wakeable: `again` begins its next pass at once."""
 INTERVAL_SECONDS = 60.0
 BATCH = 100
 """The most open pull requests one pass assesses (step 1)."""
@@ -215,15 +237,33 @@ READY_KEPT = (
 )
 """The head the hub last found ready (`Decision.ready`) as the replacement of a decision keeps it: the new decision's
 own, else the stored one while the same head only waits for GitHub's state (`contract.OPEN_CODES`)."""
-_SHOWN_HEAD = "hub.core_pull_decision.shown_rules ->> 'head' = EXCLUDED.head_sha"
-SHOWN_KEPT = (
-    f"shown_rules = COALESCE(EXCLUDED.shown_rules, CASE WHEN {_SHOWN_HEAD}"
-    " THEN hub.core_pull_decision.shown_rules END), shown_facts_built_at = CASE WHEN EXCLUDED.shown_rules IS NOT NULL"
-    f" THEN EXCLUDED.shown_facts_built_at WHEN {_SHOWN_HEAD} THEN hub.core_pull_decision.shown_facts_built_at END"
+SHOWN_KEPT = "shown_rules = EXCLUDED.shown_rules, shown_facts_built_at = EXCLUDED.shown_facts_built_at"
+"""The view of the page (`view_of`) as the replacement of a decision stores it: always the new one, which already took
+over what the stored one of the same head still says."""
+_KEPT_VIEW = (
+    "SELECT f.base_ref, d.shown_rules, d.shown_facts_built_at FROM (SELECT %(repo)s::uuid AS repo_id,"
+    " %(number)s::integer AS number) k LEFT JOIN hub.core_pull_facts f ON f.repo_id = k.repo_id AND f.number = k.number"
+    " LEFT JOIN hub.core_pull_decision d ON d.repo_id = k.repo_id AND d.number = k.number"
 )
-"""The outcomes the page shows (`Decision.shown`, migration `20261230223000_pull_decision_shown`) as the replacement of
-a decision keeps them: the new decision's own, else the stored ones of the same head with the time of their facts, for
-example after a failed build; those of another head are cleared."""
+"""The base the kept facts were built for and the stored view with the time of its facts, by the pull request's key;
+read only for a head whose facts are not fresh (`view_of`), and when building the view failed (`_kept_view`)."""
+_EXCUSED = (
+    "SELECT c.kind, c.name, c.workflow, c.status, c.conclusion, c.github_id, c.read_at FROM hub.core_check c"
+    " WHERE c.repo_id = %(repo)s AND c.head_sha = ANY(ARRAY[%(head)s::text, (SELECT f.merge_sha"
+    " FROM hub.core_pull_facts f WHERE f.repo_id = %(repo)s AND f.number = %(number)s AND f.head_sha = %(head)s"
+    " AND f.built_at = %(built)s::timestamptz)])"
+    " AND c.kind IN ('check_run', 'status') AND c.conclusion IS DISTINCT FROM 'success'"
+    " AND (c.read_at <= %(built)s::timestamptz OR (%(fresh)s AND c.head_sha = %(head)s AND EXISTS (SELECT 1"
+    " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+    " AND p.changed_at IS NOT DISTINCT FROM %(changed)s::timestamptz)))"
+    " ORDER BY c.github_id"
+)
+"""The checks of the head and of GitHub's merge commit that did not succeed and that the facts of the view already read,
+by the unique key of `hub.core_check` (`repo_id`, `head_sha`, ...); read only when the rule of all checks passed on
+these facts (`tree.excused`). A row not newer than the facts is one of them; with fresh facts so is every one of the
+head while `p.changed_at`, which each change of a check of the head moves, is the one the decision read. All of them, as
+the page reads all checks of these two commits (`agent_hub.merging.conditions.CHECKS`): a cut would show an excused
+check as open."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at, rules, ready_sha, shown_rules,"
@@ -306,19 +346,36 @@ one, in whichever order and however concurrently they write: the older one write
 one stays. Nothing waits for a decision but another decision of the same pull request: the freeze route and the reader
 only move the revision of their own row. The parameters are the first eleven values of `_WRITE`, the freeze revision
 (`revision_at`) and the repository's revision (`repo_revision_at`) the decision read, the outcomes of its rules, the
-head it found ready (`Decision.ready`) and the outcomes the page shows with the time of their facts (`Decision.shown`),
-in the order of the columns, each selected by its name."""
+head it found ready (`Decision.ready`) and the view of the page with the time of its facts (`view_of`), in the order of
+the columns, each selected by its name."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s,"
     " ready_sha = NULL WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
     " JOIN hub.core_pull p ON p.repo_id = d.repo_id AND p.number = d.number JOIN hub.core_repo r ON r.id = d.repo_id"
     " WHERE d.verdict <> 'ended' AND (p.state <> 'open' OR r.unlisted_at IS NOT NULL OR NOT r.coordinated)"
     " ORDER BY d.repo_id, d.number LIMIT %s)"
+    " RETURNING repo_id, number, CASE WHEN shown_rules -> 'refreshing' = 'false'::jsonb"
+    " AND shown_facts_built_at IS NOT NULL THEN shown_rules END"
 )
-"""Step 4: the decisions whose pull request ended, on `core_pull_decision_live`."""
+"""Step 4: the decisions whose pull request ended, on `core_pull_decision_live`; it returns each with its view while
+that one still says that its facts are current (`end`)."""
+_MARK = "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s"
+"""The view of one ended decision, by its key (`end`, `review_after_end`)."""
+_ENDED_REVIEWS = (
+    "SELECT d.shown_rules, "
+    + review_columns.COLUMNS
+    + " FROM hub.core_pull p JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number"
+    " WHERE p.repo_id = %s AND p.number = %s AND p.state <> 'open' AND d.head_sha = p.head_sha"
+    " AND d.shown_rules IS NOT NULL FOR UPDATE OF d"
+)
+"""The view kept of a pull request that is not open any more and the review columns of its head, by the key
+(`review_after_end`)."""
 
 _after: list[tuple[UUID, int]] = [FIRST]
 """The position of the cycle (step 1), in this process's memory: a restart starts a new cycle."""
+_ASKED: set[tuple[UUID, int]] = set()
+"""The pull requests the next pass decides before its batch (`again`), in this process's memory."""
+_ASKED_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -337,14 +394,25 @@ class Decision:
     request's current ones or a decision of newer inputs is stored (`_WRITE_GUARDED`, only while the switch
     `records_decide` is on), so this one is stale and nobody may act on it."""
     rules: dict[str, Any] | None = field(default=None, compare=False)
-    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`), None when it failed."""
+    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`) and, while it holds the head,
+    the condition that does (`tree.HOLD`); None when the assessment failed."""
     owned: bool = field(default=False, compare=False)
     """The assessment found the pull request to be a merge owner's and lifted that person's exemption (provenance
     `from_owner`); not stored, the merge executor reads it (`engine.judged`, `executor._owner_gone`)."""
     shown: dict[str, Any] | None = field(default=None, compare=False)
-    """The outcomes of the rules on the newest kept facts of the head whatever their age, for the page alone
-    (`shown_of`): `rules` themselves when the decision judged the head, None when the hub keeps no facts of it. Nothing
-    that merges, hands over or orders a Ready reads them."""
+    """The outcomes of the rules on the newest kept facts of the head whatever their age, with the approvals these count
+    (`tree.shown`), for the page alone: those of `rules` when the decision judged the head, else `shown_of`; None when
+    the hub keeps no facts of it. Nothing that merges, hands over or orders a Ready reads them."""
+    aged: bool = field(default=False, compare=False)
+    """The decision judged no fresh facts: what `shown` says is read again (`view_of`)."""
+    branches: dict[str, Any] | None = field(default=None, compare=False)
+    """The outcomes the branches alone answer, without any facts of the head (`assess.branch_rules`), for the page."""
+    reviews: tuple[str, str, str] | None = field(default=None, compare=False)
+    """Review 1 and Review 2 of the review columns (`review_columns.words`) and the time they were read, for the page
+    (`tree.reviewed`); None while the switch `records_decide` is off."""
+    generation: Generation | None = field(default=None, compare=False)
+    """The generation of the kept facts in the very row the decision was taken on (`decided`), None without a build:
+    the merge executor writes only while exactly these are kept (`merging.policy.Assessment.generation`)."""
 
     def ready(self) -> str | None:
         """The head when the decision found it ready, as `agent_hub.attention.pulls` reads it: nothing is open, or only
@@ -377,22 +445,153 @@ def gates(switches: Switches) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _hold(
+    rules: dict[str, Any],
+    blockers: Sequence[str],
+    repo: str,
+    base: str,
+    row: Sequence[Any],
+    *,
+    now: datetime,
+    classes: bool,
+) -> dict[str, Any] | None:
+    """The condition that holds the head, as every page and the command line name it (`tree.held`), from the same row
+    the decision is on. It is only the name of the first blocker: one that cannot be given is left out, a page then says
+    that the hub has not judged the head (`agent_hub.pulls.review_source.held_by`), and the decision stays."""
+    facts = row[4] if isinstance(row[4], dict) else {}
+    try:
+        details = tree.details_of(facts.get(check_details.KEY))
+        count = row[OPEN_BLOCKERS] if classes else None
+        return tree.held(rules, blockers, base=base, now=now, details=details, count=count)
+    except Exception as error:
+        LOG.warning("evaluation.decide hold repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
+        return None
+
+
+def _for_page[T](what: str, repo: str, number: int, made: Callable[[], T]) -> T | None:
+    """What `made` gives for the page alone, None when it fails: the decision stands without it, so an error is logged
+    by its type and never raised."""
+    try:
+        return made()
+    except Exception as error:
+        LOG.warning("evaluation.decide %s repo=%s number=%s failed: %s", what, repo, number, type(error).__name__)
+        return None
+
+
 def shown_of(
     row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool, records: bool
 ) -> dict[str, Any] | None:
     """The outcomes of the rules on the kept facts of exactly the head although they are too old to decide on
-    (`hubfacts.of_head`), as `tree.stored` keeps them, for the tree of the merge conditions, which shows them with the
+    (`hubfacts.of_head`), as `tree.shown` keeps them, for the tree of the merge conditions, which shows them with the
     time of these facts as being read again. The same assessment as the decision's, whose verdict nobody reads here;
-    None without such facts, and for facts of an older hub the assessment cannot read, which never costs the decision
-    itself."""
-    try:
-        inputs, _origin = engine.inputs_of(row, request, now, classes=classes, records=records, shown=True)
-        return None if inputs.facts is None else tree.stored(assess(inputs), inputs, request.head_sha)
-    except Exception as error:  # shown only: the decision stands without it
-        LOG.warning(
-            "evaluation.decide shown repo=%s number=%s failed: %s", request.repo, request.number, type(error).__name__
-        )
+    None without such facts. Facts of an older hub the assessment cannot read raise, which never costs the decision
+    itself (`_for_page`)."""
+    inputs, _origin = engine.inputs_of(row, request, now, classes=classes, records=records, shown=True)
+    if inputs.facts is None:
         return None
+    return tree.shown(tree.stored(assess(inputs), inputs, request.head_sha, request.base), inputs.facts)
+
+
+Kept = tuple[str | None, Any, datetime | None]
+"""A row of `_KEPT_VIEW`."""
+View = tuple[dict[str, Any] | None, datetime | None]
+"""A view of the page and the time of the facts behind it (`view_of`)."""
+
+
+def _known(kept: Kept, head_sha: str, base: str) -> Mapping[str, Any]:
+    """The stored view of `kept` when it is one of facts of exactly the head and base, else nothing."""
+    _facts_base, stored, stored_at = kept
+    if stored_at is None or not isinstance(stored, Mapping) or "refreshing" not in stored:
+        return {}
+    return stored if (stored.get("head"), stored.get("base")) == (head_sha, base) else {}
+
+
+def view_of(
+    decision: Decision,
+    head_sha: str,
+    base: str,
+    built_at: datetime | None,
+    kept: Kept,
+    *,
+    checks: Sequence[tree.Check] = (),
+) -> View:
+    """The view the page shows of the pull request (`tree.view`, `tree.refreshed`) and the time of the facts behind it
+    (KONZEPT E-101): the decision's own outcomes; else, marked as being read again, those of the newest kept facts of
+    exactly the head and base, or those the stored view of the same head and base still names, for example after a
+    failed build; else, without a time, what the branches alone answer. `built_at` is the time of the kept facts, `kept`
+    the row of `_KEPT_VIEW`, read for a decision without fresh facts only, `checks` the rows of `_EXCUSED`: the view
+    keeps those the passed rule excused, and for the facts of the stored view those that one already names. Whatever
+    the view is, the entries of its reviews are those of the review columns the decision read (`Decision.reviews`), also
+    for a head the hub keeps nothing else of."""
+    found, at = _outcomes_of(decision, head_sha, base, built_at, kept, checks=checks)
+    if decision.reviews is None:
+        return found, at
+    first, second, read_at = decision.reviews
+    view = tree.view(tree.of_branches((), head_sha), base) if found is None else found
+    return tree.reviewed(view, (first, second), read_at), at
+
+
+def _outcomes_of(
+    decision: Decision,
+    head_sha: str,
+    base: str,
+    built_at: datetime | None,
+    kept: Kept,
+    *,
+    checks: Sequence[tree.Check],
+) -> View:
+    """`view_of` without the entries of the reviews."""
+    if decision.shown is not None and not decision.aged:
+        return tree.view(decision.shown, base, tree.excused(decision.shown, checks)), built_at
+    known = _known(kept, head_sha, base)
+    if decision.shown is not None and kept[0] == base:
+        excused = tree.excused(decision.shown, checks)
+        if known and kept[2] == built_at and tree.excuses(decision.shown):
+            excused = tree.before(known).get("excused", excused)
+        return tree.refreshed(tree.view(decision.shown, base, excused)), built_at
+    if known:
+        return tree.refreshed(known), kept[2]
+    if decision.branches is not None:
+        return tree.view(decision.branches, base), None
+    return None, None
+
+
+def _new_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], decision: Decision) -> View:
+    """`view_of` for the decision on `row`, with the reads it needs."""
+    head_sha, base, built_at = str(row[2]), str(row[17]), row[7]
+    keys = {"repo": repo_id, "number": number}
+    kept: Any = (None, None, None)
+    if decision.shown is None or decision.aged:
+        kept = connection.execute(_KEPT_VIEW, keys).fetchone()
+    checks: tuple[tree.Check, ...] = ()
+    if decision.shown is not None and tree.excuses(decision.shown):
+        read = {**keys, "head": head_sha, "built": built_at, "fresh": not decision.aged, "changed": row[9]}
+        checks = tuple(tree.Check(*found) for found in connection.execute(_EXCUSED, read).fetchall())
+    return view_of(decision, head_sha, base, built_at, cast(Kept, kept), checks=checks)
+
+
+def _kept_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], _decision: Decision) -> View:
+    """The stored view of the same head and base with its own time, marked as being read again; what the page keeps when
+    the new one could not be built."""
+    kept = cast(Kept, connection.execute(_KEPT_VIEW, {"repo": repo_id, "number": number}).fetchone())
+    known = _known(kept, str(row[2]), str(row[17]))
+    return (tree.refreshed(known), kept[2]) if known else (None, None)
+
+
+def page_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], decision: Decision) -> View:
+    """The view to store with the decision on `row`: the new one, else the kept one, else none. It is for the page
+    alone, so whatever fails here, also a statement, whose savepoint it ends, neither loses nor changes the decision;
+    the error is logged by its type."""
+
+    def built(make: Callable[[Any, UUID, int, Sequence[Any], Decision], View]) -> View:
+        with connection.transaction():
+            return make(connection, repo_id, number, row, decision)
+
+    for what, make in (("view", _new_view), ("kept view", _kept_view)):
+        found = _for_page(what, str(row[16]), number, partial(built, make))
+        if found is not None:
+            return found
+    return None, None
 
 
 def decision_of(
@@ -426,16 +625,26 @@ def decision_of(
     # the executor's row of the same switches (`engine.row_statement`): its origin, the 15 columns, then the merge
     # blockers at the head (`engine.HEAD_BLOCKERS`) and the review columns as the switches add them
     read = (ORIGIN, *row[:15], *count, *reviews)
+    of_reviews = (*review_columns.words(reviews), format_time(now)) if records else None
     try:
         inputs, _origin = engine.inputs_of(read, request, now, classes=classes, records=records)
         found = assess(inputs)
-        rules = tree.stored(found, inputs, head_sha)
+        rules = tree.stored(found, inputs, head_sha, base)
     except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
         # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
         LOG.warning("evaluation.decide assessment repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
-        return Decision("unknown", None, _blockers((*hub_gates, FAILED)))
+        return Decision("unknown", None, _blockers((*hub_gates, FAILED)), reviews=of_reviews)
     judged = inputs.facts is not None
-    shown = rules if judged else shown_of(read, request, now, classes=classes, records=records)
+
+    def on_facts() -> dict[str, Any] | None:
+        if inputs.facts is not None:
+            return tree.shown(rules, inputs.facts)
+        return shown_of(read, request, now, classes=classes, records=records)
+
+    def on_branches() -> dict[str, Any] | None:
+        named = () if judged else branch_rules(inputs)
+        return tree.of_branches(named, head_sha) if named else None
+
     assessed = found.head_sha if isinstance(found.head_sha, str) and _SHA.fullmatch(found.head_sha) else None
     blockers: tuple[str, ...] = tuple(engine.failing(found))
     verdict = found.verdict if found.verdict in contract.VERDICTS else "unknown"
@@ -446,15 +655,21 @@ def decision_of(
         blockers = (*hub_gates, *blockers)
         verdict = "blocked" if verdict in ("merge", "person") else verdict
     method = found.provenance.get("merge_method") if verdict in ("merge", "person") else None
+    hold = _hold(rules, blockers, repo, base, row, now=now, classes=classes)
+    # a dict of its own: `on_facts` builds `shown` from `rules`, and the view of the page never holds the hold
+    kept = rules if hold is None else {**rules, tree.HOLD: hold}
     return Decision(
         verdict,
         assessed,
         _blockers(blockers),
         method=method if isinstance(method, str) else None,
         stage=found.stage,
-        rules=rules,
+        rules=kept,
         owned=found.provenance.get("from_owner") is True,
-        shown=shown,
+        shown=_for_page("shown", repo, request.number, on_facts),
+        aged=not judged,
+        branches=_for_page("branches", repo, request.number, on_branches),
+        reviews=of_reviews,
     )
 
 
@@ -474,6 +689,8 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     if row is None or row[18] != "open" or not row[19]:
         return None
     decision = decision_of(row, str(row[16]), str(row[17]), now, gates(switches), classes=classes, records=records)
+    # the row lacks the origin the executor's row begins with (`decision_of`)
+    decision = replace(decision, generation=engine.generation_of((ORIGIN, *row)))
     params = (
         repo_id,
         number,
@@ -489,7 +706,8 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     )
     rules = None if decision.rules is None else Jsonb(decision.rules)
     ready = decision.ready()
-    shown = (None, None) if decision.shown is None else (Jsonb(decision.shown), row[7])
+    view, view_at = page_view(connection, repo_id, number, row, decision)
+    shown = (None if view is None else Jsonb(view), view_at)
     if not records:
         connection.execute(_WRITE, (*params, rules, ready, *shown))
         return decision
@@ -512,10 +730,52 @@ def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, 
     return found.verdict if found.stored else SUPERSEDED
 
 
+def end(connection: Any, now: datetime) -> int:
+    """Step 4 in `connection`'s transaction; the number of decisions it ended. A view that says its facts are current is
+    stored as being read again (`tree.refreshed`), so a pull request opened again at the same head never shows old
+    outcomes as current before its next decision; one that is not open shows the form from before (`tree.BEFORE`). A
+    view that cannot be marked is dropped."""
+    ended = connection.execute(_END, (now, ENDED_BATCH)).fetchall()
+    for repo_id, number, view in ended:
+        if view is not None:
+            marked = _for_page("ended view", str(repo_id), number, partial(tree.refreshed, view))
+            connection.execute(_MARK, (None if marked is None else Jsonb(marked), repo_id, number))
+    return len(ended)
+
+
+def review_after_end(connection: Any, repo_id: UUID, number: int, now: datetime) -> bool:
+    """Write what the review columns say now into the view kept of a pull request that is not open any more, in
+    `connection`'s transaction: no decision follows its end, but a review recorded after the merge still changes what
+    its page shows. Whether there was such a view."""
+    row = connection.execute(_ENDED_REVIEWS, (repo_id, number)).fetchone()
+    if row is None:
+        return False
+    view, *columns = row
+    found = tree.reviewed(view, review_columns.words(columns), format_time(now), opened=False)
+    connection.execute(_MARK, (Jsonb(found), repo_id, number))
+    return True
+
+
+def again(repo_id: UUID, number: int) -> None:
+    """After the commit of a review record of the pull request: the next pass begins at once and decides it first
+    (module docstring). Memory only, no statement, so it costs the request that recorded nothing (ADR-1191)."""
+    with _ASKED_LOCK:
+        _ASKED.add((repo_id, number))
+    wake(JOB)
+
+
+def _asked() -> list[tuple[UUID, int]]:
+    """The pull requests `again` named since the last pass, taken."""
+    with _ASKED_LOCK:
+        found = sorted(_ASKED)
+        _ASKED.clear()
+    return found
+
+
 def sweep(context: Any) -> dict[str, int]:
     """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. Every
-    pull request is decided through `decide_switched`."""
-    switches = context.config.features
+    pull request is decided through `decide_switched`, those named by a new review record first (`again`)."""
+    switches, asked = context.config.features, _asked()
     if not switches.enabled(E93_AGENT_DB_AUTHORITY):
         return {}
     now = context.clock()
@@ -524,16 +784,18 @@ def sweep(context: Any) -> dict[str, int]:
     found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
     _after[0] = found[-1] if len(found) == BATCH else FIRST
     counted: dict[str, int] = {}
-    for repo_id, number in found:
+    for repo_id, number in (*asked, *(one for one in found if one not in asked)):
         try:
             with transaction(context.pool) as connection:
                 outcome = decide_switched(connection, repo_id, number, now, switches)
+                if outcome == "not_open" and (repo_id, number) in asked and switches.enabled(RECORDS_DECIDE):
+                    review_after_end(connection, repo_id, number, now)
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome = "failed"
         counted[outcome] = counted.get(outcome, 0) + 1
     with transaction(context.pool) as connection:
-        ended = connection.execute(_END, (now, ENDED_BATCH)).rowcount
+        ended = end(connection, now)
     if ended:
         counted[ENDED] = counted.get(ENDED, 0) + ended
     return counted

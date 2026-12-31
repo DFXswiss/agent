@@ -15,7 +15,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, without_audit_lock
 from agent_hub.capacity import ci_retry
-from agent_hub.cicontrol import jobs, lead, statuses, store
+from agent_hub.cicontrol import STATUSES_JOB, jobs, lead, statuses, store
 from agent_hub.ciplace import jobs as rounds
 from agent_hub.ciplace import store as places
 from agent_hub.crypto.ids import uuid7
@@ -25,7 +25,7 @@ from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
@@ -387,6 +387,8 @@ WAITERS = (
 )
 FULL = {**ROOM, "memory_free_mib": 1000}
 """A device whose free RAM holds no check."""
+NO_ROOM = "no device had room for a 1-core CI VM at "
+NOT_JUDGED = "not judged yet: earlier checks or other work of the hub went first; waits since "
 
 
 def said(scene: Scene, name: str) -> str:
@@ -432,51 +434,82 @@ def test_a_check_no_round_judged_never_says_that_there_is_no_room(
     assert said(scene, first) == f"in the queue for the next round of placements; waits since {since}"
     with lock_held(migrated_db, occupancy.LOCK):
         assert rounds.run(scene.context) == 0
-    assert said(scene, first) == f"no device judged now: other placements of the hub went first; waits since {since}"
-    assert said(scene, second) == f"behind an earlier check of the queue; waits since {since}"
+    assert said(scene, first) == said(scene, second) == NOT_JUDGED + since
     assert rounds.run(scene.context) == 2
     assert said(scene, first) == "queued"
 
 
-def test_a_check_without_room_says_for_each_device_why(scene: Scene) -> None:
-    """Every device of the workgroup is named with its own reason. The reasons are renewed only now and then, since each
-    change is a write to GitHub, and the text names the time they hold for."""
+def test_what_a_round_changes_for_a_waiting_check_wakes_the_writer_at_once(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105: a new reason to wait and the end of the wait reach the check run by an event, not by the interval
+    of the job that writes it."""
+    woken: list[str] = []
+    monkeypatch.setattr(rounds, "wake", woken.append)
+    monkeypatch.setattr(rounds, "STEP_RETRY_SECONDS", 0.05)
+    scene.review()
+    jobs.plan(scene.context)
+    with lock_held(migrated_db, occupancy.LOCK):
+        assert rounds.run(scene.context) == 0
+    assert woken == [STATUSES_JOB]
+    assert rounds.run(scene.context) == 2
+    assert woken == [STATUSES_JOB] * 2
+
+
+def test_why_a_check_waits_is_kept_for_each_device_and_none_of_them_is_public(scene: Scene) -> None:
+    """The hub keeps every device of the workgroup with its own reason and renews them only now and then, since each
+    change is a write to GitHub. The check run is public: it says that none had room and when, nothing of a device."""
     first, other = scene.checkpoints.outbox.device.id, scene.desk.scene.other_device.id
 
-    def round_after(seconds: int) -> str:
+    def round_after(seconds: int) -> tuple[str, dict[str, str]]:
+        """What the check run says and the reason kept for each device."""
         scene.hub.clock.advance(seconds)
         scene.desk.online(scene.checkpoints.outbox.device, FULL)
         rounds.run(scene.context)
-        return said(scene, in_line(scene)[0])
+        name = in_line(scene)[0]
+        [(kept,)] = scene.desk.rows(
+            "SELECT p.waits->'devices' FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+            " WHERE c.name = %s",
+            name,
+        )
+        return said(scene, name), kept
 
-    def line(device: str, reason: str) -> str:
-        return f"- {device[:8]}…{device[-4:]}: {reason}"
-
-    scene.desk.execute("UPDATE hub.device SET placement_paused_at = %s WHERE id = %s", scene.hub.clock(), other)
+    scene.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        scene.hub.clock(),
+        uuid7(),
+        other,
+    )
     scene.review()
     jobs.plan(scene.context)
     asked = f"{scene.hub.clock():%H:%M} UTC"
-    text = round_after(61)
+    text, kept = round_after(61)
     judged = f"{scene.hub.clock():%H:%M} UTC"
-    head, _, below = text.partition("\n\n")
-    assert head == f"no room for a 1-core CI VM on any of 2 devices at {judged}; waits since {asked}"
-    assert set(below.splitlines()) == {line(first, "not enough free memory"), line(other, "closed for new work")}
-    assert said(scene, in_line(scene)[1]).startswith("behind an earlier check of the queue")
-    scene.desk.execute("UPDATE hub.device SET placement_paused_at = NULL WHERE id = %s", other)
+    assert text == f"{NO_ROOM}{judged}; waits since {asked}"
+    assert kept == {first: "memory", other: places.PAUSED}
+    assert said(scene, in_line(scene)[1]) == NOT_JUDGED + asked
+    scene.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = NULL, placement_paused_by = NULL,"
+        " placement_pause_reason = NULL WHERE id = %s",
+        other,
+    )
     scene.desk.offline(scene.desk.scene.other_device)
     writes = len(scene.github.sent)
-    assert round_after(60) == text
+    assert round_after(60) == (text, kept)
     assert len(scene.github.sent) == writes
-    later = round_after(int(places.TOLD_EVERY.total_seconds()))
-    assert line(other, "offline") in later.splitlines()
+    _, kept = round_after(int(places.TOLD_EVERY.total_seconds()))
+    assert kept == {first: "memory", other: places.OFFLINE}
     scene.desk.execute(
         "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
         other,
         bytes(64),
         scene.hub.clock(),
-    )  # no candidate of a workgroup any more, and named all the same
-    last = round_after(int(places.TOLD_EVERY.total_seconds()))
-    assert line(other, "not open to VMs of this workgroup") in last.splitlines()
+    )  # no candidate of a workgroup any more, and kept all the same
+    _, kept = round_after(int(places.TOLD_EVERY.total_seconds()))
+    assert kept == {first: "memory", other: places.OUTSIDE}
+    public = "\n".join(f"{run.title} {run.text}" for run in scene.github.runs.values())
+    assert [device for device in (first, other) if device[:8] in public] == []
 
 
 def test_a_device_that_refuses_a_check_changes_its_words_no_faster_than_a_judgement(scene: Scene) -> None:
@@ -490,7 +523,7 @@ def test_a_device_that_refuses_a_check_changes_its_words_no_faster_than_a_judgem
     scene.desk.online(device, FULL)
     rounds.run(scene.context)
     text = said(scene, first)
-    assert text.startswith("no room for a 1-core CI VM")
+    assert text.startswith(NO_ROOM)
     scene.desk.online(device, ROOM)
     assert rounds.run(scene.context) == 2
     scene.write()
@@ -519,11 +552,12 @@ def test_a_check_behind_a_refused_one_keeps_its_judgement_for_a_while(scene: Sce
     scene.review()
     jobs.plan(scene.context)
     first, second = in_line(scene)
-    scene.hub.clock.advance(61)
+    # the scene's session without a VM reserves its RAM until then
+    scene.hub.clock.advance(diskroom.PENDING_SECONDS + 1)
     scene.desk.online(device, one_check)
     assert rounds.run(scene.context) == 1
     text = said(scene, second)
-    assert text.startswith("no room for a 1-core CI VM")
+    assert text.startswith(NO_ROOM)
     jobs.links(scene.context)
     [order] = scene.orders()
     assert order["check"]["name"] == first
@@ -533,7 +567,7 @@ def test_a_check_behind_a_refused_one_keeps_its_judgement_for_a_while(scene: Sce
     scene.hub.clock.advance(int(places.TOLD_EVERY.total_seconds()))
     scene.desk.online(device, FULL)
     rounds.run(scene.context)
-    assert said(scene, second).startswith("behind an earlier check of the queue")
+    assert said(scene, second).startswith(NOT_JUDGED)
 
 
 @pytest.mark.timing
@@ -593,10 +627,10 @@ def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
     scene.hub.clock.advance(61)
     with lock_held(migrated_db, occupancy.LOCK):
         rounds.run(scene.context)
-        assert said(scene, first).startswith("no room for a 1-core CI VM")
+        assert said(scene, first).startswith(NO_ROOM)
         scene.hub.clock.advance(int(places.KNOWN_FOR.total_seconds()))
         rounds.run(scene.context)
-        assert said(scene, first).startswith("no device judged now")
+        assert said(scene, first).startswith(NOT_JUDGED)
 
 
 def test_a_round_never_passes_over_the_first_of_the_newer_checks(scene: Scene) -> None:

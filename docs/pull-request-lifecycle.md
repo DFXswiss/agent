@@ -356,11 +356,16 @@ No person's click and no separate approval is needed because the requester is an
 An agent asks only when its instructions ask for the merge: the task's instructions stay binding, and an order that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge.
 The classes are tests only, a bug fix with its test, and a feature behind a feature switch that stays off on staging and production (ADR-1276, correction of 2026-12-16).
 A bug fix or a switched feature is declared in the pull request's text (`Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with `Feature flag: <name>`), confirmed by Review 1 and Review 2 of the head (`Auto-merge class confirmed: <class>`) and checked by the hub on mechanical facts only.
+A rules pull request declares no class; the hub merges it on an admin's release of exactly its head ([Rules documents](a38.md#rules-documents)).
 Finished means, on exactly its current head: [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need) without an open merge blocker, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
 Those reviews name exactly that head; every check run and status of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails.
+A pull request that changes a rules document is finished for the merge only when it changes no file that is no rules document and an admin of the repository released exactly that head ([Rules documents](a38.md#rules-documents)); Ready does not wait for the release.
 The one exception to the head they name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the reviews name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
 A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
+Left out as well is a run GitHub concluded `skipped` of a workflow the base branch no longer has: an older branch still starts it ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-31).
+It stays a check when the pull request changes that file itself, when the trusted file names the workflow as required, conditional or light, when a check run or another workflow run in its check suite is not skipped, when the base's workflows, the changed files or the complete lists of the runs do not read, and when the base has the workflow again before the hub finished its reading.
+It also stays one when GitHub's list of the run's jobs does not prove each check run of the suite to be such a job, since a workflow can write a check run into the suite of another.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
 The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when its merge executor refused the merge (GitHub's rules, a stale head, the workgroup's criteria or a person's cancel), and why a finished head cannot be merged.
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
@@ -369,6 +374,7 @@ A person merging a finished pull request by hand is a bug of the hub, not the pr
 The hub merges no release pull request by itself.
 An agent merges the finished one `develop` -> `staging`, and only a person the one into a production branch ([the A38 method](a38.md#ready-and-who-merges)).
 A person still merges every pull request from a fork and every pull request that changes a protected path of ADR-695 §4, this document included.
+An admin who merges a rules pull request themselves has released it by that act.
 On agent.dfx.swiss a person does that through their own GitHub account, without a merge grant and also past an open condition they name (`CONTRIBUTING.md`, "A person's own act", [ADR-3726](platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
 The platform's merge is verified like a
 person's: the pull request is completed once GitHub reports it merged.
@@ -384,6 +390,7 @@ While it is off, the rules above hold as written.
   Every other pull request waits `not_admin`: one of a member, and one no task of the platform created, since the hub then cannot tell whose it is.
   The setting `on`, the working mode `auto_merge` and a class lift nothing of it.
   A person merges such a pull request as before, by a request under a merge grant or through their own GitHub account, or an admin's merge order covers it.
+  The release of a rules pull request lifts it as well, for that pull request and head alone ([Rules documents](a38.md#rules-documents)).
 - **A merge owner's pull request without any further hold** (the owner's decision of 2026-12-28, [ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of that day).
   The organization names the persons whose pull requests the hub merges at once (`agent-platform repo merge-owner`, `GET`/`PUT /v1/orgs/{org}/merge-owners`); a name counts only while its person is an active admin, and the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   Such a pull request is one whose every creating task is such a person's, or, with no creating task, one whose author on GitHub is that person's confirmed account and nobody else's.
@@ -393,6 +400,7 @@ While it is off, the rules above hold as written.
   For it `not_admin`, `not_eligible` and `protected_path` fall away, the built-in list and `auto_merge.protected_paths` alike: a change of `.github/`, of the guard or of the auto-merge code is merged after its reviews and checks like any other.
   So a session of such a task can change the merge gate itself, with only the reviews and the checks in between; the owner accepted that.
   What stays: [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need), green checks, no conflict and no change request, the text, the merge method, the workgroup's criteria and switch, `off`, the draft hold, `waits_for`, `earlier_open`, the freeze, a fork, every release base and a base outside `auto_merge.bases` (a stacked pull request is never merged into its parent's branch).
+  `rules_mixed` and `rules_release` stay as well, for the pull request of a merge owner like for every other ([Rules documents](a38.md#rules-documents)).
   A core pull request with no link to a task the hub decides in its own pass, in the organization's default workgroup; it asks once per head, again only after a refusal whose reason passes and at most three times; why it waits stands in the audit row `pr.merge_held`.
 - **Every finished pull request of an admin.**
   No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
@@ -406,7 +414,8 @@ While it is off, the rules above hold as written.
 - **When the hub merges is a setting** per repository and target branch: which reviews the hub waits for, and where the live value is read, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need) alone.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
-  A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
+  A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`, except a rules pull request an admin of the repository released.
+  No rule releases a pull request that changes a rules document either.
 - **Where Review 2 follows the merge**, the hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
@@ -415,6 +424,10 @@ While it is off, the rules above hold as written.
 - **A wait for a person the hub keeps, or an earlier pull request, holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.
   The wait holds until a person ends it on agent.dfx.swiss; a label on GitHub holds nothing.
   A line `Merge order` that names an earlier pull request (`#N first` or `after #N`) holds until that pull request is no longer open; one closed without a merge holds nothing.
+- **A pull request that changes a rules document waits for its release**, whichever way the hub was asked ([Rules documents](a38.md#rules-documents)).
+  It waits `rules_release` until an admin of the repository releases exactly its head, and a new head needs a new release.
+  With the release the hub merges it once every other condition holds, without a class or a merge order: the release lifts `not_admin` and `not_eligible` for that head and nothing else.
+  One that also changes a file that is no rules document waits `rules_mixed` until it is split.
 - **No merge ends in silence.**
   A refused or failed merge is told to the pull request's task with its reason, and the hub tries again on the next change that can fulfil the condition.
 

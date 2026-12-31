@@ -126,7 +126,7 @@ WAITS: tuple[Wait, ...] = (
             {"hold_read": True, "hold": None if reason == machine.NOT_MERGED else reason},
             kinds=tuple(kind for kind in WANTS if kind != "review_1"),
         )
-        for reason in (*machine.SESSION_HOLDS, machine.NOT_MERGED)
+        for reason in (*machine.JOB_HOLDS, machine.NOT_MERGED)
     ),
     # a running fix holds more than its own kind
     *(

@@ -367,9 +367,10 @@ def test_the_provider_of_the_hub_asks_the_hubs_own_record_of_pending_refreshes(
         with pytest.raises(DfxAppError) as raised:
             client.recover(HEAD, 7)
         assert raised.value.code == "recovery_refused"
-    [(statement, (*asked, since))] = record.asked
+    [(statement, (*asked, since, now))] = record.asked
     assert (statement, asked) == (pending.PENDING, [TENANT, "dfxswiss/agent", HEAD, 7])
-    assert timedelta(0) <= datetime.now(UTC) - pending.SERVES - since < timedelta(minutes=1)
+    assert since == now - pending.SERVES
+    assert timedelta(0) <= datetime.now(UTC) - now < timedelta(minutes=1)
 
 
 def test_the_reader_apps_key_is_never_repurposed(key: rsa.RSAPrivateKey) -> None:

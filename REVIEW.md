@@ -709,7 +709,7 @@ Each of these is a defect of a change:
 - The change lets the frontend, the CLI or another client take GitHub data from anything but the Agent API, or lets the Agent API answer from anything but the Agent database.
 - The change answers a missing, stale or inconsistent fact with a read instead of a synchronization blocker in the database.
 - The change lets a decision or an approval rest on anything but the one persisted decision of the pull request with its head, rule version and every blocker, or leaves open pull requests out of the periodic complete reassessment.
-- The change lets anything but a responsible central executor write to GitHub, lets the merge executor send more than the approved merge command for the exact checked head, or lets it confirm success by a read.
+- The change lets anything but a responsible central executor write to GitHub, lets the merge executor send more than the approved merge command for the exact checked head and, once #4680 is merged, the one merge of the base into exactly that head that #4680 describes, or lets it confirm success by a read.
 - The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.

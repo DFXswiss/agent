@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from agent_doubles.github.repos import Review
-from agent_runner.github import app, automerge, merge, ops
+from agent_runner.github import app, automerge, merge, ops, reach
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.migration_note import MERGE_STEPS, MESSAGE_MAX, merge_refusal
 from agent_runner.github.migration_numbers import Change, Inputs, Released, Series, assess
@@ -378,5 +378,20 @@ def test_github_fails_while_the_check_reads(
             op = await r.ok.gave_up(op)  # GitHub failed: held first (HOT-52)
         assert refused(op) == code
         assert message(op) == text
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_a_merge_in_a_renamed_repository_names_the_rename(store_dsn: str, tmp_path: Path) -> None:
+    """GitHub redirects the former name: the refusal of `reach.renamed`, not a pull request that could not be read."""
+
+    def moved(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(301 if request.method == "GET" else 307, json={"message": "Moved Permanently"})
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(moved))
+        op = await r.run(await r.session(), "github.merge", {"repo": REPO, "number": 1, "head_sha": HEAD})
+        assert (refused(op), message(op)) == ("repo_not_accessible", reach.RENAMED.format(repo=REPO))
 
     run10(store_dsn, MockDouble(), tmp_path, body)

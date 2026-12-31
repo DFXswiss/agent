@@ -17,6 +17,7 @@ import { PageTools, PageToolsSlot } from '../../../src/ui/shell/PageTools';
 import { ORIGIN } from '../../core/account/hub';
 import { address, mount } from '../calm/harness';
 import { makeApp } from '../harness';
+import { resized } from '../resize-observer';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -70,6 +71,9 @@ function press(element: HTMLElement) {
   act(() => (document.activeElement as HTMLElement).blur());
   fireEvent.click(element);
 }
+
+/** The layer an element's class gives it (`z-40`, `z-[35]`); jsdom paints nothing. */
+const layer = (element: HTMLElement) => Number(/(?:^|\s)z-\[?(\d+)/.exec(element.className)![1]);
 
 const FORMS = [
   { form: 'Home', netFree: false, page: 'home.screen' },
@@ -153,6 +157,39 @@ describe('the period of the start page in the header', () => {
     expect(periods()).toBeNull();
   });
 
+  it('lies below a dialog opened from the switcher and above the page and the bottom bar', async () => {
+    const { made, org } = await signedIn(true);
+    open(made, `/o/${org}`);
+    fireEvent.click(await screen.findByTestId('org-switcher.create.open'));
+    const backdrop = (await screen.findByTestId('org-switcher.create')).parentElement!;
+    const place = screen.getByTestId('shell.header.page');
+    // the dialog stands before the place in the document, so on the same layer the place would lie above it
+    expect(backdrop.compareDocumentPosition(place) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(layer(place)).toBeLessThan(layer(backdrop));
+    // the opened choices are inside the place and have its layer
+    expect(layer(place)).toBeGreaterThan(layer(await screen.findByTestId('shell.bottom')));
+    expect(place).toContainElement(screen.getByTestId('home.period.compact'));
+  });
+
+  it.each(FORMS)('keeps an open menu and the focus when $form ends its loading', async ({ netFree, page }) => {
+    const { made, org } = await signedIn(netFree);
+    open(made, `/o/${org}`);
+    await screen.findByTestId(page);
+    // as while another organization loads: its verified log is not there yet
+    const { store } = made.app;
+    const { byId } = store.getState().orgs;
+    const show = (entries: typeof byId) => act(() => store.update('orgs', (orgs) => ({ ...orgs, byId: entries })));
+    show({ ...byId, [org]: { ...byId[org]!, log: null } });
+    expect(screen.queryByTestId('home.org-card')).toBeNull();
+    fireEvent.click(screen.getByTestId('home.period.open'));
+    const menu = screen.getByTestId('home.period.menu');
+    expect(screen.getByTestId('home.period.menu.24h')).toHaveFocus();
+    show(byId);
+    expect(screen.getByTestId('home.org-card')).toBeInTheDocument();
+    expect(screen.getByTestId('home.period.menu')).toBe(menu);
+    expect(screen.getByTestId('home.period.menu.24h')).toHaveFocus();
+  });
+
   // that the charts follow the period is tested with their figures in `../start-net-free.test.tsx`
   it.each(FORMS)('sets the address of $form, and a reload keeps it', async ({ netFree, page }) => {
     const { made, org } = await signedIn(netFree);
@@ -219,13 +256,17 @@ describe('the compact form of the period', () => {
     expect(button()).toHaveTextContent(/^30 Tage$/);
     expect(button()).toHaveAccessibleName('Zeitraum: 30 Tage');
     expect(button()).toHaveAttribute('aria-expanded', 'false');
-    // a touch target on a phone, the height of the switcher from `md`
+    // a touch target below `md`, from there the design's size, as the switcher (06-web.md section 12.3a)
     expect(button()).toHaveClass('h-11', 'min-w-11', 'md:h-9');
     expect(menu()).toBeNull();
+    // it names no ranges that are not there
+    expect(button()).not.toHaveAttribute('aria-controls');
     fireEvent.click(button());
     expect(button()).toHaveAttribute('aria-expanded', 'true');
     expect(menu()).toHaveAttribute('id', button().getAttribute('aria-controls'));
     const group = within(menu()!).getByRole('radiogroup', { name: 'Zeitraum' });
+    // a radio group is none of the popups `aria-haspopup` can name
+    expect(button()).not.toHaveAttribute('aria-haspopup');
     expect(group).toHaveClass('flex-col');
     // side by side the ranges stand closer where the place is just wide enough, never below a touch target
     expect(screen.getByTestId('home.period.30d')).toHaveClass(
@@ -241,6 +282,53 @@ describe('the compact form of the period', () => {
     expect(screen.getByTestId('home.period.menu.30d')).toHaveFocus();
     fireEvent.click(button());
     expect(menu()).toBeNull();
+    expect(button()).not.toHaveAttribute('aria-controls');
+  });
+
+  /** The width shows the segmented control instead of the button, or the button again; jsdom has no container query. */
+  const widen = (wide: boolean) => {
+    screen.getByTestId('home.period.compact').style.display = wide ? 'none' : '';
+  };
+
+  it('closes when the width changes the form, and the focus goes to the other form, there and back', () => {
+    mount(<Period />, 'en', '/page?range=7d');
+    fireEvent.click(button());
+    // a width that leaves the form leaves the menu
+    act(resized);
+    expect(screen.getByTestId('home.period.menu.7d')).toHaveFocus();
+    widen(true);
+    act(resized);
+    expect(menu()).toBeNull();
+    expect(screen.getByTestId('home.period.7d')).toHaveFocus();
+    widen(false);
+    act(resized);
+    expect(menu()).toBeNull();
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    expect(button()).toHaveFocus();
+  });
+
+  it('finds the focus again that the browser took from the form that went', () => {
+    mount(<Period />);
+    fireEvent.click(button());
+    widen(true);
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
+    act(resized);
+    expect(menu()).toBeNull();
+    expect(screen.getByTestId('home.period.24h')).toHaveFocus();
+  });
+
+  it('takes no focus when the form changes while the focus is elsewhere', () => {
+    mount(<Period />);
+    act(() => button().focus());
+    act(() => button().blur());
+    widen(true);
+    act(resized);
+    expect(document.body).toHaveFocus();
+    act(() => screen.getByTestId('after').focus());
+    widen(false);
+    act(resized);
+    expect(screen.getByTestId('after')).toHaveFocus();
   });
 
   it('chooses with the arrow keys, and Escape closes it with the focus back on the button', () => {

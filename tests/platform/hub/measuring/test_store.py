@@ -124,9 +124,9 @@ def test_a_run_goes_from_its_start_to_its_pull_request(writer: psycopg.Connectio
     ]
     assert store.finished(writer, enter, [], NOW)
     assert state(writer, run_id) == ("publishing", None)
-    assert store.published(writer, run_id, "b" * 40, 7, NOW)
+    assert store.published(writer, run_id, "b" * 40, 7, NOW, text="a text", again=NOW)
     assert state(writer, run_id) == ("done", None)
-    assert not store.published(writer, run_id, "c" * 40, 8, NOW)
+    assert not store.published(writer, run_id, "c" * 40, 8, NOW, text="a text", again=NOW)
     # GET /v1/orgs is missing: its VM ended without it, so it was not finished
     assert reports(writer) == [("GET /v1/me", "pass"), ("hub/pulls", "fail"), ("hub/tasks", "pass")]
 
@@ -445,7 +445,7 @@ def test_a_run_whose_pull_request_is_being_written_cannot_be_stopped(
     assert state(writer, run_id) == ("publishing", None)
     with pytest.raises(store.Publishing):
         stop(writer, run_id)
-    assert store.published(writer, run_id, "b" * 40, 7, NOW)
+    assert store.published(writer, run_id, "b" * 40, 7, NOW, text="a text", again=NOW)
     assert stop(writer, run_id) is None
 
 

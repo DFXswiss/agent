@@ -43,7 +43,8 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   account (`PUT /v1/me/github-account`, ADR-3726), kept in `hub.github_account` with every change in
   `hub.row_history`; and the pull request a person asks the hub to read for an act of their own
   (`POST /v1/orgs/{org}/person-pulls`, ADR-3819), kept with what was read in `hub.person_pull` in the same way, whose
-  later `GET` and act write their own rows;
+  later `GET` and act write their own rows; and the figures of named tasks a reader of a workgroup asks for
+  (`POST /v1/workgroups/{wg}/coordinator-figures`), kept with who asked and the answer in `hub.coordinator_figures`;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
   section 5); a row of its own would add nothing but a trace of the sender;
 * it is a GitHub webhook delivery: `POST /v1/github/webhooks` stores the verified delivery's routed fields in
@@ -97,6 +98,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   kept in `hub.row_history`), and every work VM reports every 30 seconds, so
   an audit row each would only repeat that table. Their write log rows wait for their place in the chain while another
   transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits;
+* it is a report of a registered operations source: `POST /v1/ops/reports` (ADR-4755) overwrites the one row of its
+  source and kind in `hub.ops_report`, whose replaced values stay in `hub.row_history`, and a host reports every
+  minute, so an audit row each would only repeat that table;
 * it is the start or the end of a VM of a measuring run on its device (ADR-2852, `agent_hub.measuring`): `POST
   /v1/device/measuring-jobs/{id}/start` and `.../end` are kept in `hub.measuring_job` and `hub.measuring_row`
   (their own record, never deleted, every change in `hub.row_history`), and a night has hundreds
@@ -149,9 +153,11 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/requests/{id}/person-act"),
         ("PUT", "/v1/me/github-account"),
         ("POST", "/v1/orgs/{org}/person-pulls"),
+        ("POST", "/v1/workgroups/{wg}/coordinator-figures"),
         ("POST", "/v1/telemetry/ui"),
         ("POST", "/v1/github/webhooks"),
         ("POST", "/v1/device/github-budgets"),
+        ("POST", "/v1/ops/reports"),
         ("POST", "/v1/me/host/poll"),
         ("POST", "/v1/me/pr-involvement"),
         ("POST", "/v1/workgroups/{wg}/logs/search"),

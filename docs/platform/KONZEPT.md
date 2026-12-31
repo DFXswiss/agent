@@ -2425,6 +2425,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Supplement of 2026-12-28:** Every merge this entry leaves to a person is possible on agent.dfx.swiss as well ([E-102](#e-102), [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
   The person merges there through their own GitHub account, without a merge grant and past every open condition they name; GitHub judges the right.
   What the hub merges by itself or for an agent keeps every condition above.
+- **Supplement of 2026-12-31:** A pull request that changes a rules document changes no file that is no rules document and needs an admin's release of exactly its head, whichever way above would merge it ([E-108](#e-108)).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -3317,7 +3318,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
-- **Umsetzung:** gebaut bis auf die Wahl des Abos nach der Regel vom 2026-12-31 ([Offene Abweichungen](#d-offen)) – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
+- **Umsetzung:** gebaut – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
   Der Hub entscheidet (`agent_hub/models/access.py`), der Runner führt aus und prüft
   (`agent_runner/model/ordered.py`), der Architekturtest `tests/platform/test_runner_decides_nothing.py` hält die
   Wahl aus `src/agent_runner` heraus, und die Session nennt im Web und im Agent-Werkzeug den Grund mit der Zahl
@@ -4891,6 +4892,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Where the built state differs stands under [Offene Abweichungen](#d-offen).
   A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
 
+<a id="e-108"></a>
+
+### E-108 – Rules documents change only in a pull request of their own, which an admin releases
+
+- **Datum:** 2026-12-31
+- **Rule**, for every repository:
+  1. **What they are.**
+     The rules documents of a repository are exactly every file in its top-level directory `rules/`, `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
+     They hold requirements that must be kept, and no documentation.
+  2. **Their place.**
+     `rules/README.md` is the index with the kinds of unit and every file, and `rules/<kind>/<address>.md` holds the requirements of one unit under the address known from outside.
+     Each repository names its own kinds; the frame is the same everywhere.
+  3. **No mixed pull request.**
+     A pull request never changes rules documents together with files that are no rules documents.
+  4. **One release per pull request.**
+     Every pull request that changes a rules document needs the explicit release of an admin of the repository for exactly that pull request.
+     The admin may give it through an AI agent, which passes it to the hub, and the hub accepts it and merges.
+  5. **No general release.**
+     No setting, grant or release of a task, a repository, a base or a period covers such a pull request.
+- **Decided with it:**
+  - The release names the exact head, and every later push ends it, also one that only takes the base branch in, because a merge is made for exactly the checked head and a release states what the admin saw.
+  - It is a condition of the merge alone, and no review gives it.
+  - With it the hub merges the pull request once every other condition holds, without an auto-merge class or a merge order.
+    For that pull request and head it lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: both reviews and the checks hold as for every pull request.
+  - An admin who merges exactly that pull request themselves has released it by that act.
+  - The release pull requests of the release automation are exempt, because each of their commits came through a pull request of its own.
+  - Neither the rule nor its enforcement has a feature switch.
+- **Bezug:** Narrows [E-60](#e-60): no way on which the hub merges, by itself, for a merge owner, under a merge order, a grant or a setting, replaces this release.
+  Keeps [E-102](#e-102): a person's own act on GitHub or on the platform stays as GitHub allows it.
+  Keeps [E-91](#e-91): a locally connected agent and the hosted orchestrator pass a release on alike.
+- **Umsetzung:** built – the hub enforces both parts for every repository it handles (pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -4937,7 +4970,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut:** «messzeilen sind csv dateien, csv datein zählen nicht als änderung / auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
   - **Umsetzung:** [ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
-  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
+  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, dessen Stand je Umgebung `src/agent_hub/features.json` nennt (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
   Ein Head ohne jeden Check gilt nie als grün: Ready verweigert dann `no_checks`, der Hub setzt weder Ready noch merged er, und eine Person setzt Ready und merged wie bisher (#2549).
   Den Merge baut #2558 hinter demselben Schalter und nur mit `merge_executor`: der eine Merge-Executor merged solche Pull Requests nach der Regel und den Bedingungen der Kern-Repositories (`assess.assess`, mit `Conditions.self_merge` von #2550), nie in eine Release-Basis.
@@ -5238,9 +5271,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
-- Regel / Stelle: [E-73](#e-73) Wahl des Abos
-  - Gebauter Stand heute: Der Hub vergleicht nur das freie Kontingent; die Zahl der Sessions entscheidet erst bei Gleichstand (`agent_hub.models.access.order_key`), und mehrere Kommentare im Code wiederholen die frühere Regel.
-  - Schließt: der Code-PR zur Regel vom 2026-12-31, erste Fassung in Pull Request #4726
 - Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
@@ -5254,6 +5284,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-105](#e-105) Events in under one second
   - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
+    Since pull request #4657 the commit of a stored delivery wakes `webhooks.relay` by a database notification, and its pass every second is only the safety net (ADR-4518 section 2); `pulls.read` is unchanged.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.

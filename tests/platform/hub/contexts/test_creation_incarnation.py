@@ -361,6 +361,61 @@ def test_a_creation_the_hub_cannot_compare_yet_counts_by_its_times_and_keeps_its
     assert exempt(checkpoints, repo_id, owner) == NOBODY  # the mirror's ID contradicts the row's, whatever the times
 
 
+@pytest.mark.parametrize(
+    ("given", "mirrored", "expected"),
+    [(OLD_PULL, True, NOBODY), (OLD_PULL, False, NOBODY), (None, True, OWNERS)],
+    ids=["with-id-the-new-one-mirrored", "with-id-only-the-old-one-mirrored", "no-id-the-gap"],
+)
+def test_a_creation_whose_end_and_row_both_arrive_late(
+    checkpoints: Checkpoints,
+    ops: Ops,
+    core_org: CoreOrg,
+    *,
+    given: int | None,
+    mirrored: bool,
+    expected: tuple[bool, ...],
+) -> None:
+    """The owner's task created old #544 three hours ago, which the mirror holds, and its device went offline before it
+    reported the end of the operation; the repository was replaced under the same name and somebody else opened new
+    #544 an hour ago; now the hub receives the end and then the involvement row. With the old pull request's ID the
+    creation is not proven, whether the mirror holds new #544 already (the IDs differ) or only old #544 (the mirror
+    holds the row's ID as a pull request GitHub created at another time). Without an ID only the times decide, and the
+    end the hub received after new #544 existed is taken for its creation: the gap ADR-695 names (addendum of
+    2026-12-31), pinned here so that it never grows unnoticed."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    incarnation(ops, repo_id, OLD_REPO, OLD_PULL, ops.hub.clock() - 3 * HOUR)
+    core_org(ops.scene.org)
+    incarnation(ops, repo_id, NEW_REPO, NEW_PULL if mirrored else None, ops.hub.clock() - HOUR)
+    created = done(ops, session, "github.create_pull_request")  # the end the hub receives now
+    assert involve(ops, session, created, "created", pull=pull(given)) == (200, {"replayed": False})
+    assert ops.desk.rows(
+        "SELECT ct.at = o.finished_at, ct.at > p.created_at FROM hub.core_pull_task ct JOIN hub.operation o"
+        " ON o.id = ct.operation_id JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+        " WHERE ct.id = %s",
+        created,
+    ) == [(True, True)]
+    assert exempt(checkpoints, repo_id, owner) == expected
+
+
+def test_an_equal_id_proves_the_creation_whatever_the_times(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
+) -> None:
+    """The creation names the ID of the present #544, which the mirror holds with the reader's creation time; the hub
+    received the end an hour before GitHub's creation time, which the times alone would never take for its creation
+    (clocks further apart than `admins.CREATION_SKEW`). The ID wins: all three exemptions hold."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(NEW_PULL)) == (200, {"replayed": False})
+    incarnation(ops, repo_id, NEW_REPO, NEW_PULL, ops.hub.clock() + HOUR)
+    assert ops.desk.rows(
+        "SELECT ct.at < p.created_at - " + admins.CREATION_SKEW + " FROM hub.core_pull_task ct JOIN hub.core_pull p"
+        " ON p.repo_id = ct.repo_id AND p.number = ct.number WHERE ct.id = %s",
+        created,
+    ) == [(True,)]
+    assert exempt(checkpoints, repo_id, owner) == OWNERS
+
+
 def test_only_a_creation_or_adoption_names_the_id(checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg) -> None:
     """`pull.id` belongs to the row of a creation or adoption; any other role that names it is refused at its pointer,
     and an adoption keeps it like a creation."""

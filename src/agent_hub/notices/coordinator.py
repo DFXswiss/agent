@@ -19,7 +19,9 @@
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);
   `held` and `refused` change nothing - the jobs stay listed. When none of them is a job of the task's newest or of
   another open pull request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, it is
-  `404 not_found`; one that is no job any more beside others that are changes nothing. A
+  `404 not_found`; one that is no job any more beside others that are changes nothing. When the hub cannot read the
+  state of any job reported (`agent_hub.coordinator.failing`), `delivered` answers `503` as for a held row, so it is
+  reported again until the state is readable or given up. A
   repeated `delivered` of jobs whose `delivered_at` the read already finds set is answered from that read,
   unchanged, without locking the mode's row: the lock made the repetition a write transaction with a durable commit of
   its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set one stays set).
@@ -47,6 +49,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
+from agent_hub.coordinator.failing import FAILED, readable
 from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated, rows_job
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
@@ -88,10 +91,12 @@ _LISTED = (
 
 
 def _states(value: dict[str, Any]) -> list[State]:
-    """The states of the driver state: the task's newest pull request's, then those of its other open ones."""
-    own = {key: item for key, item in value.items() if key != store.OTHERS}
-    found = [State.of(own)] if own else []
-    return found + [State.of(item) for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
+    """The states of the driver state: the task's newest pull request's, then those of its other open ones; one the
+    machine cannot read holds no job a session could get, and stops no other (`failing`)."""
+    own = {key: item for key, item in value.items() if key not in (store.OTHERS, FAILED)}
+    kept = [own] if own else []
+    kept += [item for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
+    return [state for item in kept if (state := readable(item)) is not None]
 
 
 def listed(
@@ -212,6 +217,8 @@ def outcome(
         unchanged()
         return {"state": "open"}
     orders = [state.order for state in _states(row[1]) if state.order is not None and state.order.id in covers]
+    if not orders:
+        raise busy()  # the state of the only job reported cannot be read (`failing`), so the report cannot be kept yet
     if all(order.delivered_at is not None for order in orders):
         unchanged()  # a repeated report, answered from the read without a row lock (module docstring)
         return {"state": "delivered"}

@@ -13,10 +13,11 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import vm_size
 from agent_hub.billing import credit
 from agent_hub.ciplace import store as ciplace
 from agent_hub.device.features import RUN_PLACED, WORK_PLACED
-from agent_hub.measuring import place, plan, precedence, repositories
+from agent_hub.measuring import place, plan, precedence, repositories, rules
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace import test_routes as checks
 from tests.platform.hub.device.support import Fleet
@@ -33,6 +34,7 @@ from tests.platform.hub.measuring.test_place import (
     later,
     line,
     listed,
+    of_another,
     online,
     placed,
     run_of,
@@ -43,6 +45,8 @@ from tests.platform.hub.measuring.test_place import (
 from tests.platform.hub.orgs.support import Actor, World, new_id
 
 BOTH = {"S", "R"}
+ALL_THE_TIME = timedelta(hours=1)
+"""How long a start waits that has to outlast a test which advances the clock."""
 
 
 @pytest.fixture
@@ -128,8 +132,8 @@ def running(scene: Moves, state: str = "executing") -> str:
 
 
 def night(scene: Moves) -> list[Actor]:
-    """A run of 1,166 rows in 276 VMs under the setting of production, and the four devices it may use: two that hold
-    VMs already and two that hold none, where a VM of 8 cores leaves the free share."""
+    """A run of 1,166 rows in 276 VMs under the setting of production, and four invented devices it may use: two that
+    hold VMs already and two that hold none, where a VM of 8 cores leaves the free share."""
     devices = [scene.short, scene.room, further(scene), further(scene)]
     scene.desk.execute(
         "UPDATE hub.device SET features = %s::text[]", [place.FEATURE, ciplace.FEATURE, RUN_PLACED, WORK_PLACED]
@@ -155,23 +159,102 @@ def test_a_night_goes_on_while_a_check_and_a_test_run_wait_for_every_device(scen
     """The working day of 2026-12-31: something waited at every pass, so the run of the night got no VM for hours."""
     devices = night(scene)
     requested(scene, cpus=8)
-    started(scene, "run", cpus=8)
+    started(scene, "run", cpus=8, expires_at=scene.now() + ALL_THE_TIME)
     for number in range(1, 6):
         assert (placed(scene), placed(scene)) == (4, 0)  # the share, whatever waits, and never more
         finish(scene, *devices)
         assert scene.desk.rows("SELECT count(*) FROM hub.measuring_job WHERE state = 'done'") == [(4 * number,)]
+        assert placed(scene) == 0  # what waits has the devices first
+        later(scene, place.FREED)
+        online(scene)
+        empty(scene, *devices[2:])
 
 
 def test_a_run_reaches_its_end_while_a_test_run_waits_all_the_time(scene: Moves) -> None:
     run_of(scene, vm(4, UNIT), vm(2, OTHER))
-    started(scene, "run")
+    started(scene, "run", expires_at=scene.now() + ALL_THE_TIME)
     for count in (2, 1, 0):  # the two that measure, the one that enters the results, nothing more
+        later(scene, place.FREED)
+        online(scene)
         assert (held(scene), placed(scene)) == (BOTH, count)
         for device in (scene.short, scene.room):
             for job in listed(scene, device):
                 rows = [line((row["list"], row["entry"])) for row in start(scene, device, job)["rows"]]
                 assert end(scene, device, job, rows=rows)
     assert scene.desk.rows("SELECT state FROM hub.measuring_run") == [("publishing",)]
+
+
+def one_host(scene: Moves) -> Actor:
+    """Only `R` hosts measuring VMs; the device itself."""
+    without = "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s"
+    scene.desk.execute(without, place.FEATURE, scene.short.id)
+    return scene.room
+
+
+def after(scene: Moves, by: timedelta) -> int:
+    """How many VMs a pass places when this time has passed and both devices are still online with room."""
+    later(scene, by)
+    online(scene)
+    return placed(scene)
+
+
+def test_the_vms_of_an_awaited_device_leave_it_together(scene: Moves) -> None:
+    """A check that needs the whole device waits all the time. The two VMs there end one after the other: none takes the
+    place of the first, and after the second the device stays free for `FREED`, so the check can take it."""
+    device = one_host(scene)
+    run_of(scene, *vms(8, 2))
+    assert placed(scene) == 2
+    first, second = listed(scene, device)
+    assert None not in [start(scene, device, job) for job in (first, second)]
+    requested(scene, cpus=vm_size.CLASSES["M6"].cpus[-1])
+    assert held(scene) == {"R"}
+    assert end(scene, device, first)
+    assert placed(scene) == 0
+    assert after(scene, timedelta(minutes=5)) == 0  # however long the second one stays
+    assert end(scene, device, second)
+    assert placed(scene) == 0
+    assert after(scene, place.FREED - timedelta(seconds=1)) == 0
+    assert after(scene, timedelta(seconds=1)) == 1
+    assert (placed(scene), after(scene, place.FREED)) == (0, 0)  # nothing joins it
+
+
+def test_the_vm_of_another_organization_leaves_an_awaited_device_free_as_well(scene: Moves) -> None:
+    device = one_host(scene)
+    run_of(scene, *vms(8, 2))
+    assert placed(scene) == 2
+    found = listed(scene, device)
+    assert None not in [start(scene, device, job) for job in found]
+    requested(scene)
+    of_another(scene)
+    assert [end(scene, device, job) for job in found] == [True, True]
+    assert placed(scene) == 0
+    assert after(scene, place.FREED) == 1
+
+
+def test_a_vm_that_lived_as_long_as_one_may_leaves_the_device_free_as_well(scene: Moves) -> None:
+    device = one_host(scene)
+    in_all(scene, 1)
+    run_of(scene, *vms(2, 2))
+    assert placed(scene) == 1
+    [job] = listed(scene, device)
+    assert start(scene, device, job) is not None
+    later(scene, rules.SILENT - timedelta(seconds=1))
+    online(scene)
+    assert end(scene, device, job)
+    requested(scene)
+    assert after(scene, place.FREED - timedelta(seconds=1)) == 0
+    assert after(scene, timedelta(seconds=1)) == 1
+
+
+def test_a_device_nothing_waits_for_is_refilled_at_once(scene: Moves) -> None:
+    """Also two at a time, while the VM of a check waits for `S`, which gets one VM of the share and no second one."""
+    run_of(scene, *vms(8, 2))
+    started(scene, "ci")
+    assert (held(scene), placed(scene)) == ({"S"}, 3)
+    assert [len(listed(scene, device)) for device in (scene.short, scene.room)] == [1, 2]
+    finish(scene, scene.room)
+    assert (placed(scene), placed(scene)) == (2, 0)
+    assert [len(listed(scene, device)) for device in (scene.short, scene.room)] == [1, 2]
 
 
 def in_all(scene: Moves, total: int) -> None:
@@ -280,12 +363,16 @@ def test_the_vm_of_a_check_holds_its_own_device_alone(scene: Moves) -> None:
 
 
 def test_a_test_run_is_placed_before_the_next_measuring_vm(scene: Moves) -> None:
-    """The VMs that run stay; beyond the guaranteed share none follows them until the test run has its VM."""
+    """The VMs that run stay; none follows them for `FREED`, and beyond the guaranteed share none until the test run has
+    its VM."""
     in_all(scene, 4)
     run_of(scene, *vms(8, 1))
     assert placed(scene) == 4
     ticket = started(scene, "run")
     finish(scene, scene.short, scene.room)
+    assert (held(scene), placed(scene)) == (BOTH, 0)
+    later(scene, place.FREED)
+    online(scene)
     assert (held(scene), placed(scene), placed(scene)) == (BOTH, 2, 0)
     scene.desk.execute("UPDATE hub.work_start SET reason = NULL, target = %s WHERE ticket = %s", scene.room.id, ticket)
     assert (held(scene), placed(scene)) == (set(), 2)

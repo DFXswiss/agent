@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Iterator
 from datetime import timedelta
@@ -26,7 +27,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, handoff, jobs, leftovers, metrics, reader, store, sync
+from agent_hub.pulls import core_repos, derive, handoff, jobs, leftovers, locks, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -401,6 +402,26 @@ def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryP
     assert ("class", "draft", "conflict", "reconcile") in scene.changes(12)
 
 
+@pytest.mark.parametrize(
+    ("held", "left"), [("", "platform-pr-check"), (derive.apart(2), derive.apart(2))], ids=["no workflow", "apart"]
+)
+def test_the_reader_keeps_one_row_of_a_run_a_delivery_stored(scene: Scene, held: str, left: str) -> None:
+    """Review 1 of #4628: it wrote a second row under the workflow it read, and no delivery ended both. A run a delivery
+    kept apart stays so, since the reader does not see what its App contradicts."""
+    scene.run()
+    scene.writer.execute(
+        "UPDATE hub.core_check SET workflow = %s, status = 'in_progress', conclusion = NULL WHERE head_sha = %s"
+        " AND kind = 'check_run'",
+        (held, HEAD),
+    )
+    scene.github.repos[NAME].pulls[11].updated = "2026-11-21T12:01:00Z"
+    scene.run(60)
+    assert scene.writer.execute(
+        "SELECT workflow, name, conclusion, github_id FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'",
+        (HEAD,),
+    ).fetchall() == [(left, "test", "success", 2)]
+
+
 def push_of_develop(before: str, after: str) -> dict[str, Any]:
     """GitHub's delivery of a push to `develop` in the fields the hand-off reads."""
     named = {"ref": "refs/heads/develop", "before": before, "after": after, "forced": False}
@@ -450,6 +471,409 @@ def test_a_delivery_that_comes_after_the_reconciliation_outdates_once_more(scene
         assert moved == [11, 12]
         assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'") == (R_SHA,)
     assert scene.pull(11, "mergeable_current") == (False,)
+
+
+NEXT = "release/next"
+"""A base the hub does not list."""
+
+
+def push_to(branch: str, before: str, after: str, *, forced: bool = False) -> dict[str, Any]:
+    return {**push_of_develop(before, after), "ref": f"refs/heads/{branch}", "forced": forced}
+
+
+def hand(scene: Scene, *payloads: dict[str, Any]) -> None:
+    """Hand the pushes over as the relay does, each in its transaction; what they queue is left out, so a test sees the
+    reader's own retry."""
+    for seq, payload in enumerate(payloads, start=1):
+        with scene.writer.transaction():
+            assert handoff.hand_off_safely(scene.writer, "push", payload, seq, scene.clock())
+
+
+def overtaken(scene: Scene, monkeypatch: pytest.MonkeyPatch, number: int, *payloads: dict[str, Any]) -> None:
+    """Read the pull request once; the pushes come after GitHub computed its answer and before the hub has it."""
+    answer = scene.github._pull
+
+    def late(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(repo, variables)
+        hand(scene, *payloads)
+        return found
+
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, number), "pull_request")
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "_pull", late)
+        count = len(scene.github.queries)
+        scene.run(3)
+    assert scene.operations()[count:] == ["pull"]
+
+
+STATE = "mergeable, mergeable_current, mergeable_pending_since IS NOT NULL"
+
+
+@pytest.mark.parametrize(("answered", "kept"), [("MERGEABLE", "clean"), ("CONFLICTING", "conflict")])
+@pytest.mark.parametrize(
+    "pushes",
+    [
+        (push_to("develop", D_SHA, R_SHA),),
+        (push_to("develop", D_SHA, R_SHA), push_to("develop", R_SHA, D_SHA, forced=True)),
+        (push_to(NEXT, D_SHA, R_SHA),),
+    ],
+    ids=["a listed base", "a listed base moved and forced back", "an unlisted base"],
+)
+@pytest.mark.parametrize("current", [True, False], ids=["current before", "not current before"])
+def test_an_answer_the_base_moved_under_is_no_current_merge_state(
+    scene: Scene,
+    monkeypatch: pytest.MonkeyPatch,
+    pushes: tuple[dict[str, Any], ...],
+    answered: str,
+    kept: str,
+    *,
+    current: bool,
+) -> None:
+    """Review 2 of #4601: the push invalidated the merge state while GitHub's answer, computed for the tip before, was
+    under way, and the write made it current again; its readers then name the listed tip as its base. Now the answer is
+    kept out, and the read is asked again; that one began after the move and is written."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.base = pushes[0]["ref"].removeprefix("refs/heads/")
+    scene.run()
+    scene.run(3)  # a pull request into an unlisted base the hub did not know is read twice
+    assert scene.pull(11, STATE) == ("clean", True, False)
+    if not current:
+        hand(scene, push_to(pull.base, S_SHA, D_SHA))
+    pull.mergeable = answered
+    overtaken(scene, monkeypatch, 11, *pushes)
+    assert scene.pull(11, f"{STATE}, merge_ready") == ("clean", False, True, False)
+    count = len(scene.github.queries)
+    scene.run(4)
+    assert scene.operations()[count:] == ["pull"]
+    assert scene.pull(11, STATE) == (kept, True, False)
+
+
+def test_a_push_to_another_branch_leaves_an_answer_under_way_current(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene.run()
+    scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
+    overtaken(scene, monkeypatch, 11, push_to("staging", S_SHA, R_SHA))
+    assert scene.pull(11, STATE) == ("conflict", True, False)
+
+
+def test_the_first_read_of_a_pull_request_into_an_unlisted_base_is_asked_again(scene: Scene) -> None:
+    """A push to a base the hub does not list leaves its trace on the pull requests into it alone, so the first read of
+    an unknown one could not tell; the second one can."""
+    scene.github.repos[NAME].pulls[11].base = NEXT
+    scene.run()
+    assert scene.pull(11, STATE) == (None, False, True)
+    scene.run(3)
+    assert scene.pull(11, STATE) == ("clean", True, False)
+
+
+# --- the lock order of the writers of a repository's heads (`agent_hub.pulls.locks`) --------------------------------
+
+
+def beside(
+    db: HubDatabase,
+    scene: Scene,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    after: tuple[str, str | int | None],
+    work: Any,
+    seconds: float = 60,
+) -> set[UUID]:
+    """Run the reader's next pass, a reconciliation unless `seconds` says a shorter time, and in the middle of its first
+    transaction another writer beside it: once the store's function `after` (for that branch or pull request) returned,
+    `work` starts on a connection of its own, and the reader goes on when it ended or waits for a lock. An error of
+    either one, such as PostgreSQL's `DeadlockDetected`, is raised."""
+    name, which = after
+    write = getattr(store, name)
+    ended: list[BaseException | None] = []
+    threads: list[threading.Thread] = []
+    pid: list[int] = []
+
+    def other() -> None:
+        try:
+            with db.connect(db.writer_role, autocommit=True) as connection:
+                pid.append(connection.info.backend_pid)
+                with connection.transaction():
+                    work(connection)
+            ended.append(None)
+        except BaseException as error:
+            ended.append(error)
+
+    def settled() -> bool:
+        if ended:
+            return True
+        return bool(pid) and bool(scene.one("SELECT cardinality(pg_catalog.pg_blocking_pids(%s))", pid[0])[0])
+
+    def wrote(connection: Any, repo: Any, *args: Any, **more: Any) -> Any:
+        found = write(connection, repo, *args, **more)
+        if not threads and repo.full_name == NAME and (which is None or getattr(args[0], "name", args[0]) == which):
+            threads.append(threading.Thread(target=other, daemon=True))
+            threads[0].start()
+            deadline = time.monotonic() + 20
+            while not settled():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        return found
+
+    monkeypatch.setattr(store, name, wrote)
+    changed = scene.run(seconds)
+    [thread] = threads
+    thread.join(20)
+    assert ended == [None]
+    return changed
+
+
+ORDER = (
+    "core_check_head:",
+    r"UPDATE hub\.core_repo\b|FROM hub\.core_repo\b.*FOR (NO KEY )?UPDATE",
+    "core_heads:",
+    "core_pull_claimed:|core_pull_title_lock",
+    r"(UPDATE|INSERT INTO|DELETE FROM) hub\.core_(pull|branch|check)\b"
+    r"|FROM hub\.core_(pull|branch|check)\b.*FOR (NO KEY )?UPDATE",
+)
+"""The statements that take each step of the order of `agent_hub.pulls.locks`: 0 the commits, 1 the row of the
+repository, 2 the heads, 3 the claims, 4 the rows."""
+
+
+def test_every_writer_of_the_heads_takes_its_locks_in_one_order(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The order of `agent_hub.pulls.locks` on every path that takes the lock of the heads, read from the statements of
+    each transaction: no commit is locked after a later step, and no later step comes before an earlier one."""
+    scene.run()
+    scene.run(5)
+    taken: dict[str, dict[tuple[int, str], None]] = {}
+    execute: Any = psycopg.Connection.execute
+
+    def recorded(self: Any, query: Any, params: Any = None, **more: Any) -> Any:
+        step = next((step for step, found in enumerate(ORDER) if re.search(found, str(query), re.DOTALL)), None)
+        if step is not None:
+            own = "SELECT virtualtransaction FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'virtualxid'"
+            transaction = execute(self, own).fetchone()[0]
+            taken.setdefault(transaction, {})[(step, str(params) if step == 0 else "")] = None
+        return execute(self, query, params, **more)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", recorded)
+
+    def steps(work: Any) -> set[tuple[int, ...]]:
+        taken.clear()
+        work()
+        found = [[step for step, _ in locked] for locked in taken.values()]
+        with_heads = [order for order in found if 2 in order]
+        assert with_heads == [sorted(order) for order in with_heads]
+        return {tuple(dict.fromkeys(order)) for order in with_heads}
+
+    def handed(event: str, payload: dict[str, Any]) -> set[tuple[int, ...]]:
+        def work() -> None:
+            with scene.writer.transaction():
+                handoff.hand_off_safely(scene.writer, event, payload, 1, scene.clock())
+
+        return steps(work)
+
+    def check(slug: str, when: str, **repository: Any) -> dict[str, Any]:
+        run = {"id": 41, "name": "build", "head_sha": HEAD, "status": "completed", "conclusion": "success"}
+        named = {**run, "completed_at": when, "app": {"id": 6080269, "slug": slug}}
+        return {"action": "completed", "check_run": named, "repository": {"full_name": NAME, **repository}}
+
+    # the first page of a reconciliation and the read of a pull request
+    scene.github.repos[NAME].branches["staging"] = FakeBranch("8" * 40, "SUCCESS", [check_run("lint", 6)])
+    assert (0, 1, 2, 4) in steps(lambda: scene.run(60))
+    scene.github.repos[NAME].pulls[11].title = "Hub pulls: another title"
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    assert steps(lambda: scene.run(3)) == {(0, 2, 3, 4)}
+    # a push; a check whose delivery names no ID of its repository, so it gives no sign before, and one that does
+    assert handed("push", push_of_develop(D_SHA, "9" * 40)) == {(1, 2, 4)}
+    assert handed("check_run", check("other-ci", "2026-11-21T12:01:00Z")) == {(0, 2, 4)}
+    assert handed("check_run", check("other-ci", "2026-11-21T12:02:00Z", id=8)) == {(0, 1, 2, 4)}
+    # the same run proves to be a display of the hub, and its row goes (`handoff.retire_check`)
+    rows = "SELECT count(*) FROM hub.core_check WHERE github_id = 41"
+    assert scene.one(rows) == (1,)
+    assert handed("check_run", check("dfx-agent", "2026-11-21T12:03:00Z", id=8)) == {(0, 1, 2, 4)}
+    assert scene.one(rows) == (0,)
+
+
+def moved_main(scene: Scene) -> None:
+    """`main` moves, with the open pull requests 14 (from `staging`) and 20 (from `develop`) into it, and the check
+    `lint` of the other two branches changes; the hub knows the state before."""
+    repo = scene.github.repos[NAME]
+    repo.branches["main"] = FakeBranch("7" * 40)
+    repo.pulls[14] = FakePull(14, S_SHA, head="staging", base="main", rollup=None)
+    repo.pulls[20] = FakePull(20, D_SHA, head="develop", base="main", rollup=None)
+    scene.run()
+    scene.run(5)
+    repo.branches["main"] = FakeBranch("8" * 40)
+    repo.branches["staging"].contexts = [check_run("lint", 5, suite_id=901)]
+    repo.branches["develop"].contexts = [check_run("lint", 1, conclusion="FAILURE")]
+
+
+def test_a_check_beside_a_reconciliation_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4601: the reconciliation held the pull requests into the moved `main` and then wrote the checks of
+    `staging`, while the delivery of such a check held its row and waited, in the trigger, for the pull request whose
+    head it is."""
+    moved_main(scene)
+    lint = {"id": 5, "name": "lint", "head_sha": S_SHA, "status": "completed", "conclusion": "success"}
+    app = {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"}
+    run = {**lint, "completed_at": "2026-11-21T12:01:00Z", "app": app}
+    payload = {"action": "completed", "check_run": run, "repository": {"full_name": NAME}}
+
+    def deliver(connection: Any) -> None:
+        handoff.hand_off(connection, "check_run", payload, 1, scene.clock())
+
+    beside(migrated_db, scene, monkeypatch, after=("write_branch", "main"), work=deliver)
+    found = scene.one("SELECT conclusion FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'", S_SHA)
+    assert found == ("success",)
+    assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'main' AND head_sha IS NOT NULL") == ("8" * 40,)
+
+
+def test_a_pull_request_delivery_beside_a_reconciliation_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delivery holds its pull request and writes a change row, whose foreign key names the repository; the
+    reconciliation held that row in a mode the key waits for, and then asked for the pull request."""
+    scene.run()
+    scene.run(5)
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(OTHER, "SUCCESS", [check_run("lint", 1)])
+    pull = {
+        **{"number": 11, "title": "01a273cf - Hub pulls: an invented change", "draft": True, "state": "open"},
+        **{"user": {"login": "dev-two"}, "labels": [], "base": {"ref": "develop"}},
+        **{"head": {"ref": "feat/invented", "sha": HEAD}, "created_at": "2026-11-20T10:00:00Z"},
+        "updated_at": "2026-11-21T12:00:30Z",
+    }
+    payload = {"action": "converted_to_draft", "pull_request": pull, "repository": {"full_name": NAME}}
+
+    def deliver(connection: Any) -> None:
+        handoff.hand_off(connection, "pull_request", payload, 1, scene.clock())
+
+    beside(migrated_db, scene, monkeypatch, after=("write_repo", None), work=deliver)
+    assert ("draft", "false", "true", "delivery") in scene.changes(11)
+
+
+def test_a_writer_of_the_pull_requests_of_a_base_beside_a_reconciliation_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The merge executor outdates the pull requests into a base in the order of their numbers and takes no lock of the
+    heads. The reconciliation locked them by branch: 20 by the check of `develop`, then 14 and 20 as those into
+    `main`."""
+    moved_main(scene)
+
+    def outdate(connection: Any) -> None:
+        connection.execute(
+            "SELECT number FROM hub.core_pull WHERE base = 'main' AND state = 'open' ORDER BY number FOR UPDATE"
+        )
+
+    beside(migrated_db, scene, monkeypatch, after=("write_branch", "develop"), work=outdate)
+    assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'main' AND head_sha IS NOT NULL") == ("8" * 40,)
+
+
+def test_a_check_beside_the_read_of_its_pull_request_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read holds the row of the pull request and then writes the checks of its head; the delivery of such a check
+    holds the row of the check and, in the trigger, waits for the pull request. The read takes the lock of the heads
+    first, so the delivery waits before its first row, and its newer result is the one that stays."""
+    scene.run()
+    scene.run(30)
+    scene.github.repos[NAME].pulls[11].title = "Hub pulls: another title"
+    run = {"id": 2, "name": "test", "head_sha": HEAD, "status": "completed", "conclusion": "failure"}
+    app = {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"}
+    named = {"action": "completed", "repository": {"full_name": NAME}}
+    payload = {**named, "check_run": {**run, "completed_at": "2026-11-21T12:01:00Z", "app": app}}
+
+    def deliver(connection: Any) -> None:
+        handoff.hand_off(connection, "check_run", payload, 1, scene.clock())
+
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    beside(migrated_db, scene, monkeypatch, after=("_before", 11), work=deliver, seconds=3)
+    assert scene.pull(11, "title, ci") == ("Hub pulls: another title", "failure")
+    kept = "SELECT conclusion FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'"
+    assert scene.one(kept, HEAD) == ("failure",)
+
+
+def test_a_push_beside_the_read_of_a_pull_request_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pull requests 9 and 11 into `develop` have the same head. The read of 11 holds its row and then writes a changed
+    check of that head, whose trigger asks for 9; the push to `develop` locks both in the order of their numbers, so it
+    holds 9 and waits for 11. The read takes the lock of the heads first, so the push waits before its first row, and
+    what it says of the merge state stays."""
+    repo = scene.github.repos[NAME]
+    repo.pulls[9] = FakePull(9, HEAD, contexts=ready_pull().contexts)
+    scene.run()
+    scene.run(30)
+    failed = [check_run("test", 2, conclusion="FAILURE", workflow="platform-pr-check"), status("agent/migrations")]
+    repo.pulls[11].contexts, repo.pulls[11].rollup = failed, "FAILURE"
+    moved = "9" * 40
+
+    def push(connection: Any) -> None:
+        handoff.hand_off(connection, "push", push_of_develop(D_SHA, moved), 1, scene.clock())
+
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    beside(migrated_db, scene, monkeypatch, after=("_before", 11), work=push, seconds=3)
+    assert scene.pull(11, "ci, mergeable_current") == ("failure", False)
+    assert scene.pull(9, "mergeable_current") == (False,)
+    assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'") == (moved,)
+
+
+def claims_are_free(db: HubDatabase, scene: Scene, *, held: Any, waits: Any) -> bool:
+    """Whether the claim lock of the core repository, which routes of the Agent API take, is free while `waits` (run on
+    a thread) waits for what `held` locked on a connection of its own."""
+    repo, failures = scene.repo().id, list[BaseException]()
+
+    def run() -> None:
+        try:
+            waits()
+        except BaseException as error:
+            failures.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    with db.connect(db.writer_role) as holder:
+        held(holder)
+        thread.start()
+        deadline = time.monotonic() + 20
+        blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid)))"
+        while not scene.one(blocked, holder.info.backend_pid)[0]:
+            assert not failures
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        key = "pg_catalog.hashtextextended('core_pull_claimed:' || %s::uuid, 0)"
+        found = bool(scene.one(f"SELECT pg_catalog.pg_try_advisory_xact_lock({key})", repo)[0])
+        holder.rollback()
+    thread.join(20)
+    assert failures == []
+    assert not thread.is_alive()
+    return found
+
+
+def test_a_read_that_waits_for_the_heads_holds_no_claim(scene: Scene, migrated_db: HubDatabase) -> None:
+    """A device's involvement row and a task that is closed or opened again take the claim lock in a request. The read
+    of a pull request held it while it waited for a push, a check or a reconciliation to let the heads go."""
+    scene.run()
+    scene.run(30)
+    repo = scene.repo().id
+    scene.github.repos[NAME].pulls[11].title = "Hub pulls: another title"
+    scene.reader.queue.enqueue(Key.pull(repo, 11), "pull_request")
+
+    def heads(connection: Any) -> None:
+        locks.lock_heads(connection, repo)
+
+    assert claims_are_free(migrated_db, scene, held=heads, waits=lambda: scene.run(3))
+    assert scene.pull(11, "title") == ("Hub pulls: another title",)
+
+
+def test_a_sync_that_waits_for_a_repository_row_holds_no_claim(scene: Scene, migrated_db: HubDatabase) -> None:
+    """The reconciliation holds the row of the repository and waits for the heads, the read of a pull request holds the
+    heads and waits for the claims: a sync that held the claims and waited for the row closed the circle."""
+    repo = scene.repo().id
+
+    def row(connection: Any) -> None:
+        connection.execute("SELECT id FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (repo,))
+
+    def overview() -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection, connection.transaction():
+            sync.write_list(connection, ORG, (DOCS, ALIAS), {}, scene.clock(), overview_names=(NAME,))
+
+    assert claims_are_free(migrated_db, scene, held=row, waits=overview)
+    assert scene.one("SELECT coordinated FROM hub.core_repo WHERE id = %s", repo) == (False,)
 
 
 def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
