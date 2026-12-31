@@ -60,6 +60,22 @@
   },
   "additionalProperties": false,
   "not": {
+    "properties": {
+      "before": true,
+      "limit": true,
+      "action": true,
+      "actor": true,
+      "task": true,
+      "session": true,
+      "wg": true,
+      "on_behalf_of": true,
+      "target": true,
+      "total": true,
+      "from": true,
+      "to": true,
+      "sort": true
+    },
+    "additionalProperties": false,
     "required": [
       "sort",
       "target"

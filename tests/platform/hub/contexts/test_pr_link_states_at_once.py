@@ -23,6 +23,7 @@ from agent_hub.automerge import store as automerge
 from agent_hub.contexts import linkstates, same
 from agent_hub.contexts.linkstates import rows_of
 from agent_hub.crypto.ids import uuid7
+from agent_hub.pulls.covered import created
 from agent_hub.stream import publish
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts import test_pr_watch
@@ -607,6 +608,19 @@ def test_a_pull_request_reported_as_opened_again_is_open_at_once(checkpoints: Ch
     late = {UUID(checkpoints.scene.wg): {(1, TAG): True}}  # the storing of the first report, after the second one
     linkstates.store_report(hub.pool, late, now=hub.clock(), online=90)
     assert agreed(checkpoints) == sorted([TAG, OTHER])
+
+
+def test_a_reported_outcome_wakes_the_job_of_the_pull_requests_the_platform_created(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a repository the hub cannot read the outcome ends the kept pull request (ADR-4675); one that changed nothing
+    wakes nobody."""
+    session = two_reported_links(checkpoints)
+    woken: list[str] = []
+    monkeypatch.setattr(created, "wake_job", woken.append)
+    for outcome, wakes in (("open", 0), ("closed", 1), ("closed", 1), ("open", 2), ("merged", 3)):
+        assert report(checkpoints, item(session, outcome))[0] == 200
+        assert woken == [created.JOB] * wakes, outcome
 
 
 def reported_ended(checkpoints: Checkpoints, count: int) -> tuple[str, list[str]]:
