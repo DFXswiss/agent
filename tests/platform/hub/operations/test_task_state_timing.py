@@ -71,13 +71,14 @@ def _v7() -> UUID:
     return UUID(bytes=bytes(raw))
 
 
-# every task has its own rank and number: the hub's own writes of the measured batch check them (`task_rank_unique`)
+# every task has its own rank and number: the hub's own writes of the measured batch check them (`task_rank_unique`);
+# a rank never ends in `0` (`task_rank_form`), hence the letter behind the number
 _TASKS = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
     " status_at, rank)"
     " SELECT md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s,"
     " CASE WHEN n > %(lagging)s AND n <= %(running)s THEN 'working' ELSE 'idle' END,"
-    " %(now)s, %(now)s, %(now)s, n, %(now)s, 'a' || lpad(n::text, 8, '0')"
+    " %(now)s, %(now)s, %(now)s, n, %(now)s, 'a' || lpad(n::text, 8, '0') || 'i'"
     " FROM generate_series(1, %(tasks)s) AS n"
 )
 _MAINS = (
