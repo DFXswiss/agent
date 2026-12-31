@@ -5,7 +5,8 @@
   running operation or a test works depends on that device (`agent_hub.sessions.work`), and neither a session nor an
   operation of the task is written then. So the states of the tasks with a part on the device follow now
   (`agent_hub.sessions.taskstate.settle_all`), with their `task` frames and attention records, and no reader waits for
-  an interval.
+  an interval. The same holds for a task whose session on the device is being woken for the end of a step (ADR-4685):
+  its record says whether that device can be asked at all (`blocked/wake_pending` or `blocked/wake_unknown`).
 - `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.capacity.starts`): the VM of a test of the task
   began the test or its attempt ended. The writers of an attempt never take the audit lock a task state needs, so the
   state follows here.
@@ -46,18 +47,20 @@ LOG = logging.getLogger("agent_hub.sessions")
 BATCH = 10
 """Tasks per transaction: every audited writer waits while their states follow under the audit lock."""
 DEVICE_TASKS = (
-    "WITH running AS MATERIALIZED (SELECT DISTINCT o.task_id, o.session_id FROM hub.operation o"
-    " WHERE o.state IN ('accepted', 'executing'))"
-    " SELECT running.task_id FROM running JOIN hub.session r ON r.id = running.session_id"
+    "WITH waited AS MATERIALIZED (SELECT o.session_id FROM hub.operation o"
+    " WHERE o.state IN ('accepted', 'executing')"
+    " UNION SELECT p.session_id FROM hub.session_ping p WHERE p.next_at < 'infinity')"
+    " SELECT r.task_id FROM waited JOIN hub.session r ON r.id = waited.session_id"
     " WHERE r.device_id = %(device)s"
     " UNION SELECT s.task_id FROM hub.session s WHERE s.device_id = %(device)s"
     " AND s.state NOT IN ('stopped', 'failed') AND s.state NOT IN ('idle', 'suspended', 'stopping')"
     " UNION SELECT p.task_id FROM hub.run_placement p WHERE p.target = %(device)s"
     " AND p.state IN ('placed', 'accepted', 'running') ORDER BY 1"
 )
-"""The tasks with a part on the device: a running operation of one of its sessions, a session that is not at rest
-(`session_device_open`), and a test placed on it (`run_placement_target`). The literal states are those of the partial
-indexes. The running operations are read once by `operation_task_running` and reach each of their sessions by its
+"""The tasks with a part on the device: a running operation of one of its sessions, a session of it that is being woken
+for the end of a step (ADR-4685), a session that is not at rest (`session_device_open`), and a test placed on it
+(`run_placement_target`). The literal states are those of the partial indexes. The running operations are read once by
+`operation_task_running`, the open wakes once by `session_ping_due`, and both reach each of their sessions by its
 primary key: the materialized part keeps the planner from starting at every session that was ever placed on the device
 (`session_device`), which grows with the device's history
 (`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""

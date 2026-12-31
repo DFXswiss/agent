@@ -33,7 +33,10 @@
         "skills_unavailable",
         "conflict_untold",
         "urgency_hold",
-        "pulls_unfinished"
+        "pulls_unfinished",
+        "wake_undelivered",
+        "wake_pending",
+        "wake_unknown"
       ]
     },
     {

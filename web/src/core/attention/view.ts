@@ -62,6 +62,13 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
+    // a step the task waited for ended and the platform could not wake its agent for it (ADR-4685): a person looks at
+    // the task; the next prompt starts the next turn
+    'wake_undelivered',
+    // the platform is waking the agent for the end of a step (ADR-4685): it has not begun its turn yet; it ends by
+    // itself. `wake_unknown`: its computer is away, so whether it works is unknown
+    'wake_pending',
+    'wake_unknown',
   ],
   // the causes of a wait that ends by itself (ADR-4759, `common.json#/$defs/wait_cause`): nothing of the task works now.
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on

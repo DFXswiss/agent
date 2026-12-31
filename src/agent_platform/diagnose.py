@@ -21,8 +21,8 @@ A task is `task_running` only while it works (KONZEPT E-106, ADR-4759). One that
 (`task_starting` while its main session starts) with the causes and beginnings the hub names (`waits`), one whose device
 is silent is `device_silent`, one with a test whose runner does not report whether it runs is `test_unreported`, one
 whose agent ended its turn is `task_idle`, and one whose turn the model provider refused without anything that
-continues it is `model_refused`. Only `task_running` and `task_idle` are healthy (`HEALTHY`): in every other case the
-caller learns what the task waits for.
+continues it is `model_refused`. Only `task_running`, `task_idle` and `task_waking` (below) are healthy (`HEALTHY`): in
+every other case the caller learns what the task waits for.
 
 A session of an open task, the main one or a subagent, that is still on its way to its first turn longer than the limit
 of its state (`START_LIMITS`; since its newest transition into the state, else its creation) is a finding instead of
@@ -53,6 +53,9 @@ A running task with a session, the main one or a subagent, that is `resuming` si
 newest transition into it) is `session_resume_stuck` instead of `task_running`, also when no prompt waits: a session its
 device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
 (2026-12-26: three such sessions, and diagnose said `task_running`).
+
+A task whose agent the hub is waking for the end of a step, or could not wake for it, is no `task_running` either: its
+attention record names that (`WAKE_RECORDS`, ADR-4685), and the finding carries the record's beginning as `since`.
 """
 
 from __future__ import annotations
@@ -239,6 +242,19 @@ REASONS |= {
         "A session of the task has waited for more than five minutes for a place on a device. It starts by itself as"
         " soon as a device has room; `agent-platform device list` shows the devices and their load."
     ),
+    "task_waking": (
+        "A step the task waited for has ended, and the platform is waking its agent, which goes on by itself; nothing"
+        " to do."
+    ),
+    "task_wake_unknown": (
+        "A step the task waited for has ended, but the device of its agent is not reachable: whether the agent works is"
+        " unknown. The platform wakes it when the device is back. After an hour without the device the task counts as"
+        " stuck; a prompt then continues it."
+    ),
+    "task_wake_undelivered": (
+        "The task is stuck: a step it waited for has ended, but the platform could not wake its agent for it and has"
+        " given up. Write to the task: a prompt continues it."
+    ),
     "session_start_stuck": (
         "A session of the task has been starting on its device for unusually long without its prompt reaching the"
         " agent (the device may still be catching up on the workgroup's events). The hub ends a start that does not"
@@ -280,6 +296,15 @@ HOLDING_RECORDS = frozenset({"quota_wait", "quota_choice", "urgency_hold", "cred
 """The reasons of the task's attention record (`agent_hub.attention.derive`, rules 2a and 6) that name a wait or hold
 of the session in its `ref_id`: the hub's sign of a session that holds its prompts on purpose (its `wait_until`, which
 the task's session rows do not carry, an open urgency hold, a used-up credit)."""
+WAKE_RECORDS = {
+    "wake_pending": "task_waking",
+    "wake_unknown": "task_wake_unknown",
+    "wake_undelivered": "task_wake_undelivered",
+}
+"""The finding of a task whose agent the hub is waking for the end of a step, or could not wake for it, by the reason of
+its attention record (ADR-4685): such a task neither runs nor is it finished (KONZEPT E-106)."""
+GOES_ON = frozenset({"task_running", "task_waking"})
+"""The findings of a task that works or whose agent goes on in a moment."""
 PROMPT_WAIT_SECONDS = 120
 """How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
 delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes at the earliest
@@ -297,8 +322,8 @@ _OF_STATE = {
 an older release)."""
 UNREPORTED = "test_unreported"
 """The reason of an `unknown` task that is a finding of its own; every other one is `device_silent`."""
-HEALTHY = frozenset({"task_running", "task_idle"})
-"""The findings that need nobody and hide no wait."""
+HEALTHY = GOES_ON | {"task_idle"}
+"""The findings that need nobody."""
 RESUMING = "resuming"
 REQUESTED = "requested"
 STUCK_SECONDS = 600
@@ -579,7 +604,8 @@ def _refused(answer: dict[str, Any]) -> bool:
 
 def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     """The finding of an open task that has a place: a start that does not finish, a prompt that does not arrive, a
-    resume that does not finish, else what its state says (`_OF_STATE`) with everything of it that waits."""
+    resume that does not finish, an agent the hub is waking or could not wake (`WAKE_RECORDS`, with the record's
+    `since`), else what its state says (`_OF_STATE`) with everything of it that waits."""
     now = datetime.now(UTC)
     slow = start_stuck(answer, now)
     if slow is not None:
@@ -591,6 +617,11 @@ def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, An
         return finding("task", "session_resume_stuck")
     if row.get("state") == "idle" and _refused(answer):
         return finding("task", "model_refused")
+    record = answer.get("attention")
+    woken = WAKE_RECORDS.get(str(record.get("reason"))) if isinstance(record, dict) else None
+    if woken is not None:
+        since = cast(dict[str, Any], record).get("since")
+        return {**finding("task", woken), **({} if _time(since) is None else {"since": str(since)})}
     waits = waits_of(row)
     unreported = row.get("state") == "unknown" and row.get("state_reason") == UNREPORTED
     named = UNREPORTED if unreported else _OF_STATE[str(row["state"])]

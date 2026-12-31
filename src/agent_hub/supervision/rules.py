@@ -78,6 +78,8 @@ QUIET = frozenset(
         ("needs_decision", "model_refused"),
         # a record written before ADR-4759, until `attention.recheck` derived it again
         ("blocked", "model_refused"),
+        # ADR-4685: the hub could not wake the task for the end of a step; the supervision may still get it going
+        ("blocked", "wake_undelivered"),
     }
 )
 """The attention records under which the hub supervises: the task shows nothing else a person or the platform does."""

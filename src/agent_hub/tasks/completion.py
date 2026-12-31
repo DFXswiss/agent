@@ -514,13 +514,16 @@ _NOT_ASKED = "reason IN ('question', 'approval', 'model_refused')"
 before ADR-2911, and a turn the model provider refused (ADR-4581), whose pull requests may end all the same."""
 _WAITING_SQL = "('pending', 'unknown')"
 """The task states of a task that goes on by itself or whose device does not answer (`agent_hub.sessions.derive`)."""
+_NOT_AWAITED = "reason NOT IN ('wake_pending', 'wake_unknown')"
+"""No step of the task ended for which its agent is still being woken (`attention.derive.QUIET_WAITS`, ADR-4685): a wait
+is no end (KONZEPT E-106), and the agent goes on in a moment, so the task is not closed meanwhile."""
 _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
-    f" AND (category = ANY(%s) OR {_NOT_ASKED})"
+    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_NOT_ASKED})"
     f" AND NOT EXISTS (SELECT 1 FROM hub.task w WHERE w.id = task_id AND w.state IN {_WAITING_SQL})"
 )
 """The tasks whose attention record is one of the overview's \"No agent\" or no question (`_busy_all`), and of which
-no part waits: a task that goes on by itself is never finished (ADR-4759)."""
+no part waits: a task that goes on by itself is never finished (ADR-4759); not one whose agent is being woken."""
 _RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
 """The tasks with a session in a running state (`_busy_all`)."""
 _PULLS = (
@@ -1145,7 +1148,7 @@ _ENDED = (
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
-    f" AND (a.category = ANY(%(calm)s) OR a.{_NOT_ASKED}))"
+    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_NOT_ASKED}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"

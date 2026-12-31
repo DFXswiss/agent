@@ -239,10 +239,11 @@ async def get_org_billing(
     part: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     binding.bind(context.config)
     user = cast(UUID, principal.principal_id)
-    org_id, asked = path_id(org), listing.asked(part, before, limit)
+    org_id, asked = path_id(org), listing.asked(part, before, limit, sort)
     return await asyncio.to_thread(_org, context, user, org_id, asked)
 
 
