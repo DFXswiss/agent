@@ -84,7 +84,9 @@ def test_an_admin_starts_the_checks_past_a_missing_review_1(checkpoints: Checkpo
     checkpoints.outbox.hub.clock.advance(7)
     status, found = device_open(checkpoints)
     assert (status, found["starts"], found["reruns"], found["automatic"]) == (200, [], [], [])
-    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"], "age_ms": 7000}
+    # the 7 s, and the second before each of the three requests since: the duplicate, the list and this one
+    aged = 10_000
+    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"], "age_ms": aged}
     assert [{key: item[key] for key in named} for item in found["past_review"]] == [named]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_open(checkpoints)[1]["past_review"] == []

@@ -1906,6 +1906,12 @@ class Controller:
     there, whatever became of them (`_enter`, before the first report); in the ledger as well. Number 0 stands for
     what a ledger from before this record does not say. By it a left retry decision knows whether it is alone (`_sole`).
     Kept while the commit is the head of an open pull request or the ledger holds something of it (`_prune_ended`)."""
+    unproven: set[str] = field(default_factory=set)
+    """The repositories whose first list of open pull requests after a ledger without `parties` is still due
+    (`_mark_unproven`); in the ledger as well."""
+    left_ends: set[EndedKey] = field(default_factory=set)
+    """The waiting retry decisions of the ledger only starts of ADR-4463 asked for (`_is_left`), as it was read: the
+    marks (`poll_only`) go with the head, and `_end_waiting` ends such a decision after that."""
     left_runs: dict[EndedKey, tuple[int, str, float]] = field(default_factory=dict)
     """The runs of a head or definition the controller left (`_leave_run`): the last attempt, its end state and when it
     was left (wall clock); a run still open then counts as `error`. When the head or definition comes back, a check goes
@@ -2070,6 +2076,7 @@ class Controller:
                 continue
             listed.append((repository, pulls))
             self._note_heads(repository, pulls)
+            self._mark_unproven(repository, pulls)
             self._revoke_left(repository, pulls)  # first: whatever follows finds no release of a head that left
             await self._close_gone(repository, {pull.number for pull in pulls})
             await self._orders(repository, pulls)
@@ -2252,6 +2259,7 @@ class Controller:
             return
         except (OSError, ValueError):
             self.log("ci.ledger_invalid")
+            self._load_parties(None)
             return
         if not isinstance(data, dict):
             data = {}
@@ -2264,6 +2272,7 @@ class Controller:
             or not isinstance(pending, list)
         ):
             self.log("ci.ledger_invalid")
+            self._load_parties(None)
             return
         self._load_commands(orders, pending)
         self.gated.update(dict.fromkeys(self._heads_of(data.get("gated", []))))
@@ -2274,6 +2283,7 @@ class Controller:
         self.poll_only.update(dict(item for item in found_polled if item is not None))
         self._load_starts(data.get("starts", []))
         self._load_ended(data.get("ended", []))
+        self.left_ends = {key for key, ended in self.ended_runs.items() if ended[6] is not None and self._is_left(key)}
         self._load_left(data.get("left", []))
         if "orders" not in data:
             # a ledger of a start before #895 knows no handled command: the first successful and complete read of each
@@ -2298,22 +2308,35 @@ class Controller:
                 if CHECK_ID.fullmatch(check_id) is not None and isinstance(reason, str) and reason in CANCEL_REASONS
             }
         )
+        unproven = data.get("unproven", [])
+        self.unproven = {key for key in (unproven if isinstance(unproven, list) else []) if isinstance(key, str)}
         self._load_parties(data.get("parties"))
         dropped = len(heads) - len(self.orphans)
         self.log(f"ci.ledger_loaded heads={len(self.orphans)} cancels={len(self.cancels)} dropped={dropped}")
 
     def _load_parties(self, entries: object) -> None:
         """Who reported on which commit (`parties`). A ledger of an older start has none, and one that does not fit
-        proves nothing: every commit the ledger names something of then counts as one others may have reported on."""
+        proves nothing: every commit the ledger names something of then counts as one others may have reported on, and
+        so does every head of an open pull request of the next list (`unproven`, `_mark_unproven`)."""
         found = [parties_of(entry) for entry in entries] if isinstance(entries, list) else [None]
         known = [entry for entry in found if entry is not None]
         self.parties.update({key: numbers for key, numbers in known if self.config.repository(key[0]) is not None})
         if len(known) == len(found):
             return
+        self.unproven = {repository.key for repository in self.config.repositories}
         named = {(key[0], key[2]) for key in self.ended_runs}
         named |= {(orphan.repo.lower(), orphan.sha) for orphan in self.orphans}
         for place in named:
             self.parties.setdefault(place, {})[0] = set()
+
+    def _mark_unproven(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """The first list of the open pull requests after a ledger that does not say who reported where (`unproven`):
+        a pull request may have passed before that start and be followed no more, so each of these heads counts as one
+        others may have reported on, for as long as it is in `parties`. A commit that comes later is told apart."""
+        if repository.key in self.unproven:
+            self.unproven.discard(repository.key)
+            for pull in pulls:
+                self.parties.setdefault((repository.key, pull.head_sha), {})[0] = set()
 
     @staticmethod
     def _heads_of(entries: object) -> list[tuple[str, int, str]]:
@@ -2680,7 +2703,7 @@ class Controller:
                 found = self.ended_runs.pop(key)
                 self._leave_run(key, found[0], found[1])
         for number, sha in superseded:
-            self._end_waiting(repository, number, sha, NEWER_HEAD)
+            self._end_waiting(repository, number, sha, NEWER_HEAD, left=True)
         for (repository_key, number), head in list(self.heads.items()):
             if repository_key == repository.key:
                 self._end_waiting(repository, number, head.sha, NEW_DEFINITION, keep=head.version)
@@ -2690,24 +2713,30 @@ class Controller:
         held |= {head.sha for head in self.heads.values() if head.repository.key == repository.key}
         self.parties = {key: known for key, known in self.parties.items() if key[0] != repository.key or key[1] in held}
 
-    def _enter(self, head: Head) -> None:
+    def _enter(self, head: Head) -> bool:
         """Remember, before the head's first report, that its pull request reports on the commit (`parties`). The ledger
-        says it at once where another one did already: a restart in between must not take the commit for unshared."""
+        says it at once where another one did already: a restart in between must not take the commit for unshared.
+        Whether the head may report now: while the ledger takes no write it waits where another one has a check of
+        starts of ADR-4463 alone on the commit, whose retry decision a restart would then end over this report."""
         names = {run.check.name for run in head.runs}
         if not names and not head.extra:
-            return
+            return True
         known = self.parties.setdefault((head.repository.key, head.sha), {})
-        if head.number in known and names <= known[head.number]:
-            return
+        new = head.number not in known or not names <= known[head.number]
         known.setdefault(head.number, set()).update(names)
-        if len(known) > 1 and self.ledger_loaded:
-            self._save_ledger()
+        if len(known) == 1 or not self.ledger_loaded or not (new or self.ledger_text is None):
+            return True
+        marks = [self.poll_only.get((head.repository.key, number)) for number in known if number != head.number]
+        return self._save_ledger() or not any(found is not None and found.sha == head.sha for found in marks)
+
+    def _is_left(self, place: EndedKey) -> bool:
+        """Whether only starts of ADR-4463 asked for the ended run's check on the pull request's head (`PollOnly`)."""
+        marks = self.poll_only.get(place[:2])
+        return marks is not None and marks.sha == place[2] and place[4] in marks.runs | marks.ordered
 
     def _withheld(self, place: EndedKey, found: Ended) -> bool:
         """Whether the ended run is a left retry decision that ended without a report (`_post_left`)."""
-        marks = self.poll_only.get(place[:2])
-        left = marks is not None and marks.sha == place[2] and place[4] in marks.runs | marks.ordered
-        return left and found[6] is None and found[3] and (found[8] or found[9])
+        return self._is_left(place) and found[6] is None and found[3] and (found[8] or found[9])
 
     def _gave_up(self, repository: Repository, number: int, sha: str, name: str | None) -> bool:
         """Whether all that pull request `number` has for the check `name` (None: for the aggregate) on the commit is a
@@ -2736,19 +2765,19 @@ class Controller:
 
     def _beside(self, repository: Repository, number: int, sha: str, name: str | None) -> bool:
         """Whether the record names another pull request that has anything for the check `name` (None: the aggregate) on
-        the commit: a check, a result whatever and whenever it was, a decision or a status it owes."""
-        return any(
-            other not in (0, number)
-            and (name is None or name in names)
-            and not self._gave_up(repository, other, sha, name)
-            for other, names in self.parties.get((repository.key, sha), {}).items()
+        the commit: a check, a result whatever and whenever it was, a decision or a status it owes. True as well where
+        the ledger cannot tell (number 0)."""
+        known = self.parties.get((repository.key, sha), {})
+        return 0 in known or any(
+            other != number and (name is None or name in names) and not self._gave_up(repository, other, sha, name)
+            for other, names in known.items()
         )
 
     def _sole(self, repository: Repository, number: int, sha: str, name: str | None) -> bool:
         """Whether the ledger proves that nobody but pull request `number` has anything for the check `name` (None: the
         aggregate) on the commit, so its own report was the last one there. False where the ledger cannot tell."""
         known = self.parties.get((repository.key, sha), {})
-        if 0 in known or number not in known or (name is not None and name not in known[number]):
+        if number not in known or (name is not None and name not in known[number]):
             return False
         return not self._beside(repository, number, sha, name)
 
@@ -2769,15 +2798,17 @@ class Controller:
         *,
         keep: str | None = None,
         names: frozenset[str] | None = None,
+        left: bool = False,
     ) -> None:
         """Forget the ended runs of an earlier start for this head (except those of the definition `keep`, with `names`
         those of its checks alone), and give each whose retry decision still waited its last word: `error` with `note`,
         stamped with its definition's digest, on its own status and the aggregate, as the repository's `statuses` names
         them, and on those it named when the check ended (kept as `own` and `whole`), as the own status of a heavy check
-        of an older controller, again on later ticks until GitHub takes it (`_leave`). None goes where another pull
-        request has anything for the same name on the commit (`_beside`)."""
-        ended: dict[str, list[str]] = {}
-        whole: set[str] = set()
+        of an older controller, again on later ticks until GitHub takes it (`_leave`). Only two of them stay unsaid
+        where another pull request has anything for the same name on the commit (`_beside`): with `left`, for a head
+        replaced by a newer one, those of a decision nobody followed the head for (`left_ends`), and an aggregate the
+        repository's `statuses` no longer names."""
+        ended: dict[str, dict[str, bool]] = {}  # digest -> context -> whether it is posted only where nobody else is
         for key in [
             key
             for key in self.ended_runs
@@ -2787,18 +2818,17 @@ class Controller:
             found = self.ended_runs.pop(key)
             self._leave_run(key, found[0], found[1])
             if found[6] is not None:
-                own = ended.setdefault(key[3], [])
+                words, unfollowed = ended.setdefault(key[3], {}), left and key in self.left_ends
                 if repository.per_check or found[8]:
-                    own.append(key[4])
+                    words[f"agent/{key[4]}"] = unfollowed
                 if repository.aggregated or found[9]:
-                    whole.add(key[3])
-        for version, posted in sorted(ended.items()):
-            contexts = [f"agent/{name}" for name in sorted(posted)]
-            contexts += [aggregate.CONTEXT] if version in whole else []
-            for context in contexts:
+                    alone = unfollowed or not repository.aggregated
+                    words[aggregate.CONTEXT] = words.get(aggregate.CONTEXT, True) and alone
+        for version, words in sorted(ended.items()):
+            for context in sorted(words, key=lambda name: (name == aggregate.CONTEXT, name)):
                 item = Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock())
-                yields = self._reported(item, number) or self._yields(item, number)
-                if not yields and not self._beside(repository, number, sha, check_named(context)):
+                silent = words[context] and self._beside(repository, number, sha, check_named(context))
+                if not silent and not self._reported(item, number) and not self._yields(item, number):
                     self._leave(item)
 
     async def _judge_left(self, repository: Repository, pull: Pull) -> None:
@@ -3012,6 +3042,8 @@ class Controller:
                 for key, known in sorted(self.parties.items())
             ],
         }
+        if self.unproven:  # until the first list of the repository's pull requests (`_mark_unproven`)
+            data["unproven"] = sorted(self.unproven)
         if self.gated:  # ADR-1145 (`_gate`); absent while empty, as in a ledger of an older start
             data["gated"] = [[repo, number, sha] for repo, number, sha in self.gated]
         if self.past_review:  # ADR-4463; absent while empty, as in a ledger of an older start
@@ -5174,8 +5206,10 @@ class Controller:
         page; a runner that is away or refuses the report does not hold the statuses back (ADR-691 section 3). The
         statuses of the checks - `agent/<name>` and the aggregate - link to the head's page (`target`); a status of a
         head without checks (an invalid definition) links to the task."""
-        self._enter(head)
+        entered = self._enter(head)
         await self._report(head)
+        if not entered:
+            return  # asked again on the next tick
         link = self.link_of(head)
         for context, state, description in list(head.extra):
             if await self._status(head, context, state, description, link):
@@ -5294,7 +5328,11 @@ class Controller:
         head = self.heads.get((item.repository.key, number))
         if head is None or head.sha != item.sha:
             return False
-        if item.context == aggregate.CONTEXT and (head.invalid or head.sums):
+        if item.context == aggregate.CONTEXT and head.invalid:
+            return True
+        if not self._may_say(head, item.context):
+            return False  # it says nothing there (`_post`)
+        if item.context == aggregate.CONTEXT and head.sums:
             return True
         return any(run.check.context == item.context and head.says(run) for run in head.runs)
 
@@ -5311,7 +5349,8 @@ class Controller:
             others = [run for _head, run in self._reporters(item, number) if run is not None]
             if all(run.order < item.order for run in others):
                 return False
-        return self._ask_again(item, number) or (failed is not None and failed[1])
+        says = any(self._may_say(head, item.context) for head, _run in self._reporters(item, number))
+        return (says and self._ask_again(item, number)) or (failed is not None and failed[1])
 
     def _ask_again(self, item: Leftover, number: int) -> bool:
         """Let the other followed pull requests post their status on the context of `item` once more; whether one does.

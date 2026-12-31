@@ -927,6 +927,10 @@ head posts `error` "superseded by a newer head" on the old head's statuses.
 A draft without `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts nothing.
 Where the controller started again and only starts of ADR-4463 had ordered the check, such a draft is not followed: once the schedule is known, or after the 300 s, the check ends with its own error under the same log line and does not run again; a new start runs it.
 Where another pull request reported the same name on that commit, or the ledger of an older controller cannot tell, the decision ends without a report and the status stays as it is, at worst `pending`; a new start, the label `ci` or a new head ends it.
+After an upgrade from such a controller that holds for every head that was open then.
+When that draft got a newer head, the `error` "superseded by a newer head" below is left out on the same names.
+Every other decision below gets its `error` also where another pull request had reported on the commit, unless that one is followed and reports the name itself.
+A pull request that comes to the commit of such a draft posts nothing while the controller cannot write its ledger (`ci.ledger_unwritable`).
 A restart of the controller keeps the waiting decision in the ledger (`ended` with `pending`) and judges it for the
 rest of its 300 s - it never starts the check afresh.
 It follows the pull request for that also when it is a draft without `ci` now, but only for a decision of the base's

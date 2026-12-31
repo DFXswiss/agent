@@ -110,4 +110,5 @@ No heavy check runs in the CI any more, so nothing above that starts or repeats 
   The decision posts its end on a name only where no other pull request has anything for it on the commit; elsewhere it ends without a report (ADR-4463).
   It is then `final` without `pending` and keeps `own` and `whole` for the names left out.
   A ledger without `parties`, or with one that does not fit, proves nothing: number 0 stands for that, and no end is posted.
+  It is set for every commit such a ledger names and for every head of the next list of open pull requests; `unproven` names the repositories whose list is still due.
   An older controller reads past the word and writes a ledger without it.

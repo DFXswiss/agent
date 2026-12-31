@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.controller import LEDGER
+from agent_runner.ci.controller import LEDGER, NEW_DEFINITION, NEWER_HEAD, NOT_CHECKED
 from agent_runner.ci.github import GIVEN_UP_S, Pull
 from agent_runner.ci.link import LinkDown
 
@@ -589,6 +589,159 @@ def test_a_left_decision_ends_a_name_only_where_nobody_else_has_anything_for_it(
         scene.finish()
         left.ticks(2)
         assert {*scene.statuses(LINT)[-1:], *(how for how, _text in scene.runs(LINT)[-1:])} == {"success"}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_left_decision_of_a_replaced_head_says_nothing_beside_another_pull_request(tmp_path: Path, mode: str) -> None:
+    """7 got another head while the check of 8 runs on and nobody follows 8 yet: "superseded" is not for its names."""
+    left = _shared(tmp_path, mode, first=True, definition=ALONE)
+    scene, stood = left.scene, _all(left)
+    scene.github.fail["definition"] = ["server_error"] * 500
+    scene.open = [replace(DRAFT, head_sha=NEW), EIGHTH]
+    left.ticks(4)
+    assert (scene.control.heads, left.waiting(), _all(left)) == ({}, [], stood)
+
+
+UNIT_ONLY = json.dumps(
+    {"checks": [check for check in json.loads(DEFINITION)["checks"] if check["name"] == "unit"]}
+).encode()
+
+
+@pytest.mark.parametrize(
+    ("how", "note"), [("definition", NEW_DEFINITION), ("new head", NEWER_HEAD), ("refused", NOT_CHECKED)]
+)
+@pytest.mark.parametrize("mode", ["statuses", "both"])
+def test_an_ordinary_waiting_decision_ends_as_before_beside_another_pull_request(
+    tmp_path: Path, mode: str, how: str, note: str
+) -> None:
+    """Review 1 of #4658 at `ca20539a`: no start of ADR-4463 is in this course. The decision of `lint` waits, 8 closed,
+    and the definition drops the check while the controller is down. 7 goes on without it, so nobody else ever reports
+    the name; its end was left out because 8 had reported on the commit. The rule of a left decision is not its rule."""
+    scene, link = Scene(tmp_path, mode), StartsLink(Hub())
+    scene.link = scene.control.link = link
+    scene.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    for _ in range(3):
+        scene.tick()
+    begun = {(number, name): f"ck-{at:012x}" for at, (number, _sha, name) in enumerate(_started(link), 1)}
+    assert set(begun) == {(number, name) for number in (7, 8) for name in ("unit", "lint")}
+    for key in ((8, "unit"), (8, "lint"), (7, "unit")):
+        link.finish(begun[key])
+    link.fail["retry"] = [LinkDown("x")] * 500
+    scene.tick()
+    link.finish(begun[(7, "lint")], "error", reason="vm_lost")
+    scene.tick()
+    ledger = json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))
+    assert [(entry["number"], entry["name"]) for entry in ledger["ended"] if "pending" in entry] == [(7, "lint")]
+    [[_repo, _sha, parties]] = ledger["parties"]
+    assert [number for number, _names in parties] == [7, 8]
+    scene.open = [Pull(7, NEW if how == "new head" else SHA, "develop")]
+    scene.start(mode)
+    if how == "definition":
+        scene.github.files["develop"] = UNIT_ONLY
+    elif how == "refused":
+        link.pulls[7] = None
+    for _ in range(3):
+        scene.tick()
+    assert (KEY in scene.control.heads) == (how != "refused")
+    said = [body for _repo, sha, body in scene.double.statuses if (sha, body["context"]) == (SHA, LINT)]
+    assert (said[-1]["state"], said[-1]["description"].endswith(note)) == ("error", True)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_result_from_before_the_upgrade_is_not_replaced_by_a_later_left_decision(tmp_path: Path, mode: str) -> None:
+    """Review 1 of #4658 at `ca20539a`: 8 passed under a controller whose ledger has no `parties`, and nothing in it
+    names the commit. After the upgrade 8 is a draft nobody follows, and an admin's start checks 7 on that commit."""
+    scene, link = Scene(tmp_path, mode), StartsLink(Hub())
+    scene.record.delay = 0.0
+
+    def begin() -> None:
+        scene.start(mode)
+        scene.github.files["develop"] = ALONE
+        scene.control.link = link
+
+    def ticks(count: int) -> None:
+        for _ in range(count):
+            scene.tick()
+
+    scene.link, scene.open = link, [LABELLED]
+    begin()
+    ticks(3)
+    scene.finish()
+    ticks(2)
+    scene.open = [EIGHTH]
+    ticks(1)
+    path = tmp_path / "spool" / LEDGER
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    assert (len(ledger.pop("parties")), ledger["heads"], ledger.get("ended")) == (1, [], None)
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    link.first[SHA] = False
+    begin()
+    ticks(1)
+    link.hub.starts[OTHER], link.past = past_start(), {OTHER}
+    scene.open = [replace(DRAFT, labels=("ci",)), EIGHTH]
+    ticks(4)
+    assert _started(link) == [(8, SHA, "lint"), (7, SHA, "lint")]
+    link.fail["retry"] = [LinkDown("x")] * 500
+    ticks(1)
+    link.finish(f"ck-{2:012x}", "error", reason="vm_lost")
+    ticks(1)
+    scene.open = [DRAFT, EIGHTH]
+    ticks(1)
+    stood = [(scene.statuses(name), scene.runs(name)) for name in (LINT, ALL)]
+    begin()
+    link.fail.pop("retry")
+    link.schedule = SCHEDULE
+    ticks(3)
+    ended = json.loads(path.read_text(encoding="utf-8"))["ended"]
+    assert [(entry["number"], "pending" in entry) for entry in ended] == [(7, False)]
+    assert [(scene.statuses(name), scene.runs(name)) for name in (LINT, ALL)] == stood
+
+
+def test_a_head_after_an_upgrade_says_nothing_on_a_status_no_longer_named(tmp_path: Path) -> None:
+    """The ledger cannot tell who else reported there, so the head that takes the decision over leaves it as it is."""
+    left = Left(tmp_path, "statuses", ALONE)
+    scene, path = left.scene, tmp_path / "spool" / LEDGER
+    left.ticks(1)
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    del ledger["parties"]
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    stood = scene.statuses(LINT)
+    scene.open = [replace(DRAFT, labels=("ci",))]
+    left.link.first[SHA] = True
+    left.restart("statuses", statuses="aggregate")
+    left.decide()
+    left.ticks(3)
+    scene.finish()
+    left.ticks(2)
+    assert (KEY in scene.control.heads, scene.statuses(LINT), scene.statuses(ALL)[-1]) == (True, stood, "success")
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_report_beside_a_left_decision_waits_until_the_ledger_names_it(
+    tmp_path: Path, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger takes no write when 8 comes to the commit: a restart would read one that names 7 alone, so 8 says
+    nothing until the ledger names it."""
+    left = Left(tmp_path, mode, ALONE)
+    scene, link = left.scene, left.link
+    scene.record.delay = 0.0
+    left.ticks(2)
+    stood = _all(left)
+
+    def refused() -> bool:
+        scene.control.ledger_text = None
+        return False
+
+    link.first[SHA] = True
+    scene.open = [DRAFT, LABELLED]
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.control, "_save_ledger", refused)
+        left.ticks(3)
+        assert ((KEY[0], 8) in scene.control.heads, _all(left)) == (True, stood)
+    left.ticks(1)
+    assert _all(left) != stood
+    [[_repo, _sha, parties]] = json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))["parties"]
+    assert [number for number, _names in parties] == [7, 8]
 
 
 @pytest.mark.parametrize(
