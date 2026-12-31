@@ -101,6 +101,8 @@ export interface SummaryView {
   readonly sort?: RepoSort | undefined;
   /** At most so many repositories (1 to 50). */
   readonly limit?: number | undefined;
+  /** Everything behind a red branch instead of the first ten of each list (`light.ts`). */
+  readonly evidence?: boolean | undefined;
 }
 
 export interface RepoTask {
@@ -188,6 +190,14 @@ function branches(value: unknown): Record<Branch, CiState | null> {
   return found;
 }
 
+/** The one state of a branch: the hub's verdict where there is one, else the CI of its newest commit; null for a branch
+ *  the hub does not list. Never both: while a new commit is checked the two differ. */
+export function branchState(row: Pick<RepoRow, 'branches' | 'lights'>, branch: Branch): CiState | null {
+  const light = row.lights.find((found) => found.branch === branch);
+  if (light === undefined) return row.branches[branch];
+  return light.red ? 'failure' : 'success';
+}
+
 /** The hub's verdict on each branch the page shows that has one, in the order of `BRANCHES`. */
 function lights(value: readonly unknown[]): readonly Light[] {
   return BRANCHES.flatMap((name) => {
@@ -235,6 +245,7 @@ export function summaryParams(view: SummaryView): URLSearchParams {
   if (view.repo !== undefined) params.set('repo', view.repo);
   if (view.sort !== undefined) params.set('sort', view.sort);
   if (view.limit !== undefined) params.set('limit', String(view.limit));
+  if (view.evidence === true) params.set('evidence', 'all');
   return params;
 }
 

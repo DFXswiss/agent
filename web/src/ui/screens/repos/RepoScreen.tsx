@@ -1,6 +1,6 @@
 // One core repository (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos/:owner/:name` - the hub's
-// figures of the repository from the summary, its CI of develop / staging / main and its first five open pull requests
-// of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, head and base branch, CI, review, the time
+// figures of the repository from the summary, the state of develop / staging / main - the card of the hub's verdicts
+// (`light.tsx`, ADR-4679), the CI of a branch only while it has none - and its first five open pull requests of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, head and base branch, CI, review, the time
 // of the last change and the task where the hub names one. No more are read (06-web.md section 12.3c, C3): with more,
 // one link names the hub's number of all of them and leads to their list page (`RepoListScreen`) with the filters. The
 // search stands on that page, which looks through all of them: "Search a pull request" leads there however few there
@@ -24,7 +24,17 @@ import { useI18n } from '../../i18n';
 import { BUTTON } from '../members/ActionDialog';
 import { usePulls, useSummary } from './hooks';
 import { Lights } from './light';
-import { BlockedNote, Branches, ReaderNote, ReadState, repoLabel, repoPath, repoPullsPath, Status } from './parts';
+import {
+  BlockedNote,
+  Branches,
+  ReaderNote,
+  ReadState,
+  repoBranchesPath,
+  repoLabel,
+  repoPath,
+  repoPullsPath,
+  Status,
+} from './parts';
 import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
 
 /** How many of the open pull requests the page shows: below the facts and the filters of the repository, more rows make
@@ -71,10 +81,10 @@ function Facts({
           {t('repos.column.issues')}{' '}
           {row.counts.open_issues === null ? t('repos.ci.absent') : formatNumber(row.counts.open_issues, locale)}
         </span>
-        <Branches row={row} named />
+        <Branches row={row} unjudged />
         <ReadState row={row} />
       </p>
-      <Lights repo={repo} lights={row.lights} />
+      <Lights repo={repo} lights={row.lights} allTo={repoBranchesPath(org, repo)} />
     </>
   );
 }

@@ -101,6 +101,8 @@ describe('the repositories a page asks for', () => {
     expect(summaryParams({}).toString()).toBe('');
     const view = { show: 'blocked', repo: 'a/b', sort: 'open_desc', limit: 10 } as const;
     expect(summaryParams(view).toString()).toBe('show=blocked&repo=a%2Fb&sort=open_desc&limit=10');
+    expect(summaryParams({ repo: 'a/b', evidence: true }).toString()).toBe('repo=a%2Fb&evidence=all');
+    expect(summaryParams({ evidence: false }).toString()).toBe('');
   });
 
   it('takes the number, the blocked names and the reader of all of them from the hub', async () => {

@@ -1,8 +1,8 @@
 // The repository overview of an organization (ADR-1035 section 7 as ADR-1137 section 9 keeps it): the landing page
-// `/o/:org/repos` in the DFX Work design (the prototype's `reposPage`) - the notes of a red develop or staging (it
-// blocks every merge there) and of a reader that does not read, the search card, two ring tiles (the blocked
-// repositories and the superseded pull requests, which no column shows; each filters the table), the card table with
-// one row per core repository (CI of develop / staging / main as rings, open, ready to merge, red CI, conflicts,
+// `/o/:org/repos` in the DFX Work design (the prototype's `reposPage`) - the notes of a red develop or staging
+// and of a reader that does not read, the search card, two ring tiles (the repositories with a red develop or staging
+// and the superseded pull requests, which no column shows; each filters the table), the card table with one row per
+// core repository (the state of develop / staging / main as rings, open, ready to merge, red CI, conflicts,
 // drafts, open issues, the age of the read or the reader's state) and the total row with the hub's totals (the one
 // place of the column totals: no figure repeats them), at most ten rows - no more are read - with "Show all {n}" to
 // `/o/:org/repos/all`, and that list page with every repository. The tile (`?show=`) stands in the address and goes
@@ -135,7 +135,7 @@ function Repositories({
       {formatNumber(value, locale)}
     </button>
   );
-  // the summary: what the table does not show - the repositories whose red develop or staging blocks every merge and
+  // the summary: what the table does not show - the repositories with a red develop or staging and
   // the superseded pull requests, both as the hub counted them (the totals of the columns stand in the total row)
   const figures: Figure[] = [
     {
@@ -290,7 +290,7 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
         {t('repos.column.open')} {count(item.counts.open)} · {t('repos.column.conflict')} {count(item.counts.conflict)}{' '}
         · {t('repos.column.red')} {count(item.counts.red)}
       </span>
-      <Branches row={item} named />
+      <Branches row={item} />
       <ReadState row={item} />
     </div>
   );

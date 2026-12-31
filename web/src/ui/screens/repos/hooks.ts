@@ -51,10 +51,10 @@ export function useSummary(
   // how often the reader read it again
   const [turn, setTurn] = useState(0);
   const [status, setStatus] = useState<SummaryStatus>({ kind: 'loading' });
-  const { show, repo, sort, limit } = view;
+  const { show, repo, sort, limit, evidence } = view;
   const read = useCallback(() => {
     let current = true;
-    loadSummary(app.tasks, org, { show, repo, sort, limit }).then(
+    loadSummary(app.tasks, org, { show, repo, sort, limit, evidence }).then(
       (summary) => {
         const narrowed = show !== undefined || repo !== undefined;
         if (current) setStatus({ kind: 'ready', summary, show, sort, narrowed });
@@ -66,7 +66,7 @@ export function useSummary(
     return () => {
       current = false;
     };
-  }, [app, org, show, repo, sort, limit]);
+  }, [app, org, show, repo, sort, limit, evidence]);
   useEffect(() => read(), [read, changes, turn]);
   const reload = useCallback(() => {
     setStatus({ kind: 'loading' });

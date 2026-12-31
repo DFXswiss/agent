@@ -517,6 +517,7 @@ def test_spa_routes_have_the_list_pages_behind_ten_entries() -> None:
         "/o/{org}/github-quota",
         "/o/{org}/pulls/open",
         "/o/{org}/repos/{owner}/{name}/pulls",
+        "/o/{org}/repos/{owner}/{name}/branches",
         # the merge section of a workgroup's settings, its deploy targets and the people to ask of one
         f"{settings}/merge-grants",
         f"{settings}/merge-managers",
@@ -673,6 +674,7 @@ PULL_REPO_PAGES = (
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring",
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/runs/all",
     "/o/0193002d-0000-7000-8000-000000000001/repos/measuring/nights/all",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/DFXswiss/agent/branches",
 )
 """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
 of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added

@@ -12,6 +12,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
+import { BranchListScreen } from '../../src/ui/screens/repos/BranchListScreen';
 import { RepoListScreen } from '../../src/ui/screens/repos/RepoListScreen';
 import { RepoScreen } from '../../src/ui/screens/repos/RepoScreen';
 import { AllReposScreen, ReposScreen } from '../../src/ui/screens/repos/ReposScreen';
@@ -49,6 +50,7 @@ function mount(t: TaskWorld, path: string) {
           <Route path="/o/:org/repos/all" element={<AllReposScreen />} />
           <Route path="/o/:org/repos/:owner/:name" element={<RepoScreen />} />
           <Route path="/o/:org/repos/:owner/:name/pulls" element={<RepoListScreen />} />
+          <Route path="/o/:org/repos/:owner/:name/branches" element={<BranchListScreen />} />
         </Routes>
         <Address />
       </MemoryRouter>,
@@ -1087,7 +1089,7 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
   it('shows on the page of the repository since when and why a branch is red, with its commits and pull requests', async () => {
     const t = await taskWorld();
     t.clock.now = Date.parse(AT);
-    serveSummary(t, () => summary([summaryRepo({ branches: branches([{ ...rows, entries_total: 3 }, code]) })]));
+    serveSummary(t, () => summary([summaryRepo({ branches: branches([rows, code]) })]));
     servePulls(t);
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     const card = await screen.findByTestId('repos.lights');
@@ -1099,8 +1101,8 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     );
     const [row, defect] = within(lights[0]!).getAllByTestId('repos.cause');
     expect(row).toHaveTextContent('Row of a list – the check of the test runs or response times failed');
-    expect(within(row!).getByTestId('repos.cause.entries')).toHaveTextContent('repository/contracts and 2 more');
-    expect(within(row!).getByTestId('repos.cause.origin')).toHaveTextContent('It began without a new commit.');
+    expect(within(row!).getByTestId('repos.cause.entries')).toHaveTextContent('repository/contracts');
+    expect(within(row!).getByTestId('repos.cause.origin')).toHaveTextContent('No commit brought it.');
     expect(defect).toHaveTextContent('Code – a check of the code failed');
     expect(within(defect!).queryByTestId('repos.cause.entries')).toBeNull();
     const origin = within(defect!).getByTestId('repos.cause.origin');
@@ -1117,12 +1119,155 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     );
     expect(within(lights[1]!).queryByTestId('repos.cause')).toBeNull();
     expect(within(lights[1]!).queryByTestId('repos.light.checks')).toBeNull();
+    // the lists are short: no way to a longer one
+    expect(within(card).queryByTestId(/^repos\.light\.show-all/)).toBeNull();
+  });
+
+  it('shows one state per branch: the verdict, and the CI only while there is none', async () => {
+    const t = await taskWorld();
+    // the CI of the newest commits says the opposite of both verdicts
+    const opposed = [{ ...develop, ci: 'success' }, { ...staging, ci: 'failure' }, main];
+    serveSummary(t, () => summary([summaryRepo({ branches: opposed })]));
+    servePulls(t);
+    const states = () => screen.getAllByTestId('repos.ci').map((ring) => [ring.dataset.branch, ring.dataset.state]);
+    const judged = [
+      ['develop', 'failure'],
+      ['staging', 'success'],
+      ['main', main!.ci],
+    ];
+    const table = mount(t, `/o/${t.org}/repos`);
+    await screen.findByTestId('repos.table');
+    expect(states()).toEqual(judged);
+    table.unmount();
+    const list = mount(t, `/o/${t.org}/repos/all`);
+    await screen.findByTestId('repos.all.row');
+    expect(states()).toEqual(judged);
+    list.unmount();
+    // on the page of the repository the card shows the judged ones, so the facts name only the branch without a verdict
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const facts = await screen.findByTestId('repos.repo.facts');
+    const beside = within(facts).getAllByTestId('repos.ci');
+    expect(beside.map((ring) => ring.dataset.branch)).toEqual(['main']);
+    const lights = within(screen.getByTestId('repos.lights')).getAllByTestId('repos.light');
+    expect(lights.map((light) => within(light).getByTestId('calm.state').dataset.tone)).toEqual(['bad', 'good']);
+  });
+
+  it('names no branch beside the card once every one is judged', async () => {
+    const t = await taskWorld();
+    const every = [develop, staging, { ...main, light: staging!.light }];
+    serveSummary(t, () => summary([summaryRepo({ branches: every })]));
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    expect(within(await screen.findByTestId('repos.lights')).getAllByTestId('repos.light')).toHaveLength(3);
+    expect(screen.queryByTestId('repos.branches')).toBeNull();
+  });
+
+  const NUMBERS = Array.from({ length: 12 }, (_, index) => index + 1);
+  const named = (what: string) => NUMBERS.map((number) => `${what} ${String(number).padStart(2, '0')}`);
+  /** A red develop with twelve of each list: the first ten of them, or with `evidence=all` every one. */
+  const many = (all: boolean) => {
+    const cut = <T,>(items: readonly T[]): readonly T[] => (all ? items : items.slice(0, 10));
+    const entries = cut(named('row').map((entry) => ({ list: 'tests', entry })));
+    const red = {
+      ...develop!.light!.red,
+      checks: cut(named('check')),
+      checks_total: 12,
+      causes: [
+        { ...rows, entries, entries_total: 12 },
+        { ...code, pulls: cut(NUMBERS), pulls_total: 12 },
+      ],
+    };
+    return [{ ...develop, light: { ...develop!.light, red } }, staging, main];
+  };
+
+  it('shows ten of each list and leads with the number of all of them to their page', async () => {
+    const t = await taskWorld();
+    // a hub that answered more than ten: the card still shows ten
+    serveSummary(t, () => summary([summaryRepo({ branches: many(true) })]));
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const card = await screen.findByTestId('repos.lights');
+    expect(within(card).getByTestId('repos.light.checks')).toHaveTextContent('check 10');
+    expect(card).not.toHaveTextContent('check 11');
+    expect(card).toHaveTextContent('row 10');
+    expect(card).not.toHaveTextContent('row 11');
+    expect(within(card).getAllByRole('link', { name: /^#/ })).toHaveLength(10);
+    const page = `/o/${t.org}/repos/dfxswiss/backend/branches?branch=develop`;
+    for (const [what, query] of [
+      ['rows', '&cause=rows&what=rows'],
+      ['pulls', '&cause=code&what=pulls'],
+      ['checks', '&what=checks'],
+    ]) {
+      const all = within(card).getByTestId(`repos.light.show-all.${what}`);
+      expect(all).toHaveTextContent('Show all 12');
+      expect(all).toHaveAttribute('href', `${page}${query}`);
+    }
+  });
+
+  it('lists everything behind the red branches on its page, narrowed by the filters of the address', async () => {
+    const t = await taskWorld();
+    const state: ReturnType<typeof serveSummary> = serveSummary(t, () => {
+      const all = state.queries.at(-1)?.get('evidence') === 'all';
+      return summary([summaryRepo({ branches: many(all) })]);
+    });
+    const names = () => screen.queryAllByTestId('repos.evidence').map((row) => row.firstChild?.textContent);
+    const first = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches?branch=develop&cause=code&what=pulls`);
+    await waitFor(() => expect(names()).toEqual(NUMBERS.map((number) => `#${number}`)));
+    expect(state.queries.map(String)).toEqual(['repo=dfxswiss%2Fbackend&limit=1&evidence=all']);
+    expect(screen.getByRole('link', { name: '#12' })).toHaveAttribute(
+      'href',
+      'https://github.com/dfxswiss/backend/pull/12',
+    );
+    expect(screen.getByTestId('repos.evidence.all.back')).toHaveAttribute('href', `/o/${t.org}/repos/dfxswiss/backend`);
+    first.unmount();
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches`);
+    await waitFor(() => expect(screen.getByTestId('repos.evidence.all.count')).toHaveTextContent('36 entries'));
+    expect(screen.queryByTestId('repos.evidence.capped')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Search a check, row or pull request'), { target: { value: 'check 1' } });
+    await waitFor(() => expect(names()).toEqual(['check 10', 'check 11', 'check 12']));
+    // a new verdict arrives by the live frame
+    const before = state.reads;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(state.reads).toBe(before + 1));
+  });
+
+  it('says on that page what the hub leaves out, that nothing is red and that the read failed', async () => {
+    const t = await taskWorld();
+    let shown: readonly unknown[] = branches([{ ...rows, entries_total: 300 }]);
+    const state = serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
+    const capped = mount(t, path);
+    expect(await screen.findByTestId('repos.evidence.capped')).toHaveTextContent('The hub names 1 of the 300 rows');
+    expect(screen.queryByTestId('repos.evidence.all.count')).toBeNull();
+    capped.unmount();
+    shown = [staging];
+    const green = mount(t, path);
+    expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent('stands behind a red branch here');
+    green.unmount();
+    state.fail = true;
+    mount(t, path);
+    expect(await screen.findByTestId('repos.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('repos.evidence.empty')).toBeNull();
+    state.fail = false;
+    fireEvent.click(screen.getByTestId('repos.reload'));
+    expect(await screen.findByTestId('repos.evidence.empty')).toBeInTheDocument();
+  });
+
+  it('names no pull request for a cause none of them brought', async () => {
+    const t = await taskWorld();
+    const stopped = { ...code, kind: 'infrastructure', reason: 'stopped_run', pulls: [], pulls_total: 0 };
+    serveSummary(t, () => summary([summaryRepo({ branches: branches([stopped]) })]));
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const cause = await screen.findByTestId('repos.cause');
+    expect(cause).toHaveTextContent('Infrastructure');
+    expect(within(cause).getByTestId('repos.cause.pulls')).toHaveTextContent(/^No pull request brought it\.$/);
   });
 
   it('says what the hub does not know', async () => {
     const t = await taskWorld();
-    const unknown = { ...code, reason: 'storm', last_good_sha: null, unjudged: 0, pulls: null };
-    const unnamed = { ...code, kind: 'unclear', pulls: [], pulls_unnamed: 2 };
+    const unknown = { ...code, reason: 'storm', last_good_sha: null, unjudged: 0, pulls: null, pulls_total: null };
+    const unnamed = { ...code, kind: 'unclear', pulls: [], pulls_total: 0, pulls_unnamed: 2 };
     serveSummary(t, () => summary([summaryRepo({ branches: branches([unknown, unnamed]) })]));
     servePulls(t);
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
@@ -1157,6 +1302,7 @@ describe('the routes and navigation', () => {
       '/o/:org/repos/measuring/nights/all',
       '/o/:org/repos/:owner/:name',
       '/o/:org/repos/:owner/:name/pulls',
+      '/o/:org/repos/:owner/:name/branches',
       '/o/:org/repos/:former',
     ]);
     expect(routes.every((route) => route.handle === undefined)).toBe(true);
