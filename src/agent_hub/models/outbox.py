@@ -329,8 +329,8 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     if limited or body.status == limits.RATE_LIMIT:
         # a deferral holds for new placements only, so the other sessions on the access stay; the refused one leaves it
         # (`limits.rate_limited`, `access.RATE_LIMITED`) while it is live and its order still names it
-        found = limits.sessions_on(item.connection, [key])
-        _again(item, access.OBSERVATION, [one for one in found if limited or one == session])
+        there = limits.sessions_on(item.connection, [key])
+        _again(item, access.OBSERVATION, [one for one in there if limited or one == session])
 
 
 LOGS_READ = "logs_read"
