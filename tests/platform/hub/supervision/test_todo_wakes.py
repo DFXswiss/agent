@@ -376,6 +376,8 @@ def test_unchanged_tasks_cost_a_pass_one_statement(
     assert _only_reads(looks)
     took, rows = _plan(estate, query, params)
     assert rows["task"] <= RESTING + DUE + 10  # by a partial index of the tasks that are not closed
+    # what is asked of a task is looked up by the task: no table is read for the closed ones
+    assert max(rows.values()) <= 3 * (RESTING + DUE), rows
     figures = {"pass_ms": round(elapsed, 1), "statement_ms": took, "rows": rows, "looks": DUE // 2}
     record_property(f"load_{job}", json.dumps({**figures, "look_statements": len(looks)}))
     ops.hub.clock.advance(60)  # the next minute: nobody's

@@ -78,22 +78,23 @@ SLOT = "mod(get_byte(uuid_send(t.id), 15), 60) = %(slot)s"
 """The one minute of the hour in which a pass looks at the task `t` whatever changed: the last byte of a task ID is
 random, so the resting tasks spread over the hour."""
 CHANGED = (
-    "(EXISTS (SELECT 1 FROM hub.task_attention c WHERE c.task_id = t.id AND c.since > %(recent)s)"
-    " OR EXISTS (SELECT 1 FROM hub.task_todo_item i WHERE i.task_id = t.id AND i.state_at > %(recent)s))"
+    "((SELECT c.since FROM hub.task_attention c WHERE c.task_id = t.id) > %(recent)s"
+    " OR (SELECT max(i.state_at) FROM hub.task_todo_item i WHERE i.task_id = t.id) > %(recent)s)"
 )
 """The attention record of the task `t` (also the end of its linked pull request) or a to-do of it changed within
-`RECENT`; both read by the task (`task_attention_pkey`, `task_todo_item_position`)."""
+`RECENT`; both read by the task (`task_attention_pkey`, `task_todo_item_position`). A subquery that answers one value
+is run per task: an `EXISTS` the planner may answer from one scan of the whole table, closed tasks included."""
 _CANDIDATES = (
     "SELECT f.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.state = 'idle' AND t.open_todos = 0"
     " AND t.analysis IS NULL AND t.state_at <= %(quiet)s"
     f" AND (t.state_at > %(since)s OR {SLOT} OR {CHANGED})"
-    " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = 'done'"
-    " AND a.reason = 'idle') AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
-    " AND s.state IN ('idle', 'suspended')) OFFSET 0) f WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
+    " AND (SELECT a.category = 'done' AND a.reason = 'idle' FROM hub.task_attention a WHERE a.task_id = t.id)"
+    " AND (SELECT bool_or(s.state IN ('idle', 'suspended')) FROM hub.session s WHERE s.task_id = t.id"
+    " AND s.depth = 0) OFFSET 0) f WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
 )
 """The tasks a pass looks at (module docstring). The inner query is planned by itself (`OFFSET 0`), so it reads the
 tasks that are not closed by one of their partial indexes and never walks every task there was in the order of the
-IDs."""
+IDs; what it asks of a task it looks up by the task (`CHANGED`)."""
 _OPEN_PULL = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
     " AND p.number = ct.number WHERE ct.task_id = %(task)s AND p.state = 'open'"

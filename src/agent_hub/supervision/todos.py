@@ -77,8 +77,8 @@ _NEWEST = (
     " WHERE s.task_id = t.id AND s.event <> 'delivered' ORDER BY s.at DESC, s.id DESC LIMIT 1)"
 )
 _UNDELIVERED = (
-    "EXISTS (SELECT 1 FROM hub.task_supervision u WHERE u.task_id = t.id AND u.event = 'woken'"
-    " AND u.at > %(woken_since)s AND u.at <= %(woken_until)s)"
+    "(SELECT max(u.at) FROM hub.task_supervision u WHERE u.task_id = t.id AND u.event = 'woken'"
+    " AND u.at <= %(woken_until)s) > %(woken_since)s"
 )
 """The delivery bound of a wake of the task `t` passed within `delivered.RECENT` (`task_supervision_task`)."""
 _CANDIDATES = (
