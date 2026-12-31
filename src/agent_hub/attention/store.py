@@ -24,10 +24,10 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581), as of `blocked/ended_early` and `done/end_unchecked` the end of the turn (ADR-4681). A new row starts
-   with `seq` 1 and `since` = the task's last state change. The `since` of an open step (rule 1a) is always the time
-   the step was captured, so a record that is derived again and a step that was closed and opened again keep the step's
-   age. `need` is what the agent on an open step waits for (rule 1a); it is never served, and its start counts as an
+   ADR-4581), as of `blocked/ended_early` and every `done` reason of `derive.UNPROVEN` the end of the turn (ADR-4681).
+   A new row starts with `seq` 1 and `since` = the task's last state change. The `since` of an open step (rule 1a) is
+   always the time the step was captured, so a record that is derived again and a step that was closed and opened again
+   keep the step's age. `need` is what the agent on an open step waits for (rule 1a); it is never served, and its start counts as an
    occasion (`seq` +1, `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
@@ -60,9 +60,8 @@ from agent_hub.attention.derive import (
     BLOCKING_CODES,
     CLOSED,
     DONE,
-    END_UNCHECKED,
-    ENDED_EARLY,
     GITHUB_WAIT,
+    IDLE,
     MODEL_REFUSED,
     MODEL_RETRY,
     OCCASIONS,
@@ -70,6 +69,7 @@ from agent_hub.attention.derive import (
     QUOTA_CHOICE,
     QUOTA_WAIT,
     REFUSED_STATES,
+    RESTING,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
     WORKING,
@@ -86,10 +86,10 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
+from agent_hub.sessions.derive import RESUMING, STARTUP, open_below_sql, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
-from agent_hub.tasks.pending import REST, end_unchecked_sql, ended_early_sql
+from agent_hub.tasks.pending import REST, end_unchecked_sql, ended_early_sql, unsaved_sql
 
 Connection = psycopg.Connection[Any]
 FRAME = "attention"
@@ -224,7 +224,10 @@ _INPUTS = (
     f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
     # rule 6 (ADR-4681 section 7): the last turn stopped early, or nobody knows, because its end was not checked
     f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} ELSE false END,"
-    f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END"
+    f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END,"
+    # rule 6 (ADR-4681 sections 2 and 8): that turn left work whose result nobody read, or a close may lose something
+    f" CASE WHEN {_RESTED} AND m.id IS NOT NULL THEN {open_below_sql('m.id')} ELSE false END,"
+    f" CASE WHEN {_RESTED} THEN {unsaved_sql('t.id')} END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -490,7 +493,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked = row[25:31]
+    pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[25:33]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -521,6 +524,8 @@ def _read(
         pulls_unfinished=bool(pulls_unfinished),
         ended_early=bool(ended_early),
         end_unchecked=bool(end_unchecked),
+        result_unread=bool(result_unread),
+        unsaved=unsaved,
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
@@ -579,7 +584,7 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
         seq, since = current.seq, read.state_at
-    elif (derived.category, derived.reason) in (ENDED_EARLY, END_UNCHECKED):
+    elif derived.reason != IDLE and (derived.category, derived.reason) in RESTING:
         # the beginning is the end of the turn, not the pass that looked (E-106); never of an open step (rule 1a)
         entered = derived.category != current.category or (
             derived.category in OCCASIONS and (derived.reason, derived.ref_id) != (current.reason, current.ref_id)

@@ -55,7 +55,10 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 6. Every pull request it opened ended and owes nothing, and none its own work is in is open.
 7. No to-do of it is open.
 8. The early-stop check has no case for that turn end, or found it legitimate, and the guest proved that it checked that end (section 7).
-9. No working mode, orchestrator, process analysis or urgency hold leads it.
+9. That turn left no operation and no subagent at work (`agent_hub.sessions.recovery.open_below`).
+   Otherwise its agent has not read the result, also when it is there by now: the record is `done/result_unread`, and the next turn ends it.
+10. The close loses nothing (section 8).
+11. No working mode, orchestrator, process analysis or urgency hold leads it.
    The mode `auto_merge` leads no task: it only decides about pull requests.
 
 - What the hub cannot tell keeps the task open.
@@ -141,6 +144,30 @@ The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to
 - An older guest or runner sends no such report, so its turns stay unchecked; the version of a runner decides nothing here.
 - The job `contexts.pulls_done` writes both records, since time makes them and no event; the page, the CLI and the Agent API read the one stored row.
 
+### 8. A close loses nothing
+
+A close stops the sessions of a task, and their devices then remove their files.
+What git does not hold is gone, and so is a text a person has typed into an attached terminal and not sent.
+
+Every close the hub makes later than the end of a turn therefore needs a proof (`agent_hub.tasks.pending.unsaved_sql`): the rule of the ended pull requests, the late booking of the agent's own report and the delivered result.
+The first of these that holds keeps the task open and is the reason of its record once it rested 15 minutes:
+
+| Reason (`done/…`) | What is missing | What ends it |
+|---|---|---|
+| `pull_missing` | a session changed a repository, and no pull request of the task is open or merged | a pull request, or a person closes the task |
+| `files_unknown` | the device has not reported this rest, cannot say what git holds, or a subagent with files of its own is live | the report of the device, or the end of the subagent |
+| `terminal_open` | a terminal is attached | it is closed |
+| `files_unsaved` | files or commits git does not hold | they are pushed, or a person closes the task |
+
+- The runner reports each rest of a task's newest main session: `session.rest {workspace, terminal}`, once after the checkpoint of the turn's end and again when an answer changes.
+  An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
+- The hub binds the report to the session's newest transition, so the report of an earlier rest proves nothing.
+- A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
+  Such a task closes when it left none, and names the reason otherwise.
+- A task whose main sessions never worked has no files and needs no proof.
+- The booking of the agent's own report at the end of its turn stays as it is: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
+- An older runner sends no report, so none of these closes happens on its device until it is updated; the runner sends the report only to a hub that takes it (`contexts.api` 3).
+
 ## Consequences
 
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
@@ -153,6 +180,7 @@ The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to
   So does a task whose pull requests all ended.
 - A finished task whose last turn nobody checked stays open until a person closes it or a checked turn follows.
   That is every task without a pull request while `work_through` is off, and every turn from before the update of its device.
+- Tasks of ended pull requests closed without a look at the device before; one with a live subagent, unsaved files or a device not updated yet now stays open with its reason.
 - The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes.
 - A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.
 

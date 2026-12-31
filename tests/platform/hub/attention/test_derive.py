@@ -14,6 +14,7 @@ from agent_hub.attention import derive
 from agent_hub.attention.derive import Attention, Inputs, Operation
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS
+from agent_hub.tasks.pending import FILES_UNKNOWN, FILES_UNSAVED, PULL_MISSING, TERMINAL_OPEN
 from tests.platform.contracts.harness import CONTRACTS
 
 MAIN = uuid.UUID(int=1)
@@ -608,6 +609,14 @@ def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> 
         assert derive.derive(lacking) == Attention("done", "pull_review_missing")
         assert derive.derive(_inputs("working", main_state="working", **{field: True})).category == "working"
         assert derive.derive(_inputs("closed", **{field: True})) == Attention("done", "closed")
+    unread = _inputs("idle", main_state="idle", result_unread=True, unsaved="files_unknown")
+    assert derive.derive(unread) == Attention("done", "result_unread")
+    for word in derive.UNSAVED:
+        # its files stay on the device after the session ended as well
+        for state in ("idle", "stopped"):
+            assert derive.derive(_inputs("idle", main_state=state, unsaved=word)) == Attention("done", word)
+        assert derive.derive(_inputs("closed", unsaved=word)) == Attention("done", "closed")
+    assert set(derive.UNSAVED) == {PULL_MISSING, TERMINAL_OPEN, FILES_UNSAVED, FILES_UNKNOWN}
     assert derive.situation_of(*derive.ENDED_EARLY) == derive.SITUATION_STUCK
     assert derive.situation_of(*derive.END_UNCHECKED) == derive.SITUATION_RESULT
     assert (derive.agent_state(*derive.ENDED_EARLY), derive.agent_state(*derive.END_UNCHECKED)) == ("failed", "result")

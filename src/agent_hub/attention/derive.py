@@ -85,7 +85,10 @@ that an open question (rule 3a) comes before the record of every other rule but 
    nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task that rested
    15 minutes since a turn the early-stop check found to have stopped early (`Inputs.ended_early`, ADR-4681 section 7)
    → `blocked/ended_early` (ref: the main session); one that rested as long and the end of whose turn nobody
-   checked, so nobody knows (`Inputs.end_unchecked`) → `done/end_unchecked`; otherwise `done/idle`.
+   checked, so nobody knows (`Inputs.end_unchecked`) → `done/end_unchecked`; one that rested as long and whose last
+   turn left an operation or a subagent at work (`Inputs.result_unread`) → `done/result_unread`; one that rested as
+   long and that a close would maybe cost files or a text (`Inputs.unsaved`, ADR-4681 section 8) → `done/pull_missing`,
+   `done/terminal_open`, `done/files_unsaved` or `done/files_unknown`; otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
@@ -201,7 +204,14 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
             DESCENDING,
             ("queued", "starting", "working", "operation", "subagents", "github_wait", "model_retry"),
         ),
-        DONE: (DESCENDING, ("idle", "closed", "unstarted", "end_unchecked", *PULL_LACKS)),
+        DONE: (
+            DESCENDING,
+            (
+                *("idle", "closed", "unstarted", "end_unchecked", "result_unread"),
+                *("pull_missing", "terminal_open", "files_unsaved", "files_unknown"),
+                *PULL_LACKS,
+            ),
+        ),
     }
 )
 """Category → (list order, reasons): a copy of `contracts/enums/attention.json` (a test compares them)."""
@@ -318,8 +328,18 @@ question, an announced step or open work, and no turn followed: the hub does not
 END_UNCHECKED: Outcome = (DONE, "end_unchecked")
 """Rule 6 (ADR-4681 section 7): the guest reported neither an early stop of the task's last turn nor that it checked
 the end of that turn, so whether the work is finished is unknown, and the hub does not call its result delivered."""
-RESTS: tuple[str, ...] = (IDLE, ENDED_EARLY[1], END_UNCHECKED[1])
+RESULT_UNREAD: Outcome = (DONE, "result_unread")
+"""Rule 6 (ADR-4681 section 2): an operation or a subagent of the task was still at work when its last turn ended, and
+no turn followed: the agent has not read that result."""
+UNSAVED: tuple[str, ...] = ("pull_missing", "terminal_open", "files_unsaved", "files_unknown")
+"""Rule 6 (ADR-4681 section 8): what a close of the task may lose, in the words of
+`agent_hub.tasks.pending.unsaved_sql`."""
+UNPROVEN: tuple[str, ...] = (END_UNCHECKED[1], RESULT_UNREAD[1], *UNSAVED)
+"""The `done` reasons of a resting task whose end the hub cannot prove, so it keeps the task open."""
+RESTS: tuple[str, ...] = (IDLE, ENDED_EARLY[1], *UNPROVEN)
 """The reasons of an idle task of which rule 6 names no pull request."""
+RESTING: frozenset[Outcome] = frozenset({(DONE, IDLE), ENDED_EARLY, *((DONE, reason) for reason in UNPROVEN)})
+"""The records of `RESTS`."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -655,6 +675,10 @@ class Inputs:
     """The idle task rested `agent_hub.tasks.pending.REST` since a turn that stopped early (rule 6, ADR-4681)."""
     end_unchecked: bool = False
     """The idle task rested as long since a turn whose end nobody checked (rule 6, ADR-4681)."""
+    result_unread: bool = False
+    """The idle task rested as long since a turn that left an operation or a subagent at work (rule 6, ADR-4681)."""
+    unsaved: str | None = None
+    """What a close of the idle task that rested as long may lose, one of `UNSAVED` (rule 6, ADR-4681 section 8)."""
 
 
 @dataclass(frozen=True)
@@ -776,7 +800,11 @@ def _idle(inputs: Inputs) -> Attention:
     if inputs.ended_early:
         return _session(ENDED_EARLY, inputs.main_id)
     # an ended session's turn is no longer the question: nobody waits for what it would do next
-    return Attention(*END_UNCHECKED) if inputs.end_unchecked and live(inputs.main_state) else Attention(DONE, IDLE)
+    if inputs.end_unchecked and live(inputs.main_state):
+        return Attention(*END_UNCHECKED)
+    if inputs.result_unread and live(inputs.main_state):
+        return Attention(*RESULT_UNREAD)
+    return Attention(DONE, inputs.unsaved or IDLE)  # its files stay on the device after it ended as well
 
 
 def _by_state(inputs: Inputs) -> Attention:

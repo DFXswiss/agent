@@ -162,8 +162,11 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
 async def turn_ended(conn: AsyncConnection[Any], session_id: str) -> None:
     """The session's turn ended (`idle`, `suspended`, `stopped`, `failed`; `contexts.session_state`): its next accepted
     prompt opens a turn (`working_since`). A column of its own (`context_session.turn_ended`), so the mark depends on no
-    other observer or state of the session."""
-    await conn.execute("UPDATE runner.context_session SET turn_ended = true WHERE session_id = %s", (session_id,))
+    other observer or state of the session. A rest begins, so nothing is reported of it yet (`contexts.rest`)."""
+    await conn.execute(
+        "UPDATE runner.context_session SET turn_ended = true, rest_reported = NULL WHERE session_id = %s",
+        (session_id,),
+    )
 
 
 async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetime) -> bool:
@@ -186,7 +189,10 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
         (at, session_id, sorted(DROP_OUTCOMES)),
     )
     moved = cur.rowcount > 0
-    await conn.execute("UPDATE runner.context_session SET turn_ended = false WHERE session_id = %s", (session_id,))
+    await conn.execute(
+        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL WHERE session_id = %s",
+        (session_id,),
+    )
     return moved
 
 

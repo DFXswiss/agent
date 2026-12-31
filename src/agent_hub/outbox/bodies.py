@@ -103,6 +103,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.target_moved",
     "session.stopped_early",
     "session.turn_checked",
+    "session.rest",
     "vault.ssh",
     "vault.telegram",
     "mail.write",
@@ -1662,6 +1663,14 @@ class TurnChecked(Strict):
     rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
+class SessionRest(Strict):
+    """`session.rest` (ADR-4681 section 8): what a device proves about a main session whose turn ended - whether git
+    holds every file of it (`workspace`) and whether a terminal is attached (`terminal`) - never a path or a name."""
+
+    workspace: Literal["git", "git_unsaved", "unknown"]
+    terminal: bool
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1732,6 +1741,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.target_moved": TargetMoved,
     "session.stopped_early": StoppedEarly,
     "session.turn_checked": TurnChecked,
+    "session.rest": SessionRest,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1787,6 +1797,7 @@ class AuditBody(Strict):
         "session.target_moved",
         "session.stopped_early",
         "session.turn_checked",
+        "session.rest",
         "vault.ssh",
         "vault.telegram",
         "mail.write",

@@ -299,6 +299,27 @@ def test_the_recheck_books_a_report_once_its_wait_ended(ops: Ops) -> None:
     assert _task(ops, task) == ("closed", "completed", "agent")
 
 
+def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops) -> None:
+    """ADR-4681 section 8: at the end of the turn the agent's own report is enough, later the device must have shown that
+    git holds the session's files. Red before: the minute job booked it and the device removed them."""
+    task, session = ops.session()
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    assert ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "working"))[0][1] == "ok"
+    created = _link_awaited(ops, session)
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    _link_awaited_no_more(ops, created)
+    ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git_unsaved' WHERE id = %s", session)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git' WHERE id = %s", session)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
 def test_a_report_waits_while_its_device_is_silent(ops: Ops) -> None:
     """ADR-4681 section 6: the agent's report shares the check of the hub's own rules (`completion.waits`). What still
     runs on a silent device is unknown, so the task is booked once the device is back. Red before: the minute job

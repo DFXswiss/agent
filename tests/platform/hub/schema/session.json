@@ -75,7 +75,11 @@
     ["active_at", "timestamp with time zone"],
     ["parent_device_id", "uuid"],
     ["join_vm_id", "text"],
-    ["checked_turn_seq", "integer"]
+    ["checked_turn_seq", "integer"],
+    ["rest_seq", "integer"],
+    ["rest_workspace", "text"],
+    ["rest_terminal", "boolean"],
+    ["rest_at", "timestamp with time zone"]
   ],
   "unique": [
     "task_id, agent_path",

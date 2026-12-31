@@ -193,6 +193,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
     " session.turn_checked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-session-rest.md)
+    " session.rest"  # ADR-4681 section 8 (contracts/changes/ADR-4681-session-rest.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -459,6 +460,7 @@ SPEC_ATTENTION = {
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
         " end_unchecked"  # ADR-4681 section 7
+        " result_unread pull_missing terminal_open files_unsaved files_unknown"  # ADR-4681 sections 2 and 8
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
         " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
         " pull_late_light_missing pull_late_review2_unread"
@@ -717,9 +719,9 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 """The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
 (#2194, contracts/changes/EARLY-STOP.md)."""
-ADR4681_AUDIT = "session.turn_checked"
+ADR4681_AUDIT = "session.turn_checked session.rest"
 """A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
-its guest checked the end of the turn."""
+its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""

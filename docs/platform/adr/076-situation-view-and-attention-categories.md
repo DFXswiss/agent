@@ -13,6 +13,7 @@ Amended 2026-12-26 by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-pers
 Amended 2026-12-26 by pull request #2861: an idle task with an open pull request of its own is `needs_decision/merge` only while a person's merge is all that is missing; else it is `done/pull_*`, which names what is missing (section 2, rule 6a).
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; until the code pull request lands, the hub still sorts them as described here.
 Amended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7: rule 6 gets the reasons `blocked/ended_early` (ref: the main session) and `done/end_unchecked` in place of `done/idle`, for a turn that stopped before its work was finished and for one nobody could check.
+Its sections 2 and 8 add `done/result_unread`, `done/pull_missing`, `done/terminal_open`, `done/files_unsaved` and `done/files_unknown`, for a task the hub leaves open because a close may lose something.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no

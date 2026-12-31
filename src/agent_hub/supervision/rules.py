@@ -53,7 +53,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.attention.derive import END_UNCHECKED, ENDED_EARLY, PULL_LACKS
+from agent_hub.attention.derive import PULL_LACKS, RESTING
 
 GRACE = timedelta(seconds=120)
 """How long the hub waits after a turn ended before it decides: the review comment a session posts at the end of its
@@ -70,15 +70,13 @@ TURN_ENDED = ("idle", "suspended")
 QUIET = frozenset(
     {
         ("needs_decision", "merge"),
-        ("done", "idle"),
         *(("done", reason) for reason in PULL_LACKS),
         ("blocked", "pulls_unfinished"),
         # ADR-4581: a turn the model provider refused and nothing continues; before that reason existed the record
         # was `done/idle` or what a pull request lacks, and the supervision woke the task as it does now
         ("blocked", "model_refused"),
-        # ADR-4681 section 7: both were `done/idle` before, and a wake is what such a task needs
-        ENDED_EARLY,
-        END_UNCHECKED,
+        # ADR-4681: each of them was `done/idle` before, and a wake is what such a task needs
+        *RESTING,
     }
 )
 """The attention records under which the hub supervises: the task shows nothing else a person or the platform does."""

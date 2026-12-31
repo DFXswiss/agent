@@ -919,6 +919,11 @@ The end of a turn that was checked (ADR-4681 section 7, hub migration `202612311
 its guest checked for an early stop without a finding (outbox audit `session.turn_checked {rule}`).
 A turn without that proof and without a case of the check counts as unchecked (`agent_hub.tasks.pending`).
 
+What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231150500_session_rest`, outbox audit `session.rest {workspace, terminal}`):
+`session.rest_seq` integer NULL is the transition the newest report is bound to, `rest_workspace` text NULL (`git`, `git_unsaved`, `unknown`) says whether git holds every file of the session, `rest_terminal` boolean NULL whether a terminal is attached, and `rest_at` timestamptz NULL when the hub received it.
+A report from before the session's newest `working` transition says nothing about its present rest.
+On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
+
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
 reported it (outbox audit `session.pr_missing {since}`; the first report of a session stays).

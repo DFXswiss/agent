@@ -28,6 +28,21 @@ record and the rules that close a task:
   rule without a finding (`hub.session.checked_turn_seq`), so the absence of a case says nothing. The version of the
   device's runner proves no single turn: the rule may be off, or the session or its guest's process began without it.
 
+`unsaved_sql` answers what a close of the task may lose (ADR-4681 section 8): a close stops the sessions, and the device
+then removes their files. It answers the first of these words that holds, NULL when nothing is lost and for a task whose
+main sessions never worked:
+
+- `pull_missing`: a session changed a repository without a pull request (`hub.session.draft_missing_since`), and no pull
+  request of the task is open or merged;
+- `files_unknown`: the device has not reported this rest of the newest main session that worked, or could not say
+  whether git holds its files;
+- `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet;
+- `files_unsaved`: it holds files or commits git does not hold;
+- `files_unknown` again for a task with a live subagent: it has files of its own, and no device counts them.
+
+A session without a repository reports `git` when its workspace is empty, so its task closes like every other one. Files
+it left keep the task open as `files_unsaved` until they are saved or a person closes the task.
+
 The sessions that run or start are `agent_hub.tasks.completion.RUNNING`, which each caller reads itself, and a wait for
 a person is the attention record's (`agent_hub.attention.derive`).
 """
@@ -39,6 +54,13 @@ from datetime import timedelta
 from agent_hub.sessions.derive import FINAL, RUNNING_OPERATIONS, model_stop_sql
 
 OPERATION, MODEL_PROVIDER, QUOTA, SILENT = "operation", "model_provider", "quota", "device_silent"
+PULL_MISSING, TERMINAL_OPEN, FILES_UNSAVED, FILES_UNKNOWN = (
+    "pull_missing",
+    "terminal_open",
+    "files_unsaved",
+    "files_unknown",
+)
+"""The words of `unsaved_sql`, each a reason of the attention record as well (`agent_hub.attention.derive.UNSAVED`)."""
 REPORT = "task.complete"
 """The operation with which a main session books its own task as done (`agent_hub.tasks.completion.COMPLETE_TYPE`)."""
 _ENDED = ", ".join(f"'{state}'" for state in sorted(FINAL))
@@ -110,4 +132,25 @@ def end_unchecked_sql(task: str) -> str:
         " WHERE pt.session_id = pn.id AND pt.state = 'working' ORDER BY pt.seq DESC LIMIT 1)"
         f" FROM hub.session pn WHERE pn.task_id = {task} AND pn.depth = 0"
         " ORDER BY pn.created_at DESC, pn.id DESC LIMIT 1), false)"
+    )
+
+
+def unsaved_sql(task: str) -> str:
+    """SQL, a word or NULL: what a close of the task may lose (module docstring, `unsaved_sql`). Every lookup is by the
+    task or the session and reads one row; the report of the device is on the session's row."""
+    return (
+        f"(SELECT CASE WHEN (SELECT true FROM hub.session pd WHERE pd.task_id = {task}"
+        " AND pd.draft_missing_since IS NOT NULL LIMIT 1) IS NOT NULL AND (SELECT true FROM hub.pr_link pk"
+        f" WHERE pk.task_id = {task} AND pk.outcome IS DISTINCT FROM 'closed' ORDER BY pk.created_at LIMIT 1) IS NULL"
+        f" THEN '{PULL_MISSING}'"
+        f" WHEN pu.rest_seq IS NULL OR pu.rest_seq < pu.worked THEN '{FILES_UNKNOWN}'"
+        f" WHEN pu.rest_terminal THEN '{TERMINAL_OPEN}'"
+        f" WHEN pu.rest_workspace = 'git_unsaved' THEN '{FILES_UNSAVED}'"
+        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' THEN '{FILES_UNKNOWN}'"
+        f" WHEN (SELECT true FROM hub.session pb WHERE pb.task_id = {task} AND pb.depth > 0"
+        f" AND pb.state NOT IN ({_ENDED}) LIMIT 1) IS NOT NULL THEN '{FILES_UNKNOWN}' END"
+        " FROM (SELECT ps.id, ps.created_at, ps.rest_seq, ps.rest_workspace, ps.rest_terminal,"
+        " (SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = ps.id AND pw.state = 'working'"
+        f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pu"
+        " WHERE pu.worked IS NOT NULL ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
     )

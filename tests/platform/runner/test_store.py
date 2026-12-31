@@ -493,6 +493,7 @@ TABLES = {
         "archive_state",
         "turn_ended",  # 20261214122509_checkpoint_turn_ended
         "due_seq",  # 20261214134542_checkpoint_request_seq
+        "rest_reported",  # 20261231150500_rest_reported (ADR-4681)
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [

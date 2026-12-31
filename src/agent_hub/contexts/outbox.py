@@ -38,6 +38,12 @@ one), so the facts
 are ordered as the guest saw them, also when one push carries several; and the push's receive time in
 `context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
 `agent_hub.sessions.overflow`. The action needs `session_id` too.
+
+What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest {workspace, terminal}` it
+stores both on the session row with the seq of the session's newest transition, the rest the report is about
+(`rest_seq`, `rest_workspace`, `rest_terminal`, `rest_at`), and derives the task's attention record again. It stores
+nothing when that transition is no rest: the session works again, and the next rest brings a report of its own. A
+subagent's session is refused. The rules that close a task read it (`agent_hub.tasks.pending.unsaved_sql`).
 """
 
 from __future__ import annotations
@@ -49,6 +55,7 @@ from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
+from agent_hub.attention import store as attention
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, moment
 from agent_hub.outbox.bodies import AuditBody
@@ -78,6 +85,14 @@ WORKSPACE_REASONS = {
 checkpoint without workspace (the hub stores no copies of code, ADR-072 addendum 2026-12-12)."""
 MOVED_REASON = "golden_switch"
 """`context_reason` of a complete restore after the session's VM was switched to a newer golden (ADR-093 section 4)."""
+SESSION_REST = "session.rest"
+REST_STATES = ("idle", "suspended", "stopped", "failed")
+_REST = (
+    "UPDATE hub.session s SET rest_seq = t.seq, rest_workspace = %(workspace)s, rest_terminal = %(terminal)s,"
+    " rest_at = %(now)s FROM (SELECT seq, state FROM hub.session_transition WHERE session_id = %(session)s"
+    " ORDER BY seq DESC LIMIT 1) t WHERE s.id = %(session)s AND t.state = ANY(%(states)s)"
+)
+"""The report is about the rest the session's newest transition says it is in (module docstring)."""
 COUNTS: Counter[tuple[str, str]] = Counter()
 _lock = threading.Lock()
 
@@ -140,11 +155,33 @@ def context_fact(item: ItemContext, body: AuditBody) -> None:
     )
 
 
+def session_rest(item: ItemContext, body: AuditBody) -> None:
+    """Keep what the device proved about a main session at rest (module docstring)."""
+    if body.action != SESSION_REST:
+        return
+    if body.session_id is None:
+        raise HubError("request_invalid")
+    row = item.connection.execute("SELECT task_id, depth FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
+    if row is None or row[1] != 0:
+        raise HubError("request_invalid")
+    parameters = {
+        "session": body.session_id,
+        "states": list(REST_STATES),
+        "workspace": body.detail["workspace"],
+        "terminal": body.detail["terminal"],
+        "now": item.push.now,
+    }
+    if item.connection.execute(_REST, parameters).rowcount:
+        attention.refresh(item.connection, cast(UUID, row[0]), item.push.now, item.effects)
+
+
 def audit(item: ItemContext, body: AuditBody) -> None:
-    """The audit actions of this area: the restore outcomes, the "no PR" mark and the facts of a conversation."""
+    """The audit actions of this area: the restore outcomes, the "no PR" mark, the facts of a conversation and what a
+    device proved about a session at rest."""
     restore_outcome(item, body)
     pr_missing(item, body)
     context_fact(item, body)
+    session_rest(item, body)
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": audit}

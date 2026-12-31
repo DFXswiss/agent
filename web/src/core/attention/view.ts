@@ -72,8 +72,20 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
   // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`); `end_unchecked`: the end of
-  // the last turn was not checked, so nobody knows whether the work is finished (ADR-4681)
-  done: ['idle', 'closed', 'unstarted', 'end_unchecked', ...PULL_LACKS],
+  // the last turn was not checked, so nobody knows whether the work is finished; `result_unread` to `files_unknown`: the
+  // hub cannot prove that closing the task loses nothing, so it stays open (ADR-4681)
+  done: [
+    'idle',
+    'closed',
+    'unstarted',
+    'end_unchecked',
+    'result_unread',
+    'pull_missing',
+    'terminal_open',
+    'files_unsaved',
+    'files_unknown',
+    ...PULL_LACKS,
+  ],
 };
 
 /** The message key of a reason's plain words (`attention` catalog). */

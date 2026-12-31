@@ -27,6 +27,7 @@ from agent_hub.tasks import completion, delivered, pending
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
+from tests.platform.hub.resting_sessions import unreported
 from tests.platform.hub.tasks.support import audit_rows
 
 QUIET = delivered.QUIET.total_seconds()
@@ -667,7 +668,7 @@ def test_a_task_whose_turn_end_nobody_checked_stays_open_as_unknown(ops: Ops, ve
     _prompt(ops, task)
     ended = _turn(ops, session, proven=False)
     _wait(ops)
-    assert _why(ops, task) == delivered.UNCHECKED
+    assert _why(ops, task) == "end_unchecked"
     assert _pass(ops) == 0
     assert _record(ops, task) == ("done", "end_unchecked", None, ended)
     _prompt(ops, task)
@@ -702,6 +703,137 @@ def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -
     _turn(ops, session, proven=False)
     _merged(ops, task, session)
     _stored_at_rest(ops, task)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+# ------------------------------------------------------------------------------------------ a close loses nothing
+
+
+def reported(ops: Ops, session: str, workspace: str = "git", *, terminal: bool = False) -> str:
+    """The runner's report of the session at rest (ADR-4681 section 8); the hub's answer to it."""
+    detail = {"workspace": workspace, "terminal": terminal}
+    item = ops.outbox.audit(ops.outbox.position() + 1, "session.rest", detail, session_id=session)
+    [(_seq, status, _error)] = ops.outbox.statuses(item)
+    return str(status)
+
+
+UNSAVED: dict[str, tuple[Callable[[Ops, str, str], object], str]] = {
+    "no_report": (lambda _ops, _task, _session: None, "files_unknown"),
+    "device_cannot_say": (lambda ops, _task, session: reported(ops, session, "unknown"), "files_unknown"),
+    "files": (lambda ops, _task, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
+    "terminal": (lambda ops, _task, session: reported(ops, session, terminal=True), "terminal_open"),
+    "no_pull": (lambda ops, _task, session: _unpublished(ops, session), "pull_missing"),
+    "helper": (lambda ops, task, session: _helper(ops, task, session), "files_unknown"),
+}
+
+
+def _unpublished(ops: Ops, session: str) -> None:
+    """The session changed a repository and knows no pull request (`session.pr_missing`)."""
+    assert reported(ops, session) == "ok"
+    ops.desk.execute("UPDATE hub.session SET draft_missing_since = %s WHERE id = %s", ops.hub.clock(), session)
+
+
+def _helper(ops: Ops, task: str, session: str) -> None:
+    """A subagent finished its turn before the main session's rest began and was not ended."""
+    assert reported(ops, session) == "ok"
+    _child(ops, task, session, "idle")
+    [(child,)] = ops.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 1", task)
+    before = ops.hub.clock() - timedelta(minutes=5)
+    for seq, state in ((1, "working"), (2, "idle")):
+        ops.desk.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) VALUES (%s, %s, %s, %s, %s)",
+            *(child, seq, state, before, before),
+        )
+
+
+@pytest.mark.parametrize(
+    ("case", "merged"),
+    # a merged pull request of the task holds the change that had none
+    [(case, merged) for case in sorted(UNSAVED) for merged in (False, True) if (case, merged) != ("no_pull", True)],
+)
+def test_a_task_whose_close_may_lose_something_stays_open_and_says_so(
+    ops: Ops, owner: psycopg.Connection[Any], case: str, merged: bool
+) -> None:
+    """Red before: both rules of the job closed it, the device wiped the files git did not hold, and a person's terminal
+    ended with the text in it. A merged pull request proves that its own changes are saved, not that nothing else is."""
+    unreported(owner)
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    leave, reason = UNSAVED[case]
+    leave(ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 0
+    assert _record(ops, task) == ("done", reason, None, ended)
+    assert _why(ops, task) == reason
+    assert audit_rows(ops.desk, "task.close") == []
+    # what ends it: the files are saved, the terminal is gone, the helper is ended, a pull request holds the change
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE task_id = %s AND depth = 1", task)
+    ops.desk.execute("UPDATE hub.session SET draft_missing_since = NULL WHERE id = %s", session)
+    assert reported(ops, session) == "ok"
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_a_report_counts_for_its_own_rest_alone(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    assert reported(ops, session) == "ok"
+    _prompt(ops, task)
+    ops.desk.transition(session, "working")
+    assert reported(ops, session, "git_unsaved") == "ok"  # it works again: the report is about no rest
+    assert ops.desk.rows("SELECT rest_workspace FROM hub.session WHERE id = %s", session) == [("git",)]
+    _says(ops, session)
+    ends(ops, session)
+    _wait(ops)
+    assert (_why(ops, task), _pass(ops)) == ("files_unknown", 0)
+    ops.desk.transition(session, "suspended")
+    assert reported(ops, session) == "ok"
+    assert _why(ops, task) != "files_unknown"
+    ops.desk.execute("UPDATE hub.session SET depth = 1 WHERE id = %s", session)
+    assert reported(ops, session) == "rejected"
+
+
+# ------------------------------------------------------------------------------------------ a result nobody read
+
+
+def _late_operation(ops: Ops, _task: str, session: str) -> None:
+    """The turn ended to wait for an operation; it finished later, and the wake did not come."""
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    operation, _answer = ops.decide(session, "github.get_checks")
+    ends(ops, session)
+    ops.hub.clock.advance(60)
+    ops.finish(operation)
+
+
+def _late_subagent(ops: Ops, task: str, session: str) -> None:
+    """The turn ended to wait for a subagent, which finished and ended later."""
+    _turn(ops, session)
+    _child(ops, task, session, "stopped")
+    later = ops.hub.clock() + timedelta(seconds=60)
+    ops.desk.execute("UPDATE hub.session SET ended_at = %s WHERE task_id = %s AND depth = 1", later, task)
+
+
+@pytest.mark.parametrize("leave", [_late_operation, _late_subagent])
+def test_a_task_stays_open_until_its_agent_read_what_its_turn_waited_for(
+    ops: Ops, leave: Callable[[Ops, str, str], None]
+) -> None:
+    """Red before: nothing of it ran any more, so the hub closed it 15 minutes after the turn, before the late wake."""
+    task, session = _asked(ops)
+    leave(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 0
+    assert _why(ops, task) == "result_unread"
+    assert _record(ops, task)[:2] == ("done", "result_unread")
+    _wait(ops, 86400)
+    assert _why(ops, task) == "result_unread"  # time alone never makes it read
+    _prompt(ops, task)
+    _turn(ops, session)
     _wait(ops)
     assert _pass(ops) == 1
     assert _closed(ops, task)

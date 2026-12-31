@@ -4775,6 +4775,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.rest": {
+        "properties": {
+            "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
+            "terminal": [{"type": "boolean"}],
+        },
+        "required": ["workspace", "terminal"],
+    },
     "session.resuming": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],

@@ -77,7 +77,7 @@ from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.scheduler import reach
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures, statement_budget, subscription_addresses
+from tests.platform.hub import io_figures, resting_sessions, statement_budget, subscription_addresses
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 from tests.platform.hub.seeding import storing
@@ -738,9 +738,10 @@ def switches() -> Switches | None:
 @pytest.fixture
 def scene_db(migrated_db: HubDatabase) -> HubDatabase:
     """The migrated test database that completes the addresses of the subscriptions a test writes itself
-    (`subscription_addresses`); every `hub_config` is built on it, also one a suite defines itself."""
+    (`subscription_addresses`) and what the devices report of the sessions a test lets rest (`resting_sessions`);
+    every `hub_config` is built on it, also one a suite defines itself."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
-        connection.execute(subscription_addresses.FIXTURES)  # one round trip
+        connection.execute(subscription_addresses.FIXTURES + resting_sessions.FIXTURES)  # one round trip
     return migrated_db
 
 

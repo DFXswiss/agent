@@ -1,6 +1,6 @@
 # ADR-4681: what a device proves about a session at rest
 
-Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-delivered-tasks.md) section 7.
+Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-delivered-tasks.md) sections 7 and 8.
 
 ## The end of a turn was checked
 
@@ -11,8 +11,20 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
 - Hub migration `20261231150000_session_turn_checked`: `hub.session.checked_turn_seq`, the transition of the newest turn end that was checked.
 - The attention reason `done/end_unchecked` now says that nobody checked this turn, whatever runner the device has.
 
+## A session at rest
+
+- `audit/session.rest.json` and the outbox: the runner reports the newest main session of a task at rest as `session.rest {workspace, terminal}`.
+  - `workspace`: `git` (git holds every file, or there is none), `git_unsaved` or `unknown`, from the checkpoint of that rest.
+  - `terminal`: whether a person's terminal is attached.
+  - It is sent once per rest after the checkpoint, and again when an answer changes.
+- `api/device-state.response.json`: `contexts.api` 3 says that the hub takes it.
+- Hub migration `20261231150500_session_rest`: `hub.session.rest_seq` (the transition the report is about), `rest_workspace`, `rest_terminal` and `rest_at`.
+- Runner migration `20261231150500_rest_reported`: `runner.context_session.rest_reported`, the last report of this rest.
+- `enums/attention.json`: the `done` reasons `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`.
+
 ## Old and new side by side
 
-- An older guest or runner sends no report: its turns stay unchecked, and the hub closes no task on them.
-- An older hub rejects the one unknown outbox item; the transition before it and every other item of the push are stored.
-- The previous hub code reads and writes `hub.session` without the column.
+- An older guest or runner sends no report: its turns stay unchecked and its rests unproven, and the hub closes no task on them.
+- An older hub rejects the one unknown outbox item `session.turn_checked`; the transition before it and every other item of the push are stored.
+- A runner sends `session.rest` only to a hub with `contexts.api` 3, and reports the sessions at rest once the hub is updated.
+- The previous hub code reads and writes `hub.session` without the columns.

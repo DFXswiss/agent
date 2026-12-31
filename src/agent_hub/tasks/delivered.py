@@ -25,8 +25,13 @@ The rule (`held`, None when it holds) reads the hub's own rows only. The task is
 8. the early-stop check (`agent_hub.earlystop`) does not say the work was broken off: that turn end has no case, or one
    decided `legitimate`; an undecided or continued case and every other decision keep the task open, and so does a
    turn whose end nobody checked (`agent_hub.tasks.pending.end_unchecked_sql`), since no case proves nothing then.
-   The attention record names the reason (`SHOWN`, section 7 of the decision);
-9. nobody else leads it: no working mode is on but `auto_merge`, which only decides about pull requests and gives the
+   The attention record names the reason (section 7 of the decision);
+9. that turn left no operation and no subagent at work (`agent_hub.sessions.recovery.open_below`): the agent has not
+   read what came of it, also when it has ended since;
+10. the close loses nothing (`agent_hub.tasks.pending.unsaved_sql`, section 8): no change of a repository waits for a
+   pull request, the device reported for this rest that git holds every file and that no terminal is attached, and no
+   subagent with files of its own is left. The attention record names what is missing;
+11. nobody else leads it: no working mode is on but `auto_merge`, which only decides about pull requests and gives the
    task no work, it is no hosted orchestrator's task and no process analysis, and no urgency hold of the session is
    open.
 
@@ -46,7 +51,7 @@ It keeps no position in memory that a restart could lose. A pass looks at `LIMIT
 after the last of them (`contexts.jobs`), so tasks the rule holds open never keep the others from their turn.
 
 The rule needs neither the setting `hub_leads` of a workgroup nor the working mode `coordinator`, and changes nothing
-for a task a person put into that mode (point 9).
+for a task a person put into that mode (point 11).
 """
 
 from __future__ import annotations
@@ -60,7 +65,7 @@ import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS as HOSTED_ROWS
 from agent_hub.attention import store as attention
-from agent_hub.attention.derive import END_UNCHECKED, ENDED_EARLY, RESTS
+from agent_hub.attention.derive import RESTS, UNPROVEN
 from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -69,10 +74,6 @@ from agent_hub.tasks import completion, obligations, pending
 
 Connection = psycopg.Connection[Any]
 REASON = "result_delivered"
-UNCHECKED = "early_stop_unknown"
-"""The word of `held` for a turn whose end nobody checked for an early stop."""
-SHOWN = {completion.EARLY: ENDED_EARLY[1], UNCHECKED: END_UNCHECKED[1]}
-"""The reasons of the rule a person sees as the reason of the attention record: `held`'s word → the record's reason."""
 QUIET = pending.REST
 """How long a task rests before it is closed: the bound the hub gives a wake to reach its session
 (`agent_hub.supervision.rules.DELIVERY_BOUND`), so nothing the platform still hands over is overtaken by the close."""
@@ -101,8 +102,9 @@ _CANDIDATES = (
     f" AND (t.state_at > %(since)s OR {SLOT} OR {CHANGED})"
     f" AND (SELECT a.reason IN ({', '.join(repr(reason) for reason in RESTS)}) FROM hub.task_attention a"
     " WHERE a.task_id = t.id)"
-    " AND (SELECT bool_or(s.state IN ('idle', 'suspended')) FROM hub.session s WHERE s.task_id = t.id"
-    " AND s.depth = 0) OFFSET 0) f WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
+    # an ended one too: a task whose close may lose its files names that reason (`_show`)
+    " AND (SELECT bool_or(s.state IN ('idle', 'suspended', 'stopped', 'failed')) FROM hub.session s"
+    " WHERE s.task_id = t.id AND s.depth = 0) OFFSET 0) f WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
 )
 """The tasks a pass looks at (module docstring). The inner query is planned by itself (`OFFSET 0`), so it reads the
 tasks that are not closed by one of their partial indexes and never walks every task there was in the order of the
@@ -202,7 +204,8 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
     if found.stopped or found.interrupted:
         return Held("stopped")
     if found.attention != ("done", completion.IDLE):
-        return Held(UNCHECKED if found.attention == END_UNCHECKED else "attention")
+        # points 8 to 10: the record derived now names what is not proven
+        return Held(found.attention[1] if found.attention[1] in UNPROVEN else "attention")
     if found.person_at is None or found.person_at >= ended:
         return Held(completion.PROMPT)
     reopened = completion.reopened_at(connection, task_id)
@@ -217,22 +220,18 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
     return Held(owed) if owed is not None else Held(None, session, ended, len(pulls))
 
 
-def _show(connection: Connection, task_id: UUID, why: str, now: datetime, effects: Effects) -> None:
-    """Derive the task's attention record again when it does not say yet what `held` found (`SHOWN`), or still says
-    it although something else keeps the task open now: time makes these records, no write of the task does. A record
-    that is right costs one read and no lock."""
-    row = connection.execute("SELECT reason FROM hub.task_attention WHERE task_id = %s", (task_id,)).fetchone()
-    stored = None if row is None else row[0]
-    if stored != SHOWN.get(why) and (why in SHOWN or stored in SHOWN.values()):
+def _show(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> None:
+    """Derive the attention record of a task the rule holds open again when it does not say yet why (`RESTS`): time
+    makes these records, no write of the task does. A record that is right costs reads and no lock."""
+    if attention.moved(connection, [task_id], now):
         attention.refresh(connection, task_id, now, effects)
 
 
 def close_if_delivered(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
     """Close the task when its result is delivered (module docstring), or show why its end is none (`_show`); whether
     this call closed it."""
-    why = held(connection, task_id, now).why
-    if why is not None:
-        _show(connection, task_id, why, now, effects)
+    if held(connection, task_id, now).why is not None:
+        _show(connection, task_id, now, effects)
         return False  # most candidates: neither the audit lock nor the row is taken
     task = lock_task(connection, task_id)
     found = held(connection, task_id, now)

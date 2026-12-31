@@ -96,6 +96,12 @@ BY_RECORD = {
     "done/closed": "closed",
     "done/unstarted": "none",
     "done/end_unchecked": "result",  # ADR-4681: a result, but whether the turn stopped early is unknown
+    # ADR-4681: the hub cannot prove that closing the task loses nothing
+    "done/result_unread": "result",
+    "done/pull_missing": "result",
+    "done/terminal_open": "result",
+    "done/files_unsaved": "result",
+    "done/files_unknown": "result",
     # what an open pull request of the resting task lacks (contracts/changes/PULL-LACKS.md)
     "done/pull_late_silent": "pull",
     "done/pull_late_change_unread": "pull",

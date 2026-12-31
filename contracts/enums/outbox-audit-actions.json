@@ -42,6 +42,7 @@
     "session.target_moved",
     "session.stopped_early",
     "session.turn_checked",
+    "session.rest",
     "vault.ssh",
     "vault.telegram",
     "mail.write",
