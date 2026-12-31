@@ -13,7 +13,7 @@ Phases, each measured with its own figures:
    free), so the pipeline's generic row `request.write` of each is only counted; `CALLS` unchanged saves and `CALLS`
    refused saves (a malformed entry, `400`) each the first of its write-log key (the windows are ended before it), so
    each writes the write log's first row `request.write` or `request.refused`, which waits durably for its place
-   (`agent_hub.audit.readwait.deferrable_write`, this route only).
+   (`agent_hub.audit.readwait.deferrable_write`, the routes of `readwait.ROUTES`).
 2. The lock of the list held the same way (a pass of the list that takes long): `CALLS` changing saves.
 3. No holder, the background work beside the saves: the job `pulls.sync_overview` and the read log's passes over the
    waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run; their
