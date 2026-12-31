@@ -2115,12 +2115,12 @@ def name_wait(
     refused attempt stay. An audit row only for a reason, with its cause, the head has none of yet (`State.noted`; a
     report may add another, `_repeats`); a refused attempt is audited as such already, an order taken back never is.
     Nothing without fresh facts, for a link that is no candidate or awaits an outcome, for one at rest during a freeze
-    (`_rests`), which no report decides either, and nothing is written while the reason stays. For a head that misses nothing the caller
-    says whether its pass just tried it and ordered nothing (`tried`): then the reason is why the hub cannot hand it
-    over, else `outdated` as a report leaves it (`_not_ordered`); without a try the pass is about to decide it.
-    What the next decision rests on never changes: `State.noted` marks where the shown reason says something else about
-    an order taken back than the row did (`_taken_back`). `known`: what the hub keeps of the link (`prefetch`). Whether
-    something was written."""
+    (`_rests`), which no report decides either, and nothing is written while the reason stays. For a head that misses
+    nothing the caller says whether its pass just tried it and ordered nothing (`tried`): then the reason is why the hub
+    cannot hand it over, else `outdated` as a report leaves it (`_not_ordered`); without a try the pass is about to
+    decide it. What the next decision rests on never changes: `State.noted` marks where the shown reason says something
+    else about an order taken back than the row did (`_taken_back`). `known`: what the hub keeps of the link
+    (`prefetch`). Whether something was written."""
     kept, found = known.kept.get(key), known.links.get(key)
     if kept is None or found is None:
         return False
