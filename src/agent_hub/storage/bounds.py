@@ -775,6 +775,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_pull_shown": ("entity", "at most one per core pull request, what a list shows of it (ADR-1516)"),
+        "core_pull_wait": ("entity", "at most one per core pull request, what its next step waits for (ADR-1517)"),
         "covered_repo": ("entity", "one per repository of a covered GitHub owner and organization, never removed"),
         "covered_pull": ("entity", "one per pull request seen open in a covered repository (ADR-4518)"),
         "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
@@ -824,7 +825,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
-        "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
+        "core_head_write": ("record", "one per push, rebase or base merge of the hub in a core repository (ADR-695)"),
         "core_default_head": (
             "record",
             "one per delivered push to a listed core repository's default branch, and one per read that added a head"
@@ -998,10 +999,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
         "core_pull_order": (
             "record",
-            "per pull request and head the guard of open pull requests leaves unattended at most one notice or start"
-            " per `REPEAT_AFTER` (an hour, about 24 a day), plus one notice or start per head whose Review 2 names"
-            " another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section 9),"
-            " and one `gave_up`, `waits` and `no_task` each; a new head"
+            "per pull request and open step the guard of open pull requests leaves unattended at most `MAX_WAKES`"
+            " notices or starts and one `limit`, over all steps at most `MAX_TOTAL`, until its task pushes work of its"
+            " own or a person writes to it, and one `unheard` per head and silence of a device (ADR-1517 section 10),"
+            " at most one per `REPEAT_AFTER` (an hour), plus one notice or start per head whose Review 2"
+            " names another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section"
+            " 9), and one `gave_up`, `waits` and `no_task` each; a new head"
             " or a merged or closed pull request ends the series (ADR-1517 section 6)",
         ),
         "core_pull_intent": (
@@ -1046,6 +1049,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "merge_request": (
             "entity",
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
+        ),
+        "base_take": (
+            "record",
+            "one per head and base tip the hub merged the base into, at most three in a row until somebody pushes to"
+            " the pull request (ADR-1660 section 4)",
         ),
         "ci_start": (
             "entity",
@@ -1114,6 +1122,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "person_act": ("entity", "one per act of a person on GitHub through their own account (ADR-3726)"),
         "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
         "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),
+        "rules_release": ("record", "at most one per person and head of a pull request, append-only (ADR-4767)"),
         "person_pull": ("latest", "one per person and pull request named outside the kept repositories (ADR-3819)"),
         "release_request": (
             "entity",

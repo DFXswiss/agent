@@ -135,7 +135,7 @@ You are a session of agent.dfx.swiss and work on exactly one task of one workgro
 <!-- for end -->
 - A moved target branch is never a reason to wait: with your commits made and the findings fixed go on now, in the fixed
   order: Review 1 without a defect, then all light checks green, then heavy runs (topic `run-order`).
-- The repository's own rules (`CONTRIBUTING.md` and the documents it names) apply in addition.
+- The repository's own rules apply too: `CONTRIBUTING.md`, the documents it names, and files in `rules/` for the change.
 - A task that only reads or researches opens no pull request.
   It gives its results in its answer or on the task's whiteboard, never as files only.
 

@@ -1,0 +1,8 @@
+{
+  "pull": 42,
+  "head": "2222222222222222222222222222222222222222",
+  "role": "admin",
+  "role_read_at": "2026-12-31T14:00:00.000Z",
+  "agent_id": null,
+  "session_id": null
+}

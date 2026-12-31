@@ -65,6 +65,11 @@ def _asked(order: machine.Order) -> tuple[str, ...]:
         return (_HELD, "it was not marked ready or merged")
     if order.reason == machine.MIGRATIONS:
         return (_HELD, "its migrations do not fit")
+    if order.reason == machine.MERGE_RING:
+        ring = "name each other as the earlier one"
+        return (_HELD, ring, "correct the line of this one with github.update_pull_request")
+    if order.reason == machine.MERGE_STOPPED:
+        return (_HELD, "its merge was refused again and again", "push a new head")
     return ()
 
 
@@ -89,8 +94,11 @@ def _action(order: machine.Order, repo: str, number: int) -> tuple[str, ...]:
 
 
 def _reruns(told: Told, order: machine.Order) -> bool:
-    """Whether the text asks for exactly the runs of the job, or says that the session starts none."""
-    return set(told.runs) == {run for run, _attempt in order.runs} if told.runs else _NO_RERUN in told.text
+    """Whether the text asks for exactly the runs of the job, each once, or says that the session starts none."""
+    if not told.runs:
+        return _NO_RERUN in told.text
+    asked = set(told.runs)
+    return len(asked) == len(told.runs) and asked == {run for run, _attempt in order.runs}
 
 
 def _faults(told: Told, order: machine.Order, repo: str | None, number: int | None) -> Iterator[str]:
