@@ -2,8 +2,8 @@
 (`access_observation`), the hub keeps the limits centrally with the rules the runner had - a streak of three `429`
 within 300 s without a success uses an access up for 900 s, a `401`/`403` blocks a subscription of the organization, a
 `429` defers it for up to 300 s for new placements, 60 s of grace after an order, one act per session within 600 s, a
-refused model for 6 hours, the `402` of a DFX key for 120 s - and decides again for the sessions on a limited access. "My
-subscriptions", the model picker and the decision read one state. Nothing is deleted."""
+refused model for 6 hours, the `402` of a DFX key for 120 s - and decides again for the sessions on a limited access.
+"My subscriptions", the model picker and the decision read one state. Nothing is deleted."""
 
 from __future__ import annotations
 

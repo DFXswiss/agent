@@ -7,8 +7,8 @@ placements and keeps every session on it (`access.KEPT`), and the answered reque
 every streak (`limits._OPEN`), so nothing moved a refused session: the runner continued its turn on the same
 subscription, was refused again, and the task stood until a person wrote. Now the refused session itself leaves the
 subscription for `limits.DEFER` (`limits.rate_limited`, `access.RATE_LIMITED`): right after the push that reports the
-`429` (before the amendment of 2026-12-31: at the next periodic review) it takes the next eligible candidate by the
-selection figure, and with none it waits until that mark ends, staggered by its own offset (`access.spread`), and is
+`429` (before the amendment of 2026-12-31: at the next periodic review) it takes the next eligible candidate
+(KONZEPT E-73), and with none it waits until that mark ends, staggered by its own offset (`access.spread`), and is
 placed again without a person. The ranking itself is unchanged, and no other session moves."""
 
 from __future__ import annotations
@@ -64,8 +64,7 @@ def _on(keys: Keys, session: str) -> tuple[str, str, str | None, object]:
 def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
     keys: Keys, program: programs.Program
 ) -> None:
-    """Fails before the fix: every session lands on the subscription with the highest figure, and the refused one
-    stays there."""
+    """Fails before the fix: the refused session stays on the subscription that refused it."""
     _settings(keys, "subscription")
     best, next_, third = program.shared(keys, 10, 0), program.shared(keys, 20, 0), program.shared(keys, 30, 0)
     sessions = [_started(keys, program)[0] for _ in range(4)]
@@ -87,7 +86,7 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)
     _refused(keys, refused)
     assert _on(keys, refused) == ("subscription", SHARED, third, None)
-    # once the mark has passed, its next choice is the highest figure again (the ranking is unchanged)
+    # once the mark has passed, the subscription is a choice again (KONZEPT E-73)
     keys.hub.clock.advance(limits.DEFER.total_seconds() + 1)
     assert _started(keys, program)[1] == Order("subscription", SHARED, best)
     looked = occasions.review(keys.hub)

@@ -284,8 +284,8 @@ def _json(value: object) -> str:
 
 @programs.both
 def test_a_child_is_not_bound_to_its_parents_lower_subscription(keys: Keys, program: programs.Program) -> None:
-    """A review child of a parent that runs on a subscription takes the highest figure, not its parent's; the parent
-    keeps running where it is - no forced interruption."""
+    """A review child of a parent that runs on a subscription is chosen for by KONZEPT E-73, not put on its
+    parent's; the parent keeps running where it is - no forced interruption."""
     _settings(keys, "subscription")
     parent_on, higher = program.shared(keys, 10, 10), program.shared(keys, 50, 50)  # 81 % and 25 %
     parent = program.session(keys)
@@ -517,8 +517,8 @@ def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys, prog
     _mark(keys, high, "blocked", review)
     _again(keys, review, access.OBSERVATION)
     assert _current(keys, review)[1:4] == ("subscription", SHARED, low)
-    # a session that waits on a used-up subscription takes the highest figure when its wait ends, not the one it
-    # waited on
+    # a session that waits on a used-up subscription is chosen for anew when its wait ends (KONZEPT E-73); it does not
+    # stay with the one it waited on
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), high)
     waiting = program.session(keys)
     keys.execute(

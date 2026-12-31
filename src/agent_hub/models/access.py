@@ -191,8 +191,8 @@ a waiting session, whose order may stay as it is (`agent_hub.models.occasions.ou
 **Among the subscriptions the rule of KONZEPT E-73 decides** (ADR-818 sections 3 and 4; `candidates`, `choose`). It is
 defined there alone; here `product` gives the free quota, `agent_hub.models.assigned` the sessions that count, `share`
 the value compared and `order_key` the order, for every place that chooses a subscription. Candidates are the further
-subscriptions the one rule releases for the organization (`agent_hub.subscriptions.shared.released_in`); a token file of a device is none (ADR-538, amended 2026-12-27): a
-session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
+subscriptions the one rule releases for the organization (`agent_hub.subscriptions.shared.released_in`); a token file
+of a device is none (ADR-538, amended 2026-12-27): a session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
 its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
 verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
 reported the record's token expired or refused, its renewal refused, or a login that never completed, `LOGIN_CAUSES`,
@@ -206,7 +206,8 @@ subscription and the answers of the others end every streak, so the refused sess
 refusal until a person wrote - it now takes the next candidate, or waits until the mark ends, staggered by `spread`;
 since 2026-12-31 it is decided right after the push of the `429` by its row in `hub.access_pending`, and a short
 refusal moves it to no paid access, `Step.brief`). The runner's refusal also bars the owner's own record (`own_step`)
-and DFX access (`platform_step`) on that device while it holds; a refusal because the device's catalog does not serve the session's model bars it for that session alone
+and DFX access (`platform_step`) on that device while it holds; a refusal because the device's
+catalog does not serve the session's model bars it for that session alone
 (`limits.refuses`, `limits.MODEL_NOT_SERVED`). A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation

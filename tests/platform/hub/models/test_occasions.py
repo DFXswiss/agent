@@ -125,8 +125,8 @@ def _on_file(keys: Keys, device: Actor, applied: bool = True) -> str:
 
 def test_the_periodic_job_gives_a_session_on_a_token_file_a_new_order(keys: Keys) -> None:
     """ADR-538 as amended on 2026-12-27: a token file is no access any more. A session whose order still names one gets
-    a new order by the normal walk within one pass of the periodic job - the subscription with the most free quota, or
-    no access where nothing else serves it -, its device reconciles, and the next pass changes nothing more. A leftover
+    a new order by the normal walk within one pass of the periodic job - the subscription KONZEPT E-73 names, or no
+    access where nothing else serves it -, its device reconciles, and the next pass changes nothing more. A leftover
     snapshot that reads the file free keeps no session on it."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)

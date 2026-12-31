@@ -348,5 +348,6 @@ def test_the_database_counts_as_python_does_on_random_scenes(keys: Keys) -> None
         for since in (None, *GRID):
             used = _used(keys, *subscriptions, session=asking, probation=dict.fromkeys(subscriptions, since))
             tried = {key: access._on_probation(used[key]) for key in subscriptions}
-            assert tried == {key: _old_on_probation(since, running.get(key, ())) for key in subscriptions}, (seed, since)
+            before = {key: _old_on_probation(since, running.get(key, ())) for key in subscriptions}
+            assert tried == before, (seed, since)
             assert since != GRID[0] or any(at is not None for at in tried.values())

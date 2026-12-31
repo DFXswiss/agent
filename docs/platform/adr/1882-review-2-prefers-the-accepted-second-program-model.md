@@ -1028,7 +1028,7 @@ A person with several subscriptions could not say that a second one serves the o
    `400 request_invalid` at `/use/own` answers it without the owner in `orgs` or for a record of an organization.
    The field exists for the order of deployment: a hub from before refuses it, so it never ends the mark of a record it could not serve afterwards.
 4. The marked record goes on serving the own sessions without any choice.
-   The access decision takes the best of the marked record and the others (`agent_hub.models.access.best_own`): the one the session runs on while it is free, else the one with more free quota, else the one that is free again first.
+   The access decision takes the best of the marked record and the others (`agent_hub.models.access.best_own`): the one the session runs on while it is free, else the free one the rule of [KONZEPT E-73](../KONZEPT.md#e-73) names, else the one that is free again first.
    Among each other the others are chosen like the subscriptions of an organization, by the same reads and the same rules.
    A record that is blocked or needs a login bars nothing while another one serves, and the order never passes from the own records to an organization's while one of them is only used up, as before.
    One its owner logged out of needs a login at once, like the marked one, though no device reports it.

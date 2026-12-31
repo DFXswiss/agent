@@ -60,8 +60,8 @@ session.
   (`hub.task_combination.access_key`). Until its first session is placed no order names that access, so the task counts
   there by that key; from its first order on its sessions count by their orders, so it never counts twice. A captured
   task without a session waits for nobody and does not count. The choices of tasks that start now are made one after
-  the other (`CHOICE_LOCK`), each until its task is stored, so simultaneous creations see each other. A subagent only reads them: its registration holds the audit lock, which a
-  creation takes after this one. The choice made again after a start without an access (`agent_hub.sessions.rechoice`)
+  the other (`CHOICE_LOCK`), each until its task is stored, so simultaneous creations see each other. A subagent only
+  reads them: its registration holds the audit lock, which a creation takes after this one. The choice made again after a start without an access (`agent_hub.sessions.rechoice`)
   only reads them for the same reason: it is made under its task's lock, which holds the audit lock and so makes those
   choices one after the other. It misses only a creation that chose and did not store its task yet, so at worst equal
   accesses get their tasks unevenly.

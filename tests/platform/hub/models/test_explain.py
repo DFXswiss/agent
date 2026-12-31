@@ -181,7 +181,7 @@ def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: K
 def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys: Keys) -> None:
     """A decision logged under a former rule keeps the rank it was made with, and the explanation reads it as it is:
     the chosen one with 70 % free ranked first against one with 80 % free and a placement of the same rank, so
-    `in_flight` says that the starts in flight decided, and `most_free` does not hold."""
+    `in_flight` says that the counted sessions decided, and `most_free` does not hold."""
     writer = keys.bill.scene.writer
     chosen, freer = sorted([_further(keys, writer.id, 30), _further(keys, writer.id, 20)])
     session = _session(keys)

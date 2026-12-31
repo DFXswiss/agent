@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -112,7 +113,7 @@ def test_a_deferral_ends_at_the_providers_time(keys: Keys, wait: int | None, hol
     first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     session, stayer = _placed(keys)[0], _placed(keys)[0]
     _wait(keys, 5)
-    named = {} if wait is None else {"retry_after": wait}
+    named: dict[str, Any] = {} if wait is None else {"retry_after": wait}
     assert _observe(keys, session, "429", **named) == ("ok", None)
     until = _now(keys) + timedelta(seconds=holds)
     assert _held(keys, first) == [("deferred", until, None)]

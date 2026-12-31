@@ -2,7 +2,8 @@
 refused a session itself with a `429` (`limits.rate_limited`, one statement per decision) and the device's outbox
 (`POST /v1/device/outbox`, V2 of `docs/platform/hub-call-inventory.md`) with such a `429`, which leaves the decision
 for the refused session to the worker right after the answer, answer within 100 ms each, every single call, at a volume
-like production's: many observations of many sessions under many keys (`OBSERVATIONS`, never deleted, E-66), a thousand candidate keys and a session with a long history of its own.
+like production's: many observations of many sessions under many keys (`OBSERVATIONS`, never deleted, E-66), a thousand
+candidate keys and a session with a long history of its own.
 The read starts from the index `access_observation_session` (`session_id`, `at`) and never scans the table.
 
 The volume is an estimate: no production row was read. Every statement of these tests is judged by the statement
