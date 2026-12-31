@@ -13,9 +13,9 @@
   job `pulls.sync_overview` writes the reader's list within a second (`agent_hub.pulls.sync.sync_overview`), so the
   save waits neither for the audit lock nor for the lock of that list. It waits for one lock only: another save of the
   same organization that holds the setting's row (`_LOCKED`) or inserts the first one (`_FIRST`), until that save
-  commits; such a save takes no lock that waits, so the wait is its few statements (Review 2 of #1889). The first save also stores the setting as the
-  reads below answer it before the first pass (`shown.first`); their rows and figures follow with the next pass of
-  `coordinator.next_steps`, which sends the frame `pulls` again.
+  commits; such a save takes no lock that waits, so the wait is its few statements (Review 2 of #1889). The first
+  save also stores the setting as the reads below answer it before the first pass (`shown.first`); their rows and
+  figures follow with the next pass of `coordinator.next_steps`, which sends the frame `pulls` again.
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
 `coordinator.next_steps` works them out and stores them (`agent_hub.pulls.shown`), and no request counts, adds up or

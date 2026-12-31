@@ -398,6 +398,52 @@ ROW_WAIT = (
 another (the only wait the save has left)."""
 
 
+class Writers:
+    """`WRITERS` admins of one organization that save `CALLS` times each, all at once, and a sampler that counts how
+    often a save was seen waiting for another (`ROW_WAIT`)."""
+
+    def __init__(self, desk: Desk, database: HubDatabase) -> None:
+        self.admin, self.org, self.database = desk.scene.admin.browser, desk.scene.org, database
+        self.start_line = threading.Barrier(WRITERS + 1)
+        self.done = threading.Event()
+        self.failures: list[BaseException] = []
+        self.samples = 0
+        self.waits = 0
+
+    def _write(self, index: int) -> None:
+        own = [*EIGHT, f"example-org/writer-{index}"]
+        try:
+            self.start_line.wait(10)
+            for step in range(CALLS):
+                body = {"repos": own if step % 2 else EIGHT[1:]}
+                response = self.admin.put(f"/v1/orgs/{self.org}/pull-overview", json=body)
+                assert response.status_code == 200, response.text
+        except BaseException as exc:  # reported by `run`
+            self.failures.append(exc)
+
+    def _sample(self) -> None:
+        with psycopg.connect(self.database.writer_url, autocommit=True) as connection:
+            while not self.done.is_set():
+                waiting = connection.execute(ROW_WAIT).fetchone()
+                self.samples += 1
+                self.waits += 1 if waiting is not None and waiting[0] else 0
+                time.sleep(0.001)
+
+    def run(self) -> None:
+        threads = [threading.Thread(target=self._write, args=(index,)) for index in range(WRITERS)]
+        watcher = threading.Thread(target=self._sample, name="overview-row-waits")
+        try:
+            for thread in [*threads, watcher]:
+                thread.start()
+            self.start_line.wait(10)
+            for thread in threads:
+                thread.join(120)
+        finally:
+            self.done.set()
+            watcher.join(30)
+        assert not self.failures, self.failures
+
+
 @pytest.mark.timing
 def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -411,48 +457,16 @@ def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     state = desk.hub.app.state
     original = state.hub
     state.hub = replace(original, config=replace(original.config, core_repos_org=str(desk.scene.org)))
-    admin, org = desk.scene.admin.browser, desk.scene.org
+    org = desk.scene.org
     found = _measured(monkeypatch)
-    start_line = threading.Barrier(WRITERS + 1)
-    done = threading.Event()
-    failures: list[BaseException] = []
-    seen = [0, 0]  # samples, samples with a waiting save
-
-    def writer(index: int) -> None:
-        own = [*EIGHT, f"example-org/writer-{index}"]
-        try:
-            start_line.wait(10)
-            for step in range(CALLS):
-                response = admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": own if step % 2 else EIGHT[1:]})
-                assert response.status_code == 200, response.text
-        except BaseException as exc:  # reported below
-            failures.append(exc)
-
-    def sampler() -> None:
-        with psycopg.connect(migrated_db.writer_url, autocommit=True) as connection:
-            while not done.is_set():
-                waiting = connection.execute(ROW_WAIT).fetchone()
-                seen[0] += 1
-                seen[1] += 1 if waiting is not None and waiting[0] else 0
-                time.sleep(0.001)
-
-    threads = [threading.Thread(target=writer, args=(index,), name=f"overview-writer-{index}") for index in range(WRITERS)]
-    watcher = threading.Thread(target=sampler, name="overview-row-waits")
+    writers = Writers(desk, migrated_db)
     report = Report()
     try:
-        for thread in [*threads, watcher]:
-            thread.start()
-        start_line.wait(10)
-        for thread in threads:
-            thread.join(120)
-        done.set()
-        watcher.join(30)
-        assert not failures, failures
+        writers.run()
         report.add(found, f"{WRITERS} admins of one organization at once", saves=WRITERS * CALLS)
     finally:
-        done.set()
         state.hub = original
-    report.lines.append(f"row waits: seen in {seen[1]} of {seen[0]} samples")
+    report.lines.append(f"row waits: seen in {writers.waits} of {writers.samples} samples")
     print(report.lines[-1])
     job_summary("`routes/test_pull_overview_lock_timing.py` (one organization): " + "; ".join(report.lines))
     assert report.over == 0, report.lines

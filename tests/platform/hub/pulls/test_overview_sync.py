@@ -310,9 +310,9 @@ def test_the_answer_reads_the_setting_and_the_list_state_in_one_statement(
             statements.append(str(query))
             return execute(query, *args, **kwargs)
 
-        connection.execute = counted  # type: ignore[method-assign]
+        connection.execute = counted
         found = sync.answer(connection, core, UUID(ORG))
-        connection.execute = execute  # type: ignore[method-assign]
+        connection.execute = execute
         assert found["repos"] == ["example-org/one"]
         assert found["set_at"] is not None
         assert found["list_pending"] is True
