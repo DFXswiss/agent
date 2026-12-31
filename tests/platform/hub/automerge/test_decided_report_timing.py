@@ -66,7 +66,7 @@ def test_the_report_that_decides_many_links_stays_below_100_ms(
 ) -> None:
     policy.set_hand_over(False)
     # with the hand-over off the ordered attempt goes to no one (WP-29a, `store._not_handed`)
-    decide_anew(checkpoints, owner, migrated_db, monkeypatch, ROUTE, "executor_unavailable")
+    decide_anew(checkpoints, owner, migrated_db, monkeypatch, route=ROUTE, reason="executor_unavailable")
 
 
 @pytest.mark.timing
@@ -78,7 +78,9 @@ def test_the_report_of_a_workgroup_that_is_not_judged_stays_below_100_ms(
 ) -> None:
     settings_event(checkpoints)  # saved, never published: the hub keeps no constraints of it (`stale`)
     policy.set_hand_over(True)
-    decide_anew(checkpoints, owner, migrated_db, monkeypatch, UNJUDGED, "constraints_unjudged", repo=MANDATE)
+    decide_anew(
+        checkpoints, owner, migrated_db, monkeypatch, route=UNJUDGED, reason="constraints_unjudged", repo=MANDATE
+    )
     # the report read why (`constraints.CAUSES`), and each link says it
     assert owner.execute(CAUSED).fetchall() == [("stale", FINISHED)]
 
@@ -88,6 +90,7 @@ def decide_anew(
     owner: psycopg.Connection[Any],
     database: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     route: str,
     reason: str,
     repo: str = rt.REPO,
