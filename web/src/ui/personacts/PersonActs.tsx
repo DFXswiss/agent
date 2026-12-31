@@ -10,7 +10,7 @@
 // - It reads on mount, on every live frame `pulls` of the organization, on a reconnect and when the page becomes visible
 //   again: also after a `404`, which a pull request the hub does not know yet answers, so a new release brings its
 //   workgroup to the open page at once. Only the timer below leaves such an organization out, unless its newest read
-//   failed.
+//   failed or did not answer yet.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
 //   to the hub from the person's sealed record once each time it is opened (`nameAccountId`), so another account the
 //   person connected since takes the place of the old one, whose right is then offered no more. For a pull request
@@ -118,6 +118,8 @@ function useActs(org: string, pull: PullRef) {
   const load = useCallback(async () => {
     newest.current += 1;
     const mine = newest.current;
+    // until this read says so again: the timer goes on while it hangs, and after it failed
+    absent.current = false;
     let next: Read;
     try {
       let answer = await loadActs(app.tasks, org, pull, OVERVIEW_LIMIT);
@@ -137,7 +139,8 @@ function useActs(org: string, pull: PullRef) {
     }
     if (mine <= shown.current) return;
     shown.current = mine;
-    absent.current = next.kind === 'absent';
+    // only the newest read's word counts: a later one may have failed beside the request
+    absent.current = next.kind === 'absent' && mine === newest.current;
     // an organization that knew nothing of the pull request says nothing of a failed read either; the timer tries again
     setRead((old) => (next.kind === 'failed' && old.kind === 'absent' ? old : next));
   }, [app, org, pull]);

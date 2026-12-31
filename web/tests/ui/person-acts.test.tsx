@@ -222,6 +222,34 @@ describe('the section', () => {
     expect(reads(t)).toBe(2);
   });
 
+  it.each(['fails', 'hangs'])(
+    'is tried again by the timer when the read of a live frame %s beside a request that finds nothing',
+    async (how) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let answer = (): unknown => {
+        throw new HubError('not_found', 404);
+      };
+      let refuse: (error: Error) => void = () => undefined;
+      const t = await shown(() => answer(), {
+        before: (world) =>
+          world.client.on(pullsRoute(world), () => new Promise((_resolve, reject) => (refuse = reject))),
+      });
+      await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(1));
+      answer = () => {
+        if (how === 'hangs') return new Promise(() => undefined);
+        throw new HubError('unavailable', 503);
+      };
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      await waitFor(() => expect(reads(t)).toBe(2));
+      await act(async () => undefined);
+      await act(async () => refuse(new HubError('not_found', 404)));
+      expect(screen.queryByTestId('acts')).toBeNull();
+      answer = () => actsPage();
+      await act(async () => vi.advanceTimersByTimeAsync(EVERY_MS));
+      expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    },
+  );
+
   it('keeps the newest answer when an older one arrives late', async () => {
     const none = () => {
       throw new HubError('not_found', 404);
