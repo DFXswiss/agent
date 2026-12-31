@@ -695,10 +695,10 @@ def test_the_sweep_orders_every_run_while_writers_queue_for_the_audit_lock(ops: 
         _checked(ops, task)
     now = _now(ops)
 
-    def ordered() -> list[tuple[Any, ...]]:
-        return ops.desk.rows("SELECT task_id::text FROM hub.monitor_run ORDER BY 1")
+    def ordered() -> list[str]:
+        return [row[0] for row in ops.desk.rows("SELECT task_id::text FROM hub.monitor_run ORDER BY task_id")]
 
-    wanted = [(task,) for task in sorted(tasks)]
+    wanted = sorted(tasks)
     with queued(ops.hub.config.database):
         passes_until(lambda: ordered() == wanted, lambda: _sweep(ops, now))
     assert _sweep(ops, now) == 0

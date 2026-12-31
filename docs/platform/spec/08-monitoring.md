@@ -446,7 +446,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Not counted: a repository whose reader is not `ok` or whose reading GitHub refuses has no series; its failure is alarmed by `agent-hub-pulls-read-failing`
   - Type: gauge
   - Labels: `repository` / – / `holder` (`hub`, `mirror`)
-- File `agent_hub_mirror.prom`: the mirror process writes the counters its own jobs keep in memory (the requests to GitHub, the reads of the pull reader and the ledger's counters) and the durations of its database statements by job (`agent_hub_statements_total`, `agent_hub_statement_seconds_total`, `agent_hub_statements_over_budget_total`, `agent_hub_statement_duration_seconds_max`, `agent_hub_statement_info` and `agent_hub_timing_failures_total`, §3.1) beside `agent_hub.prom`, each series with the label `process="mirror"`, so a sum over the server counts both processes; it answers no request of the Agent API and writes no series of requests
+- File `agent_hub_mirror.prom`: the mirror process writes it beside `agent_hub.prom`, each series with the label `process="mirror"`, so a sum over the server counts both processes
+  - The counters its own jobs keep in memory: the requests to GitHub, the reads of the pull reader and the ledger's counters
+  - The durations of its database statements by job (§3.1): `agent_hub_statements_total`, `agent_hub_statement_seconds_total`, `agent_hub_statements_over_budget_total`, `agent_hub_statement_duration_seconds_max`, `agent_hub_statement_info` and `agent_hub_timing_failures_total`
+  - No series of requests: it answers none of the Agent API
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`

@@ -96,7 +96,7 @@ def test_a_new_holder_goes_on_where_the_last_reconciliation_stood(two: Two) -> N
 
     def oldest() -> float:
         rows = [scene.one("SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s", n) for n in (NAME, DOCS_NAME)]
-        return max((scene.clock() - row[0]).total_seconds() for row in rows)
+        return max(float((scene.clock() - row[0]).total_seconds()) for row in rows)
 
     def taken_over() -> None:
         two.job = Reconciler(
