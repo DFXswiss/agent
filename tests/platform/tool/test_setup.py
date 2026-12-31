@@ -1268,21 +1268,36 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
     assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
 
 
-@pytest.mark.parametrize(("record", "found"), [("wake_pending", "task_waking"), ("wake_unknown", "task_wake_unknown")])
-def test_diagnose_a_task_whose_agent_is_being_woken(
-    tool: Tool, hub: HubFake, account: User, record: str, found: str
+@pytest.mark.parametrize(
+    ("record", "found", "says"),
+    [
+        ("wake_pending", "task_waking", "is waking its agent"),
+        ("wake_unknown", "task_wake_unknown", "whether the agent works is unknown"),
+        # the hub gave the wake up: page and API show the task as stuck, and so does diagnose
+        ("wake_undelivered", "task_wake_undelivered", "The task is stuck: a step it waited for has ended"),
+    ],
+)
+@pytest.mark.parametrize("since", ["2026-12-31T10:00:00.000Z", "garbage", None])
+def test_diagnose_a_task_whose_agent_is_woken_for_a_step(
+    tool: Tool, hub: HubFake, account: User, record: str, found: str, says: str, since: str | None
 ) -> None:
-    """KONZEPT E-106: a task whose step ended and whose agent is being woken neither runs nor is it finished, and
-    whether its agent works is unknown while its device is away."""
+    """KONZEPT E-106: a task whose step ended and whose agent is being woken neither runs nor is it finished, whether
+    its agent works is unknown while its device is away, and it is stuck once the hub gave the wake up. The finding
+    names the cause and the beginning, a malformed time never."""
     task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
     sessions = [{"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}}]
-    attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE}
+    attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE, "since": since}
     hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": attention}
     answer = {"task_id": task_id, "withdrawals": [], "prompts": []}
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
-    findings = tool.run("diagnose", "--task", task_id)[1]["findings"]
-    assert findings[-1]["reason"] == found
+    document = tool.run("diagnose", "--task", task_id)[1]
+    finding = document["findings"][-1]
+    assert finding["reason"] == found
+    assert says in finding["next"]
+    assert finding.get("since") == (since if since != "garbage" else None)
     assert (found in diagnose.GOES_ON) is (record == "wake_pending")
+    if record != "wake_pending":
+        assert document["healthy"] is False
 
 
 @pytest.mark.parametrize(

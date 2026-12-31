@@ -1,7 +1,7 @@
 # ADR-4685: The end or the loss of a step wakes its task exactly once
 
 Status: Proposed (2026-12-31).
-Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (the wake after an operation, the bound of `executing`), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (a resting session with open work) and [ADR-076](076-situation-view-and-attention-categories.md) (rule 6 with the reasons `blocked/wake_undelivered`, `blocked/wake_pending` and `blocked/wake_unknown`).
+Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (the wake after an operation, the bound of `executing`), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (a resting session with open work), [ADR-076](076-situation-view-and-attention-categories.md) (rule 6 with the reasons `blocked/wake_undelivered`, `blocked/wake_pending` and `blocked/wake_unknown`) and [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) (section 2, the records the supervision acts on).
 
 - [KONZEPT](../KONZEPT.md): [E-106](../KONZEPT.md#e-106) (a wait is neither work nor an end), [E-76](../KONZEPT.md#e-76) and [E-88](../KONZEPT.md#e-88) (the hub coordinates, a device does not), [E-66](../KONZEPT.md#e-66) (the hub deletes nothing)
 - Deviates from DESIGN.md: no
@@ -107,7 +107,10 @@ What the three tasks show:
 - A restart of the hub or of the runner loses no wake: the row is in the database of the hub, and the device finds it again until it acknowledged it.
 - Nothing is sent to a session whose step runs.
 - There is no feature switch, no new runner version, and only additive changes of the contracts (`contracts/changes/STEP-WAKE.md`).
-- The hub's supervision ([ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md)) does not act on a task with `blocked/wake_undelivered`; its device does not answer.
+- The hub's supervision ([ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md)) acts on a task with `blocked/wake_undelivered` as it did when such a task showed `done/idle` (`agent_hub.supervision.rules.QUIET`).
+  A given-up wake does not prove that the device is gone: an online session may not have taken it, and a device that was offline may be back.
+  This adds no endless waking: ADR-1490 gives one wake per set of unfinished heads and at most two per input of a person, and a wake that is not taken is escalated once.
+  The task keeps showing `blocked/wake_undelivered` until its session begins a turn.
 
 ## Bounds
 
