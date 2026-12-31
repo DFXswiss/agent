@@ -651,10 +651,12 @@ FAN_SEED = (
 
 @pytest.mark.timing
 def test_a_persons_setting_that_takes_back_many_offs_stays_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #4723: the whole request of a person's `inherit` that takes back the `off` of `FAN` - 1 other links
-    of the pull request, each audited under the shared audit lock; the first test's take-back found no other link."""
+    of the pull request, each audited under the shared audit lock; the first test's take-back found no other link.
+    Measured at the hub (`agent_hub.http.timing`), every request, the first one included: the test client's own start
+    before its first request is no time of the hub."""
     task, _session = ops.session()
     now = ops.hub.clock()
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
@@ -672,9 +674,12 @@ def test_a_persons_setting_that_takes_back_many_offs_stays_below_100_ms(
     took: dict[str, list[float]] = {}
     for _round in range(ROUNDS):
         assert owner.execute(left).fetchone() == (FAN,)
-        answer, ms = _timed(put)
+        figures = timing.Timings()
+        monkeypatch.setattr(timing, "TIMINGS", figures)
+        answer = put()
         assert (answer.status_code, answer.json()["setting"]) == (200, "inherit")
-        took.setdefault(f"take back {FAN - 1}, the whole request", []).append(ms)
+        [route] = [found for found in figures.snapshot().routes if found.route.endswith("/auto-merge")]
+        took.setdefault(f"take back {FAN - 1}, the whole request", []).append(route.largest * 1000)
         assert owner.execute(left).fetchone() == (0,)
         owner.execute("UPDATE hub.pr_link_auto_merge SET setting = 'off'")
     _within(took)
