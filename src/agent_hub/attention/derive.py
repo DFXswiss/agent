@@ -55,9 +55,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
    passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
 3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
    rate limit, an overload, a server error or, of a subagent, a refused login ended (the item `session_wait` with
-   `cause: model_retry`, FIX-02 amendment 2026-12-11) →`working/model_retry` with the earliest such time: the session is idle, but nobody needs
-   to write to it, so the task is "In progress" and its text names the time; a time that has passed counts as no wait,
-   as in 3c;
+   `cause: model_retry`, FIX-02 amendment 2026-12-11) → `working/model_retry` with the earliest such time: the session
+   is idle, but nobody needs to write to it, so the task is "In progress" and its text names the time; a time that has
+   passed counts as no wait, as in 3c;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
