@@ -27,7 +27,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
 from agent_hub.automerge import asked
-from agent_hub.deliveryledger import jobs, ledger, listing, sources, store
+from agent_hub.deliveryledger import contents, jobs, ledger, listing, redelivery, sources, store
 from agent_hub.features import (
     FEATURES,
     GITHUB_DELIVERY_LEDGER,
@@ -81,6 +81,31 @@ class DoubleSource:
     """The reads of the webhook's address (`GET /app/hook/config`)."""
     address_failure: str | None = None
     """While set, every read of the webhook's address fails with this code."""
+
+    reads: list[int] = field(default_factory=list)
+    """The attempts whose content was read (ADR-2032, amendment of 2026-12-31)."""
+    content_failure: str | None = None
+    """While set, every read of a content fails with this code (`listing.Failed`)."""
+    content_status: int | None = None
+    """While set, GitHub answers every read of a content with this status and `answer_headers`."""
+    content_change: Callable[[dict[str, Any]], Any] | None = None
+    """Changes what GitHub answers to a read of a content."""
+    on_content: Callable[[], object] | None = None
+    """Called before each answer to a read of a content (another process)."""
+
+    def content(self, attempt_id: int) -> tuple[listing.Answered, bytes]:
+        self.reads.append(attempt_id)
+        if self.content_failure is not None:
+            raise listing.Failed(self.content_failure)
+        if self.on_content is not None:
+            self.on_content()
+        found: Any = self.hooks.content(APP_ID, attempt_id, self.now())
+        status = self.content_status or (404 if found is None else 200)
+        if status != 200:
+            return listing.answered(status, self.answer_headers, float(self.now())), b"{}"
+        if self.content_change is not None:
+            found = self.content_change(found)
+        return listing.answered(200, {}, float(self.now())), json.dumps(found).encode()
 
     def redeliver(self, attempt_id: int) -> listing.Answered:
         self.redeliveries.append(attempt_id)
@@ -217,11 +242,12 @@ class Scene:
 
 @pytest.fixture
 def stats() -> Iterator[ledger.Stats]:
-    """The process's counts, fresh for each test."""
-    previous = ledger.STATS
-    ledger.STATS = ledger.Stats()
+    """The process's counts and what it knows of the hooks, fresh for each test (not by `monkeypatch`, whose `undo` some
+    tests call themselves)."""
+    previous, armed, read = ledger.STATS, redelivery.ARMED, contents.READ
+    ledger.STATS, redelivery.ARMED, contents.READ = ledger.Stats(), set(), {}
     yield ledger.STATS
-    ledger.STATS = previous
+    ledger.STATS, redelivery.ARMED, contents.READ = previous, armed, read
 
 
 @pytest.fixture

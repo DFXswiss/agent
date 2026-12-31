@@ -338,7 +338,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   The two pages, `pr show` and the tree of the merge conditions name the level, the person and the time.
   Both cards follow a change live, by the frame `pulls` of the organization and again after a reconnect.
   No request works out what they show ([KONZEPT E-101](../KONZEPT.md#e-101)).
-  The page of the pull request reads the level from `hub.core_pull_merge_after` (migration `20261231101500_merge_after_stored`).
+  The page of the pull request reads the level from `hub.core_pull_merge_after` (migration `20261231233800_merge_after_stored`).
   The save of a pull request's own release writes it in its transaction.
   Every other event that may change it - a task's release, the setting, a person of the merge owners, a new, reopened or retargeted pull request, a task's new link, a change of the core repositories or of whose work the head is - wakes the job `automerge.merge_after` after its commit (`automerge.asked` names each one).
   The job stores the pull requests concerned at once, in bounded pages outside the request, and only then sends the frame `pulls`, so a page that reads on the frame finds the new level ([KONZEPT E-105](../KONZEPT.md#e-105)).

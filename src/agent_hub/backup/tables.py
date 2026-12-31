@@ -976,7 +976,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "core_pull_merge_after": (
         "by which level Review 2 follows the merge of each core pull request as its page shows it (migration"
-        " 20261231101500_merge_after_stored), derived: the restored hub's job coordinator.next_steps works it out again"
+        " 20261231233800_merge_after_stored), derived: the restored hub's job coordinator.next_steps works it out again"
         " within seconds"
     ),
     "core_pull_wait": (

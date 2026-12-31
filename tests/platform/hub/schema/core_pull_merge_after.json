@@ -12,7 +12,7 @@
   "notes": {
     "columns": [
       "by which level Review 2 follows the merge of a core pull request, worked out outside the request (ADR-1153, KONZEPT",
-      "E-101, migration 20261231101500_merge_after_stored)"
+      "E-101, migration 20261231233800_merge_after_stored)"
     ]
   }
 }

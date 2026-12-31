@@ -1,4 +1,4 @@
--- 20261231101500_merge_after_stored: by which level Review 2 follows the merge of a pull request, stored as its page shows it, and the merge requests that rest on it (ADR-1153)
+-- 20261231233800_merge_after_stored: by which level Review 2 follows the merge of a pull request, stored as its page shows it, and the merge requests that rest on it (ADR-1153)
 -- requires: 20261230231200_merge_release
 -- requires: 20261229174114_owner_head_live_requests
 --
