@@ -425,19 +425,19 @@ def test_of_two_runs_that_share_a_row_the_worse_one_is_stored(checks: list[Check
 @pytest.mark.parametrize(
     ("check", "new"),
     [
-        (a_run(1, "failure"), False),
-        (a_run(1, "success"), True),
-        # another run: only one that moved since the row was written, by GitHub's clock with its tolerance
-        (a_run(2, "success", AT - store.LATE), True),
-        (a_run(2, "success", AT - store.LATE - timedelta(seconds=1)), False),
-        (a_run(2, None, None), True),
-        # no check run shares its row, so another one is always new
-        (a_run(2, "success", AT - timedelta(days=1), "status"), True),
+        (a_run(5, "failure"), False),
+        (a_run(5, "success"), True),
+        # another run: only a higher one, whenever it ended and also one that names no time yet
+        (a_run(6, "success", AT - timedelta(days=1)), True),
+        (replace(a_run(6, None, None), status="queued", started_at=None), True),
+        (a_run(4, "success", AT + timedelta(days=1)), False),
+        # the ID of a commit status is no order, so another one is always new
+        (a_run(4, "success", AT - timedelta(days=1), "status"), True),
     ],
 )
 def test_what_a_truncated_listing_says_new_of_a_row(check: Check, new: bool) -> None:
-    """Review of #4709: the listing of a branch with more checks than it names writes only this."""
-    assert store.news(check, store.Held("completed", "failure", 1, AT)) is new
+    """Reviews of #4709: the listing of a branch with more checks than it names writes only this."""
+    assert store.news(check, store.Held("completed", "failure", 5)) is new
     assert store.news(check, None)
 
 

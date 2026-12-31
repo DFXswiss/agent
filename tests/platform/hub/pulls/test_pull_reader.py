@@ -43,6 +43,7 @@ from tests.platform.hub.pulls.github_double import (
     GitHub,
     check_run,
     comment,
+    iso,
     status,
 )
 
@@ -1332,38 +1333,80 @@ def row_of_test(scene: Scene, workflow: str) -> Any:
     )
 
 
+def first_checks_alone(scene: Scene, *contexts: dict[str, Any]) -> tuple[FakePull, FakeBranch]:
+    """Pull request 11 whose head is that of the listed branch `develop`, with one check more than the listing of the
+    branch names, after a first reconciliation; the facts of the head name the leftover status."""
+    scene.github.page = len(contexts) - 1
+    pull = scene.github.repos[NAME].pulls[11]
+    branch = scene.github.repos[NAME].branches["develop"] = FakeBranch(pull.head_sha, "FAILURE")
+    pull.contexts = branch.contexts = list(contexts)
+    pull.rollup = "FAILURE"
+    scene.run()
+    heavy_facts(scene, pull.head_sha)
+    return pull, branch
+
+
 @pytest.mark.parametrize("listed", [True, False], ids=["failed_still_listed", "failed_replaced"])
-@pytest.mark.parametrize("workflow", ["CI", None], ids=["rows_of_their_own", "one_row"])
 def test_a_listed_branch_that_sees_the_first_checks_alone_orders_no_read_of_the_same_runs(
-    scene: Scene, workflow: str | None, listed: bool
+    scene: Scene, listed: bool
 ) -> None:
     """Review of #4709: each reconciliation also reads the listed branches with the first checks of their heads. On the
     head of a pull request the passed run 22 among them was written anew each time and the failed run 21 beyond them
     was not, so 21 passed for superseded and every reconciliation read the pull request. A run that is new among the
     first checks orders one read, which corrects the CI or, while GitHub still lists 21, keeps it red."""
-    scene.github.page = 2
-    pull = scene.github.repos[NAME].pulls[11]
-    branch = scene.github.repos[NAME].branches["develop"] = FakeBranch(pull.head_sha, "FAILURE")
-    failed = ran(21, "FAILURE", workflow)
-    pull.contexts = branch.contexts = [ran(22, "SUCCESS", None), LEFT, failed]
-    pull.rollup = "FAILURE"
-    scene.run()
-    heavy_facts(scene, pull.head_sha)
+    pull, branch = first_checks_alone(scene, ran(22, "SUCCESS", None), LEFT, FAIL_21)
     count = len(scene.github.queries)
     for _ in range(4):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure",)
         assert reads_of_11(scene, count) == 0
-    # 23 is new, 40 seconds after the last reconciliation: another App's run beside 21, or the re-run of 21
-    new = ran(23, "SUCCESS", None if listed else workflow)
-    new |= {"startedAt": "2026-11-21T12:04:05Z", "completedAt": "2026-11-21T12:04:10Z"}
-    pull.contexts = branch.contexts = [new, LEFT, failed if listed else check_run("lint", 30)]
+    # 23 is new: another App's run beside 21, or the re-run of 21
+    new = ran(23, "SUCCESS", None if listed else "CI")
+    pull.contexts = branch.contexts = [new, LEFT, FAIL_21 if listed else check_run("lint", 30)]
     scene.run(60)  # writes the row of 23 with the branch, after it took the stored rows
     for _ in range(4):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure" if listed else "success",)
         assert reads_of_11(scene, count) == 1
-    assert row_of_test(scene, workflow or "") == ((21, "failure") if listed else (23, "success"))
+    assert row_of_test(scene, "CI") == ((21, "failure") if listed else (23, "success"))
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["ended_31_seconds_before_the_row", "queued_without_times"])
+def test_a_listed_branch_brings_the_replacement_of_a_failed_run_whatever_its_times(scene: Scene, queued: bool) -> None:
+    """Review 2 of #4709: the re-run 22 of the stored failed run 21 was refused for its times at every listing, and
+    with a leftover status GitHub's rollup stays red, so no full read brought it and the stored CI stayed red for good.
+    Its row orders one read, and its later listings none."""
+    pull, branch = first_checks_alone(scene, FAIL_21, LEFT, check_run("lint", 30))
+    assert row_of_test(scene, "CI") == (21, "failure")
+    new = ran(22, "SUCCESS")
+    if queued:
+        new |= {"status": "QUEUED", "conclusion": None, "startedAt": None, "completedAt": None}
+    else:
+        [written] = scene.one("SELECT read_at FROM hub.core_check WHERE head_sha = %s AND name = 'test'", HEAD)
+        new["completedAt"] = iso(written - timedelta(seconds=31))
+    pull.contexts = branch.contexts = [new, LEFT, check_run("lint", 30)]
+    count = len(scene.github.queries)
+    scene.run(60)  # writes the row of 22 with the branch, after it took the stored rows
+    assert row_of_test(scene, "CI") == (22, None if queued else "success")
+    for _ in range(4):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("pending" if queued else "success",)
+        assert reads_of_11(scene, count) == 1
+        assert row_of_test(scene, "CI") == (22, None if queued else "success")
+
+
+def test_a_failed_run_beyond_the_listing_that_shares_a_row_is_read_every_second_time(scene: Scene) -> None:
+    """A known limit, on `develop` before #4709 as well: two Apps' runs of one name share a row, the failed, lower one
+    beyond the listing of the branch. The full read stores the failed one, the listing the passed one, which it cannot
+    tell from a re-run, and every second reconciliation orders a read. The CI stays red, as at GitHub."""
+    first_checks_alone(scene, ran(22, "SUCCESS", None), LEFT, ran(21, "FAILURE", None))
+    assert row_of_test(scene, "") == (21, "failure")
+    count = len(scene.github.queries)
+    for passes in range(1, 9):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("failure",)
+        assert reads_of_11(scene, count) == passes // 2
+        assert row_of_test(scene, "") == ((22, "success") if passes % 2 else (21, "failure"))
 
 
 def test_without_the_app_every_repository_is_not_configured(

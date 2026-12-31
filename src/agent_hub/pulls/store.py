@@ -46,7 +46,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID
 
@@ -219,33 +219,30 @@ class Held(NamedTuple):
     status: str
     conclusion: str | None
     github_id: int | None
-    read_at: datetime
 
 
 HELD = (
-    "SELECT kind, workflow, name, status, conclusion, github_id, read_at FROM hub.core_check"
+    "SELECT kind, workflow, name, status, conclusion, github_id FROM hub.core_check"
     " WHERE repo_id = %s AND head_sha = %s"
 )
 """The rows of the checks of a head (`Held` by kind, workflow and name)."""
-LATE = timedelta(seconds=30)
-"""How much earlier than the last write of a row a run may have ended by GitHub's clock and still be new to the row
-(`news`): GitHub names whole seconds, and its clock and the hub's differ. Shorter than the shortest reconciliation, so
-one run is new at two of them at most."""
 
 
 def news(check: Check, held: Held | None) -> bool:
     """Whether a listing that holds only the first checks of a head says something new of the row `held` of `check`.
 
     The same check with the same result is nothing new: its row keeps its `read_at`, else a run would pass for later
-    than one beyond the listing at each of them, and order a read each time (`derive.behind`). Another run than the one
-    in the row is new only when it moved since the row was written: a full read stores the worse of two runs that share
-    a row (`graphql.one_per_row`), and that one may stand beyond the listing."""
+    than one beyond the listing at each of them, and order a read each time (`derive.behind`). Another check run than
+    the one in the row is new when its GitHub ID is higher, whatever its times say: it may be the re-run that replaced
+    the one in the row, and no full read would bring it while the stored CI equals GitHub's rollup.
+
+    It may also stand beside a worse, lower run beyond the listing that shares its row and that a full read stores
+    (`graphql.one_per_row`): the listing cannot tell the two apart, so there the row changes with each of them."""
     if held is None:
         return True
     if check.kind != "check_run" or held.github_id is None or held.github_id == check.github_id:
         return (held.github_id, held.status, held.conclusion) != (check.github_id, check.status, check.conclusion)
-    moved = check.completed_at or check.started_at
-    return moved is not None and moved + LATE >= held.read_at
+    return check.github_id > held.github_id
 
 
 def _write_checks(
