@@ -149,7 +149,8 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
         for repo_id, number in waiting:
             repo = by_id[repo_id]
             assert number in store.open_pulls(connection, repo)
-            github = Repo("Second-Org", repo.full_name.partition("/")[2], 7, 70, "Organization", True, "main", None, 0)
+            short = repo.full_name.partition("/")[2]
+            github = Repo("Second-Org", short, 70, 70, "Organization", True, "main", None, 0)
             head = github.refs["refs/heads/feature"] = f"{number:040x}"
             changed = Pull(number, number, "Another title", None, "feature", "main", False, "open", "dev-one", 1000)
             at = int(now.timestamp()) + 60

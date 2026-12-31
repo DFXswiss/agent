@@ -66,7 +66,13 @@ READ_STATES: LiteralString = "c.state IN ('covered', 'forbidden')"
 READABLE: LiteralString = (
     "SELECT " + _REPO + " FROM hub.covered_repo c WHERE c.org_id = %s AND " + READ_STATES + " ORDER BY c.due_at, c.id"
 )
-NAMED: LiteralString = "SELECT " + _REPO + " FROM hub.covered_repo c WHERE c.full_name = %s AND " + READ_STATES
+NAMED: LiteralString = (
+    "SELECT " + _REPO + " FROM hub.covered_repo c WHERE c.full_name = %(name)s"
+    " AND (%(github_id)s::bigint IS NULL OR c.github_id IS NULL OR c.github_id = %(github_id)s::bigint)"
+    " AND " + READ_STATES
+)
+"""The read rows of a name. With GitHub's ID of the repository a delivery names, a row that keeps another ID is left
+out: GitHub gives the name of a renamed or deleted repository to another one, and a delivery can arrive late."""
 
 
 def readable(connection: Any, org_id: UUID | str) -> list[Repo]:
@@ -74,9 +80,11 @@ def readable(connection: Any, org_id: UUID | str) -> list[Repo]:
     return [Repo(*row) for row in connection.execute(READABLE, (org_id,)).fetchall()]
 
 
-def named(connection: Any, full_name: str) -> list[Repo]:
-    """The rows of a repository, one per organization that covers it."""
-    return [Repo(*row) for row in connection.execute(NAMED, (full_name,)).fetchall()]
+def named(connection: Any, full_name: str, github_id: int | None = None) -> list[Repo]:
+    """The rows of a repository, one per organization that covers it; with `github_id`, GitHub's ID of the repository
+    a delivery is of, without the rows that keep another one (`NAMED`)."""
+    asked = {"name": full_name, "github_id": github_id}
+    return [Repo(*row) for row in connection.execute(NAMED, asked).fetchall()]
 
 
 # --------------------------------------------------------------------------------------------------------- the facts

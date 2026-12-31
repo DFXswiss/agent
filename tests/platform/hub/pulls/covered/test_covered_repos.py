@@ -638,6 +638,31 @@ def test_an_archive_state_the_job_corrects_is_logged_as_a_defect_of_the_event_pa
     assert len(corrections(caplog)) == 2
 
 
+def test_the_word_of_a_delivery_is_not_carried_to_another_repository_that_takes_the_name(covered: World) -> None:
+    """Review 2 of #4657 at `54c571f6`: a `repository` delivery's word held against the list of the installations for
+    `TOLD_SECONDS`, by the row's name. Where the list names another GitHub ID under the name within that time, a new
+    repository took the name, and the old one's word made it archived and left it out of the page. The list's fact of
+    the new repository holds at once. Red before: `archived`."""
+    name = "second-org/app"
+    covered.facts = {name: fact(github_id=71)}
+    covered.pass_()
+    with covered.writer.transaction():
+        payload = {"repository": {"id": 71, "full_name": name}}
+        assert delivery.repository_told(covered.writer, "archived", payload, covered.clock(), covered.clock())
+    assert covered.states()[name] == "archived"
+    covered.facts[name] = fact(github_id=73, asked_at=covered.clock() + timedelta(seconds=5))
+    covered.pass_(10)
+    assert covered.states()[name] == "covered"
+    assert covered.one("SELECT github_id, archived FROM hub.covered_repo WHERE full_name = %s", name) == (73, False)
+    # the same repository keeps the delivery's word against a list of that time
+    with covered.writer.transaction():
+        payload = {"repository": {"id": 73, "full_name": name}}
+        assert delivery.repository_told(covered.writer, "archived", payload, covered.clock(), covered.clock())
+    covered.facts[name] = fact(github_id=73, asked_at=covered.clock() + timedelta(seconds=5))
+    covered.pass_(10)
+    assert covered.states()[name] == "archived"
+
+
 def test_a_state_a_delivery_wrote_while_the_job_s_pass_ran_is_no_lost_event(
     covered: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -200,18 +200,20 @@ def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
         frames.send([org])
 
 
-def settle_between(context: Any, orgs: Collection[UUID]) -> list[UUID]:
+def settle_between(context: Any, orgs: Collection[UUID]) -> tuple[list[UUID], list[UUID]]:
     """Settle the figures of `orgs` now, between two passes: a covered repository of each left the counted ones or may
     come back to them, by a `repository` delivery (`agent_hub.webhooks.relay`, ADR-4518), and the page must not wait
     for the next pass to count without it. No pull request is worked out here (`worked` is empty): a core repository
     keeps the count it has and gets none (`shown.settle`), and `counted_at` moves only where nothing is behind. The
     caller sends the frame.
 
-    It answers the organizations it did not settle because another settlement held their figures through every
-    attempt (`shown.Contended`). That one may have read its snapshot before the delivery was committed, so its figures
-    are the older ones: the caller keeps such an organization and settles it again, and never takes the other
-    settlement for its own (rule E-105). Any other failure of one organization is logged and answered as not behind."""
-    behind: list[UUID] = []
+    It answers the organizations it did not settle, in two lists. The first holds those of which another settlement
+    held the figures through every attempt (`shown.Contended`). That one may have read its snapshot before the delivery
+    was committed, so its figures are the older ones: the caller keeps such an organization and settles it again, and
+    never takes the other settlement for its own (rule E-105). The second holds those whose settlement failed, which is
+    logged: the caller keeps them as well. A lost connection raises, and the caller keeps all of them."""
+    held: list[UUID] = []
+    failed: list[UUID] = []
     for org in sorted(set(orgs), key=str):
 
         def work(connection: Connection, org: UUID = org) -> bool:
@@ -220,12 +222,13 @@ def settle_between(context: Any, orgs: Collection[UUID]) -> list[UUID]:
         try:
             _written(context, [org], work)
         except shown.Contended:
-            behind.append(org)
+            held.append(org)
         except Exception as error:
             if _lost(error):
                 raise
             LOG.exception("coordinator.next_steps could not settle the figures of organization %s", org)
-    return behind
+            failed.append(org)
+    return held, failed
 
 
 def run_job(context: Any) -> int:

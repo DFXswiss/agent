@@ -506,20 +506,23 @@ def test_figures_another_settlement_held_are_settled_by_the_relay_s_next_pass(
     repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
     with context.pool.connection() as other, shown.held(other, [org]):  # another settlement holds the figures
         relay.run_job(context)
-        assert dict(relay.BEHIND) == {org: None}
+        assert dict(relay.BEHIND) == {org: True}
         assert woken == [RELAY_JOB]  # the next pass is begun, without a timer
         assert sent == told  # the repository's state and the row of those outside the figures changed all the same
         assert get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable_total"] == 1
         relay.run_job(context)  # held still: kept again
-        assert (relay.BEHIND, woken, sent) == ({org: None}, [RELAY_JOB] * 2, told * 2)
-    # Review 1 at `e50980e8`: a settlement that fails, as with a lost connection, keeps the organization too
+        assert (relay.BEHIND, woken, sent) == ({org: True}, [RELAY_JOB] * 2, told * 2)
+    # Reviews of `e50980e8` and `54c571f6`: a settlement that fails keeps the organization too, as a whole (a lost
+    # connection) or for the one organization; the job begins no pass for it, so a failure that stays is tried by the
+    # timed pass and never in a loop, and no frame is sent for a try that settled nothing
     settle = nextstore.settle_between
-    monkeypatch.setattr(nextstore, "settle_between", lambda _context, _orgs: 1 / 0)
-    relay.run_job(context)
-    assert (relay.BEHIND, woken, sent) == ({org: None}, [RELAY_JOB] * 3, told * 3)
-    monkeypatch.setattr(nextstore, "settle_between", settle)
     woken.clear()
     sent.clear()
+    for failing in (lambda _context, _orgs: 1 / 0, lambda _context, orgs: ([], list(orgs))):
+        monkeypatch.setattr(nextstore, "settle_between", failing)
+        relay.run_job(context)
+        assert (relay.BEHIND, woken, sent) == ({org: False}, [], [])
+    monkeypatch.setattr(nextstore, "settle_between", settle)
     relay.run_job(context)  # no delivery waits: the pass settles what is behind
     assert (relay.BEHIND, woken, sent) == ({}, [], told)
     counts = get(desk, counts_path(desk), actor=desk.scene.admin)

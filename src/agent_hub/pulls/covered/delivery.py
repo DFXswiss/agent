@@ -85,11 +85,13 @@ def _pull_request(connection: Any, repo: store.Repo, payload: Mapping[str, Any],
 
 
 def from_delivery(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> None:
-    """Take over the delivery of `event` in the caller's transaction (module docstring)."""
+    """Take over the delivery of `event` in the caller's transaction (module docstring). A name is not the repository:
+    a row that keeps GitHub's ID of its repository takes only a delivery of that ID (`store.NAMED`), so a late delivery
+    of a repository that had the name before writes no pull request of the one that has it now."""
     full_name = repo_of(payload)
     if full_name is None or event not in {"pull_request", "issue_comment", *READS, *CHECKS}:
         return
-    for repo in store.named(connection, full_name):
+    for repo in store.named(connection, full_name, _github_id(payload)):
         if event == "pull_request":
             _pull_request(connection, repo, payload, now)
         elif event in CHECKS:

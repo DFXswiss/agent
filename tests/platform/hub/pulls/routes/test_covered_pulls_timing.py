@@ -283,7 +283,7 @@ def test_a_run_of_repository_deliveries_settles_the_figures_once_at_the_end_of_t
     settled: list[tuple[float, float, int]] = []  # when it began, how long it took in ms, of how many organizations
     settle = nextstore.settle_between
 
-    def timed(given: Any, orgs: Any) -> list[UUID]:
+    def timed(given: Any, orgs: Any) -> Any:
         began = time.perf_counter()
         behind = settle(given, orgs)
         settled.append((began, (time.perf_counter() - began) * 1000, len(orgs)))

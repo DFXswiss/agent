@@ -403,11 +403,15 @@ def _with(row: Row, fact: Any) -> Row:
     Whether it is archived a `repository` delivery may have said since (`Row.told_at`): the row then keeps that word
     against a list GitHub was asked for before the delivery came, or less than `TOLD_SECONDS` after it, or at a time
     nobody kept (`RepositoryFacts.asked_at`). So an older list of the installations never takes a newer delivery's word
-    back, and a list that is newer corrects a delivery that never came."""
+    back, and a list that is newer corrects a delivery that never came.
+
+    That word is of the repository the row kept, by GitHub's ID. Where the list names another ID under the name, a
+    new repository took the name: the word of the old one says nothing of it, and the list's fact holds at once."""
     if fact is None:
         return row
     asked = getattr(fact, "asked_at", None)
     newer = row.told_at is None or (asked is not None and asked >= row.told_at + timedelta(seconds=TOLD_SECONDS))
+    newer = newer or (row.github_id is not None and row.github_id != fact.github_id)
     return replace(
         row,
         github_id=fact.github_id,
@@ -447,7 +451,9 @@ def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
     logged = 0
     for row in found:
         before = stored.get(row.full_name)
-        if before is not None and before.github_id is not None and before.archived != row.archived:
+        if before is None or before.github_id is None or before.github_id != row.github_id:
+            continue  # seen for the first time, also as another repository that took the name
+        if before.archived != row.archived:
             LOG.warning(CORRECTED, row.github_id, row.archived)
             logged += 1
     return logged

@@ -76,6 +76,8 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
 - In the transaction of the relayed delivery the repository becomes `archived`, or `covered` again and due for a reading at once, and the stored row of the repositories outside the figures is brought up to date.
 - A name is not the repository: GitHub gives the name of a renamed or deleted repository to another one, and a delivery can arrive late.
   A row that keeps GitHub's ID of its repository takes the word only of a delivery of that ID (`TOLD` in `src/agent_hub/pulls/covered/delivery.py`); a row that has none yet, and a delivery that names none, go by the name.
+  The same holds for every other delivery the covered repositories take, of a pull request, a check, a review or a comment (`NAMED` in `src/agent_hub/pulls/covered/store.py`).
+  The word of a delivery is that of the repository with its ID: where the list of the installations names another ID under the name, the list's fact of the new repository holds at once (`_with` in `src/agent_hub/pulls/covered/repos.py`).
 - The stored row of the repositories outside the figures has three writers: the job `pulls.covered_repos`, the reader of the covered repositories and the relay with such a delivery.
   Each takes the organization's turn before it reads, a lock of its transaction (`OUTSIDE_TURN` in `src/agent_hub/pulls/shown.py`), so none stores what it counted before another one committed.
   A writer waits there for the statements that count and store the row and the commit of the one before it; no request takes the turn.
@@ -83,7 +85,7 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The page then reads the figures and the states again through the Agent API.
 - Where another settlement held the figures of an organization through every attempt, the relay does not take that one for its own, as it may have read before the delivery was committed.
   It keeps the organization (`BEHIND` in `src/agent_hub/webhooks/relay.py`), begins its next pass itself and settles it there, with the frame once more; the frame of the first pass is sent all the same, for the repository's state and the stored row.
-  An organization whose settlement failed stays kept as well.
+  An organization whose settlement failed stays kept as well; for it the relay begins no pass and sends no further frame, and its timed pass tries again, so a failure that stays is never tried in a loop.
   The list is kept in the process: after a restart the pass of `coordinator.next_steps` settles every organization.
 - The delivery wakes the job `pulls.covered_created` too (ADR-4675): where the hub reads a repository no more, the end a device reported of a pull request the platform created counts from then on.
 - The row keeps when the delivery was received (`archive_told_at`).

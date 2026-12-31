@@ -314,6 +314,26 @@ def test_a_delivery_of_another_repository_that_had_the_name_changes_nothing(cove
     assert covered.unreadable() == [(NAME, "archived")]
 
 
+def test_a_late_delivery_of_a_pull_request_of_the_repository_that_had_the_name_writes_nothing(covered: World) -> None:
+    """Review 2 of #4657 at `54c571f6`: a `pull_request` delivery was taken by the name alone. A late close of a
+    repository that had the name before wrote a row with a new turn for the repository that has it now, and the first
+    read of that one's pull request of the same number, on its way, then wrote nothing. A row that keeps GitHub's ID
+    takes only a delivery of that ID; a check and a comment of the other repository mark nothing either."""
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    former = Repo("Invented-Org", "Tool", 72, 70, "Organization", True, "main", None, 0)
+    former.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    hand(covered, "pull_request", gh.pull_request(former, pull(state="closed", closed=3000), "closed", 3000))
+    assert covered.one("SELECT count(*) FROM hub.covered_pull") == (0,)
+    opened(covered)  # the delivery of the repository itself
+    assert covered.pull(12, "state") == ("open",)
+    covered.writer.execute("UPDATE hub.covered_pull SET due_at = NULL")
+    hand(covered, "pull_request", gh.pull_request(former, pull(state="closed", closed=3000), "closed", 3000))
+    hand(covered, "check_run", gh.check_run(former, CheckRun(1, "test", HEAD, "completed", "failure"), "completed", 1))
+    assert covered.pull(12, "state, due_at") == ("open", None)
+
+
 def test_a_writer_that_counted_before_a_delivery_never_stores_its_older_answer_after_it(
     covered: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

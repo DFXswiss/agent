@@ -288,7 +288,7 @@ def delivered(
 ) -> None:
     """GitHub delivers a `pull_request` event of `number` now, as the double sends it; `at` is the second it names as
     `updated_at`, the present one without it. In a transaction of its own, or in the one of `connection`."""
-    github = Repo("Second-Org", "App", 7, 71, "Organization", True, "main", None, 0)
+    github = Repo("Second-Org", "App", 71, 71, "Organization", True, "main", None, 0)  # 71: as the row keeps it
     github.refs |= {"refs/heads/feat/invented": head, "refs/heads/main": "d" * 40}
     values: dict[str, Any] = {
         "number": number,
