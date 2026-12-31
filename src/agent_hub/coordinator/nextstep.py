@@ -917,18 +917,24 @@ class Task:
         """The subagent for which the machine holds the first job of a review run of the pull request `key`, with the
         pull request it is tied to (`Kept.held`, `machine._review_running`): the newest one that runs, created since
         the step began; where the hub leads the workgroup only a review of exactly this pull request
-        (`store.Work.reviewing_since`). Never an operation."""
+        (`store.Work.reviewing_since`), or one the session started itself (`store.Work.own_review_since`). Never an
+        operation."""
+        working = self.working
+        if working is None or kept.since is None:
+            return None
         found = [
             (item.subagent.at, item.pull == key, item)
-            for item in ([] if self.working is None else self.working.items)
+            for item in working.items
             if item.began is None and item.subagent is not None and item.subagent.runs
         ]
-        if kept.hub:
-            found = [(at, here, item) for at, here, item in found if here and item.reviews]
+        found = [
+            (at, here, item)
+            for at, here, item in found
+            if (at >= kept.since and (not kept.hub or (here and item.reviews)))
+            or (kept.hub and working.own_review(item, key))
+        ]
         newest = max(found, key=lambda entry: entry[:2], default=None)
-        if newest is None or kept.since is None or newest[0] < kept.since:
-            return None
-        return newest[2].pull, _worker(newest[2])
+        return None if newest is None else (newest[2].pull, _worker(newest[2]))
 
     def tied(self, kept: Kept | None, key: str, lives: Sequence[Work]) -> Live | None:
         """The most telling running work tied to the pull request `key`. While a review holds its first job

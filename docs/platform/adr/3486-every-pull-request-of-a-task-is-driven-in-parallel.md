@@ -30,6 +30,10 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 2. **A head is finished when its author stopped writing it.**
    The author is the task's main session while its turn is on this pull request, or a subagent that wrote it.
    It has finished the head when its turn ended, when it only waits for a `test.run` or a `github.get_checks` that it started after the push (`store.CHECK_WAITS`), or when it pushed nothing for one hour (`machine.AUTHOR_WAIT`, the time [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) leaves between two orders of a head).
+   The main session has also finished it ten minutes after the head came and after its newest operation that writes a head (`machine.OWN_TURN_WAIT`, `store.AUTHOR_WRITES`: a commit, a base merge, a rebase or a push; amended on 2026-12-31).
+   Its turn alone says nothing, because it may go on in it with other work, and a commit is the only sign of work on the head the hub sees.
+   Ten minutes are shorter than the 15 after which the session may start the review itself (point 10), so the hub's job comes first.
+   A subagent keeps the hour: its turn is on its one pull request.
    Only the author's own wait counts: another session that waits for the checks of the same head says nothing about the one that writes it.
    The bound exists because a turn can go on for hours after the last push; a review of a head that then moves costs one review run.
 3. **Work belongs to one pull request or to none.**
@@ -68,17 +72,25 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    Each of those jobs keeps the start (`store._shared`), so the wait stays when the pull request the session was started for is closed; the audit names the start once.
    A job ordered after that end waits only its own, so a new conflict is not held by the failed starts of another job.
 
+10. **A session goes on itself when the hub orders nothing** (added on 2026-12-31).
+    A session whose finished head got no review job within 15 minutes (`DELIVERY_BOUND`) after its push may start the due Review 1 or Review 2 itself, once (topic `mode-coordinator`).
+    The hub knows such a review from its creation: a subagent with the profile `review` that no job asked for (`store.Touches.own_review`), created since the newest push to the pull request.
+    It holds the first job of a run, and a review job no session got yet is withdrawn (`machine._beside`), so no second review starts when both act at the same moment.
+    A job the session got in that moment says that the review that runs already is its answer (`texts.OWN_REVIEW`).
+    Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
+    One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own.
+
 ## Consequences
 
 - A lint, format or type error is found by the light checks after Review 1 and costs a new head with a new Review 1.
   That is the price of a review that waits for no VM; the harness still asks for the checks before the push.
-- A review may start on a head its author pushes over an hour later; the machine then starts the head's steps again as for every new head.
+- A review may start on a head its author pushes over later in the same turn; the machine then starts the head's steps again as for every new head.
 - The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
 - A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report and the listing after it (`agent_runner.notices.delivery._overlaps`).
 - No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over the prompt's `id` alone, so a job that came later is listed again.
   A runner that restarts between the hand-over of a prompt and its report therefore has its further jobs handed a second time; that is rare and costs one repeated job.
 
-- A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
+- No job ends the instruction of a person: when the session then stops early and no job runs, the early-stop check continues it (`earlystop.store.handed_job`).
 - Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.
   A single job that leaves no room for what the prompt adds goes without it.
 - A job handed into a turn makes the session end that turn and begin another one.

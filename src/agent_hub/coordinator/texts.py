@@ -911,6 +911,14 @@ def _chosen(order: Order, repo: str, number: int, model: str | None) -> str:
     return "an explicit model_id"
 
 
+OWN_REVIEW = (
+    "When a review subagent you started yourself for this run of this head runs already, start no second one: it is the"
+    " answer to this job, so skip step 1."
+)
+"""The job came at the moment the session started the review itself (topic `mode-coordinator`); one no session got yet
+is withdrawn instead (`machine._beside`)."""
+
+
 def _review(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     run = cast(int, order.run)
     prompt = review_prompt(order, repo, number, classes=classes)
@@ -946,6 +954,8 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     # (`Order.review2`, ADR-1882 second amendment of 2026-12-23)
     model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
     chosen = _chosen(order, repo, number, model)
+    if order.leads:
+        steps.append(OWN_REVIEW)
     steps.extend(
         (
             f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'

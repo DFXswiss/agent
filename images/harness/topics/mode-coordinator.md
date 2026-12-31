@@ -18,6 +18,12 @@
   - Then go on with the work the prompt interrupted.
 - A finished head gets its Review 1 at once: end your turn after the last push, or go on with another pull request.
   Review 1 waits for no test run, no check and no test VM.
+- When a finished head got no review job within 15 minutes after its push, start the review that is due yourself, once,
+  with the parameters of the topic `reviews`: Review 1, or Review 2 when Review 1 has no defect and the light checks are
+  green.
+  Do it only where `github.list_reviews` shows no record of that run and none of your subagents reviews the head.
+  Never stay in a turn to wait for those 15 minutes: the job comes sooner once your turn ends.
+  A job for the same run that comes meanwhile is answered by the review that runs: start no second one.
 - At most one test run of the task runs at a time, over all its subagents: do everything else first, and let no review
   wait for it.
 - When a job asks to remove what holds the pull request, it names the reason: repair the cause yourself.
