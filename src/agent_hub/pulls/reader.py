@@ -590,7 +590,8 @@ class Reader:
         transaction of its own before anything that can fail after it: the kept tip, the GitHub ID and the branch stay
         whatever fails later, and a stale `github_id` beside a newer `ancestry_github_id` counts no answer
         (`hub.core_default_since`). `now` is the hub's time before the read asked GitHub. Without `confirm` only a
-        break is kept (`_partial`), without `default` only one of the GitHub ID (`graphql.Chain.default_read`). With
+        break is kept (`_partial`); without `default` (GitHub failed on the default branch or its tip,
+        `graphql.Chain.default_read`) only one of another GitHub ID or another branch name GitHub still gave. With
         `decide` auto-merge decides the repository again after the commit when the read
         confirmed the chain (`heads.decide_again`); whether it did is the answer."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -620,8 +621,11 @@ class Reader:
         what it proves against the chain - another GitHub ID or default branch, none, or the kept tip outside the tip
         it names - is kept before the failure is raised, as for a hold of the REST compares (`_chain` without
         `confirm`; follow-up of #4526, point S5). Where GitHub names an error of the default branch, of a comparison or
-        of no part, only another GitHub ID is kept as a break (`parse_chain`, follow-up of #4558); nothing is kept where
-        the ID itself failed or does not parse."""
+        of no part, a comparison with an error is no answer, and so is every comparison where the error is of the
+        default branch itself or of no part; another GitHub ID or branch name breaks the chain, and so does the asked
+        tip that a comparison without an error answers as outside; where the default branch or its tip failed, only
+        another GitHub ID or the other name GitHub still gave breaks it (`parse_chain`, follow-up of #4558 and #4589);
+        nothing is kept where the ID itself failed or does not parse."""
         chain = parse_chain(answer, bases)
         if chain is not None:
             self._chain(
