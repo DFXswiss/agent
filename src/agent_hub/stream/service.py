@@ -708,16 +708,23 @@ class StreamService:
     async def _relayed(self, socket: DeviceSocket, frame: Any) -> bool:
         """Handle a `run.*` frame of a stream that goes through the relay process (`agent_hub.relay.paths`); False for
         one that belongs to the device sockets, whose handling is unchanged. With the switch `work_vm_anywhere` off the
-        renewal of a stream of calls is refused like any end, and its report is still taken."""
+        renewal of a stream of calls is refused like any end, and its reports are still taken."""
         kind = frame.get("type") if isinstance(frame, Mapping) else None
-        if kind not in ("run.open", "run.renew", "run.ended"):
+        if kind not in ("run.open", "run.renew", "run.began", "run.ended"):
             return False
         calls = kind != "run.open" or self.context.config.features.enabled(WORK_VM_ANYWHERE)
         kind, placement, phase, role = runstream.parse(frame, calls=calls)
         if kind == "run.ended":
             detail = relay_paths.ended(frame)
-            if self.relay is not None and self.relay.ended(socket.device_id, placement, phase):
+            known = None if self.relay is None else self.relay.ended(socket.device_id, placement, phase)
+            if known is not None:
+                if known.unrecorded:  # it was paired, only the word of its beginning got lost
+                    await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
                 await self._audit_run_stream("run_stream.close", socket.device_id, placement, detail)
+            return True
+        if kind == "run.began":
+            if self.relay is not None and self.relay.began(socket.device_id, placement, phase):
+                await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
             return True
         if kind == "run.renew":
             await self._renewed(socket, placement, phase, role)
@@ -743,13 +750,27 @@ class StreamService:
             placement, phase, peer=None if other is None else other.run_relay
         ):
             return False
-        text, joined = relay.frame(socket.device_id, placement, phase, role)
-        socket.offer_data(text)
-        if phase == runstream.CALLS and role == "source":
+        sent = self._send_ticket(relay, socket, (placement, phase, role))
+        if sent and phase == runstream.CALLS and role == "source":
             hint(peer, workstream.HINT, {"placement_id": str(placement)})
-        if joined:
-            await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
         return True
+
+    @staticmethod
+    def _send_ticket(
+        relay: relay_paths.Paths,
+        socket: DeviceSocket,
+        end: tuple[UUID, str, str],
+        *,
+        renewing: UUID | None = None,
+    ) -> bool:
+        """Send an admitted `end` (placement, phase, role) its ticket and remember it; neither when its socket takes no
+        frame any more. One that leaves too many frames unread loses its socket, as for a refusal
+        (`Channels.refuse`)."""
+        if not socket.takes_data():
+            if socket.close_code is None:
+                raise runstream.FrameInvalid("refusals")
+            return False
+        return socket.offer_data(relay.frame(socket.device_id, *end, renewing=renewing))
 
     async def _renewed(self, socket: DeviceSocket, placement: UUID, phase: str, role: str) -> None:
         """Answer `run.renew`: the open end is admitted again and gets a fresh ticket; a refusal ends its stream. The
@@ -760,7 +781,7 @@ class StreamService:
         if self.relay is None or peer is None:
             runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
             return
-        socket.offer_data(self.relay.frame(socket.device_id, placement, phase, role, renewing=peer)[0])
+        self._send_ticket(self.relay, socket, (placement, phase, role), renewing=peer)
 
     def _end_relayed(self, device: UUID) -> None:
         """End the relayed streams of a device that may no longer be used: the other end is told and leaves the relay.
