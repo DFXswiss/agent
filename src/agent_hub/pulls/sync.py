@@ -43,7 +43,7 @@ save itself writes no list and waits for no lock of it (ADR-1191 V51).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -138,21 +138,44 @@ END_APART = (
     " AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s AND k.repo_id = r.id"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
     " AND k.status <> 'completed' AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
-    " RETURNING k.id, g.app_id, g.app_slug, k.name"
+    " AND k.github_id <> ALL(%(besides)s::bigint[]) RETURNING k.id, g.app_id, g.app_slug, k.name, g.suite_id"
 )
-"""End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended."""
+"""End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
+`besides`."""
+PROVE = (
+    "INSERT INTO hub.core_check AS c (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+    " github_id, started_at, completed_at, updated_at, read_at)"
+    " SELECT %(id)s, k.org_id, k.repo_id, k.head_sha, k.kind, COALESCE((SELECT s.workflow FROM hub.core_check s"
+    " WHERE s.repo_id = k.repo_id AND s.head_sha = k.head_sha AND s.kind = 'check_suite' AND s.github_id = %(suite)s"
+    " ORDER BY s.id LIMIT 1), ''), k.name, k.status, k.conclusion, k.github_id, k.started_at, k.completed_at,"
+    " k.updated_at, k.read_at FROM hub.core_check k WHERE k.id = %(row)s"
+    " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
+    " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
+    " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at"
+    " WHERE c.github_id IS NULL OR c.github_id <= EXCLUDED.github_id"
+)
+"""Copy the row of a run that stands apart to where a proven run stands: the workflow of its suite's row, else '', and
+not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one)."""
 
 
-def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime) -> bool:
+def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]) -> bool:
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
-    (`hub.gh_check_run`), under `lock_head`; True where a row changed. GitHub's lists may leave such a run out, and its
-    start may be handed over after its end, so no answer and no delivery would end it. A run whose end proves it a
-    display of the hub (`display.shown`) is no check and loses its row."""
-    asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now}
+    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; True where a row changed. GitHub's
+    lists may leave such a run out, and its start may be handed over after its end, so no answer and no delivery would
+    end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run again. The end
+    decides what the run is: one that proves its App moves to the row of a proven run (`PROVE`), and a display of the
+    hub (`display.shown`) is no check and loses its row."""
+    asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended = connection.execute(END_APART, asked).fetchall()
-    shown = [row_id for row_id, app_id, slug, name in ended if display.shown(app_id, slug, name)]
-    if shown:
-        connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (shown,))
+    gone = []
+    for row_id, app_id, slug, name, suite in ended:
+        if display.unproven(app_id, slug):
+            continue
+        if not display.shown(app_id, slug, name):
+            connection.execute(PROVE, {"id": new_id(now), "row": row_id, "suite": suite})
+        gone.append(row_id)
+    if gone:
+        connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
     return bool(ended)
 
 

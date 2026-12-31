@@ -895,6 +895,73 @@ def test_a_read_ends_from_the_mirror_what_stands_apart(writer: Connection, kind:
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
 
 
+def mirrored_end(writer: Connection, conclusion: str, app: dict[str, Any]) -> None:
+    """The mirror holds run 41 as ended by `app` at 1300."""
+    writer.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) VALUES (41, 7, %s, 'build', %s, %s, 'completed', %s,"
+        " sha256('f'), 1, %s, now(), 'delivery', 'invented-org')",
+        (HEAD, app["id"], app["slug"], conclusion, at(1300)),
+    )
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_the_mirror_ends_no_run_github_names_unfinished(writer: Connection, kind: str) -> None:
+    """Review 1 of #4628: GitHub opened the run again, and the mirror's old end made the CI green."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    mirrored_end(writer, "success", TORN)
+    for _ in range(2):
+        read_head(writer, repo, kind, open_since=at(1100))
+        assert [item[2:] for item in checks(writer)] == [(derive.apart(41), "build", "in_progress", None, 41)]
+        assert stored_ci(writer, kind) == ("pending", {"pending": 1})
+
+
+@pytest.mark.parametrize("mirror_first", [True, False])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_end_that_proves_the_app_takes_the_run_back(writer: Connection, kind: str, mirror_first: bool) -> None:
+    """Review 1 of #4628: run 41 failed and a newer one of its App passed; a late start that contradicts itself, handed
+    over before the mirror held the end, let the failure count for good."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, "failure", VENDOR, at=1300)
+    deliver(writer, 3, 42, "success", VENDOR, at=1400)
+    if mirror_first:
+        mirrored_end(writer, "failure", VENDOR)
+    deliver(writer, 4, 41, None, TORN, at=1200)
+    if not mirror_first:
+        assert row(writer)["ci"] == "pending"
+        mirrored_end(writer, "failure", VENDOR)
+    read_head(writer, repo, kind, ident=42)
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 42)]
+    assert stored_ci(writer, kind) == ("success", {"success": 1}) == sync.head_ci(writer, repo, HEAD)
+
+
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_proven_run_from_the_mirror_stands_where_a_proven_run_does(writer: Connection, alone: bool) -> None:
+    """The newest run of its name takes the row of the older one, `alone` without GitHub's answer that names it."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, TORN, at=1200)
+    mirrored_end(writer, "success", VENDOR)
+    if alone:
+        with writer.transaction():
+            assert sync.end_apart(writer, repo, HEAD, FIXED_NOW, besides=())
+        assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 41)]
+        assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+        return
+    read_head(writer, repo, "pull")
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+    assert row(writer)["ci"] == "success"
+
+
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_the_reader_hides_no_failure_behind_a_run_that_stands_apart(writer: Connection, kind: str) -> None:
     """Review 2 of #4628: GitHub's list names run 41 alone, so the read called the head green, although the failure of

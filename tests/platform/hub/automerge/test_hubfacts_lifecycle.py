@@ -252,7 +252,17 @@ def test_a_build_takes_back_no_row_written_after_it_began(scene: Scene, seconds:
     assert _kept_runs(scene) == [(41, "", "success"), *([(41, "apart", None)] if stays else [])]
 
 
-def test_a_build_ends_a_run_that_is_listed_no_more_from_the_mirror(scene: Scene) -> None:
+@pytest.mark.parametrize(
+    ("after", "kept"),
+    [
+        (_run(42, "success"), [(41, "apart", "failure"), (42, "", "success")]),
+        # GitHub opened the ended run again (Review 1 of #4628)
+        (_run(41, None, apart=True), [(41, "apart", None)]),
+    ],
+)
+def test_a_build_ends_a_run_that_is_listed_no_more_from_the_mirror(
+    scene: Scene, after: dict[str, Any], kept: list[tuple[int, str, str]]
+) -> None:
     """Review 2 of #4628: another run of the name displaced the unfinished run 41 from GitHub's list, and it failed."""
     scene.run(built(merge=(MERGE, [_run(41, None, apart=True)], [])))
     scene.desk.execute("UPDATE hub.core_repo SET github_id = COALESCE(github_id, 7) WHERE id = %s", str(scene.repo.id))
@@ -265,8 +275,8 @@ def test_a_build_ends_a_run_that_is_listed_no_more_from_the_mirror(scene: Scene)
         str(scene.repo.id),
     )
     scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
-    scene.run(built(merge=(MERGE, [_run(42, "success")], [])))
-    assert _kept_runs(scene) == [(41, "apart", "failure"), (42, "", "success")]
+    scene.run(built(merge=(MERGE, [after], [])))
+    assert _kept_runs(scene) == kept
 
 
 def test_a_build_writes_no_older_run_over_a_row_written_after_it_began(scene: Scene) -> None:

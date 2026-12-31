@@ -3570,6 +3570,7 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     lock_head(connection, pull.repo_id, sha)
     listed = {run["id"] for run in runs if run.get("id") is not None}
     doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
+    end_apart(connection, pull.repo_id, sha, now, besides=listed)  # the list says all about the runs it names
     held = connection.execute(
         "SELECT id, workflow, github_id FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' AND read_at <= %s ORDER BY id FOR UPDATE",
@@ -3602,7 +3603,6 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
             " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
             (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident, now),
         )
-    end_apart(connection, pull.repo_id, sha, now)
 
 
 _NEWER = (

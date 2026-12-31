@@ -222,12 +222,14 @@ def _write_checks(
     state goes with it (`updated_at`, as a delivery names it), so an older delivery that comes late still loses.
 
     GitHub's answer decides over every row written before it was asked (`now`). After that a delivery may have written a
-    newer state of a run (`_newest`) or a newer run of the name, whose row then stays. A run that stands apart ends by
-    the mirror where neither ends it (`end_apart`).
+    newer state of a run (`_newest`) or a newer run of the name, whose row then stays. A run that stands apart ends
+    before that by the mirror, unless the answer names it unfinished (`end_apart`).
 
     The CI is that of `checks` (`_ci`). Beside a run that stands apart, and where such a newer run stays, it is that of
     the rows (`rollup`), as the webhook hand-off counts it: GitHub's list holds one run of a name, so it may leave out a
     failure. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
+    unfinished = [check.github_id for check in checks if check.kind == "check_run" and check.status != "completed"]
+    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
     rows = connection.execute(
         "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
         " read_at FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
@@ -265,7 +267,7 @@ def _write_checks(
             " WHERE c.id = g.id AND c.github_id = g.run",
             ([row_id for row_id, _ in gone], [run for _, run in gone]),
         )
-    changed = bool(gone)
+    changed = ended or bool(gone)
     for check in checks:
         if check.kind == "check_run" and (check.workflow, check.name) in later:
             continue
@@ -295,8 +297,6 @@ def _write_checks(
             ),
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
-    if apart and end_apart(connection, repo.id, head_sha, now):
-        changed = True
     if apart or later:
         kept = head_rows(connection, repo.id, head_sha)
         heavy = _heavy(connection, repo, head_sha, number, [(row.kind, row.name) for row in kept])
