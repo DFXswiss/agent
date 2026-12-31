@@ -459,8 +459,7 @@ def test_the_asking_task_is_booked_while_the_captured_one_is_open(ops: Ops, repo
     """Nobody's answer comes back from such a task: the agent's `task.complete` books the asking task at the end of
     its turn, as if it had captured none."""
     asking, session = ops.session()
-    body, task, _captured = _capture(ops, session)
-    ops.finish(body["operation_id"])  # an operation that still runs would keep the asking task working (ADR-4581)
+    task = _capture(ops, session)[1]
     done, _answer = ops.decide(session, "task.complete")
     ops.finish(done)
     ended = ops.outbox.transition(ops.outbox.position() + 1, session, "idle")
