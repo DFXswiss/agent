@@ -14,5 +14,5 @@
   Ready and a merge need".
   It reads a setting of the organization per repository and target branch, which only an admin changes and
   `agent-platform repo merge-rule list` shows.
-  An admin may also release one pull request or one task there; no session sets that release.
+  An admin may release one pull request or task; no session does.
 <!-- switch end -->

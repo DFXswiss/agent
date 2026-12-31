@@ -4784,6 +4784,7 @@
    "/$defs/merge_constraints_publication/properties/scope_seq/maximum": "integer",
    "/$defs/merge_criteria_values/properties/github_approvals/maximum": "integer",
    "/$defs/merge_criteria_values/properties/passed_verdicts/maximum": "integer",
+   "/$defs/merge_release_pull/properties/number/maximum": "integer",
    "/$defs/merge_request/properties/attempts/maximum": "retry",
    "/$defs/merge_request/properties/blockers/anyOf/0/maxItems": "answer",
    "/$defs/metric_sample/properties/cpu_busy_ratio/anyOf/0/maximum": "integer",
@@ -6327,6 +6328,9 @@
    "/properties/checks/maximum": "answer"
   },
   "contracts/audit/pr.merge_held.json": {
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/audit/pr.merge_release.json": {
    "/properties/number/maximum": "integer"
   },
   "contracts/audit/pr.merge_request.json": {

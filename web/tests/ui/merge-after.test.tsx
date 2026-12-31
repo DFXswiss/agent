@@ -98,6 +98,33 @@ async function live(
   expect(reads()).toHaveLength(before + 2);
 }
 
+/** A live read that fails, as `not_found` too, leaves the shown answer; the next one that succeeds replaces it. */
+async function kept(
+  card: typeof pullCard | typeof taskCard,
+  none: object,
+  given: object,
+  waits: string,
+  holds: string,
+) {
+  let read = (): unknown => given;
+  const { t, reads } = await card({ member: true, read: () => read() });
+  expect(await screen.findByTestId('merge.after.line')).toHaveTextContent(holds);
+  for (const error of [new HubError('unavailable', 503), new HubError('not_found', 404)]) {
+    const before = reads().length;
+    read = () => {
+      throw error;
+    };
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    await act(() => new Promise<void>((done) => setTimeout(done, 0))); // the failure has arrived
+    expect(part('line')).toHaveTextContent(holds);
+    expect(screen.queryByTestId('merge.after.unread')).toBeNull();
+  }
+  read = () => none;
+  act(() => frames.pulls(t.store, { org_id: t.org }));
+  await waitFor(() => expect(part('line')).toHaveTextContent(waits));
+}
+
 const GIVEN = { merge_after: 'review1', set_by: '0190f000-0000-7000-8000-0000000000aa', set_at: AT };
 
 describe('the release of a pull request', () => {
@@ -135,6 +162,11 @@ describe('the release of a pull request', () => {
   it("shows another person's change by the live frame and after a reconnect", async () => {
     const given = { ...ANSWER, ...GIVEN, level: 'pull' };
     await live(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
+  });
+
+  it('keeps the last answer when reading again fails', async () => {
+    const given = { ...ANSWER, ...GIVEN, level: 'pull' };
+    await kept(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
   });
 
   it('says a refused change and keeps what holds', async () => {
@@ -197,6 +229,11 @@ describe('the release of a task', () => {
   it("shows another person's change by the live frame and after a reconnect", async () => {
     const none = { task_id: TASK, ...NONE };
     await live(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
+  });
+
+  it('keeps the last answer when reading again fails', async () => {
+    const none = { task_id: TASK, ...NONE };
+    await kept(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
   });
 
   it('is only read by a member', async () => {

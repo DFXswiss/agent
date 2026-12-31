@@ -9,7 +9,7 @@
 //   may, and a refusal is said in words with its code.
 // - Both cards are live: another person's change shows without a reload (`useRelease`).
 // - A pull request that takes no release (into `staging` or `main`) and one the hub does not keep have no card.
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import {
   loadPullRelease,
@@ -50,18 +50,24 @@ type Load<T> =
 
 /** The answer of `read`, hidden for what the hub does not keep, with "read again" and the answer of a change. It is read
  *  again on every live frame `pulls` of `org`, which the hub sends after each change of a release, of a pull request as
- *  of a task, and after every reconnect, since missed frames are not replayed; the answer shown stays until then. */
+ *  of a task, and after every reconnect, since missed frames are not replayed. The answer shown stays until a newer one
+ *  arrives, also when reading again fails; only an answer of another `read` is never kept. */
 function useRelease<T>(org: string, read: () => Promise<T>) {
   const { app } = useAppEnv();
   const changes = useChanges(org);
   const [load, setLoad] = useState<Load<T>>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const answered = useRef<typeof read | null>(null);
   useEffect(() => {
     let live = true;
     read().then(
-      (value) => live && setLoad({ kind: 'ready', value }),
-      (caught: unknown) => {
+      (value) => {
         if (!live) return;
+        answered.current = read;
+        setLoad({ kind: 'ready', value });
+      },
+      (caught: unknown) => {
+        if (!live || answered.current === read) return;
         const none = caught instanceof HubError && caught.code === 'not_found';
         setLoad(none ? { kind: 'hidden' } : { kind: 'failed', code: requestErrorCode(caught) });
       },
