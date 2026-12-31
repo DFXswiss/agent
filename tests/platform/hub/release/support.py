@@ -410,7 +410,13 @@ def github_facts(checkpoints: Checkpoints, kept: dict[str, Any] | None = None, *
         " GREATEST(%s, p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.number = %s"
         " ON CONFLICT (repo_id, number) DO UPDATE SET facts = EXCLUDED.facts, built_at = EXCLUDED.built_at,"
         " source_read_at = EXCLUDED.source_read_at",
-        Jsonb({"heavy_rows_v2": "success", **({"approvals": approvals} if kept is None else kept)}),
+        Jsonb(
+            {
+                "heavy_rows_v2": "success",
+                "rules_files": "none",
+                **({"approvals": approvals} if kept is None else kept),
+            }
+        ),
         now,
         now,
         NUMBER,

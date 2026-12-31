@@ -39,7 +39,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.features import OFF
 from agent_hub.models import access as decision
-from agent_hub.models import limits
+from agent_hub.models import assigned, limits
 from agent_hub.models.access import SHARED, facts_of
 from agent_hub.monitorops import orchestrator as notice_placement
 from agent_hub.monitorops import placement as monitor_placement
@@ -220,7 +220,7 @@ def _lifted(keys: Keys, record: str) -> None:
 def _new(keys: Keys, **request: Any) -> tuple[str, str]:
     """A new task of the writer that names no combination: `(task, main session)`."""
     desk, writer, task = _desk(keys), keys.bill.scene.writer, new_id()
-    keys.hub.clock.advance(1)  # after every reading and placement before it: those count (`access.counted`)
+    keys.hub.clock.advance(1)  # after every reading and placement before it
     body = {"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **request}
     response = writer.browser.post("/v1/tasks", json=body)
     assert response.status_code == 200, response.text
@@ -695,27 +695,27 @@ def test_a_used_up_week_of_the_tasks_model_counts_as_in_the_access_decision(keys
 
 
 @both
-def test_the_placements_are_read_before_the_waiting_tasks(
+def test_the_sessions_and_the_waiting_tasks_come_from_one_read(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """A task placed between the two reads is then in neither count, never in both."""
-    _shared(keys, kind, 10)
+    """One statement counts both (`assigned.COUNT`), so a task placed meanwhile is never in both counts or in none."""
+    record = _shared(keys, kind, 10)
     _shared(keys, OTHER[kind], 60)
-    reads: list[str] = []
-    counted, pending = decision.counted, choice._pending
+    _task, placed = _new(keys)
+    assert _order(keys, placed)[2] == record
+    _desk(keys).offline(keys.device)
+    _new(keys)
+    reads: list[dict[str, assigned.Used]] = []
+    sessions = assigned.sessions
 
-    def placed(*args: Any) -> Any:
-        reads.append("placed")
-        return counted(*args)
+    def read(*args: Any) -> dict[str, assigned.Used]:
+        reads.append(sessions(*args))
+        return reads[-1]
 
-    def waiting(*args: Any) -> Any:
-        reads.append("waiting")
-        return pending(*args)
-
-    monkeypatch.setattr(decision, "counted", placed)
-    monkeypatch.setattr(choice, "_pending", waiting)
-    assert _decided(keys) == (PROGRAM[kind], "subscription")
-    assert reads == ["placed", "waiting"]
+    monkeypatch.setattr(assigned, "sessions", read)
+    _decided(keys)
+    [found] = [used for used in reads if record in used]
+    assert (found[record].count, found[record].waiting) == (2, 1)
 
 
 # --- tasks that wait for their first placement ---
@@ -752,9 +752,9 @@ def test_simultaneous_creations_share_equal_accesses(keys: Keys, access: str) ->
 def test_a_waiting_task_is_the_next_try_of_a_subscription_on_probation(keys: Keys, kind: str, unproven: bool) -> None:
     """A subscription a reading just unblocked takes one session until a request on it is answered
     (`limits.PROBATION_SPACING`): the task that waits for it is that one, so the next one takes the other program,
-    although the first subscription is the freer one. A subscription that was never blocked takes both."""
+    although the first subscription is the freer one. A subscription that was never blocked takes all three."""
     record = _shared(keys, kind, 10)
-    _shared(keys, OTHER[kind], 60)
+    _shared(keys, OTHER[kind], 80)
     if unproven:
         _unblocked(keys, record)
     with keys.hub.pool.connection() as connection:
@@ -776,7 +776,7 @@ def test_a_waiting_choice_ends_with_its_placement_or_its_session(keys: Keys, kin
 
     def waiting() -> dict[str, int]:
         with keys.hub.pool.connection() as connection:
-            return choice._pending(connection, [record])
+            return assigned.waiting(connection, [record])
 
     _task, placed = _new(keys)
     assert _order(keys, placed)[2] == record
@@ -3222,7 +3222,7 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_role_model_of_its_tas
     _task, session = _new(keys)
     _working(keys, session)
     _mark(keys, mine, limits.REFUSED_MODEL, model=MODEL[kind] if refused else "another-model")
-    _shared(keys, OTHER[kind], 50)
+    _shared(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if refused else None)
 
@@ -3237,7 +3237,7 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_model_it_runs_unnamed
     _task, session = _new(keys)
     _working(keys, session)
     _mark(keys, mine, limits.REFUSED_MODEL, model=default or MODEL[kind])
-    _shared(keys, OTHER[kind], 50)
+    _shared(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if default else None)
 
@@ -3255,7 +3255,7 @@ def test_a_subagent_leaves_a_subscription_whose_week_of_its_parents_model_is_use
     _task, session = _new(keys)
     _working(keys, session)
     _week_used(keys, kind, mine, access)
-    held(keys, OTHER[kind], 50)
+    held(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if kind == FIRST else None)
 

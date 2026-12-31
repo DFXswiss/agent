@@ -1393,6 +1393,53 @@ def test_a_reopened_older_pull_request_starts_over_however_long_it_was_closed(op
     assert (older.step, older.order.id, older.closed_head) == ("done", closing.id, True)  # no second closing job
 
 
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+@pytest.mark.parametrize("read", [False, True], ids=["before its state is read", "after its state was read"])
+def test_an_older_pull_request_reopened_during_a_step_keeps_its_state_for_the_next(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, read: bool
+) -> None:
+    """It is closed when the step reads the open pull requests and open again before or after the step reads the state
+    of the kept ones (`store._states_of`). The next step gives it its closing job together with the closing record.
+    Red before: after that read it got the job without the record, before it its state was dropped, so the next step saw
+    it for the first time and ended it without a closing job."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest pull request
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    key = store.key_of(REPO, NUMBER)
+    first = cast(machine.Order, _state(ops, task).order)
+    older = cast(machine.Order, machine.State.of(_driver(ops, task)[store.OTHERS][key]).order)
+    _post(ops, str(first.id), session, covers=[str(first.id), str(older.id)])
+    _turn(ops, session)
+    _review(ops, repo, 1, "no_defect", comment=990, at=now + timedelta(minutes=2))
+    _review(ops, repo, 2, "no_defect", comment=991, at=now + timedelta(minutes=2))
+    _checks(ops, repo, "success", built=now + timedelta(minutes=2))
+    kept = _driver(ops, task)[store.OTHERS][key]
+    _set(ops, repo, state="closed")
+    plain = store._states_of
+
+    def reopened(*args: Any) -> dict[str, str]:
+        found = plain(*args) if read else None
+        _set(ops, repo, state="open")
+        return plain(*args) if found is None else found
+
+    def records() -> list[Any]:
+        return cast(list[Any], ops.desk.rows("SELECT number, head_sha FROM hub.pull_record WHERE kind = 'closing'"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_states_of", reopened)
+        _sweep(ops, now + timedelta(minutes=3))
+    assert _driver(ops, task)[store.OTHERS][key] == kept
+    assert records() == []
+    _sweep(ops, now + timedelta(minutes=4))
+    closing = machine.State.of(_driver(ops, task)[store.OTHERS][key]).order
+    assert closing is not None
+    assert closing.kind == "closing"
+    assert records() == [(NUMBER, HEAD)]
+
+
 def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_decided(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:

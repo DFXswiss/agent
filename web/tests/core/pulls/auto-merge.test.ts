@@ -156,6 +156,8 @@ describe('the link’s auto_merge', () => {
       expect(hasNextStep({ state: 'merging', reason }), reason).toBe(false);
       expect(hasNextStep({ state: null, reason }), reason).toBe(false);
     }
+    // whatever may hold a draft alone names its step
+    expect(hasNextStep({ state: 'waiting', reason: 'merge_method' })).toBe(true);
     for (const reason of ['not_admin', 'refused', null]) expect(hasNextStep({ state: 'waiting', reason })).toBe(false);
   });
 
