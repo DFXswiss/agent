@@ -196,10 +196,10 @@ The hub's clock ran eight times as fast as the wall, so the ages of the reconcil
   In the same 30 seconds 299 passes of the other jobs waited for the lock, up to 1.0 second each, and the first three figures held beside them.
 - **The backlog.**
   The fold's rates are measured beside a writer that holds the audit lock half of the time, with the pause between the passes counted.
-  At the first rate 40,000 reports and those that arrive meanwhile take about 4 minutes, and about 7 at the slowest rate of an earlier run, calculated and not run in full; the bound is one hour.
+  At the first rate 40,000 reports and those that arrive meanwhile take about 4 minutes, and about 8 at the slowest rate of the other runs, calculated and not run in full; the bound is one hour.
 - **The takeover.**
   After an orderly stop of the mirror process the hub had projected the next 20 deliveries 0.15 seconds after they were stored, and 0.5 seconds in an earlier run.
-- Two earlier runs on other test VMs gave 0.95 and 1.08 s, 82 and 84 s, 23 and 22 s, 180 and 103 reports a second of production's shape, and 14.7 and 8.1 at the maximum: the fold's rate depends on the machine, the ages hardly.
+- Three runs on other test VMs, the last with `models.access_children` among the six jobs, gave 0.95 to 1.36 s, 82 to 85 s, 21 to 23 s, 88 to 180 reports a second of production's shape, and 7.3 to 14.7 at the maximum: the fold's rate depends on the machine, the ages hardly.
 
 Production's effect is read after the release from `hub.core_pull_build_hour`: the shares of the reasons `projecting` and `not_reconciled` among the counted requests of builds.
 
