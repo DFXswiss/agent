@@ -324,7 +324,8 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     assert (chosen["placements"], chosen["rank"], chosen["own"], chosen["name"]) == (1, 62.46, False, None)
     assert "free_percent" not in chosen
     # the line is the page's, word for word (`test_session_decision_text.py` holds every branch to the page)
-    assert found["text"] == "Runs on max-01 \N{EN DASH} 72.5% free, the most of the subscriptions it may use."
+    decided = "No other subscription it may use had more free quota."
+    assert found["text"] == f"Runs on max-01 \N{EN DASH} 72.5% free, other sessions counted: 1. {decided}"
     mine, shared, hidden, full = found["candidates"]
     # an own record by its name, another owner's by its title, a hidden one by nothing
     assert (mine["own"], mine["name"], mine["label"], mine["net_free"]) == (True, "Team", None, "40%")
@@ -342,7 +343,8 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     kept = shown(_decision(_candidate(12.0, subscription_id=theirs), most_free=False))
     # one the reader's list does not hold: by its ID (owner order of 2026-12-23), never a label as a name
     assert kept["text"] == (
-        f"Runs on {theirs} \N{EN DASH} 12% free. It keeps the subscription it runs on while that stays usable."
+        f"Runs on {theirs} \N{EN DASH} 12% free, other sessions counted: 0."
+        " It keeps the subscription it runs on while that stays usable."
     )
     unread = shown(_decision(_candidate(subscription_id=own), most_free=False))
     # an own record by its address with its name in brackets, as the page (`fullName`)
@@ -350,7 +352,7 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     assert (unread["chosen"]["email"], unread["chosen"]["email_text"]) == ("team@example.com", "team@example.com")
     unnamed = shown(_decision(_candidate(55.0)))
     assert unnamed["text"] == (
-        "Runs on a subscription of the organization \N{EN DASH} 55% free, the most of the subscriptions it may use."
+        f"Runs on a subscription of the organization \N{EN DASH} 55% free, other sessions counted: 0. {decided}"
     )
     # the other kinds of access, a wait and no access at all
     wait = {"until": "2026-12-04T14:05:00.000Z", "dfx_choice": True}
@@ -462,14 +464,13 @@ def test_session_show_lists_the_owners_own_subscription_as_a_candidate_without_a
     )
 
 
-def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided(
+def test_session_show_says_why_a_session_waits_and_when_the_counted_sessions_decided(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """ADR-818 sections 4 and 8, with the shapes the hub sends (`agent_hub.models.explain`, `test_explain.py`). A
     session that waits on a subscription does not run on it: the chosen one is not eligible and carries its reason,
-    the order has a wait and `most_free` is false - the line says why it waits. When the starts in flight decided
-    (`in_flight`: 75 % free chosen, 80 % free with one placement ranked behind it), the line says so and does not
-    call the chosen one the freest."""
+    the order has a wait and `most_free` is false - the line says why it waits. When the counted sessions decided
+    (`in_flight`), the line says so."""
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
 
     def text(decision: Json) -> str:
@@ -493,13 +494,12 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
     assert text(_decision({**used_up, "reason": "blocked"}, wait=wait, most_free=False)) == (
         f"The subscription it waits on, max-02, cannot be used right now.{until}"
     )
-    behind = _candidate(80.0, subscription_id=uuid7(), placements=1, rank=70.0)
-    flight = text(_decision(_candidate(75.0, source="file", label="max-01"), behind, in_flight=True))
-    assert flight == (
-        "Runs on max-01 \N{EN DASH} 75% free. Another subscription it may use had more free quota; the sessions"
-        " started on that one since its reading were counted against it."
+    behind = _candidate(80.0, subscription_id=uuid7(), placements=1, rank=40.0)
+    chosen = _candidate(75.0, source="file", label="max-01")
+    assert text(_decision(chosen, behind, most_free=False, in_flight=True)) == (
+        "Runs on max-01 \N{EN DASH} 75% free, other sessions counted: 0. Another subscription it may use had no less"
+        " free quota, but more sessions."
     )
-    assert "the most" not in flight
 
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
@@ -737,7 +737,7 @@ def test_the_decision_names_the_reason_of_a_stored_address(
     assert (other["title"], "address_fallback" in other) == ("team@example.com", False)
     # the use of the own sessions stands beside the address, as for the first provider's login
     name = "seat@example.com (own sessions)" + ("" if reason is None else " [address_fallback: token_unreadable]")
-    assert decision["text"] == f"Runs on {name} \N{EN DASH} 40% free, the most of the subscriptions it may use."
+    assert decision["text"].startswith(f"Runs on {name} \N{EN DASH} 40% free, other sessions counted: 0. ")
     # as a candidate that was not chosen; the line names the other one and no reason
     decision = shown(_decision(_candidate(40.0, subscription_id=own), _candidate(12.0, subscription_id=program)))[
         "decision"

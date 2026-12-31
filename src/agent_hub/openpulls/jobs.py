@@ -21,7 +21,7 @@ from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.records import kinds
 from agent_hub.sessions.effects import Effects
 
-from . import store
+from . import store, wakes
 
 LOG = logging.getLogger("agent_hub.openpulls")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -70,7 +70,8 @@ def sweep(context: Any) -> dict[str, int]:
             effects.hint(stepped.device, NOTICE_HINT, {})
         effects.flush()
         counted[stepped.kind] = counted.get(stepped.kind, 0) + 1
-    ordered = {kind: count for kind, count in counted.items() if kind in (store.NOTICE, store.START, store.GAVE_UP)}
+    told = (store.NOTICE, store.START, store.GAVE_UP, wakes.LIMIT, wakes.UNHEARD)
+    ordered = {kind: count for kind, count in counted.items() if kind in told}
     if ordered:
         LOG.info("openpulls.sweep %s", " ".join(f"{kind}={count}" for kind, count in sorted(ordered.items())))
     return counted

@@ -818,18 +818,56 @@ def test_a_move_in_place_to_another_access_releases_the_providers_time(store_dsn
     run(store_dsn, body)
 
 
-def test_a_subagent_on_another_access_is_due_again_unless_its_order_waits(store_dsn: str) -> None:
+@pytest.mark.parametrize("child", [False, True])
+def test_a_suspended_session_moved_to_another_access_drops_the_providers_time(store_dsn: str, child: bool) -> None:
+    """ADR-818, amendment of 2026-12-31: a session suspended (by the idle timer) while its turn waits for the time the
+    provider named follows its order like a running one. Red before: only `working` and `idle` sessions were aligned, so
+    it kept the four hours of the used-up subscription after the hub had moved it to a free one."""
+
+    async def body(found: FKit) -> None:
+        sid = await child_of(found) if child else await started(found)
+        number = 2 if child else 1
+        retry.note(found.kit.session_env, sid, 14400, 1)
+        await failed(found, sid)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_access = 'subscription' WHERE id = %s", (sid,))
+        await found.state(sid, "suspended")
+        due = at(T0 + 14400)
+        # the order of the refusal and no order at all keep the provider's time
+        hub_orders(found, listed(number, on_entry("a", seq=1)))
+        await fallback.run_once(found.deliverer)
+        hub_orders(found)
+        await fallback.run_once(found.deliverer)
+        assert (await row(found, sid) or ())[2] == due
+        assert "retry_released" not in found.log()
+        # a newer order that waits: a subagent waits until that order's end, a main session would only wait again
+        waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
+        hub_orders(found, listed(number, on_entry("a", seq=2, wait=waits_until)))
+        await fallback.run_once(found.deliverer)
+        assert (await row(found, sid) or ())[2] == (at(T0 + 3600) if child else due)
+        # the hub moves it to a free one: due at its own time, and the hub hears the time drop
+        hub_orders(found, listed(number, on_entry("b", seq=3)))
+        await fallback.run_once(found.deliverer)
+        assert (await row(found, sid) or ())[2] == at(T0 + FIRST)
+        assert f"runner.model retry_released session_id={sid} seq={2 if child else 3}" in found.log()
+        assert (await waits(found))[-1] == (sid, shown(T0 + FIRST))
+        assert "model_fallback_failed" not in found.log()
+
+    run(store_dsn, body)
+
+
+def test_a_subagent_follows_a_newer_order_and_the_wait_it_names(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         child = await child_of(found)
         env = found.kit.session_env
         retry.note(env, child, 7200, 1)
         await failed(found, child)
         session = await found.stored(child)
-        # a newer order that waits keeps the provider's time (the wait ends before it)
+        # a newer order that waits: the hub's own, earlier end holds instead of the provider's time
         waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
         hub_orders(found, listed(2, on_entry("b", seq=2, wait=waits_until)))
         assert await fallback.check(found.deliverer, session) is False
-        assert (await row(found, child) or ())[2] == at(T0 + 7200)
+        assert (await row(found, child) or ())[2] == at(T0 + 3600)
         # the order waits no more: the session is on the other access, due at its own time
         hub_orders(found, listed(2, on_entry("b", seq=3)))
         assert await fallback.check(found.deliverer, session) is False
@@ -842,12 +880,31 @@ def test_a_subagent_on_another_access_is_due_again_unless_its_order_waits(store_
 
 
 def test_which_orders_release_the_providers_time() -> None:
-    assert retry._released(1, 2, None) is True
-    assert retry._released(None, 2, None) is False  # the order of the refusal is not known: the wait holds
-    assert retry._released(2, 2, None) is False  # the same order
-    assert retry._released(3, 2, None) is False  # an older order (an entry that lags behind)
-    assert retry._released(1, None, None) is False  # no order
-    assert retry._released(1, 2, 1.0) is False  # an order that waits
+    assert retry._released(1, 2) is True
+    assert retry._released(None, 2) is False  # the order of the refusal is not known yet: the wait holds
+    assert retry._released(2, 2) is False  # the same order
+    assert retry._released(3, 2) is False  # an older order (an entry that lags behind)
+    assert retry._released(1, None) is False  # no order
+
+
+def test_a_refusal_of_an_unknown_order_is_released_by_the_next_newer_one(store_dsn: str) -> None:
+    """The first order seen after such a refusal keeps the provider's time, also when it is seen again; the hub's next
+    order ends it. Red before: the wait could never be released, so the turn stayed held for hours on a free access."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        retry.note(found.kit.session_env, sid, 7200, None)
+        await failed(found, sid)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_access = 'subscription' WHERE id = %s", (sid,))
+        session = await found.stored(sid)
+        for name, seq, due in (("a", 4, 7200), ("a", 4, 7200), ("b", 5, FIRST)):
+            hub_orders(found, listed(1, on_entry(name, seq=seq)))
+            assert await fallback.check(found.deliverer, session) is False
+            assert (await row(found, sid) or ())[2] == at(T0 + due)
+        assert f"runner.model retry_released session_id={sid} seq=5" in found.log()
+
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize(("observed", "listed_seq"), [(None, 1), (None, 2), (1, 1), (3, 2)])
@@ -856,7 +913,7 @@ def test_an_unknown_the_same_or_an_older_order_keeps_the_providers_time(
 ) -> None:
     """Review 1 of #903 at 330b9ae: a refusal whose order is not known (the gateway held none, e.g. after a daemon
     restart) released the provider's wait for any order - also the one the session still runs on, so the turn was
-    continued after 10 s on the used-up access. Only a known, newer order without a wait releases it."""
+    continued after 10 s on the used-up access. Only an order newer than the one it is bound to releases it."""
 
     async def body(found: FKit) -> None:
         sid = await started(found)

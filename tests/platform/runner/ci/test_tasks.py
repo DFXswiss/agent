@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci import tasks
-from agent_runner.ci.area import Area
+from agent_runner.ci.area import Area, Owner
 from agent_runner.ci.link import LinkRefused, RunnerLink
 
 
@@ -102,6 +102,27 @@ def test_the_hub_links_need_an_enrolled_device(home: Path, monkeypatch: pytest.M
     assert context.log.getvalue() == "runner.ci pull_found source=hub\n"
 
 
+def test_a_release_is_registered_with_the_context_area_of_an_enrolled_device(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_runner.contexts import env as contexts_env  # noqa: PLC0415
+    from agent_runner.contexts import involvement  # noqa: PLC0415
+
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: None)
+    assert tasks.releases_for(_context(home)) is None
+    asked: list[Any] = []
+
+    async def release(*given: Any) -> str | None:
+        asked.append(given)
+        return "key_missing"
+
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: "contexts")
+    monkeypatch.setattr(involvement, "release", release)
+    register: Any = tasks.releases_for(_context(home))
+    assert asyncio.run(register(Owner(**OWNER), ("a/b", 7), "a" * 40)) == "key_missing"
+    assert asked == [("contexts", OWNER, ("a/b", 7), "a" * 40)]
+
+
 def test_the_task_ends_without_settings_or_work_vms(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     context = _context(home)
     asyncio.run(tasks.run_ci(context))
@@ -137,6 +158,7 @@ def test_checks_taken_up_are_left_again_when_the_socket_cannot_be_opened(
         monkeypatch.setattr(tasks, name, lambda _context, _env: None)
     monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
     monkeypatch.setattr(tasks, "reports_for", lambda _context: None)
+    monkeypatch.setattr(tasks, "releases_for", lambda _context: None)
     monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: None)
     from agent_runner.sessions import service  # noqa: PLC0415
 
@@ -188,10 +210,10 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         tasks, "workvms_for", lambda _context: SimpleNamespace(deps=SimpleNamespace(db=None, shell_for=None))
     )
     monkeypatch.setattr(tasks, "browsers_of", lambda _context, _workvms: None)
-    monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
-    monkeypatch.setattr(tasks, "placer_for", lambda _context, _env: None)
-    monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
-    monkeypatch.setattr(tasks, "reports_for", lambda _context: None)
+    for name in ("pulls_for", "placer_for"):
+        monkeypatch.setattr(tasks, name, lambda _context, _env: None)
+    for name in ("starts_for", "reports_for", "releases_for"):
+        monkeypatch.setattr(tasks, name, lambda _context: None)
     folder, steps = object(), list[str]()
     monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: folder)
 

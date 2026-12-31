@@ -1610,6 +1610,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.rules_release",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1823,6 +1827,14 @@
     },
     {
       "action": "session.recovery_exhausted",
+      "group": "session"
+    },
+    {
+      "action": "session.wake",
+      "group": "session"
+    },
+    {
+      "action": "session.wake_undelivered",
       "group": "session"
     },
     {
@@ -2271,6 +2283,14 @@
     },
     {
       "action": "measuring_run.stop",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill_over",
       "group": "measuring_run"
     },
     {
