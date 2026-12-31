@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_hub.models import device_state as hub_state
 from agent_runner.billing import pause
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
@@ -418,6 +419,7 @@ def test_a_child_whose_login_was_refused_keeps_its_turn_and_its_waiting_instruct
         parent, child, first = await full_child(found)
         waiting = asyncio.ensure_future(instruct(found, parent, child, "A"))
         await until(lambda: _count(found, child, 2), "instruction A")
+        found.service.env.desired = deciding({"model_fallback": hub_state.fallback()})  # the hub orders it
         await found.hook(child, "StopFailure")
         await found.state(child, "idle", stop_error=retry.LOGIN_REFUSED)
         await settle_turn(found)
@@ -436,6 +438,23 @@ def test_a_child_whose_login_was_refused_keeps_its_turn_and_its_waiting_instruct
         assert handed.state == "succeeded"
         assert [prompt_id for _sid, prompt_id, _text, _line in guest(found).registered()] == [handed.id]
         assert (await rows(found, child))[0].operation_id == first
+
+    run(rig, body)
+
+
+def test_a_child_whose_login_was_refused_fails_as_before_without_the_hubs_schedule(rig: Rig) -> None:
+    """An older hub orders no continuation after a refused login, so the runner makes none (KONZEPT E-76)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, first = await full_child(found)
+        found.service.env.desired = deciding({"model_fallback": {"api": 5}})
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error=retry.LOGIN_REFUSED)
+        await settle_turn(found)
+        assert ("failed", "agent_exited") in await found.ops.kit.transitions(child)
+        await found.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
 
     run(rig, body)
 
