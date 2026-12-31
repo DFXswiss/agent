@@ -23,7 +23,11 @@
   Review 1 falls due with the push of the finished head.
   Review 2 falls due at the head whose Review 1 has no defect once all its light checks are green and, where the change
   touches a heavy run, its rows are there and `heavy test rows` is green: count from the last of these.
-  Do it only where `github.list_reviews` shows no record of that run and none of your subagents reviews the head.
+  A review that carries over to the head (topic `run-order`) never falls due, such as after a commit of only rows or CSV
+  or a merge of only the base: start none there, the hub orders one where the carry is not proved.
+  Do it only where none of your subagents reviews the head and no result came since the review fell due: no verdict of
+  the head in `github.list_reviews` with a later `created_at`, and no review comment where the review is a comment.
+  A verdict names no run, but Review 2 falls due only after the one of Review 1, so a later one is the run you mean.
   Never stay in a turn to wait for those 15 minutes: the job comes sooner once your turn ends.
   A job for the same run that comes meanwhile is answered by the review that runs: start no second one, unless the job
   says that it replaces yours.

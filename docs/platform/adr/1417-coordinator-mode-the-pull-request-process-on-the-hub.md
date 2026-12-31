@@ -9,7 +9,8 @@ Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a 
 Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
 Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
 Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
-Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop before the first job since a person's instruction is continued.
+Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop of a draft with changes is continued.
+Since 2026-12-31 only a job handed over after the reported turn ended, or a session no person ever instructed, leaves an early stop to the mode's jobs.
 Amended by [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) (2026-12-27): while the hub leads, Review 1 of a finished head is the first job, and the jobs of a task's pull requests are given in parallel; the bound of one job at a time holds per pull request.
 Amended by the addendum of 2026-12-27 ("A session leaves the mode on"): a session never switches the mode off while its task has an open pull request.
 Amended on 2026-12-27 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): Review 2 waits for the light checks of the head, and missing rows of the heavy runs give the job `fix_checks` only after a Review 1 without a defect.
@@ -520,6 +521,7 @@ Test (a) of task #2633 on DFXswiss/agent#2204 and test (c) (2026-12-23) showed t
   When none runs, no operation of the task is pending and `REVIEW_IDLE` (the delivery bound) passed since the job's delivery and since that change, the run ended without a result, and the review job is ordered again within `REVIEW_TRIES` (`machine._run_ended`).
   A pending operation - `accepted` or `executing` (`store.operating`, the states `PENDING_OPERATIONS` of ADR-1517's guard), for example the full suite of a `review_2` job's step 0b - keeps the run open, still bounded by `REVIEW_WAIT`.
 - **A first review job beside a review that runs already** waits with the new reason `review_running` while a subagent that began after the step's start runs, at most `REVIEW_WAIT` (`machine._review_running`).
+  While the hub leads, a review the session started itself since the newest push holds it too, also one from before the step's start ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) point 10).
 - **A conflict under auto-fix never reached the session** (15:41Z `auto_fix`, 15:42Z `merge_unknown`, then nothing until 16:20Z).
   Auto-fix now has `AUTO_FIX_WAIT`, twice the delivery bound; after it the session gets the job `conflict` once, and a job without a new head asks the person after `FIX_WAIT` (`no_push`), as without auto-fix.
 - **An interrupted job changed its kind on recovery** (test (c): 41 minutes, and `fix_checks` instead of the interrupted step).
@@ -607,6 +609,7 @@ On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 w
 - Any other subagent that did neither holds no pull request, and neither do its operations but a push that runs: only its first push makes a head, and from then on it holds that one.
   On that day a development subagent for the follow-up of a merged pull request kept DFXswiss/agent#2666 and #2757 on `review_running`, although no review of them ran.
 - Work the hub can tie to no pull request holds no first job of a head ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)); it only keeps a job a session has from counting as ended.
+  One exception, since 2026-12-31: a review the session just started itself and that read no pull request yet, for at most 15 minutes (point 10 there).
   A push that runs is such work until it ended, because its parameters do not say which pull request it writes.
   Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the repeat of a delivered job waits for the task's other work too, until 15 minutes after its end and at most `CHECKS_WAIT` after the delivery.
 - Only a review counts as a running review (`Work.busy_since`): a helper that writes the head holds its Review 1 (`Work.writing`, at most `AUTHOR_WAIT`), but no Review 2.

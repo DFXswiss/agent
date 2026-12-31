@@ -181,7 +181,7 @@ The lines are those of commit `5b474bac3`.
 |---|---|---|---|
 | 1240-1244 | A person, or the hub for a task with an open … | core | |
 | 1244 | Open the draft pull request as section "A task that changes … | core | |
-| 1245-1246 | Then end your turn; never start the reviews, wait for checks … | core | |
+| 1245-1246 | Then end your turn; never start the reviews, wait for checks … | core | a due review without a job: topic `mode-coordinator` |
 | 1246-1249 | The platform then gives you one job at a time as … | core | the steps of a job: topic `mode-coordinator`; it asks nobody (ADR-2911) |
 | 1250-1251 | The light checks of your head start after a Review 1 … | topic `mode-coordinator` | |
 | 1252-1254 | Only while the switch `coordinator_light_on_push` is on may a Review 1 … | topic `mode-coordinator` | and enforced: `src/agent_hub/operations/dispatch.py` (`light_not_coordinated`) |

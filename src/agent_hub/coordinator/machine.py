@@ -115,8 +115,9 @@ review, for example) and `REVIEW_IDLE` passed since the job's delivery and since
 subagent - its turn ended without an answer, or no subagent was started at all - starts the run once more as its
 `REVIEW_WAIT` would (`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run
 open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with the reason `review_running` while a
-subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`), so a review started on
-another order is not started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
+subagent created since the step began still runs, or, while the hub leads, a review the session started itself since the
+newest push (`_own_review`), at most `REVIEW_WAIT` (`_review_running`), so a review started on another order is not
+started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
 again the same way: the review job tells the session to give its subagent the run once more (`texts.REVIEW_LOOP`), and a
 run that ends without a result is started again.
 
@@ -429,9 +430,9 @@ nothing to its base (module docstring, "A head without change"), so `observe` wa
 and `done` names it as what keeps the hub from the merge;
 `merge_unknown` - GitHub's merge state of the head is not current (`Facts.mergeable` `unknown`) and the hub holds no
 answer to order the review on, for at most `MERGE_WAIT` (module docstring, point 4a);
-`review_running` - a subagent of the task started after the step began still runs, so the first job of a review run
-waits for its result instead of starting the run a second time, for at most `REVIEW_WAIT` (module docstring, "A review
-that runs or ended")."""
+`review_running` - a subagent of the task started after the step began still runs, or a review the session started
+itself since the newest push (`_own_review`), so the first job of a review run waits for its result instead of starting
+the run a second time, for at most `REVIEW_WAIT` (module docstring, "A review that runs or ended")."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)

@@ -42,7 +42,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    Two jobs given within `DELIVERY_BOUND` of each other name none of the two, because what the session starts then may be for either.
    A job handed into a turn on other work does not turn the session to its pull request (`Order.mid`).
    The hub also knows it when that turn is over by the time it learns of the delivery, from the session's transitions (`store._into_turn`).
-   What belongs to none never holds the first job of a head.
+   What belongs to none never holds the first job of a head, except a review the session just started itself (point 10).
    It only keeps a job a session already has from being judged ended or left, so nothing is started twice; the bounds of those jobs (`REVIEW_WAIT`, `CHECKS_WAIT`) end that.
 4. **One job per pull request at a time, not per task.**
    `store._one_job` keeps the rule that a delivered job whose turn may still run is not replaced.
@@ -77,8 +77,15 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     A session whose finished head got no job for a review within 15 minutes (`DELIVERY_BOUND`) after that review fell due may start it itself, once (topic `mode-coordinator`).
     Review 1 falls due with the push of the finished head.
     Review 2 falls due at the head whose Review 1 has no defect once all its light checks are green and, where the change touches a heavy run, its rows are there and `heavy test rows` is green ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); the 15 minutes count from the last of these, so the hub's job comes first there too.
+    A review that carries over to the head never falls due: a head that only adds rows or other CSV files, or only takes the base in, keeps its reviews ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+    The session starts none there, also not after the 15 minutes: where the carry is not proved, the hub orders the review.
+    A verdict in `github.list_reviews` names its head and its time but no run, so the session takes any verdict of the head given since the review fell due as the result of that run.
+    That holds because Review 2 falls due only after the verdict of Review 1.
     The hub knows such a review from its creation: a subagent with the profile `review` that no job asked for (`store.Touches.own_review`), created since the newest push to the pull request.
     It holds the first job of a run, and a review job no session got yet is withdrawn (`machine._beside`), so no second review starts when both act at the same moment.
+    One case is left out: a review started after two jobs of different pull requests that came within 15 minutes of each other, with no push and no further job in between.
+    The hub cannot tell whether it answers one of those jobs (point 3), so it does not count as the session's own: it holds a first job only once it read the pull request, and it withdraws none.
+    That job then stays and reaches the session, and its text says what the running review means for it, as for a job the session got in that moment (below).
     A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
     The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._own_review`).
     A job the session got in that moment says that the review that runs already is its answer when it began at most 15 minutes before the job, and that the job replaces an older one (`texts.OWN_REVIEW`).
