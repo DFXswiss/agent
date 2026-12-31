@@ -103,8 +103,7 @@ const agesOf = (t: TaskWorld) => new Set(reads(t).map((query) => query.get('age'
 /** Each part of the overview read once at least: the figures and the workgroup's links. */
 async function allRead(t: TaskWorld) {
   await waitFor(() => {
-    for (const part of ['/open-counts', '/pr-links?'])
-      expect(asked(t, part).length, part).toBeGreaterThan(0);
+    for (const part of ['/open-counts', '/pr-links?']) expect(asked(t, part).length, part).toBeGreaterThan(0);
   });
   await act(async () => {
     for (let round = 0; round < 5; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));

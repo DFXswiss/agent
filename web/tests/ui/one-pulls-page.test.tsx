@@ -393,27 +393,30 @@ describe('the overview "Pull Requests" (switch on)', () => {
     expect(explained('open-pulls.person.info')).toContain('The filter applies to every figure of pull requests');
   });
 
-  it.each(['none', 'hidden'])('shows the bar "%s" as a choice of the filter, and links none of it to a task', async (group) => {
-    const t = await taskWorld();
-    await scene(t);
-    switches(t, true, true);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=all`);
-    const bar = (await screen.findAllByTestId('pulls.one.bar')).find((found) => found.dataset.person === group)!;
-    // a click shows exactly the pull requests of the bar: the list with this person in its filter
-    fireEvent.click(bar);
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`));
-    expect(paramsOf(router.state.location.search)).toEqual({ person: group, age: 'all' });
-    const asked = () => reads(t, '/open-all').map((call) => Object.fromEntries(queryIn(call.target)));
-    await waitFor(() => expect(asked()).toEqual([{ kind: 'all', person: group, form: '3' }]));
-    expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(group);
-    const before = linkReads(t).length;
-    await act(() => router.navigate(`/o/${t.org}/pulls?person=${group}&age=all`));
-    await waitFor(() => expect(countReads(t).at(-1)).toEqual({ person: group, form: '3', limit: '1' }));
-    // no link of a workgroup the reader reads is without a person they may know
-    expect(screen.getByTestId('pulls.one.linked.nobody')).toBeInTheDocument();
-    expect(screen.queryByTestId('pulls.summary')).toBeNull();
-    expect(linkReads(t)).toHaveLength(before);
-  });
+  it.each(['none', 'hidden'])(
+    'shows the bar "%s" as a choice of the filter, and links none of it to a task',
+    async (group) => {
+      const t = await taskWorld();
+      await scene(t);
+      switches(t, true, true);
+      const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=all`);
+      const bar = (await screen.findAllByTestId('pulls.one.bar')).find((found) => found.dataset.person === group)!;
+      // a click shows exactly the pull requests of the bar: the list with this person in its filter
+      fireEvent.click(bar);
+      await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`));
+      expect(paramsOf(router.state.location.search)).toEqual({ person: group, age: 'all' });
+      const asked = () => reads(t, '/open-all').map((call) => Object.fromEntries(queryIn(call.target)));
+      await waitFor(() => expect(asked()).toEqual([{ kind: 'all', person: group, form: '3' }]));
+      expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(group);
+      const before = linkReads(t).length;
+      await act(() => router.navigate(`/o/${t.org}/pulls?person=${group}&age=all`));
+      await waitFor(() => expect(countReads(t).at(-1)).toEqual({ person: group, form: '3', limit: '1' }));
+      // no link of a workgroup the reader reads is without a person they may know
+      expect(screen.getByTestId('pulls.one.linked.nobody')).toBeInTheDocument();
+      expect(screen.queryByTestId('pulls.summary')).toBeNull();
+      expect(linkReads(t)).toHaveLength(before);
+    },
+  );
 
   it("leads a workgroup's landing page to the overview, and shows each of its lists on its own page", async () => {
     const t = await taskWorld();

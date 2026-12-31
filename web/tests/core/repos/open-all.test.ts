@@ -56,9 +56,9 @@ describe('the query of one page', () => {
 
   it('names every kind and who acts next', () => {
     expect(openAllQuery({ kind: 'all' }, null).toString()).toBe('kind=all');
-    expect(
-      openAllQuery({ kind: 'all', state: 'red', next: 'session', person: 'a-user' }, null, 10).toString(),
-    ).toBe('kind=all&state=red&next=session&person=a-user&form=3&limit=10');
+    expect(openAllQuery({ kind: 'all', state: 'red', next: 'session', person: 'a-user' }, null, 10).toString()).toBe(
+      'kind=all&state=red&next=session&person=a-user&form=3&limit=10',
+    );
   });
 
   it('names the form that counts every workgroup with each person, and without one none', () => {

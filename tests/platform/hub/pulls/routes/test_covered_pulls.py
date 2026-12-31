@@ -653,9 +653,7 @@ def test_a_changed_access_is_in_effect_at_once_and_names_no_figure_of_before(
     world, reader = bars_world(desk, seed, monkeypatch), desk.scene.reader
     row = {"wg": world.wg, "user": str(reader.id)}
     assert people(bar(desk, "open-counts"))[world.admin] > 0
-    seed.run(
-        "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s", row
-    )
+    seed.run("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
     # nobody read exactly the default workgroup before, so these figures are not counted yet
     found = bar(desk, "open-counts")
     assert (found["people"], found["total"]) == (None, len(world.pulls))
@@ -671,9 +669,7 @@ def test_a_changed_access_is_in_effect_at_once_and_names_no_figure_of_before(
     check(desk, reader, world.pulls, (world.default, world.wg), (world.writer, world.admin))
 
 
-def test_a_bar_goes_with_its_last_pull_request(
-    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_bar_goes_with_its_last_pull_request(desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch) -> None:
     """The figure falls to 0 with the next pass, and the bar is gone rather than one of nothing."""
     world = bars_world(desk, seed, monkeypatch)
     for closed in (

@@ -90,12 +90,7 @@ interface HistoryRead {
 
 /** The history of `org` for the window and the person (in the workgroup of the address), one read at a time; an older
  *  answer is dropped. */
-export function useOpenHistory(
-  org: string,
-  days: HistoryDays,
-  person: string | null,
-  age: string | null,
-): HistoryRead {
+export function useOpenHistory(org: string, days: HistoryDays, person: string | null, age: string | null): HistoryRead {
   const { app } = useAppEnv();
   const chosen = useWgChoice();
   const wg = person === null ? null : chosen;
