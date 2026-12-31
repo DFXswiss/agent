@@ -12,7 +12,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    False), a refused step raises `TransitionRefused` with the hub's and the reported state (`400 request_invalid`: the
    outbox acknowledges such an item as `rejected` and names the hub's state in its result);
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
-   (`state`, `state_reason`, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
+   (`state`, `state_reason` - the reported reason, except that an `idle` reported without one keeps the stop by the
+   model provider that still holds the session, `_STOP_HELD`, ADR-4581: after a pause and a resume without a turn the
+   row names the refusal of its last turn however long its history is -, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
    time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
    `model_id`, each kept while the report leaves it out and `agent_version` and `model_id` cleared by one that names
    null (`resets`); the first transition that reports a model access binds the session to that access's provider family
@@ -85,11 +87,13 @@ from agent_hub.sessions.derive import (
     FAILED,
     FINAL,
     IDLE,
+    MODEL_STOP_REASONS,
     REFUSED,
     SAME,
     STATES,
     STOPPED,
     SUSPENDED,
+    WORKING,
     resync_step,
     step,
 )
@@ -159,8 +163,21 @@ _STORE_ALL = (
 )
 """The transitions of several sessions (each once) in one statement, each after the session's newest. Before the session
 rows change (`_UPDATE_ALL`): `{ready}` reads them (`agent_hub.scheduler.delivery.READY_SINCE_SQL`)."""
+_STOP_HELD = (
+    "(SELECT x.reason FROM (SELECT n.state, n.reason FROM hub.session_transition n WHERE n.session_id = s.id"
+    f" AND (n.state = '{WORKING}' OR (n.state = '{IDLE}' AND n.reason IN"
+    f" ({', '.join(repr(reason) for reason in sorted(MODEL_STOP_REASONS))}))) ORDER BY n.seq DESC LIMIT 1) x"
+    f" WHERE x.state = '{IDLE}')"
+)
+"""SQL over the session `s` of a transition: the stop by the model provider that still holds it, NULL without one - the
+rule of `agent_hub.sessions.derive.model_stop_sql` for one session, read from the newest entries of its own
+transitions (`session_transition_pkey`) and only for an `idle` reported without a reason (`_UPDATE_ALL`)."""
 _UPDATE_ALL = (
-    "UPDATE hub.session s SET state = k.state, state_reason = k.reason, active_at = k.received_at,"
+    "UPDATE hub.session s SET state = k.state,"
+    # an `idle` without a reason after a pause and a resume without a turn: the stop of the last turn still holds, and
+    # the row keeps naming it (ADR-4581); the transition itself stays as it was reported
+    f" state_reason = CASE WHEN k.state = '{IDLE}' AND k.reason IS NULL THEN {_STOP_HELD} ELSE k.reason END,"
+    " active_at = k.received_at,"
     " ready_at = CASE WHEN k.state = 'prompt_delivering' THEN COALESCE(s.ready_at, k.received_at) ELSE s.ready_at END,"
     " first_working_at = CASE WHEN k.state = 'working' THEN COALESCE(s.first_working_at, k.received_at)"
     " ELSE s.first_working_at END,"
