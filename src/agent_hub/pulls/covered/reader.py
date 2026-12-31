@@ -48,8 +48,8 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.pulls.covered import repos as covered
 from agent_hub.pulls.covered import created, store
+from agent_hub.pulls.covered import repos as covered
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.graphql import (
     GUARD_FILE,

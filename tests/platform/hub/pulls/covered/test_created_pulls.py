@@ -4,7 +4,6 @@ reaches and in one GitHub refuses; how the ones from before are taken in, how on
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -31,11 +30,10 @@ def key() -> rsa.RSAPrivateKey:
 
 
 @pytest.fixture(autouse=True)
-def fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     """A process that has walked over nothing yet, and no model policy of Review 2."""
     monkeypatch.setattr(created, "STATE", created._State())
     monkeypatch.setattr(core_store, "review2_model", lambda repo, base: None)
-    yield
 
 
 @pytest.fixture
@@ -226,7 +224,8 @@ def test_the_pull_requests_from_before_are_taken_in_batch_by_batch(
     monkeypatch.setattr(created, "BATCHES", 1)
     world = scene.world
     world.core(HOME)
-    for number, (tag, role) in enumerate(zip("bcdefgh", ("created", "adopted", "pushed", *["created"] * 4)), start=41):
+    roles = ("created", "adopted", "pushed", *["created"] * 4)
+    for number, (tag, role) in enumerate(zip("bcdefgh", roles, strict=True), start=41):
         made(world, HOME if number == 44 else FREE, number, tag, role=role)
         world.clock.advance(1)
     # number 45 ended by its link and 46 by the hub's own read, and a member named 47, which proves no creation

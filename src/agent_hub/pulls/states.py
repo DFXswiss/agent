@@ -113,9 +113,7 @@ REPOS: LiteralString = (
     " WHERE c.org_id = %(org)s AND ((c.state = ANY(%(states)s) AND (c.state <> 'covered' OR"
     " (c.reconciled_at IS NOT NULL AND NOT c.only_created))) OR (c.state <> 'retired' AND EXISTS (SELECT 1"
     " FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform AND p.state = 'open')))"
-    " AND "
-    + UNLISTED
-    + " ORDER BY 2, full_name LIMIT %(limit)s"
+    " AND " + UNLISTED + " ORDER BY 2, full_name LIMIT %(limit)s"
 )
 """The first `REPOS_MAX` repositories of an organization with whether they are display-only and the state of their
 read, the coordinated core repositories first and each kind by name; a covered one that lost its App has that as its

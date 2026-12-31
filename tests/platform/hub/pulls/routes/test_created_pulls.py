@@ -1,6 +1,6 @@
 """U-HUB-created-pulls (ADR-4675): the page "Pull Requests" and `GET /v1/orgs/{org}/pulls/states` show every open pull
-request the platform created, whatever the hub can read of its repository, and nothing else of a repository that no owner
-webhook covers; with the filters of a person and an age as every other row."""
+request the platform created, whatever the hub can read of its repository, and nothing else of a repository that no
+owner webhook covers; with the filters of a person and an age as every other row."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def test_a_repository_without_a_webhook_shows_only_what_the_platform_created(des
 )
 @pytest.mark.parametrize("webhook", [False, True])
 def test_one_the_hub_cannot_read_is_shown_with_the_reason(
-    desk: Desk, seed: CoveredSeed, repo: dict[str, Any], step: str, reader: str, error: str | None, webhook: bool
+    desk: Desk, seed: CoveredSeed, *, repo: dict[str, Any], step: str, reader: str, error: str | None, webhook: bool
 ) -> None:
     """To every member, with its last stored state and never as ready; the other pull requests of the repository stay
     out, and it makes no total incomplete."""
@@ -98,7 +98,7 @@ def test_the_page_of_one_person_and_an_age_holds_it(desk: Desk, seed: CoveredSee
     seed.covered_pull(free, 2, platform=True, responsible_task=task, created_at=young)
     seed.covered_pull(free, 3, platform=True, created_at=old)
     count(desk)
-    scope = {"wg": str(desk.scene.wg), "person": str(writer.id), "age": "24h"}
+    scope: dict[str, Any] = {"wg": str(desk.scene.wg), "person": str(writer.id), "age": "24h"}
     rows, total = every_row(desk, **scope)
     assert (names(rows), rows[0]["task"]["id"], total) == ([(FREE, 1)], task, 1)
     assert ask(desk, "open-counts", writer, form=every.FORM, **scope)["total"] == 1

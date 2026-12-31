@@ -42,10 +42,10 @@ each of these two kinds once it is reconciled and while the hub can read it. The
 beside them (`outside`): `unreadable` the ones the hub cannot read, `pending` the covered ones it has not read
 completely yet. The pull
 requests of the last ones lie in tables of their own (`COVERED` beside `CORE`), because no rule of a core repository
-holds for them: their rows are `hub.covered_pull_shown`, their next step is always `not_core`
-(`agent_hub.coordinator.nextstore`), and everything above holds for both. There is one state of the repositories and one
-set of figures, so a total is the number of the rows of both tables. A repository counts once: one that becomes a core
-repository leaves the covered ones, and its old rows count no longer.
+holds for them: their rows are `hub.covered_pull_shown`, their next step is `not_core` or why GitHub did not answer
+for one (`agent_hub.coordinator.nextstore`), and everything above holds for both. There is one state of the
+repositories and one set of figures, so a total is the number of the rows of both tables. A repository counts once:
+one that becomes a core repository leaves the covered ones, and its old rows count no longer.
 
 A pull request the platform created counts by itself, whatever the hub can read of its repository (ADR-4675,
 `agent_hub.pulls.covered.created`). So `core_pull_counted` names each repository with an open one: a repository without

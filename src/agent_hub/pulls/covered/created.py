@@ -206,7 +206,8 @@ def run_job(context: Any) -> int:
     """One pass (module docstring); how many pull requests it took in."""
     now, taken = context.clock(), 0
     walks = list(STATE.walks)
-    for place, walk in enumerate(walks):
+    for place, start in enumerate(STATE.walks):
+        walk = start
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:
                 done, walk, more = _step(connection, walk, now)

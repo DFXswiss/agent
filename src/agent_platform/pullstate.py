@@ -227,8 +227,8 @@ def state_line(name: str, number: int, repo: Repo | None, pull: dict[str, Any] |
     """The one line that names where the state comes from and what the hub could not read (module docstring)."""
     if repo is None:
         return (
-            f"state_source: hub, the hub keeps no state row of {name} this command reads: it reads the core repositories"
-            " of this organization alone; `agent-platform pr show` shows what the hub keeps of any other pull request"
+            f"state_source: hub, the hub keeps no state row of {name} this command reads: it reads the core"
+            " repositories of this organization alone; `agent-platform pr show` shows what the hub keeps of any other pull request"
         )
     words = f"state_source: hub, {_reader_words(repo)}"
     if repo["read_error"] is not None:

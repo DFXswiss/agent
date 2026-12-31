@@ -89,9 +89,7 @@ PENDING: LiteralString = (
     "SELECT c.full_name, CASE WHEN c.read_failure IS NULL THEN 'not_read_yet'"
     " WHEN c.read_failure = 'rate_limited' THEN 'budget_pause' ELSE 'read_failing' END"
     " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND c.reconciled_at IS NULL"
-    " AND NOT c.only_created AND "
-    + UNLISTED
-    + " ORDER BY c.full_name LIMIT %(limit)s"
+    " AND NOT c.only_created AND " + UNLISTED + " ORDER BY c.full_name LIMIT %(limit)s"
 )
 TOTALS: LiteralString = (
     "SELECT count(*) FILTER (WHERE c.state = ANY(%(states)s)),"
@@ -363,9 +361,8 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
         return FORBIDDEN if row.state == FORBIDDEN else COVERED
     if (row.state == RETIRED and not created) or not reach.complete:
         return row.state
-    if row.github_id in ids:
-        return RETIRED
-    return NOT_INSTALLED if created or owner_of(name) in cover.owners else RETIRED
+    kept = row.github_id not in ids and (created or owner_of(name) in cover.owners)
+    return NOT_INSTALLED if kept else RETIRED
 
 
 def _moved(stored: Mapping[str, Row], cover: Cover, facts: Mapping[str, Any]) -> dict[str, str]:
@@ -472,9 +469,7 @@ def run_job(context: Any) -> int:
             core = connection.execute(LISTED, (reach.org_id,)).fetchall()
             listed = frozenset(str(name) for name, _ident in core)
             core_ids = frozenset(int(ident) for _name, ident in core if ident is not None)
-            cover = Cover(
-                reach, frozenset(active), owners, listed, core_ids, created.names(connection, reach.org_id)
-            )
+            cover = Cover(reach, frozenset(active), owners, listed, core_ids, created.names(connection, reach.org_id))
             changed += settle(connection, cover, facts, now)
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:
