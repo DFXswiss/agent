@@ -263,7 +263,8 @@ applied again, its pending ones wait for their head again, the end of its starts
 orphans, and each poll decides on the orphans of a repository with the complete list of its open pull requests
 (`_settle`): a closed pull request cancels the orphan's checks; a newer head (or a base that changed the definition)
 cancels them and posts `error` "superseded by a newer head" (or by a changed definition) under the orphan's digest on
-the contexts of its open checks and the aggregate, again until GitHub takes it, like the last word of a superseded head; a head refused now cancels them and
+the contexts of its open checks and the aggregate, again until GitHub takes it, like the last word of a superseded head;
+a head refused now cancels them and
 posts `error` "stopped: the head is no longer checked" the same way; a head this start follows again under the same
 definition takes its open checks back before any run is created (`_grow`, `_adopt`, `ci.orphan_resumed`): the started
 ones keep their VMs and are not run twice, the queued ones queue again (`ci.orphan_ended number=<n> reason=<reason>`
