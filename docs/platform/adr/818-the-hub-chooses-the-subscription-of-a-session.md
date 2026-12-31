@@ -518,7 +518,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   `most_free` and `in_flight` say what put the chosen one first, its free quota or the counted sessions, never both (since 2026-12-31).
 - **Amendment 2026-12-31: a refused session leaves at once, and a deferral only keeps new placements away.**
   In the waves of refusals of 2026-12-31 sessions waited for hours for the subscription that had refused them, or were placed on it again, while others were free.
-  Four rules caused it: a `429` within the grace counted for nobody, not even for the refused session; one of a session that had acted on another subscription within 600 s was dropped with its long wait; after a deferral nobody was decided again before the periodic review; and any reading that did not show the whole subscription used up ended the provider's wait, also one taken right after the refusal.
+  Four rules caused it: a `429` within the grace counted for nobody, not even for its session; one of a session that had acted on another subscription within 600 s was dropped with its long wait; after a deferral nobody was decided again before the periodic review; and any reading that did not show the whole subscription used up ended the provider's wait, also one taken right after the refusal.
   **What a deferral is for.**
   A deferral says that a subscription is crowded now, not that it is used up: it keeps new placements away for minutes and moves nobody but the refused session.
   It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before and that is past the grace of its order.
