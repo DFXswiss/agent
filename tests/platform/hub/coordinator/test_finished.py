@@ -12,7 +12,7 @@ from typing import Any, cast
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import machine
+from agent_hub.coordinator import machine, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
@@ -108,18 +108,18 @@ def finished(ops: Ops, *, admin: bool = True, draft: bool = False, **changes: An
     return task, session, repo
 
 
-def link(ops: Ops, task: str, session: str, repo: str) -> None:
+def link(ops: Ops, task: str, session: str, repo: str, tag: str = TAG) -> None:
     """The link of the pull request as a session's push registers it (`contexts.involvement.register`)."""
     ident = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
         " VALUES (%s, 1, %s, %s, %s, now())",
-        *(ops.desk.wg, TAG, task, session),
+        *(ops.desk.wg, tag, task, session),
     )
     ops.desk.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, now(), now())",
-        *(ident, ops.desk.wg, TAG, task, session, SEALED),
+        *(ident, ops.desk.wg, tag, task, session, SEALED),
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
@@ -301,16 +301,179 @@ def test_a_merge_order_of_a_person_makes_the_merge_the_hubs_own(ops: Ops) -> Non
     assert _state(ops, task).wait_reason == "merge_pending"
 
 
-def test_an_earlier_pull_request_is_waited_for_and_then_the_hub_goes_on(ops: Ops) -> None:
+def request(ops: Ops, state: str, reason: str | None, at: datetime) -> None:
+    """A merge request of the hub for the finished head in `state`, created - and ended, where it is - at `at`."""
+    ops.desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, reason, created_at, updated_at, ended_at) VALUES (%s, %s, %s, %s, %s, 'develop', %s,"
+        " 'hub', 'auto_merge', %s, %s, %s, %s, %s, %s)",
+        *(str(uuid7()), ops.desk.org, ops.desk.wg, REPO.lower(), NUMBER, HEAD, str(uuid7()), state, reason, at, at),
+        None if state == "queued" else at,
+    )
+
+
+def stopped(ops: Ops, head: str = HEAD) -> None:
+    """The hub stopped the merge of the link `TAG` after three refusals of `head`."""
+    ops.desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at, head_sha)"
+        " VALUES (%s, 1, %s, 'stopped', 'stopped', 3, now(), %s)",
+        *(ops.desk.wg, TAG, head),
+    )
+
+
+def test_a_stopped_link_is_a_job_at_once_that_names_the_refusal(ops: Ops) -> None:
+    """Red on the old state: an hour without a word, then the job `not_merged`, which named no reason."""
     now = _now(ops)
-    task, _session_id, repo = finished(ops, after_pulls=[NUMBER - 1])
+    task, _session_id, _repo = linked(ops)
+    request(ops, "refused", "head_checks", now)
+    stopped(ops)
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason, order.code) == ("ask", "merge_stopped", "head_checks")
+    [job] = _jobs(ops)
+    assert "ended with the reason `head_checks`" in job["text"]
+
+
+@pytest.mark.parametrize("case", ["another head", "another link"])
+def test_a_stop_that_does_not_end_the_merge_of_this_head_is_no_hold(ops: Ops, case: str) -> None:
+    task, session, repo = linked(ops)
+    stopped(ops, "e" * 40 if case == "another head" else HEAD)
+    if case == "another link":
+        link(ops, task, session, repo, "C" * 42 + "A")
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task).wait_reason == "merge_pending"
+
+
+def test_a_stop_after_a_persons_cancel_is_that_persons(ops: Ops) -> None:
+    task, _session_id, _repo = linked(ops)
+    request(ops, "cancelled", "cancelled", _now(ops))
+    stopped(ops)
+    _stays(ops, task, "person_merge")
+
+
+def test_a_merge_request_that_goes_on_brings_no_job(ops: Ops) -> None:
+    """Red on the old state: the job `not_merged` after an hour asked for a new head while the executor waited to write
+    the merge again."""
+    now = store.in_ms(_now(ops))
+    task, _session_id, _repo = linked(ops)
+    request(ops, "queued", "unclear", now)
+    _stays(ops, task, "merge_pending")
+    assert _state(ops, task).wait_until == now + machine.CHECKS_WAIT
+
+
+def test_the_hour_begins_again_with_the_end_of_a_merge_request(ops: Ops) -> None:
+    now = store.in_ms(_now(ops))
+    task, _session_id, _repo = linked(ops)
+    _sweep(ops, now)
+    request(ops, "failed", "unclear", now + 40 * MINUTE)
+    assert _sweep(ops, now + 61 * MINUTE) == 0
+    assert _state(ops, task).wait_until == now + 100 * MINUTE
+    assert _sweep(ops, now + 101 * MINUTE) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.reason, order.code) == ("not_merged", "unclear")
+
+
+def test_stale_facts_use_up_nothing_of_the_hubs_hour(ops: Ops) -> None:
+    """Red on the old state: the head went to `checks`, and the first fresh pass ordered `not_merged`."""
+    now = _now(ops)
+    task, _session_id, repo = finished(ops)
+    _sweep(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '2 days'")
+    for later in (MINUTE, 90 * MINUTE):
+        assert _sweep(ops, now + later) == 0
+        state = _state(ops, task)
+        assert (state.step, state.order, state.stale_since) == ("done", None, store.in_ms(now) + MINUTE)
+        assert state.wait_reason not in (None, "merge_pending")
+    build(ops, repo)
+    assert _sweep(ops, now + 91 * MINUTE) == 0
+    state = _state(ops, task)
+    assert (state.step, state.wait_reason, state.hub_since) == ("done", "merge_pending", store.in_ms(now) + 90 * MINUTE)
+
+
+def test_a_finished_head_gets_its_closing_record_without_a_job(ops: Ops) -> None:
+    """Red on the old state: the job `closing`, a turn of the session with nothing to do."""
+    now = _now(ops)
+    task, _session_id, _repo = finished(ops)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = '{}' WHERE task_id = %s", task)
+    for later in (timedelta(), MINUTE):  # the second pass adds no second record
+        assert _sweep(ops, now + later) == 0
+        state = _state(ops, task)
+        assert (state.step, state.order, state.closed_head, state.wait_reason) == ("done", None, True, "merge_pending")
+        found = ops.desk.rows("SELECT head_sha, codes, task_id::text FROM hub.pull_record WHERE kind = 'closing'")
+        assert found == [(HEAD, ["finished"], task)]
+
+
+def beside(ops: Ops, repo: str, number: int, after: list[int] | None = None) -> None:
+    """Another open pull request of the repository whose text names the numbers `after` as earlier ones."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
         " 'Earlier change', 'dev-one', false, 'open', 'develop', 'earlier', %s, now(), now(), 'draft', true, false,"
         " false, now(), 'reconcile')",
-        *(str(uuid7()), ops.desk.org, repo, NUMBER - 1, "e" * 40),
+        *(str(uuid7()), ops.desk.org, repo, number, "e" * 40),
     )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now())",
+        *(repo, number, ops.desk.org, "e" * 40, Jsonb({"after_pulls": after or []})),
+    )
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        {NUMBER - 1: [NUMBER]},
+        {NUMBER - 1: [NUMBER - 2], NUMBER - 2: [NUMBER]},
+        {NUMBER - 1: [NUMBER + 1], NUMBER + 1: [NUMBER]},  # a newer one nobody leads gets no job
+    ],
+    ids=["two", "three", "not led"],
+)
+def test_a_ring_of_merge_orders_is_a_job_for_its_newest_led_one(ops: Ops, others: dict[int, list[int]]) -> None:
+    """Red on the old state: every pull request of the ring waited with `earlier_open` for ever."""
+    now = _now(ops)
+    task, session, repo = finished(ops, after_pulls=[NUMBER - 1])
+    for number, after in others.items():
+        beside(ops, repo, number, after)
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("ask", "merge_order_ring")
+    # the session corrected its text: the hub goes on without a new head
+    assert _post(ops, str(order.id), session).status_code == 200
+    _turn(ops, session)
+    build(ops, repo)
+    _sweep(ops, now + 5 * MINUTE)
+    assert _state(ops, task).wait_reason == "merge_pending"
+
+
+def test_a_ring_whose_newest_one_is_led_leaves_the_others_waiting(ops: Ops) -> None:
+    """Only one of them corrects its text: two at once could drop an order the changes need."""
+    task, _session_id, repo = finished(ops, after_pulls=[NUMBER + 1])
+    beside(ops, repo, NUMBER + 1, [NUMBER])
+    newer, _session = _on(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+        *(str(uuid7()), ops.desk.org, repo, NUMBER + 1, newer),
+    )
+    _sweep(ops, _now(ops))
+    state = _state(ops, task)
+    assert (state.order, state.wait_reason) == (None, "earlier_open")
+
+
+def test_waiting_for_a_ring_is_no_part_of_it(ops: Ops) -> None:
+    task, _session_id, repo = finished(ops, after_pulls=[NUMBER - 1])
+    beside(ops, repo, NUMBER - 1, [NUMBER - 2])
+    beside(ops, repo, NUMBER - 2, [NUMBER - 1])
+    _stays(ops, task, "earlier_open")
+
+
+def test_an_earlier_pull_request_is_waited_for_and_then_the_hub_goes_on(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session_id, repo = finished(ops, after_pulls=[NUMBER - 1])
+    beside(ops, repo, NUMBER - 1)
     _sweep(ops, now)
     assert _state(ops, task).wait_reason == "earlier_open"
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE number = %s", NUMBER - 1)

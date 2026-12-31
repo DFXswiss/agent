@@ -515,12 +515,15 @@ def _wait(kept: Kept, main: Session | None, around: Around) -> Next:
 def _finished(kept: Kept, reason: str | None, around: Around) -> Next:
     """The finished head (`machine._finished`): it waits for a merge only a person makes, for an earlier pull request,
     or for the hub's own Ready or merge, which has `machine.HUB_WAIT` from the finish and from the end of the newest
-    check run, at the latest `machine.CHECKS_WAIT` while one runs."""
+    check run, at the latest `machine.CHECKS_WAIT` while one runs; the end the machine named itself comes first
+    (`Kept.until`: a merge request moves it)."""
     if reason == machine.PERSON_MERGE:  # never of a superseded one (`_done`, `derive`)
         return Next(OWNER, reason, PERSON, None, kept.since)
     since = kept.hub_since
     if since is None or reason not in (machine.READY_PENDING, machine.MERGE_PENDING):
         return _event(kept, reason)
+    if kept.until is not None:
+        return Next(WAITING, reason, HUB, None, since, kept.until)
     until = max(since, around.ended or since) + machine.HUB_WAIT
     if around.checking:
         until = max(until, since + machine.CHECKS_WAIT)

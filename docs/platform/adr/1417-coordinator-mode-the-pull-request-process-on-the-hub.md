@@ -123,6 +123,7 @@ The steps, in the order of today's process:
     Auto-merge's build of these facts also takes the pull request of a task with the mode (`hubfacts._COORDINATED`), whatever auto-merge's setting of a link says and also for a pull request linked only by its title; the facts merge nothing by themselves.
 - Step: `closing`, `done`
   - The hub: both reviews are clean and the checks of the head passed: the job `closing` once per head, then `done`.
+    Amended by [ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) (point 7): while the hub leads and its closing record alone counts, `done` comes at once, without the job.
     From there the existing auto-merge of the hub takes over where it applies (ADR-695, ADR-1276); a person merges everything else.
 - Step: `asked`
   - The hub: the job `ask` once; the machine then waits for a new head (which starts the rounds from zero) or for the person to switch the mode off and on.

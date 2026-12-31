@@ -13,7 +13,13 @@ the hub from it, by the functions auto-merge decides with (`agent_hub.automerge.
   condition holds: the organization's merge freeze (`FROZEN`), merge constraints of the workgroup the executor cannot
   pass (`UNJUDGED`) and an organization its writer cannot write for (`NO_EXECUTOR`);
 - an earlier pull request of the line `Merge order` that is still open (`machine.EARLIER_OPEN`), and the quiet time of
-  a link (`machine.QUIET_TIME`): both end by themselves, and the hub's own time starts then;
+  a link (`machine.QUIET_TIME`): both end by themselves, and the hub's own time starts then. Only a ring of open pull
+  requests that name each other never does (`in_ring`): its newest one the hub leads gets the job to correct its text
+  (`machine.MERGE_RING`), and the others go on waiting;
+- a link of exactly this head whose merge the hub stopped after refusals (`machine.MERGE_STOPPED`), while no other link
+  is left to merge it: a session's job, with the reason of the merge executor. A person's cancel of the last request
+  is that person's decision (`SET_OFF`). A merge request that waits, runs or just ended is no hold, but the machine
+  counts it (`merging_of`, `machine.Facts.merging`);
 - a head that changes no file against its base (`machine.NO_CHANGE_YET`): only the session's next push ends it;
 - None: nothing holds it, or only something the hub waits for itself, so its next step is due.
 
@@ -29,13 +35,13 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import conditions, hubfacts, orders, selfmerge
+from agent_hub.automerge import conditions, holds, hubfacts, orders, selfmerge
 from agent_hub.mergepolicy import constraints
 from agent_hub.merging import conditions as merge_conditions
 from agent_hub.merging import policy
-from agent_hub.merging.requests import off_at
+from agent_hub.merging.requests import OPEN_LINK, off_at
 
-from . import machine
+from . import machine, store
 
 SET_OFF, NO_ACCOUNT = "set_off", "no_merge_account"
 FROZEN, UNJUDGED, NO_EXECUTOR = "frozen", "constraints_unjudged", "executor_unavailable"
@@ -82,6 +88,35 @@ _CHECKS = (
 )
 """The checks of the head and of its merge commit (`hubfacts.kept_many`), read only when a link names checks
 (`_named`)."""
+_MERGING = (
+    "SELECT m.state, m.reason, m.at, EXISTS (SELECT 1 FROM hub.core_pull_task st"
+    " JOIN hub.pr_involvement si ON si.id = st.id JOIN hub.auto_merge_state s ON s.wg_id = si.wg_id"
+    " AND s.epoch = si.epoch AND s.tag = si.tag WHERE st.repo_id = p.repo_id AND st.number = p.number"
+    " AND s.state = 'stopped' AND s.head_sha = p.head_sha) AND NOT EXISTS (SELECT 1 FROM "
+    + OPEN_LINK.format(repo="p.repo_id", number="p.number")
+    + ") FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN LATERAL (SELECT q.state, q.reason, q.head_sha, COALESCE(q.ended_at, q.created_at) AS at"
+    " FROM hub.merge_request q WHERE q.org_id = p.org_id AND q.repo = lower(r.full_name) AND q.number = p.number"
+    " ORDER BY q.created_at DESC, q.id DESC LIMIT 1) m ON m.head_sha = p.head_sha"
+    " WHERE p.repo_id = %s AND p.number = %s"
+)
+"""The newest merge request of the pull request where it is of its present head, the first row of `merge_request_newest`
+- its state, its reason and when it ended -, and whether the hub stopped the merge of a link at this head and no other
+link is left that auto-merge would take (`OPEN_LINK`)."""
+RING_MAX = 200
+"""The most pull requests one read of `_NAMED_BY` follows."""
+_NAMED_BY = (
+    "WITH RECURSIVE named(number) AS (SELECT %(number)s::integer UNION SELECT e.number FROM named d"
+    " JOIN hub.core_pull_facts f ON f.repo_id = %(repo)s AND f.number = d.number"
+    " CROSS JOIN LATERAL jsonb_array_elements_text(" + holds.NAMED + ") n"
+    " JOIN hub.core_pull e ON e.repo_id = f.repo_id AND e.number = n::integer AND e.state = 'open')"
+    " SELECT d.number, ARRAY(SELECT n::integer FROM hub.core_pull_facts f CROSS JOIN LATERAL"
+    " jsonb_array_elements_text(" + holds.NAMED + ") n WHERE f.repo_id = %(repo)s AND f.number = d.number), "
+    + store.led("%(repo)s", "d.number")
+    + f" FROM (SELECT number FROM named LIMIT {RING_MAX}) d"
+)
+"""The open pull requests the text of one names as earlier ones, those these name, and so on, each once: its number, the
+numbers its own text names and whether the hub leads it, by the unique keys `(repo_id, number)`."""
 
 
 def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Facts:
@@ -155,6 +190,30 @@ def hold_of(
     if hold in machine.PERSON_HOLDS or hold in (machine.EARLIER_OPEN, machine.NO_CHANGE_YET, machine.QUIET_TIME):
         return True, hold
     return True, None if facts.draft is not False else _handed(connection, wg, org, frozen=frozen)
+
+
+def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) -> dict[str, Any]:
+    """What the merge requests of a finished head no hold keeps from its merge add to the facts of the machine (module
+    docstring): one that waits or runs, or when the newest one ended, with its reason, or the hold of a stopped link."""
+    found = connection.execute(_MERGING, (repo_id, number)).fetchone()
+    state, code, at, stopped = found or (None, None, None, False)
+    if state in ("queued", "running"):
+        return {"merging": True, "merge_code": code}
+    if stopped:
+        return {"hold": SET_OFF if state == "cancelled" else machine.MERGE_STOPPED, "merge_code": code}
+    return {"merge_ended": at, "merge_code": code}
+
+
+def in_ring(connection: psycopg.Connection[Any], repo_id: UUID, number: int) -> bool:
+    """Whether the pull request `number`, which waits for an earlier one, is the one that ends a ring of open pull
+    requests naming each other as earlier ones: the newest of the ring the hub leads (module docstring). The facts of
+    every one are those the hold `earlier_open` is decided by (`holds.FACTS`)."""
+    rows = connection.execute(_NAMED_BY, {"repo": repo_id, "number": number}).fetchall()
+    ring, size = {number}, 0
+    while size < len(ring):  # every one of them is named by `number` in the end: those that name it back are the ring
+        size = len(ring)
+        ring |= {one for one, names, _led in rows if ring & set(names)}
+    return len(ring) > 1 and number == max(one for one, _names, led in rows if one in ring and (led or one == number))
 
 
 def _handed(connection: psycopg.Connection[Any], wg: UUID, org: UUID, *, frozen: bool) -> str | None:

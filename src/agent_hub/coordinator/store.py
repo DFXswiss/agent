@@ -208,6 +208,18 @@ def left_to_task(*, task: str, repo: str, repo_id: str, number: str) -> str:
     )
 
 
+def led(repo_id: str, number: str) -> str:
+    """The SQL condition that the hub leads the core pull request `(repo_id, number)` (SQL expressions of the outer
+    query): an open task in the mode, of a workgroup with the setting on (`hubleads`), has a link of `_TASK_LINK` to it
+    that it did not hand back. Not a format string."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
+        " JOIN hub.task lt ON lt.id = ct.task_id JOIN hub.task_mode tm ON tm.task_id = ct.task_id"
+        f" WHERE ct.repo_id = {repo_id} AND ct.number = {number} AND lt.state <> 'closed' AND tm.mode = '{MODE}'"
+        f" AND tm.state = 'on' AND {hubleads.on('lt.wg_id')} AND {_TASK_LINK}{UNHANDED})"
+    )
+
+
 def drives_open(task: str, *, changed: bool = False) -> str:
     """The SQL condition that the machine drives an open pull request of the task `task` (an SQL expression of the outer
     query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back and drives
@@ -1303,8 +1315,15 @@ def _held(
         return found
     from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
 
-    hold_read, hold = finish.hold_of(connection, task_id, pull[10], int(pull[2]), str(pull[23]), kept=kept)
-    return replace(found, hold_read=hold_read, hold=hold, requests=finish.requests_of(kept) if hold_read else None)
+    repo, number = pull[10], int(pull[2])
+    hold_read, hold = finish.hold_of(connection, task_id, repo, number, str(pull[23]), kept=kept)
+    more: dict[str, Any] = {}
+    if hold == machine.EARLIER_OPEN and finish.in_ring(connection, repo, number):
+        hold = machine.MERGE_RING
+    elif hold_read and hold is None and not found.draft:
+        more = finish.merging_of(connection, repo, number)
+    requests = finish.requests_of(kept) if hold_read else None
+    return replace(found, **{"hold_read": hold_read, "hold": hold, "requests": requests, **more})
 
 
 def _hub_reruns(
@@ -1889,7 +1908,7 @@ def step(
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
-    decisions = [Decision(None, {}, before, after, hidden=read is not None and machine.hidden(read[0], after))]
+    decisions = [_decision(None, {}, before, after, None if read is None else read[0])]
     # every other open pull request of the task: decided with its own state, its rows naming its number
     for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
         key = key_of(found.repo, found.number)
@@ -1898,9 +1917,7 @@ def step(
         if key not in kept:
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
-            decisions.append(
-                Decision(key, {"number": found.number}, was, decided, hidden=machine.hidden(found, decided))
-            )
+            decisions.append(_decision(key, {"number": found.number}, was, decided, found))
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
     decisions += hand_backs(connection, task_id, handed, now, main, leads=leads)
@@ -1979,25 +1996,35 @@ def _became_late(before: machine.State, after: machine.State) -> bool:
 def _closing_records(
     connection: Connection, task_id: UUID, decisions: list[Decision], switches: Switches | None, now: datetime
 ) -> None:
-    """The hub's closing record of each new closing job of the pass (`agent_hub.records.hub_records.closing`), in the
-    transaction that keeps the job, while `pull_records` and `pull_records_closing` are on: one statement per new
-    closing job, at most one per pull request of the task; a head that has its closing record already gets none."""
+    """The hub's closing record of each head the pass closed (`agent_hub.records.hub_records.closing`) - by a new
+    closing job, or without one while the hub leads (`_closed_now`) -, in the
+    transaction that keeps the state, while `pull_records` and `pull_records_closing` are on: one statement per closed
+    head, at most one per pull request of the task; a head that has its closing record already gets none."""
     if not kinds.stored(switches, "closing"):
         return
     for item in decisions:
-        order, was = item.after.order, item.before.order
-        new = order is not None and order.kind == machine.CLOSING and (was is None or was.id != order.id)
-        if new and item.after.repo is not None and item.after.number is not None:
-            closing = cast(machine.Order, order)
+        carried = _closed_now(item)
+        if carried is not None and item.after.repo is not None and item.after.number is not None:
             hub_records.closing(
                 connection,
                 task=task_id,
                 repo=item.after.repo,
                 number=item.after.number,
-                head=closing.head,
-                carried=closing.carried,
+                head=cast(str, item.after.head),
+                carried=carried,
                 at=now,
             )
+
+
+def _closed_now(item: Decision) -> tuple[str | None, str | None] | None:
+    """The older heads the reviews of the head were carried over from when this decision closed it: by a new job
+    `closing`, or, while the hub leads and the records decide, by the step `done` without one (`Decision.carried`);
+    else None."""
+    order, was = item.after.order, item.before.order
+    if order is not None and order.kind == machine.CLOSING:
+        return order.carried if was is None or was.id != order.id else None
+    closed = item.before.closed_head and item.before.head == item.after.head
+    return item.carried if item.after.closed_head and not closed else None
 
 
 _ENTERED = (
@@ -2134,8 +2161,9 @@ def _behind(item: Decision) -> machine.State:
 class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
-    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`), and
-    whether stale facts hide its job from the device (`machine.hidden`)."""
+    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`), whether
+    stale facts hide its job from the device (`machine.hidden`), and what a closing record of its head without a job
+    names (`machine.closed_carried`)."""
 
     key: str | None
     extra: dict[str, int]
@@ -2144,6 +2172,17 @@ class Decision:
     follows: str | None = None
     started: bool = False
     hidden: bool = False
+    carried: tuple[str | None, str | None] | None = None
+
+
+def _decision(
+    key: str | None, extra: dict[str, int], before: machine.State, after: machine.State, found: machine.Facts | None
+) -> Decision:
+    """The decision `after` with what its facts `found` say of it: without facts it hides and closes nothing."""
+    if found is None:
+        return Decision(key, extra, before, after)
+    hides, carried = machine.hidden(found, after), machine.closed_carried(found, after)
+    return Decision(key, extra, before, after, hidden=hides, carried=carried)
 
 
 def _started(before: machine.State, after: machine.State) -> bool:

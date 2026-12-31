@@ -46,7 +46,7 @@ def ended(hold: str | None = None, **changes: object) -> Facts:
     return led(**{**given, "hold": hold, "requests": stand, **changes})
 
 
-@pytest.mark.parametrize("hold", machine.SESSION_HOLDS)
+@pytest.mark.parametrize("hold", machine.JOB_HOLDS)
 def test_a_hold_a_session_can_remove_is_a_job_at_once(hold: str) -> None:
     asked = step(ended(hold), DONE)
     order = order_of(asked)
@@ -67,7 +67,7 @@ def test_a_hold_a_session_can_remove_is_a_job_at_once(hold: str) -> None:
     assert order_of(step(found, given, MINUTE)).kind == "fix_review"
 
 
-@pytest.mark.parametrize("hold", machine.SESSION_HOLDS)
+@pytest.mark.parametrize("hold", machine.JOB_HOLDS)
 def test_a_job_no_session_got_yet_is_withdrawn_with_its_cause(hold: str) -> None:
     """Review 2 of #3371. Red before: the job was told again and again after the hold was gone."""
     asked = step(ended(hold), DONE)
@@ -343,6 +343,66 @@ def test_a_check_run_that_never_ends_holds_the_hour_no_longer_than_the_checks() 
     assert order_of(step(running, waiting, machine.CHECKS_WAIT + MINUTE)).reason == "not_merged"
 
 
+def test_a_merge_request_holds_the_hour_no_longer_than_the_checks() -> None:
+    """Red on the old state: the job `not_merged` came after an hour, whatever the merge executor did."""
+    running = ended(draft=False, merging=True, merge_code="unclear")
+    waiting = step(running, DONE)
+    assert (waiting.wait_reason, waiting.wait_until) == ("merge_pending", NOW + machine.CHECKS_WAIT)
+    assert State.of(waiting.json(NOW)) == waiting
+    assert step(running, waiting, machine.CHECKS_WAIT).order is None
+    late = step(running, waiting, machine.CHECKS_WAIT + MINUTE)
+    assert (order_of(late).reason, order_of(late).code) == ("not_merged", "unclear")
+    assert State.of(late.json(NOW)) == late
+    assert "ended with the reason `unclear`" in texts.text(order_of(late), REPO, 7)
+    # attempts that end again and again move the hour, but not past that bound either
+    failed = ended(draft=False, merge_ended=NOW + 5 * HOUR + 30 * MINUTE, merge_code="unclear")
+    moved = step(failed, waiting, machine.CHECKS_WAIT)
+    assert (moved.order, moved.wait_until) == (None, NOW + machine.CHECKS_WAIT)
+    earlier = replace(failed, merge_ended=NOW + 40 * MINUTE)
+    assert step(earlier, waiting, HOUR + MINUTE).wait_until == NOW + 100 * MINUTE
+    assert order_of(step(failed, waiting, machine.CHECKS_WAIT + MINUTE)).reason == "not_merged"
+
+
+def test_only_the_time_the_facts_were_fresh_counts_to_the_hubs_hour() -> None:
+    """A push to the base makes the facts of every head stale. Red on the old state: the head went to `checks` and
+    back, and after an hour of it the first fresh pass ordered `not_merged`."""
+    why = ("facts_stale", None, ())
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=why)
+    waiting = step(ended(draft=False), DONE)
+    held = step(stale, waiting, 30 * MINUTE)
+    assert (held.step, held.order, held.wait_reason) == ("done", None, "facts_stale")
+    assert (held.stale_since, held.wait_until) == (NOW + 30 * MINUTE, NOW + 30 * MINUTE + machine.CHECKS_WAIT)
+    assert State.of(held.json(NOW)) == held
+    fresh = step(ended(draft=False), step(stale, held, 100 * MINUTE), 120 * MINUTE)
+    assert (fresh.wait_reason, fresh.hub_since, fresh.stale_since) == ("merge_pending", NOW + 90 * MINUTE, None)
+    assert step(ended(draft=False), fresh, 150 * MINUTE).order is None
+    assert order_of(step(ended(draft=False), fresh, 151 * MINUTE)).reason == "not_merged"
+    # facts nobody can read again end in the job of the checks, as in `checks`
+    assert step(stale, held, 30 * MINUTE + machine.CHECKS_WAIT).order is None
+    lost = step(stale, held, 31 * MINUTE + machine.CHECKS_WAIT)
+    assert (order_of(lost).reason, lost.stale_since) == ("checks", None)
+    # checks that run again are a wait of their own, after which the hub's hour starts anew
+    checks = step(ended(ci="pending"), held, 40 * MINUTE)
+    assert (checks.step, checks.hub_since, checks.stale_since) == ("checks", None, None)
+    # a hold that began the wait has no hour to move
+    person = step(stale, step(ended("not_admin"), DONE), MINUTE)
+    assert step(ended("not_admin"), person, 2 * MINUTE).hub_since is None
+
+
+def test_a_closing_the_hub_keeps_as_a_record_is_no_job() -> None:
+    """Red on the old state: a turn of the session with no work in it."""
+    records = ended(records=True, records_decide=True)
+    done = step(records, State())
+    assert (done.step, done.order, done.closed_head) == ("done", None, True)
+    assert machine.closed_carried(records, done) == (None, None)
+    # what a session can remove is its job at once
+    assert order_of(step(ended("pr_text", records=True, records_decide=True), State())).reason == "pr_text"
+    # with the closing comment, and where the hub does not lead, the job stays
+    for other in (ended(), replace(records, leads=False)):
+        closing = step(other, State())
+        assert (order_of(closing).kind, machine.closed_carried(other, closing)) == ("closing", None)
+
+
 def test_a_wait_for_a_person_holds_ready_and_the_merge_alone() -> None:
     """ADR-3398: what a session can remove is still ordered; then the wait is the person's until that wait ends."""
     assert order_of(step(ended("pr_text", held=True), DONE)).reason == "pr_text"
@@ -365,6 +425,8 @@ def test_a_wait_for_a_person_holds_ready_and_the_merge_alone() -> None:
         ("summary_missing", "Add the missing summary"),
         ("migrations", "Bring the base in with github.merge_base"),
         ("changes_requested", "make every change it asks for"),
+        ("merge_order_ring", "correct the line of this one"),
+        ("merge_stopped", "push a new head, for which the hub starts the merge again"),
         ("not_merged", "it was not marked ready or merged within 60 minutes"),
     ],
 )
@@ -375,14 +437,14 @@ def test_the_job_of_a_finished_head_names_the_one_step_that_is_left(reason: str,
     assert "one thing keeps it from its merge" in text
     assert "Ask nothing and decide yourself how it goes on" in text
     assert "person.request" not in text
-    assert set(texts.HOLD_REPAIR) == {*machine.SESSION_HOLDS, machine.NOT_MERGED}
+    assert set(texts.HOLD_REPAIR) == {*machine.JOB_HOLDS, machine.NOT_MERGED}
 
 
 def test_the_machine_knows_every_hold_of_auto_merge() -> None:
     assert conditions.SESSION_ENDS == machine.SESSION_HOLDS
     kept = {finish.SET_OFF, finish.NO_ACCOUNT, finish.FROZEN, finish.UNJUDGED, finish.NO_EXECUTOR}
     assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= {reason for reason, _test in conditions.CHECKS}
-    assert not machine.PERSON_HOLDS & set(machine.SESSION_HOLDS)
+    assert not machine.PERSON_HOLDS & set(machine.JOB_HOLDS)
 
 
 @pytest.mark.parametrize(
@@ -498,3 +560,58 @@ def test_the_read_of_a_hold_stays_below_100_ms(
     quiet(migrated_db, *(f"hub.{table}" for table in (*tables, *more)))
     measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (("hold_of", read, lambda: None),)
     _timed(measured)
+
+
+RING = finish.RING_MAX - 10
+"""Open pull requests beside the measured one, each naming the 20 before it (`finish._NAMED_BY`)."""
+REQUESTS = 50_000
+"""Merge requests of other pull requests of the repository (`finish._MERGING`)."""
+
+
+@pytest.mark.timing
+def test_the_reads_of_a_ring_and_of_the_merge_requests_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`finish.in_ring` with `RING` open pull requests in one ring, nearly as many as it follows, and
+    `finish.merging_of` beside `REQUESTS` merge requests and `LINKS` task links of others (ADR-1191)."""
+    task, session, repo = rows.finished(ops, after_pulls=list(range(NUMBER + RING - 19, NUMBER + RING + 1)))
+    rows.link(ops, task, session, repo)
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, %s + n, 'Invented change', 'dev-one', false, 'open', 'develop',"
+        " 'feature', %s, now(), now(), 'draft', false, false, false, now(), 'reconcile' FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, NUMBER, "e" * 40, RING),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, %s + n, %s, %s, 'develop', jsonb_build_object('after_pulls', (SELECT"
+        " jsonb_agg(greatest(%s + n - b, %s)) FROM generate_series(1, 20) b)), true, now(), now()"
+        " FROM generate_series(1, %s) n",
+        (repo, NUMBER, ops.desk.org, "e" * 40, NUMBER, NUMBER, RING),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, reason, created_at, updated_at, ended_at) SELECT gen_random_uuid(), %s, %s, %s,"
+        " 1000 + n %% 500, 'develop', %s, 'hub', 'auto_merge', 'invented-' || n, 'failed', 'unclear', now(), now(),"
+        " now() FROM generate_series(1, %s) n",
+        (ops.desk.org, ops.desk.wg, REPO.lower(), "e" * 40, REQUESTS),
+    )
+    tables = ("core_pull_task", "core_repo", "core_pull", "core_pull_facts", "pr_link", "pr_involvement", "task")
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, "task_mode", "merge_request", "auto_merge_state")))
+
+    def ring() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert finish.in_ring(connection, UUID(repo), NUMBER)
+
+    def merging() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert finish.merging_of(connection, UUID(repo), NUMBER) == {"merge_ended": None, "merge_code": None}
+
+    _timed((("in_ring", ring, lambda: None), ("merging_of", merging, lambda: None)))
