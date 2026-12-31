@@ -4757,13 +4757,16 @@ what the runner does: it carries the order out and reports facts.
   retry continues the session itself.
   Towards a hub with `model_fallback.api` ≥ 4 the retry reports its time as the
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
-  dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
+  dropped, given up), so the task shows `blocked/model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).
   The `idle` transition of a turn the model provider refused carries the class as its reason (ADR-4581, `agent_runner.sessions.journal.MODEL_STOPS`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error`.
-  The runner reports that transition before the wait of its continuation, so the hub expects the report of the wait for 60 seconds before it names a stop nothing continues (`blocked/model_refused`).
-  A prompt of a
-  person or of the platform (the wake of a finished subagent) that the guest accepts first drops the continuation:
-  it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn.
+  The runner reports that transition before the wait of its continuation, so the hub expects the report of the wait for 60 seconds before it names a stop nothing continues (`needs_decision/model_refused`).
+  A person's prompt that the guest accepts first drops the continuation: it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn.
+  Every other prompt of the platform (the wake of a finished subagent or operation, a notice, an obligation, the order of a merge conflict, the driver of a working mode) waits while a continuation is due (`prompts.queue.continuation_due`, ADR-4686), because the provider would refuse its turn as well.
+  One that was already on its way when the turn was refused takes the turn on and keeps the count, so a further refusal does not start with the shortest wait again; the end of a credit or model pause starts it anew.
+  A subagent's turn that ended with `authentication_failed` is continued the same way where the hub's schedule names attempts for the class: `retry.align` starts it at the first wait after the gateway of the session got another credential (`revocation.renewed`), else at the longest wait.
+  The instructions behind it stay in the queue, no time goes to the hub, and the hub tells the person who can sign in.
+  `get_subagent_result` answers `idle` with `cause` for a local subagent whose refused turn is still continued (`subagents.retries.turn_refused`).
   A subagent's turn ended this way
   stays its instruction's turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent
   being stopped, its continuation waits while its order waits - not before the hub's `until`, and at its own backoff

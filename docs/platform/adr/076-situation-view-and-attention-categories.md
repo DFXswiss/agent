@@ -12,6 +12,7 @@ Amended 2026-12-22 by [ADR-849](849-deploy-approval-by-link-confirmed-with-a-pas
 Amended 2026-12-26 by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md): no session asks a question any more (section 3), so `needs_decision/question` and `needs_decision/approval` of a task show only what was asked before; what only a person can do is a task that waits for that person (`needs_decision/assigned`) until it is closed.
 Amended 2026-12-26 by pull request #2861: an idle task with an open pull request of its own is `needs_decision/merge` only while a person's merge is all that is missing; else it is `done/pull_*`, which names what is missing (section 2, rule 6a).
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; until the code pull request lands, the hub still sorts them as described here.
+[ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 has done it for `model_retry` (now `blocked`) and moved `model_refused` to `needs_decision`.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no

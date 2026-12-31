@@ -852,7 +852,7 @@ the device time of that report (item `session_wait` with `cause: github_quota`);
 FIX-02 amendment 2026-12-11 (hub migration `20261210235036_retry_wait`):
 `session.retry_wait_until` and `session.retry_wait_at` timestamptz NULL - the time the runner continues by itself the
 turn of the session that a model error ended and the device time of that report (item `session_wait` with
-`cause: model_retry`); a live session's time that has not passed gives the task `working/model_retry` with that time.
+`cause: model_retry`); a live session's time that has not passed gives a task in which nothing works `blocked/model_retry` with that time (ADR-4686).
 The hub writes the time of its own continuation there as well (`model_wake`), and a transition to `working` clears it (ADR-4686).
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
@@ -970,7 +970,7 @@ An operation counts neither while the device of its session is offline or retire
 The hub derives the state at a write of a session or an operation of the task; a device that goes away, returns or is retired writes neither, so the subscriber of its signals (`device.presence`, `device.retired`; `agent_hub.sessions.signals`) derives the tasks with a running operation of a session on it at once.
 The job `operations.expire` compares beside that path: it logs and derives again a task with a running operation whose stored state disagrees (`agent_hub.operations.jobs.settle_lagging`).
 So `idle` without a reason means that no session of the task works and nothing pending on a device that is online wakes it.
-The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
+The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the platform at a known time, which the attention record `blocked/model_retry` names with `wait_until` and `since`; once nothing continues it, the record is `needs_decision/model_refused` (ADR-4686).
 The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
 The hub writes the state where a session changes and where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`); no reader derives it again.
 An `idle` task whose newest turn the model provider refused carries the stop as `state_reason` (`model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`; `contracts/common.json#/$defs/model_stop_reason`) and its time as `state_at`.
@@ -4418,7 +4418,8 @@ are stripped (ADR-538 §6) -, `model_pause` – main sessions paused by an acces
 the hub's `until` and `dfx_choice`, kind `switch`); FIX-02 (migration 0041): `turn_retry` – turns a model rate
 limit ended and their continuation (`not_before`, migration `20261210235037_retry_not_before`: the provider's
 `Retry-After` after the refusal, before which the continuation is never due while the session stays on that access;
-`not_before_seq` the access order the refusal came under, only a known, newer order without a wait releases it), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
+`not_before_seq` the access order the refusal came under, only a known, newer order without a wait releases it;
+migration `20261231135546_turn_retry_login`: `stop_error` also `authentication_failed`, a subagent's refused sign-in, ADR-4686), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
