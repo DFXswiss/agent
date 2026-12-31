@@ -157,6 +157,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
 - The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the organization created (the owner's decision of 2026-12-26, ADR-695, addendum of that day); every other one waits `not_admin` for a person.
 - A merge owner's pull request (ADR-695, addendum of 2026-12-28) waits for neither `not_admin`, `not_eligible` nor `protected_path`; in a core repository also without a link to a task: the hub's sweep decides a link-less one in the organization's default workgroup (merge request origin `owner`); why it waits is the audit row `pr.merge_held` with `target_kind` `pull`.
+  It waits for `rules_mixed` and `rules_release` like every other one (ADR-4767).
   The sweep asks once per head; after a refusal whose reason passes (`policy_changed`, `assessment_unavailable`, `assessment_failed`, `switch_off`) it asks again, at most three requests per head.
   The keys are `owner-<hash of repository, number and head>-<attempt>`, so two pull requests with the same head each get their own; a locked queue of the executor (`busy`) waits for the hub, the next pass asks again.
   After a merge, a cancel or a refusal of exactly the head (`unlinked.LASTING`, the set `store.HEAD_REFUSALS`: `github_refused`, `workflows_permission_missing`, `stale_head`, `base_mismatch`, `not_open`, and the workgroup's criteria `branch_protected`, `checks_not_green`, `approvals_missing`) a person merges it, or a new push starts over.
@@ -303,6 +304,12 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Shown: `release_base`, `protected_path`, `fork`
   - Meaning: never automatic
   - Remedy: a person merges
+- Shown: `rules_mixed`
+  - Meaning: the pull request changes rules documents (`rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) and other files, or the hub could not read its files ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md))
+  - Remedy: put the rules documents into a pull request of their own; nothing lifts this
+- Shown: `rules_release`
+  - Meaning: the pull request changes rules documents alone, and no admin of the repository on GitHub released exactly this head
+  - Remedy: an admin of the repository has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, or merges it with their own account; every new head needs a new release
 - Shown: `not_eligible: no_class`
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
   - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above), or an admin sets a merge order that covers it (section "Merge orders of a person"); otherwise a person merges it

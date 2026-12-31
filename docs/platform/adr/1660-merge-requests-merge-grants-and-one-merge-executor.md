@@ -18,6 +18,7 @@ Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, [amendment](#amendment-of-2026-12-28-adr-3765)): a merge grant names person, repository and base without the workgroup, and the merge constraints are rules of the repository instead of a published copy per workgroup.
 The executor also checks that the session's workgroup or the asking person may write to the repository.
 Amended on 2026-12-29 by the owner's decision that every admin has the same means: an admin manages merges by the role and needs no merge grant for a base that is no release branch ([amendment](#amendment-of-2026-12-29-every-admin-has-the-same-means)).
+Amended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): no grant covers a change of rules documents, and the executor asks for the two conditions on them by itself before every write.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no

@@ -177,7 +177,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **Rules over stored rows, release and stages:** `release/{approvals,gate,stale,trust,text,targets,routes}.py` and `glance/{stages,read,routes}.py`.
 - **Stored identity and budget data:** `github/{routes,identities,device_state}.py`, `dfx_app/{binding,identity,boundary,socket_key,shared}.py`, `github_budgets/*`, `credentials/*`, `central*`, `autofix/*`.
 - **Operations:** `operations/*` are carried out by devices, not by the hub.
-- **Command line tool:** `agent_platform/{pulls,identities,automerge,repos,waiting,prmerge,pullstate,displays}.py` call only the hub's API.
+- **Command line tool:** `agent_platform/{pulls,identities,automerge,repos,waiting,prmerge,prrules,pullstate,displays}.py` call only the hub's API.
 
 ## 2. Inventory table
 

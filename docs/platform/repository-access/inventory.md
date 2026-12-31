@@ -1136,6 +1136,7 @@ RA-06 closes them, except where the table names another package.
 | `POST /orgs/{org}/measuring-runs` | `measuring/routes.py:162` | whether a repository is measured, to admins | none |
 | `POST /orgs/{org}/workflow-run-requests` | `workflowruns/routes.py:72` | whether a repository and a run exist | RA-06 |
 | `POST /orgs/{org}/person-acts` | `personacts/routes.py:77` | whether a pull request or run exists, and its open conditions | RA-06 |
+| `POST /orgs/{org}/pulls/{pull}/rules-release` | `personacts/routes.py:205` | whether a pull request exists, whether it changes rules documents, and the caller's own right | RA-06 |
 | `PUT /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:106` | whether another organization has the owner, to admins | RA-07 |
 | `POST /workgroups/{wg}/merge-requests` | `merging/routes.py:201` | state of a linked pull request | RA-06 |
 | `POST /workgroups/{wg}/ci-starts` | `cistart/routes.py:136` | state of a linked pull request | RA-06 |
