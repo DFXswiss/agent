@@ -29,4 +29,5 @@ INSTALLERS: tuple[str, ...] = (
     "handling",
     "repo_overview",
     "deploy",
+    "merge_constraints",
 )
