@@ -1346,8 +1346,9 @@ class Prefetched:
     once per report in one statement: a report that tells `not_ready` or decides a Ready for many links probes the
     device once, not once per link (ADR-1191, #1939)."""
     looks: readying.Looks | None = None
-    """The Ready reads of the report's links whose state marks a head readied (`readying.Looks`, registered by
-    `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191, #1939)."""
+    """The Ready reads of the report's links whose state marks a head readied, and of its drafts (`readying.Looks`,
+    registered by `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191,
+    #1939)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1408,19 +1409,25 @@ def prefetch(
 
 def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]) -> readying.Looks:
     """The heads the report's links mark readied, registered for the report's Ready reads (`readying.Looks`, ADR-1191,
-    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`; no statement of its own."""
+    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`. The head of a draft the link does
+    not mark is one whose tries may be used up (`_not_marked`). No statement of its own."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     looks = readying.Looks()
     for key, state in locked.items():
         found = kept.get(key)
-        if state is None or found is None or state.readied is None or state.head_sha is None:
+        if found is None:
             continue
-        pull = (UUID(str(found.repo_id)), int(found.number), state.head_sha)
-        if state.readied == state.head_key:
-            looks.heads.append(pull)
-        else:
-            looks.marks.append((*pull, state.readied))
+        pull = (UUID(str(found.repo_id)), int(found.number))
+        marked = None
+        if state is not None and state.readied is not None and state.head_sha is not None:
+            if state.readied == state.head_key:
+                marked = state.head_sha
+                looks.heads.append((*pull, marked))
+            else:
+                looks.marks.append((*pull, state.head_sha, state.readied))
+        if found.facts.get("draft") is True and marked != found.head_sha:
+            looks.drafts.append((*pull, found.head_sha))
     return looks
 
 
@@ -1954,8 +1961,7 @@ def _not_marked(
     head ended without the write (`readying.MAX_ATTEMPTS`; the last one that still runs or wrote is no end, whichever
     link of the pull request asked for it). None while the hub does mark it ready. `before` is the state the decision
     began with. Shown only: `_readied` and `_ready_failed` decide with the same reads. One statement, the attempts of
-    the head; those of `_ready_failed`, which `looks` keeps, for a head marked readied and once the tries are used
-    up."""
+    the head, and those of `failed` once the tries are used up; `looks` reads them once for every draft of a report."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     hold = draft_hold.hold_for(kept.facts.get(hubfacts.READY_HOLD))
