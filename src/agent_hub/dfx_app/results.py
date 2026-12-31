@@ -19,7 +19,8 @@ That authorization (`Recovery`) serves for these two writes, once each and in th
 takes it away before anything is checked (`Seen.taken`), and it comes back only for the text and only after GitHub
 confirmed the move. So a refusal, a failure, any other write or the finished text ends it, and the provider asks the
 hub's record again before each of the two writes. A recovery also takes away what the client may write into a pull
-request it read before (`Seen.begins`), so a refused one leaves no other way to the text.
+request it read before (`Seen.begins`), so a refused one leaves no other way to the text until the client reads
+the open pull request again: that read gives it the ordinary permission back.
 """
 
 from __future__ import annotations
