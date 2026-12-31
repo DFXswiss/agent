@@ -2,8 +2,8 @@
 between events (#4906), beside the sessions of `test_remote_children_timing.py`.
 
 Each scene is a queue the device drains as its runner does (`agent_runner.sync.push`, `_fit`): it pushes up to 500
-items, and after an answer that left some over the next batch holds four times what the hub stored, at least 32. A queue holds
-`QUEUE` items, every second one an event:
+items, and after an answer that left some over the next batch holds four times what the hub stored, at least 32. A queue
+holds `QUEUE` items, every second one an event:
 
 - `accepted`: the first answers of `ANSWERS` instructions. Behind #4906 one push stores the whole queue in
   `process.PARTS` parts of `process.REPORTS_MOST` answers each, the most a push may hold of them.
@@ -93,7 +93,9 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> Scene:
     return ops, child, listed, unrouted
 
 
-def _between_events(ops: Ops, device: Actor, session: str, child: str, step: str, operations: list[str]) -> list[Json]:
+def _between_events(ops: Ops, device: Actor, session: str, child: str, operations: list[str]) -> list[Json]:
+    """An event before each instruction: the answer `accepted` of the child's device, `routed` of the parent's."""
+    step = "routed" if device == ops.device else "accepted"
     first = ops.outbox.position(device) + 1
     found = []
     for at, operation in enumerate(operations):
@@ -156,8 +158,8 @@ def test_a_push_of_instructions_between_events_stays_below_the_maximum(
     for at in range(0, ROUNDS * ANSWERS, ANSWERS):
         answers = listed[at : at + ANSWERS]
         for scene in ("accepted", "repeated"):
-            drain(scene, child_device, _between_events(ops, child_device, there, child, "accepted", answers))
+            drain(scene, child_device, _between_events(ops, child_device, there, child, answers))
         steps = unrouted[at : at + ANSWERS]
-        drain("routed", parent_device, _between_events(ops, parent_device, here, child, "routed", steps))
+        drain("routed", parent_device, _between_events(ops, parent_device, here, child, steps))
         drain("usual", parent_device, _usual(ops, parent_device, here))
     assert {scene: ms for scene, ms in slowest.items() if ms >= MAXIMUM} == {}
