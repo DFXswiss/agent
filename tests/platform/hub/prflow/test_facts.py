@@ -257,9 +257,10 @@ def test_the_assessor_reads_fresh_facts_of_exactly_the_head(owner: psycopg.Conne
 def test_the_facts_of_a_quiet_head_prove_more_with_every_build_and_renewal(
     owner: psycopg.Connection[Any], records: bool
 ) -> None:
-    """The row of the pull request does not change, so its time stands still; the build's own time and, after a renewal,
-    the time the mirror is proven for count, less what a lost delivery hides. A renewal the mirror proves nothing newer
-    for adds nothing. Red with the time of the row, whatever was built or renewed."""
+    """The row of the pull request does not change, so its time stands still; what the build proves counts and, after a
+    renewal, what the mirror proves by then, however much later the build was taken: a walk of the ledger over several
+    passes leaves any distance between them. A renewal the mirror proves nothing newer for adds nothing, and facts that
+    name no such time prove nothing. Red before: a fixed time before the build, longer or shorter than the walk."""
     pull, minute = _seed(owner, built_ago=timedelta(minutes=1)), timedelta(minutes=1)
     row = owner.execute(
         "SELECT now(), GREATEST(read_at, changed_at) FROM hub.core_pull WHERE repo_id = %s", (pull.repo_id,)
@@ -274,18 +275,24 @@ def test_the_facts_of_a_quiet_head_prove_more_with_every_build_and_renewal(
         assert found is not None
         return found.proven_at
 
-    for later in (timedelta(), 5 * minute):
-        assert hubfacts.keep(owner, ORG, due, at + later, built=built, failure=None)
-        assert proven() == at + later - facts.UNSEEN
+    assert proven() is None  # facts a hub from before the column kept
+    for later, proof in ((timedelta(), at - 30 * minute), (5 * minute, at - 4 * minute)):
+        assert hubfacts.keep(owner, ORG, due, at + later, built=built, failure=None, proven_at=proof)
+        assert proven() == proof
     stood: Any = None
-    seen = unchanged.Seen(
-        "", "", HEAD, None, None, True, (), "develop", stood, at + 5 * minute, at + 5 * minute, finished=False
-    )
-    for mirror, kept in ((at, at + 5 * minute), (at + 7 * minute, at + 7 * minute)):
+    taken = at + 5 * minute
+    seen = unchanged.Seen("", "", HEAD, None, None, True, (), "develop", stood, taken, taken, finished=False)
+    for mirror, kept, proof in (
+        (at - 5 * minute, taken, at - 4 * minute),
+        (at + minute, taken, at + minute),
+        (at + 7 * minute, at + 7 * minute, at + 7 * minute),
+    ):
         done = unchanged.renew(
             owner, (pull.repo_id, 7), seen, at + 9 * minute, read, proven_at=mirror, aged_s=hubfacts.REBUILD_S
         )
-        assert (done, proven()) == (kept, kept - facts.UNSEEN)
+        assert (done, proven()) == (kept, proof)
+    assert hubfacts.keep(owner, ORG, due, at + 10 * minute, built=built, failure=None)
+    assert proven() is None
 
 
 @pytest.mark.parametrize("records", [False, True])
