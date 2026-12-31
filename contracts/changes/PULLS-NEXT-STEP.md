@@ -19,6 +19,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
     `idle` with `person_merge` is the head of a fork whose light checks nobody started within 15 minutes: its checks are missing, and only a person goes on.
   - `step`: the next step, for `idle` what is missing, null only for `hidden`.
     A word of the hub this contract does not list is `unknown`, and `unknown` then holds that word.
+    `idle` with `step_failed` says that the hub's own decision failed three times in a row; `unknown` then holds the class of the error, and the hub tries again with every pass (ADR-1417, addendum "One failing pull request stops no other").
   - `by`: `{kind, id}` with `session`, `review`, `operation`, `test_run`, `hub`, `checks`, `github` or `owner`; `id` names the session or the operation and is null for the others.
   - `since` and `until`: null where the hub does not know them.
     `until` is the time by which the state must have ended, for `idle` the time the hub orders the job again when nobody works on it; `overdue` says that it passed.
