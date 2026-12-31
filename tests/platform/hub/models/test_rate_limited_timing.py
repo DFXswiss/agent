@@ -31,7 +31,8 @@ from agent_hub.models import limits
 from agent_hub.notifications import signals
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, real_decisions
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _settings
 from tests.platform.hub.models.test_deferral import _now, _placed
@@ -72,8 +73,11 @@ FROM generate_series(1, %(count)s) i
 
 @pytest.fixture(autouse=True)
 def bound(keys: Keys) -> Iterator[None]:
+    """The hub's settings bound, and the decision a push leaves for after its answer on the real notification worker
+    (`real_decisions`), as in production, not inline in the call as the test hub's default runs it."""
     settings.bind(keys.hub.config)
-    yield
+    with real_decisions(keys.hub):
+        yield
     settings.unbind()
 
 
@@ -172,9 +176,11 @@ def test_the_outbox_with_a_429_answers_within_100_ms(
             "at": format_time(_now(keys)),
         }
         caplog.clear()
-        started = time.perf_counter()
-        assert keys.status("access_observation", body, keys.device) == ("ok", None)
-        pushes.append(time.perf_counter() - started)
+        with contracts_after():
+            started = time.perf_counter()
+            answered = keys.status("access_observation", body, keys.device)
+            pushes.append(time.perf_counter() - started)
+        assert answered == ("ok", None)
         lines = [found for record in caplog.records if (found := HUB_LINE.search(record.getMessage())) is not None]
         hub.extend(float(found.group(1)) / 1000 for found in lines)
         keys.hub.clock.advance(1)
