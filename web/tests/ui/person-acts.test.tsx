@@ -182,7 +182,47 @@ describe('the section', () => {
     expect(await screen.findByTestId('acts.offered')).toBeVisible();
   });
 
-  it('keeps the newest answer when an older one arrives late or its request for a read does', async () => {
+  it('keeps the newer answer when the request for a read ends after it', async () => {
+    let answer = (): unknown => {
+      throw new HubError('not_found', 404);
+    };
+    let named: (page: unknown) => void = () => undefined;
+    const t = await shown(() => answer(), {
+      before: (world) => world.client.on(pullsRoute(world), () => new Promise((resolve) => (named = resolve))),
+    });
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(1));
+    answer = () => actsPage();
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    await act(async () => named(unreadPage()));
+    expect(screen.getByTestId('acts.offered')).toBeVisible();
+    expect(screen.queryByTestId('acts.outside')).toBeNull();
+  });
+
+  it('shows what the request for a read answers when a read beside it failed', async () => {
+    // red on the old state: the failed read was the newer one, so the good answer was dropped
+    let answer = (): unknown => {
+      throw new HubError('not_found', 404);
+    };
+    let named: (page: unknown) => void = () => undefined;
+    const t = await shown(() => answer(), {
+      before: (world) => world.client.on(pullsRoute(world), () => new Promise((resolve) => (named = resolve))),
+    });
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(1));
+    answer = () => {
+      throw new HubError('unavailable', 503);
+    };
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(reads(t)).toBe(2));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('acts.failed')).toBeNull();
+    answer = () => actsPage();
+    await act(async () => named(actsPage()));
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    expect(reads(t)).toBe(2);
+  });
+
+  it('keeps the newest answer when an older one arrives late', async () => {
     const none = () => {
       throw new HubError('not_found', 404);
     };

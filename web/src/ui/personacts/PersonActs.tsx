@@ -113,7 +113,7 @@ function useActs(org: string, pull: PullRef) {
   // newer one, and a new frame never takes away the answer that is on its way
   const newest = useRef(0);
   const shown = useRef(0);
-  // the hub is being asked to read the pull request: a read beside it that finds nothing yet leaves the word to that one
+  // the hub is being asked to read the pull request: a read beside it that finds nothing or fails leaves it the word
   const asking = useRef(false);
   const load = useCallback(async () => {
     newest.current += 1;
@@ -131,6 +131,8 @@ function useActs(org: string, pull: PullRef) {
       }
       next = answer === null ? { kind: 'absent' } : { kind: 'ready', answer };
     } catch {
+      // the request's own failure comes here after it ended, so it is said
+      if (asking.current) return;
       next = { kind: 'failed' };
     }
     if (mine <= shown.current) return;
