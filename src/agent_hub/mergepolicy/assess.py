@@ -32,8 +32,10 @@ The rules of a stage, in their order:
   the one into `staging` that way for its person, and only a person the one into `main` (CONTRIBUTING.md, "Release
   flow"; the policy's `merge: human` of `main`).
 - `main_direct`: `closed`, `draft`, `fork`, `checks_without_ci` (no CI is declared: a head on which nothing ran
-  passes, a check that ran must pass), `not_mergeable`, `changes_requested`, `pr_text`, `merge_method`; always
-  `person_order`.
+  passes, a check that ran must pass), `not_mergeable`, `changes_requested`, `pr_text`, `rules_mixed`, `rules_release`,
+  `merge_method`; always `person_order`.
+- Rules documents (ADR-4767): `rules_mixed` and `rules_release` hold a head of the stages `feature` and `main_direct`,
+  whoever authorizes its merge. The release stages ask neither: they carry what was merged under these rules before.
 - `unknown`: the one rule `stage` fails: the pair of branches is not on the profile's path (`blocked`); it is
   `unknown` when the trusted configuration did not read, so the head waits instead.
 
@@ -64,6 +66,7 @@ from agent_hub.automerge.conditions import (
     method_of,
     owned,
     ready_wanted,
+    released,
     review2_holds,
 )
 from agent_hub.automerge.rules.policy import Policy
@@ -77,7 +80,18 @@ RELEASE_GATE_STATES = ("success", "none", "pending", "missing", "failure")
 every check its rulesets require (`Inputs.release_gate`): `success` every one passed, `none` no gate is named and the
 rulesets require none, `pending` one still runs, `missing` one has no run or status on the head, or the gate no status,
 `failure` one did not pass; None (not read) is `unknown`."""
-PERMANENT = frozenset({"closed", "fork", "release_base", "base_not_allowed", "protected_path", "release_head", "stage"})
+PERMANENT = frozenset(
+    {
+        "closed",
+        "fork",
+        "release_base",
+        "base_not_allowed",
+        "protected_path",
+        "rules_mixed",
+        "release_head",
+        "stage",
+    }
+)
 """The rules a head can never meet once they fail: a new head, a person or a change of the trusted state is needed."""
 OBSERVATIONS = (
     "guard_divergence",
@@ -107,6 +121,7 @@ FEATURE_FIELDS: Mapping[str, str] = {
     "pr_text": "wording",
     "merge_criteria": "criteria",
     "protected_path": "protected",
+    "rules_mixed": "rules_files",
     "merge_method": "merge_methods",
     "release_base": "head_release",
 }
@@ -140,6 +155,16 @@ SOURCES: Mapping[str, tuple[str, str, str]] = {
     "pr_text": ("pull_request", "ADR-702", "The title or text breaks the repository's pull request text rule."),
     "merge_criteria": ("workgroup", "ADR-695", "The workgroup's merge criteria do not hold."),
     "protected_path": ("trusted_config", "ADR-695", "The head changes a protected path."),
+    "rules_mixed": (
+        "pull_request",
+        "ADR-4767",
+        "The head changes rules documents together with other files, or the hub has not read every changed file.",
+    ),
+    "rules_release": (
+        "pull_request",
+        "ADR-4767",
+        "The head changes rules documents, and no admin of the repository released exactly this head.",
+    ),
     "merge_method": ("github_rules", "ADR-1471", "GitHub allows no merge method the hub orders on the base."),
     "approvals": ("link", "ADR-695", "The link asks for more GitHub approvals than the head has."),
     "named_checks": ("link", "ADR-695", "A check the link names did not pass."),
@@ -194,6 +219,8 @@ MAIN_DIRECT_ORDER = (
     "not_mergeable",
     "changes_requested",
     "pr_text",
+    "rules_mixed",
+    "rules_release",
     "merge_method",
 )
 
@@ -425,9 +452,11 @@ EXPLANATIONS: Mapping[str, str] = {
 
 def _unattended(facts: Facts, conditions: Conditions) -> bool:
     """The hub may merge the head without a person (module docstring): an admin's merge order covers it, it comes from
-    a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`, `conditions.owned`), or it comes
-    from an admin (`agent_hub.automerge.admins`) and is in a class or needs none (`Conditions.self_merge`)."""
-    if conditions.merge_order is True or owned(facts):
+    a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`, `conditions.owned`), an admin of
+    the repository released its rules documents at this head (`agent_hub.automerge.rulesrelease`,
+    `conditions.released`), or it comes from an admin (`agent_hub.automerge.admins`) and is in a class or needs none
+    (`Conditions.self_merge`)."""
+    if conditions.merge_order is True or owned(facts) or released(facts):
         return True
     return facts.from_admin is True and (conditions.self_merge is True or classed(facts))
 

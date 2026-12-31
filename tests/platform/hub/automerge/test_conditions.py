@@ -64,6 +64,7 @@ PASSING = Facts(
     changes_requested=False,
     criteria=True,
     protected=False,
+    rules_files="none",
     approvals=0,
     named_checks="none",
     head_at=NOW - timedelta(hours=1),
@@ -222,6 +223,12 @@ CASES = [
     ("merge_criteria", {"criteria": False}),
     # ADR-695 section 4: the gate itself stays with a person
     ("protected_path", {"protected": True}),
+    # ADR-4767: rules documents with other files, or a list of files the hub did not read whole; and without a release
+    ("rules_mixed", {"rules_files": "mixed"}),
+    ("rules_mixed", {"rules_files": None}),
+    ("rules_mixed", {"rules_files": "mixed", "rules_released": True}),
+    ("rules_release", {"rules_files": "only"}),
+    ("rules_release", {"rules_files": "only", "rules_released": None}),
     # a base whose rules allow only a rebase, none at all, or methods the device did not measure
     ("merge_method", {"merge_methods": ("rebase",)}),
     ("merge_method", {"merge_methods": ()}),
@@ -285,6 +292,8 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
         ("pr_text", {"wording": False}),
         ("merge_criteria", {"criteria": False}),
         ("protected_path", {"protected": True}),
+        ("rules_mixed", {"rules_files": "mixed"}),
+        ("rules_release", {"rules_files": "only"}),
         ("merge_method", {"merge_methods": ()}),
         ("approvals", {"approvals": 0}),
         ("named_checks", {"named_checks": "failure"}),
@@ -294,7 +303,7 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
     named: list[str | None] = []
     for position in range(len(breaks)):
         changes: dict[str, Any] = {"approvals": 1, "named_checks": "success"}
-        for _reason, change in breaks[position:]:
+        for _reason, change in reversed(breaks[position:]):  # `rules_mixed` and `rules_release` share one fact
             changes.update(change)
         named.append(missing(broken(**changes), conditions))
     assert named == [reason for reason, _change in breaks]

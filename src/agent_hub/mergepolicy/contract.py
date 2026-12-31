@@ -38,8 +38,9 @@ VERDICTS = ("merge", "person", "wait", "blocked", "unknown")
 AUTHORIZATIONS = ("unattended", "person_order")
 EXECUTOR = "hub"
 ADR = "ADR-1658"
-BY_A_PERSON = frozenset({"protected_path", "fork", "base_not_allowed"})
-"""The rules that keep the hub from merging the head for good, and nobody else: a person merges it."""
+BY_A_PERSON = frozenset({"protected_path", "fork", "base_not_allowed", "rules_release"})
+"""The rules that keep the hub from merging the head for good, and nobody else: a person merges it, or for
+`rules_release` an admin of the repository releases exactly this head (ADR-4767)."""
 OPEN_CODES = frozenset({"not_mergeable", "draft", "closed", "facts", "assessment_unavailable"})
 """The codes that say the hub waits for GitHub's state or for its own next pass, not for a condition of its own."""
 OPEN_TO_A_PERSON = frozenset(
