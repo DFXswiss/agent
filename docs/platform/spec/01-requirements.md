@@ -1919,7 +1919,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: `CONTRIBUTING.md` ("Hard rule: every event reaches the user in under one second, event-based"), `REVIEW.md` ("Hard rule: every event reaches the user in under one second"), `README.md`
 - ID: E-106
   - Ref: [E-106](../KONZEPT.md#e-106)
-  - Rule (short): A task, a session or a subagent is shown as working only while work demonstrably happens; every wait has a state of its own with its reason and its start time and is neither work nor finished, and where the platform does not know, it says so, on every surface.
+  - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Hard rule: working is shown only while work really happens", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: working is shown only while work really happens (E-106)")
 

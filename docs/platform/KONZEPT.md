@@ -4865,16 +4865,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-31
 - **Rule** (priority 1):
   1. **Work is proven.**
-     A task, a session or a subagent counts as working only while there is proof of work: a session is in a turn, or a machine is carrying out an operation at that moment, such as a test running in its VM.
+     Only two facts prove it: a turn of a session that is running, or a machine that is busy with an operation right now.
+     A test therefore counts from the moment its VM runs it, not from its request.
+     Tasks, sessions and subagents are all measured by this.
   2. **A wait has a state of its own.**
-     Whatever does not work names what it waits for and the time the wait began: a start, a free place, a test VM, GitHub, the model provider, checks or a person.
-     Neither a short wait nor one that is certain to continue by itself counts as work.
+     That state gives the cause of the wait and the moment it began.
+     Some waits end through the platform itself (a test VM, a free place, a start), some through an outside system (checks, GitHub, the model provider), and some only through a person.
+     Neither a short duration nor a certain end turns a wait into work.
   3. **Waiting is not finished.**
-     A waiting task is shown neither as finished nor as idle; waiting and idle are two separate states.
+     A waiting task has not ended and has not come to rest, so nothing may present it as done or as `idle`.
   4. **Not knowing is said.**
-     Where the platform cannot tell whether work happens, because a device is unreachable or gives no sign of life, it shows exactly that and never presumes work.
+     An unreachable or silent device leaves open whether anything still runs there; the state shown is then "unknown", never "working".
   5. **Every surface.**
-     Pages, lists, counters, notifications, the Agent API, the CLI and `diagnose` all follow this rule and give the same answer.
+     A person who looks at a page, a list, a counter or a notification learns the same as a program that asks the CLI, `diagnose` or the Agent API.
   6. **Violations are defects of priority 1.**
      An existing one stands under [Offene Abweichungen](#d-offen) and justifies nothing; an added or changed path that breaks the rule is a merge blocker of every review.
 - **Bezug:** Sharpens [§6](#k-6): the state of a task is transparent only when it tells work from waiting.
@@ -5264,10 +5267,17 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
     `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
     It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
+    The specification still states these waits as work, and the code pull request changes these texts with the code.
+    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait` and a pending continuation `working/model_retry`.
+    Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
+    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` and `working/model_retry` as effects of the outbox item `session_wait` in section 6.1.
+    [spec/05-runner.md](spec/05-runner.md) section 10.7 has the task show `working/model_retry` while a continuation is due.
+    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` and `paused` on the records `working/queued`, `working/starting` and `working/model_retry`.
+    The same section describes the reasons `github_wait` and `model_retry` as category `working`.
     Measured in production on 2026-12-31, about 09:00 UTC: 46 sessions stood in `requested`, the oldest for more than 20 minutes.
     Of 81 tasks with the attention category `working`, 32 had no session in the state `working`.
     Of these 32, 18 had only a session that waited for its start, 14 of them with the reason `operation` and 4 with `model_retry`; the other 14 are not examined yet
-  - Schließt: the code pull request that follows: one stored derivation in the hub with a state of its own for every wait, every consumer of the state checked, and a finding of `diagnose` for a task that only waits
+  - Schließt: the code pull request that follows: one stored derivation in the hub with a state of its own for every wait, every consumer of the state checked, a finding of `diagnose` for a task that only waits, and the specification sections named above brought in line
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

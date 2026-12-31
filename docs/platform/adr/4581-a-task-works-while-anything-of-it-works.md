@@ -119,7 +119,7 @@ What the platform does after a refusal (unchanged by this decision):
 
 ## Amendment of 2026-12-31: a wait is not work ([E-106](../KONZEPT.md#e-106))
 
-Rule E-106 lets a task count as working only while a session of it is in a turn or a machine really carries out an operation of it.
+Under rule E-106 two facts make a task work: a running turn of one of its sessions, or a machine that is busy with one of its operations right now.
 The text above stays as the record of what is built; the following sentences no longer hold as a rule.
 
 Of section 1:
@@ -135,15 +135,17 @@ Of section 2:
 - The record `working/model_retry`, also during the 60 seconds in which the hub expects the runner's report, is a wait for the model provider.
 - The record `working/github_wait` is a wait for GitHub.
 - Neither of the two belongs to the category `working`, and `stop.continues` must not depend on that category.
+- A task with a stop by the model provider that nothing continues is not `idle` either: it waits for a person and is shown as that wait.
+  Which stored state carries this wait is decided by the state table in the ADR of the code pull request.
 
 The records `working/subagents` for a subagent on its way and `working/operation` for an operation that only waits ("Consequences for existing consumers", rule 5) are waits for the same reason.
 
 What stays:
 
-- A task whose work the platform will continue by itself is not finished and not `idle` without a reason.
-  It gets a waiting state that names what it waits for and since when.
+- A task whose work the platform will continue by itself is not shown as finished.
+  Under E-106 it is not `idle` either, but has a waiting state with its cause and its beginning.
 - The consumers listed under "Consequences for existing consumers" keep treating such a task as not finished: it is not booked as done, `task wait` goes on, and the records of a resting task do not appear for it.
-- A stop by the model provider that nothing continues stays `idle` with its reason and `blocked/model_refused`.
+- A stop by the model provider keeps the class of the refusal as its reason and the time of the stop.
 - One derivation in the hub, stored and read by every surface, stays the way.
 
 The built code still follows the text above until the code pull request with an ADR of its own lands.

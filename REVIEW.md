@@ -34,10 +34,10 @@ Follow every state of a task, a session, a subagent or an operation the diff tou
 Where a path the diff adds or changes breaks the rule, report a finding of the class `merge_blocker` with the harm `rule`.
 Each of these is such a finding:
 
-- The change shows, stores, counts or reports as working something that only waits, for example for a start, a free place, a test VM, GitHub, the model provider, checks or a person.
+- The change shows, stores, counts or reports as working something that only waits, whether the wait ends through the platform itself (a test VM, a free place, a start), an outside system (checks, GitHub, the model provider) or a person.
 - The change adds a wait without a state of its own, without its reason or without the time it began.
 - The change shows a waiting task as finished or idle, or lets a consumer act on it as if it were.
-- The change presumes work where the platform has no sign of life, instead of saying that it does not know.
+- The change fills a gap in the platform's knowledge with "working": an unreachable or silent device has to lead to a state that says "unknown".
 - The change adds a state of a session or of an operation without classifying it as work or as a wait.
 - The change lets a client or a single surface derive the state itself, or lets one surface answer differently from the others.
 
