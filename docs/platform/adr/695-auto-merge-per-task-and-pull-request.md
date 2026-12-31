@@ -1171,20 +1171,22 @@ The new pull request then counted as created by the old task, and the exemption 
 
 - The device names GitHub's ID of the pull request with the row of a creation or adoption (`pull.id`, contracts/changes/CREATION-PULL-ID.md), and the hub keeps it with the row (`hub.core_pull_task.pull_id`).
   Any other role that names it is refused at `/pull/id`.
-- Each decision compares the row again (`agent_hub.automerge.admins.creation_counts`, read by `admins.CORE` and by `owners` for every writing row).
-  If the row's ID is GitHub's ID of the pull request the mirror holds for the number now (`hub.gh_pull` under the repository's present GitHub ID), the row counts.
-  If the two IDs differ, the row never counts.
-- **Without an ID to compare** (a row of an older device or from before this addendum, or no mirror of the pull request yet) the hub decides by what it proves itself.
-  The row counts only if the hub received the end of its operation (`hub.core_pull_task.at`, which is `hub.operation.finished_at`, the hub's receive time) no earlier than GitHub created the present pull request of the number (`hub.core_pull.created_at`), allowing 60 seconds for the clocks (`CREATION_SKEW`), since no operation creates or takes over a pull request that does not exist yet.
-  Without the reader's row of the pull request it does not count: in doubt it is nobody's.
-- A row that does not count is no row of the pull request for `owners`, neither for nor against its person; the pull request then goes the way of a pull request without a creation (the author's confirmed account).
-- Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and the ID stays with the row, so a replacement inherits nothing once the hub compares that ID with the mirror of the new pull request, apart from the two gaps below.
-- What is left open, both no worse than before this addendum, when every such row counted:
-  - `at` is the time the hub received the end of the operation, not the time the operation ended.
-    So a row decided by the times - without an ID, or with one while the mirror holds no row of the pull request - still counts for a replacement whose pull request GitHub created before that report arrived: the gap lasts as long as the report is delayed, plus 60 seconds.
-    For example, an older device creates r#1 and goes offline before it reports the end; the repository is replaced and somebody else opens the new r#1; the report arrives two hours later, its `at` is later than the new `created_at`, and the row counts.
-  - After a replacement `hub.core_repo.github_id` changes only at the next successful read of the repository, so until then the mirror's row of the old pull request still matches the old ID (`admins.creation_counts` joins `hub.gh_pull` under that GitHub ID) and a row with the old ID counts for the new pull request of the number.
-  - A stricter join that also compares GitHub's creation time of the mirrored pull request with the reader's row is recorded for a follow-up.
+- The comparison only ever takes an exemption away, never gives one: a row of anybody else counts against the exemption whatever pull request it names, and a creation counts for it only when it is proven to be the creation of the present pull request.
+  So `admins.CORE` asks that every creation names an admin's task and at least one is proven; `owners` keeps every writing row as a write of its task and asks the proof only of the creation that takes the branch for created pull requests.
+  A pull request whose creation is not proven goes the way of a pull request without a creation (the author's confirmed account), and every task that wrote to it, a creating one too, must still be the merge owner's.
+- Each decision compares the creation again (`agent_hub.automerge.admins.creation_counts`).
+  The mirror's row of the number (`hub.gh_pull` under the repository's present GitHub ID) is the present pull request only when GitHub's creation time in it is the reader's (`hub.core_pull.created_at`).
+  After a replacement a delivery moves the reader's row at once, but `hub.core_repo.github_id` changes only at the next successful read of the repository, so until then the mirror's row under the old GitHub ID is the old pull request and is not compared.
+  If the creation's ID is the ID of that mirror's row, the creation is proven; if the two IDs differ, it never is.
+- **Without an ID to compare** (a row of an older device or from before this addendum, or no matching mirror row yet) the hub decides by what it proves itself.
+  The creation is proven only if the hub received the end of its operation (`hub.core_pull_task.at`, which is `hub.operation.finished_at`, the hub's receive time) no earlier than GitHub created the present pull request of the number (`hub.core_pull.created_at`), allowing 60 seconds for the clocks (`CREATION_SKEW`), since no operation creates a pull request that does not exist yet.
+  It is not proven either when the mirror holds a pull request of the creation's ID that GitHub created at another time.
+  Without the reader's row of the pull request it is not proven: in doubt it is nobody's.
+- Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and the ID stays with the row, so a replacement inherits nothing by it, apart from the gap below.
+- What is left open, no worse than before this addendum, when every such row counted: a creation decided by the times alone - without an ID, or with one the mirror never held - is proven for a replacement whose pull request GitHub created before the hub received the end, plus 60 seconds.
+  `at` is the time the hub received the end of the operation, not the time the operation ended, so the gap lasts as long as the report is delayed.
+  For example, an older device creates r#1 and goes offline before it reports the end; the repository is replaced and somebody else opens the new r#1; the report arrives two hours later, its `at` is later than the new `created_at`, and the creation counts.
+  A creation of somebody else is never part of this gap: it always counts against the exemption.
 
 Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
 Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.

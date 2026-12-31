@@ -13,9 +13,10 @@ organization that is not private the person who created it, while that person is
 
 - (a) A task created it: every row of the role `created` of the pull request (`hub.core_pull_task`) names a task whose
   owner is such a person, as `agent_hub.automerge.admins.CORE` asks it of an admin. A task of a member that created it
-  through a shared account is a `created` row of the member's task, so it never counts. A creation of another
-  incarnation of the repository under the same name is no row of it (`admins.creation_counts`: GitHub's ID of the pull
-  request, else the hub's receive time of the end; ADR-695, addendum of 2026-12-31, which names the gaps that stay).
+  through a shared account is a `created` row of the member's task, so it never counts. A creation counts for the pull
+  request only when it is proven to be the creation of its present incarnation (`admins.creation_counts`: GitHub's ID
+  and creation time of the pull request, else the hub's receive time of the end; ADR-695, addendum of 2026-12-31,
+  which names the gap that stays); a row of anybody else counts against it whatever pull request it names.
 - (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
@@ -107,17 +108,17 @@ nobody's (module docstring, "Written by somebody else"). The hub's own acts for 
 its merge) write no row (`agent_hub.pulls.tasks`: only a device's operation and a title write one, a title's without a
 role), so they never count against it."""
 _BY_TASK: LiteralString = (
-    "(SELECT x.task_id, bool_or(x.role = 'created') AS created FROM hub.core_pull_task x"
-    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.role IN "
-    + WRITES
-    + " AND "
+    "(SELECT x.task_id, bool_or(x.role = 'created') AS created_any, bool_or(x.role = 'created' AND "
     + admins.creation_counts("x")
+    + ") AS created FROM hub.core_pull_task x WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.role IN "
+    + WRITES
     + " GROUP BY x.task_id) by"
 )
-"""The tasks that wrote to the core pull request `p`, once each, and whether one of its rows created it: one range of
-`core_pull_task_pull`. A creation or adoption of another incarnation of the repository under the same name is no row of
-it (`admins.creation_counts`, ADR-695 addendum of 2026-12-31, apart from the gaps it names): it neither makes the pull
-request such a person's nor takes it from them."""
+"""The tasks that wrote to the core pull request `p`, once each, whether one of its rows is a creation
+(`created_any`), and whether one is proven to be the creation of the present pull request (`created`,
+`admins.creation_counts`): one range of `core_pull_task_pull`. Every row stays a write of its task: a row of another
+incarnation of the repository under the same name, or one the hub cannot compare, still takes the pull request from
+such a person when its task is anybody else's, and gives it to nobody (ADR-695, addendum of 2026-12-31)."""
 _WROTE: LiteralString = "COALESCE(bool_and(" + _TASK + "), true)"
 """No task of anybody else wrote to it."""
 RESOLVE_WINDOW: LiteralString = "interval '2 days'"
@@ -171,13 +172,14 @@ CORE: LiteralString = (
     + ")"
 )
 """Whether the core pull request `p` (its row of `hub.core_pull`) is such a person's (module docstring, (a) and (b)):
-every task that wrote to it is such a person's, and a task created it or the author is such a person's account; the
-range of `_BY_TASK`, then the keys above; and its present head is proven to be such a person's (`HEAD_OWN`), probed only
-for a pull request the rows of `_BY_TASK` find to be such a person's (`AND` ends at the first false)."""
+every task that wrote to it is such a person's, and a task's creation is proven to be that of the present pull request
+or the author is such a person's account; the range of `_BY_TASK`, then the keys above; and its present head is proven
+to be such a person's (`HEAD_OWN`), probed only for a pull request the rows of `_BY_TASK` find to be such a person's
+(`AND` ends at the first false)."""
 ADMIN_OR_OWNER: LiteralString = (
     "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + admins.TASK
-    + ") FILTER (WHERE by.created) ELSE "
+    + ") FILTER (WHERE by.created_any) ELSE "
     + _ACCOUNT
     + " AND "
     + _WROTE
@@ -189,8 +191,10 @@ ADMIN_OR_OWNER: LiteralString = (
 )
 """`admins.CORE OR CORE` in one read of the writing rows, for the statements that only choose whom the hub may merge
 by itself (`hubdecide.BY_ADMIN`, `mergerules.FACT`, `reads`, `prflow.ready`): a task of such a person is always an
-admin's (a row counts only while its person is an admin), so with `created` rows it is `admins.CORE`, which a push of
-somebody else never changed, and without one it is (b). A member's pull request costs one range of `_BY_TASK`."""
+admin's (a row counts only while its person is an admin), so with a proven creation it is `admins.CORE` - every
+creation, proven or not, names an admin's task - which a push of somebody else never changed, and without one it is
+(b), where every task that wrote, a creating one too, must be such a person's. A member's pull request costs one range
+of `_BY_TASK`."""
 OUTSIDE: LiteralString = "false"
 """The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`): never (module
 docstring, "Outside the core repositories"). The hub keeps no record of the heads a branch had there
