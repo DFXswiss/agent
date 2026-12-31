@@ -109,6 +109,7 @@ export const OUTSIDE_HOLDS = [
   'not_admin',
   'person',
   'asked',
+  'opt_out',
   'no_checks',
   'base_moved',
   'base_unread',

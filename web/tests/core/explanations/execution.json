@@ -556,6 +556,7 @@
     "records.hold.reason.light_refused": "state",
     "records.hold.reason.no_checks": "state",
     "records.hold.reason.not_admin": "state",
+    "records.hold.reason.opt_out": "state",
     "records.hold.reason.out_of_scope": "state",
     "records.hold.reason.ready_refused": "state",
     "records.local_ci.failed": "state",
