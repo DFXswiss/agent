@@ -198,13 +198,14 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
     _each_call("no check run left", lambda: fetched(checkruns._LEFT, none))
 
     # behind the projector wait far more deliveries than the statement looks at, and the ledger names lost ones
-    [[sha]] = writer.execute("SELECT head_sha FROM hub.ci_head WHERE id = %s", (heads[0],)).fetchall()
-    lost = {"head": heads[0], "sha": sha, "app": display.app()[0], "name": NAMES[0], "since": now - cireports.SKEW}
-    lost |= cireports.whole(now)
+    lost = {
+        "head": heads[0], "app": display.app()[0], "name": NAMES[0], "since": now - cireports.SKEW,
+        "sha": writer.execute("SELECT head_sha FROM hub.ci_head WHERE id = %s", (heads[0],)).fetchall()[0][0],
+        **cireports.whole(now),
+    }  # fmt: skip
     assert [tuple(row) for row in fetched(checkruns._FIND, lost)] == [(None, False, now)]
-    found = plan(checkruns._FIND, lost)
-    for index in ("gh_check_run_head", "gh_delivery_gap_lost", "github_delivery_raw_pkey"):
-        assert index in found, found
+    used = plan(checkruns._FIND, lost)
+    assert all(key in used for key in ("gh_check_run_head", "gh_delivery_gap_lost", "github_delivery_raw_pkey")), used
     _each_call("the check run of an unanswered creation", lambda: fetched(checkruns._FIND, lost))
 
     counter = iter(range(REPORTS + 1, 10_000))
