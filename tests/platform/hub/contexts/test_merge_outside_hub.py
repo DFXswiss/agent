@@ -1038,9 +1038,11 @@ def test_a_guard_file_that_exists_or_does_not_read_or_judge_holds_the_head(
     assert marks(ops) == [(None, f"held:{reason}")]
 
 
-def test_without_the_guard_file_only_an_allowed_base_is_merged(ops: Ops) -> None:
-    other = "release/next"
-    ready(ops, guardless(base_listed=False, base_default=False), base=other, seen={**READ, "base_ref": other})
+@pytest.mark.parametrize(("other", "default"), [("release/next", BASE), ("trunk", "trunk")])
+def test_without_the_guard_file_only_an_allowed_base_is_merged(ops: Ops, other: str, default: str) -> None:
+    """Also the default branch of a repository without `develop`, whatever its name: it may be production."""
+    seen = {**READ, "base_ref": other, "default_branch": default}
+    ready(ops, guardless(base_listed=False, base_default=other == default), base=other, seen=seen)
     found, codes = judged(ops)
     assert (found.stage, found.verdict, codes[:1]) == ("feature", "blocked", ("base_not_allowed",))
     assert merged(ops) == {"base_not_allowed": 1}
