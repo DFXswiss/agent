@@ -118,9 +118,13 @@ What the platform does after a refusal (unchanged by this decision):
 ## Consequences for existing consumers
 
 - `agent_hub/sessions/taskstate.py` `refresh_task`: the booking of a task its agent reported done (`agent_done`) still runs when the task becomes `idle`; with an operation still running that is now the end of the operation, not the end of the turn.
-  No operation holds that booking for a person or for another task: nothing a session requests stays `accepted` or `executing` while it waits for one.
+  Which operations hold that booking, and for how long, follows from what their executors do.
   The work of `task.capture`, of the to-do operations and of a refused `task.complete` is done by the hub at the registration, and the device reports the end of such an operation at once (`agent_runner.operations.executors`), as it did for the retired `human.question`, `human.approval` and `person.request`.
-  An open question is therefore a `succeeded` operation and an open step a task of its own, and neither counts in the derivation; an operation whose device never reports its start expires after 30 minutes.
+  An open question is therefore a `succeeded` operation and an open step a task of its own, and neither counts in the derivation.
+  A `github.*` operation the device holds for the task owner's GitHub connection or access is not registered while it is held (`agent_runner.operations.pipeline`, `HOLD_S`), so the hub has no running operation for it.
+  Three kinds of operation stay `executing` while they wait for a person, each for a bounded time: a `mail.send` and a `telegram.send` held for the confirmation of the mailbox's owner or of the item's confirming user, and a `host.*` operation of the laptop bridge (Bounds names the times).
+  No operation waits for another task: `task.capture` captures its task at the registration and ends.
+  An operation whose device never reports its start expires after 30 minutes, and its expiry runs the booking as its end does (`agent_hub.operations.jobs`).
 - `agent_hub/tasks/completion.py` `agent_done`: unchanged; it books only an `idle` task, and a stopped task is not done because its record is `blocked`.
 - `agent_hub/contexts/watch.py` `_refresh_tasks`: unchanged; it derives the records of `idle` tasks again, and a task that works for an operation is derived when the operation ends.
 - `agent_hub/attention/derive.py` rule 5: a task that works only for a subagent on its way is `working/subagents`, one that works for an operation of a resting session `working/operation`.
@@ -144,6 +148,13 @@ What the platform does after a refusal (unchanged by this decision):
 - Both statements and the time a batch of ten holds the audit lock are measured at volume, with their plans checked (`tests/platform/hub/operations/test_task_state_timing.py`; the works `taskstate.lagging`, `taskstate.device_tasks` and `taskstate.settle_batch` of the list of the response times).
 - `GET /v1/tasks/{task}` gets one statement, the aggregate of `retry_at` over the sessions of the task by the index `session_task`, which also reads `main_stop` for the one main session of the task; a write of session transitions reads, per session that returns to `idle` without a reason, the newest deciding transition by the primary key from the newest.
 - An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends; the hub expires `accepted` operations only.
+- Three kinds of operation count as work although they wait for a person, since they stay `executing` meanwhile; each keeps its task `working` and so delays the booking of a task its agent reported done (`agent_done`) for at most the time of its hold, after which the operation ends and the booking runs at its end, so no booking is lost.
+  - `mail.send` with the mailbox setting `confirm`: the hub holds the send for the confirmation of the mailbox's owner for at most 900 seconds (`agent_hub.vault.hold.CONFIRM_SECONDS`, `agent_hub.mailboxes.writing`), and the device asks again every 5 seconds (`agent_runner.mail.executors._allowed`); declined or not decided in time, the operation fails.
+  - `telegram.send` with an account item whose sends wait for a confirming user: the same hold of at most 900 seconds (`agent_hub.vault.telegram`, `agent_runner.vaultuse.executors._telegram_account`).
+  - `host.*` (the laptop bridge of the task owner): at most 300 seconds for a bridge that is not connected, when the session asked to wait (`wait_seconds`, `agent_hub.hostbridge.service.MAX_WAIT_SECONDS`), 30 seconds for the bridge to take the request (`TAKE`), and at most 900 seconds for its answer (`ANSWER`), of which the owner's question on the laptop takes at most 185 seconds (`agent_platform.hostgate.CONFIRM_SECONDS` and its grace).
+  - Such a held operation is a wait and not work in the meanings of rule [E-106](../KONZEPT.md#e-106): it is one more case of an `executing` operation that waits, which the amendment below lists as an open deviation.
+    The code pull request of E-106, with its state model of every wait, settles it; taking single operation types out of the derivation here would build a second, partial rule beside that one, so this decision does not.
+- Other operations wait while `executing` for something that is no person, each bounded by the session's own `wait_seconds`: `github.get_checks` for checks (at most 1800 seconds) and `mail.find` for a mail (at most 300 seconds).
 
 ## Rollout
 

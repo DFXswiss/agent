@@ -10,6 +10,7 @@ from uuid import UUID
 
 from agent_hub.attention import jobs
 from agent_hub.crypto.encoding import format_time
+from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts.test_pr_links import TAG
@@ -80,6 +81,41 @@ def test_the_agent_books_its_task_at_the_end_of_its_turn(ops: Ops) -> None:
     assert _closes(ops, task) == [
         ("main_agent", session, None, {"by": "agent", "reason": "agent_done", "operation": operation})
     ]
+
+
+def test_an_operation_that_still_runs_holds_the_booking_until_it_ends(ops: Ops) -> None:
+    """ADR-4581: the turn ends while another operation of the session is `executing`, so the task works on and is not
+    booked; the end of that operation leaves the task resting, and the report of the ended turn books it then."""
+    task, session = ops.session()
+    other, _answer = ops.decide(session)
+    ops.step(other, "executing")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "working"
+    assert _closes(ops, task) == []
+    ops.finish(other)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+    assert [(row[0], row[1], row[3]["operation"]) for row in _closes(ops, task)] == [("main_agent", session, done)]
+
+
+def test_the_expiry_of_the_last_running_operation_books_the_task(ops: Ops) -> None:
+    """The same through the job `operations.expire`: an `accepted` operation its device never starts holds the booking
+    for the 30 minutes until it expires, and the job's own settling of the task books it (`jobs._expire`)."""
+    task, session = ops.session()
+    waiting, _answer = ops.decide(session)
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "working"
+    ops.hub.clock.advance(30 * 60 - 1)
+    assert operation_jobs.expire(ops.hub.app.state.hub) == 0
+    assert _task(ops, task)[0] == "working"
+    ops.hub.clock.advance(1)
+    assert operation_jobs.expire(ops.hub.app.state.hub) == 1
+    assert ops.state(waiting) == "expired"
+    assert _task(ops, task) == ("closed", "completed", "agent")
+    assert [row[3]["reason"] for row in _closes(ops, task)] == ["agent_done"]
 
 
 def test_an_open_pull_request_keeps_the_task_open(ops: Ops) -> None:
