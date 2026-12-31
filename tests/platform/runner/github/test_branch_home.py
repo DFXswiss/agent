@@ -261,7 +261,7 @@ def test_a_writer_whose_key_is_on_its_way_holds_the_operation(
             await r.ok.pipeline.process(op.id)
             op = await r.ok.op(op.id)
             assert op.state == "succeeded", op.answer
-            assert "fork" not in op.result
+            assert "fork" not in (op.result or {})
             assert acted(op) == company
         else:
             assert ok(op, "github.create_branch")["fork"] == FORK

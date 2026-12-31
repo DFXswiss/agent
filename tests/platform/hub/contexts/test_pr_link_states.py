@@ -380,9 +380,9 @@ def test_the_pass_after_a_request_that_stored_the_mark_sends_its_frame(
     assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [True if kept else None]
 
     def forks() -> list[Any]:
-        found = [entry.data["tag"] for entry in published.items() if entry.frame == watch.FRAME and "fork" in entry.data]
+        sent = [entry.data for entry in published.items() if entry.frame == watch.FRAME]
         published.clear()
-        return found
+        return [data["tag"] for data in sent if "fork" in data]
 
     assert forks() == []
     link_pass(checkpoints)

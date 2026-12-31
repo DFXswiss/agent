@@ -609,7 +609,13 @@ def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[s
 
 
 async def _unanswered(
-    context: Any, book: OrgBook, found: Identity, session: Any, user: str, unopened: CredentialUnavailable | HubRefusal
+    context: Any,
+    book: OrgBook,
+    found: Identity,
+    *,
+    session: Any,
+    user: str,
+    unopened: CredentialUnavailable | HubRefusal,
 ) -> Exception | None:
     """The failure of the moment behind a record that did not open (`keyed`, `missed`): the hub could not answer, or the
     credential key of a record the task owner may act with is still on its way to this device (`cache.eligible`; to any
@@ -662,7 +668,7 @@ async def keyed(
                 copy = body.get("source") == "operator"
         except (CredentialUnavailable, HubRefusal) as unopened:
             if missed is not None:
-                failure = await _unanswered(context, book, found, session, user, unopened)
+                failure = await _unanswered(context, book, found, session=session, user=user, unopened=unopened)
                 missed += [] if failure is None else [failure]
             continue
         if named is None or not key or copy:
@@ -827,8 +833,9 @@ def _acting_as(operation: Any, found: Keyed) -> Resolved:
 async def other_writer(request: PrecheckRequest, repo: str) -> Keyed | None:
     """The record that would act in place of the identity of the running pre-check because it writes `repo` itself
     (`keyed_writer`, as `_writer` takes it), None when no other one does (`branch_home.writes_here`). None sends the
-    branch to a fork for good, so a failure of the moment is none (`sure`): a hub that cannot be reached or cannot answer
-    is `upstream_error` as in the resolution, and a record whose key is on its way holds the operation (`KEY_LATE`)."""
+    branch to a fork for good, so a failure of the moment is none (`sure`): a hub that cannot be reached or cannot
+    answer is `upstream_error` as in the resolution, and a record whose key is on its way holds the operation
+    (`KEY_LATE`)."""
     context, operation, session = request.context, request.operation, request.session
     skip = current().identity_id
     try:
