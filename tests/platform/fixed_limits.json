@@ -2203,6 +2203,7 @@
    "REPORT_MAX": "page"
   },
   "src/agent_runner/billing/meter.py": {
+   "MAX_ITEMS": "page",
    "MAX_ITEM_MS": "time"
   },
   "src/agent_runner/catchup/plan.py": {
