@@ -355,6 +355,23 @@ Section 3 therefore changes in three points:
 
 A pull request whose head is on the task's own branch of the identity's fork is prepared, committed and pushed in the fork as before.
 
+## Addendum (2026-12-31): the repository before a fork
+
+A pull request from a fork gets no light checks from the hub, so its heavy runs stay refused and the hub does not merge it.
+The step of the addendum of 2026-12-02 looks for an identity that writes the repository only when the human's primary record does not sign.
+A primary record that signs and may only read the repository therefore wrote through its fork (HOT-33), although another identity of H could write the repository itself.
+
+For `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` section 3 therefore changes as point 1 of the addendum of 2026-12-24 did for a prepared merge:
+
+1. When the resolved identity is H's own primary one or the operator's account and may only read the repository, the runner takes the identity of the FIX-03 step that writes the repository itself.
+2. An explicit choice or a default is never replaced: where such an identity exists, the operation is refused `repo_read_only`, and the message names it as the `github_identity` to pass.
+3. Where none exists, the way through the fork stays, and the result says what will not run for the branch.
+4. A branch the task already has in its fork stays there ([decisions/HOT-33.md](../decisions/HOT-33.md), point 12).
+5. Points 1 and 2 also hold when `github.update_pull_request` or the state change of `github.update_issue` changes a pull request that identity opened ([decisions/HOT-33.md](../decisions/HOT-33.md), point 15).
+
+Who instructs the task plays no part: H is the task owner (ADR-636).
+No identity acts here that H could not have named.
+
 ## Change note (2026-12-04, rule E-58): the hub serves what a task may choose
 
 Which identities a task of a workgroup may choose (section 2's task choice, ADR-113's enablement and private

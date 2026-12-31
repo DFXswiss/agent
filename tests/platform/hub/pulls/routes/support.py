@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.pulls.decisions import JUDGE, judge
 from tests.platform.hub.seeding import storing
 
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 64
@@ -82,6 +83,12 @@ class Seed:
         columns = ", ".join(row)
         values = ", ".join(f"%({name})s" for name in row)
         self.run(f"INSERT INTO hub.{table} ({columns}) VALUES ({values})", row)
+
+    def judge(self, repo: str | None = None, number: int | None = None, **values: Any) -> None:
+        """The stored merge decision of the pull requests (`tests.platform.hub.pulls.decisions`), or of those of
+        `repo` and `number`."""
+        with storing(self.pool) as connection:
+            connection.execute(JUDGE, judge(self.now, repo=repo, number=number, **values))
 
     def child(self, task: str, wg: str, owner: str, state: str) -> None:
         """A subagent session of `task` below its main session, newer than it."""

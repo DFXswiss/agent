@@ -10,6 +10,7 @@ real intervals and without a build in between, as while the reader has no budget
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -22,12 +23,14 @@ import pytest
 from agent_hub import features
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import checks
+from agent_hub.coordinator import noted
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import dispatch, jobs, runs, start, store
+from agent_hub.prflow.assessors import Assessor
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.live import Write, WriteRefused
-from agent_hub.prflow.plan import LIMITED_TRIES, TRIES
+from agent_hub.prflow.plan import LIMITED_TRIES, TRIES, Assessment
 from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
@@ -1061,10 +1064,65 @@ def test_a_start_that_brought_no_run_is_recovered_once_where_retries_are_a_perso
     _passes(hub_pool, now, monkeypatch, dispatcher, first=1230, last=2400)  # past the wait for the recovery
     assert "ci_lost" not in _asked(owner, scene)
     _built(owner, scene, again + proof)
+    # the coordinator's step is woken once, when another connection can read the question already: after the commit
+    told: list[int] = []
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(noted, "wake", lambda *_, **__: told.append(_asked(owner, scene).count("ci_lost")))
     _passes(hub_pool, now, monkeypatch, dispatcher, first=2430, last=4200)
+    assert (told, noted.NOTED.take()) == ([1], ({(scene.repo, NUMBER)}, set()))
     assert _asked(owner, scene).count("ci_lost") == 1
     assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}
     assert len(dispatcher.writes) == 1
+
+
+class Between:
+    """An assessor after whose answer `change` runs once, before the start chooses its workflows."""
+
+    def __init__(self, plain: Assessor, change: list[Callable[[], None]]) -> None:
+        self.plain = plain
+        self.change = change
+
+    def assess(self, connection: Any, pull: store.Pull) -> Assessment | None:
+        found = self.plain.assess(connection, pull)
+        if self.change:
+            self.change.pop()()
+        return found
+
+
+def test_a_recovery_sends_nothing_when_its_missing_workflow_appears_while_it_is_judged(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recovery is judged on facts that name one of two workflows without a run, and a build that found its run is
+    kept before the start reads which ones ran. Red before: those facts name none missing, so it started both again."""
+    now, other = datetime.now(UTC), ".github/workflows/other.yml"
+    proof = runs.KNOWN_AFTER
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(WriteRefused("github_502"))
+    _one_of_two(owner, scene, LIGHT[0], other)
+    _built(owner, scene, now + timedelta(seconds=1))
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=900) == {}
+    _built(owner, scene, now + proof)
+
+    def appears() -> None:
+        ran = {"missing": [], "running": [LIGHT[0]], "read": True, "ran": [other, LIGHT[0]]}
+        more = {checks.LIFECYCLE_OPEN: ran, "light_missing": False, "checks": "pending"}
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)
+        )
+        _built(owner, scene, now + proof + timedelta(seconds=1))
+
+    change, deciding = [appears], dispatch._deciding
+    monkeypatch.setattr(dispatch, "_deciding", lambda row: Between(deciding(row), change))
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=1050, last=1200) == {}
+    assert (change, dispatcher.writes) == ([], [])  # the facts changed during the check, and nothing was sent
+    ended = owner.execute(
+        "SELECT r.outcome FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.key = i.key"
+        " WHERE i.repo_id = %s AND i.kind = 'ci_recover'",
+        (scene.repo,),
+    ).fetchall()
+    assert [row[0] for row in ended] == ["stale"]  # the next pass judged it on the new facts
 
 
 @pytest.mark.parametrize("repo", [AGENT, APP])

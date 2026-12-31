@@ -36,14 +36,15 @@ from .store import Pull
 
 ORIGIN = requests.COORDINATOR
 _WORKGROUP = (
-    f"SELECT l.wg_id FROM {requests.OPEN_LINK.format(repo='%s', number='%s')} ORDER BY ct.at DESC, ct.id DESC LIMIT 1"
+    f"SELECT l.wg_id FROM {requests.OPEN_LINK.format(repo='%(repo)s', number='%(number)s')}"
+    " ORDER BY ct.at DESC, ct.id DESC LIMIT 1"
 )
 """The workgroup of the newest involvement of a link auto-merge would still take: a closed task orders no merge, and
 neither does a task that only read the pull request, which holds no link of it."""
 
 
 def workgroup(connection: Any, pull: Pull) -> UUID | None:
-    row = connection.execute(_WORKGROUP, (pull.repo_id, pull.view.number)).fetchone()
+    row = connection.execute(_WORKGROUP, {"repo": pull.repo_id, "number": pull.view.number}).fetchone()
     return None if row is None else cast(UUID, row[0])
 
 
