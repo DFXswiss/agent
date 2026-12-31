@@ -534,8 +534,8 @@ def restored_line(restored: Restored, *, where: str, stale: bool, failover: Fail
     `golden` (the session's VM was switched to a newer golden, ADR-093) or `other_device`; `failover` gives the
     variant after a device failure (ADR-087 sections 3.5 and 3.7: another device, or this one after its restart;
     nothing was waited for, so it is never `stale`), which also names the other cause of such an entry, a runner below
-    the minimum version (`agent_hub.failover.device_state`; the entry does not tell them apart); a failover with `cut` the variant after a turn cut for a move
-    (ADR-631 section 6 step 4: its final checkpoint was waited for)."""
+    the minimum version (`agent_hub.failover.device_state`; the entry does not tell them apart); a failover with `cut`
+    the variant after a turn cut for a move (ADR-631 section 6 step 4: its final checkpoint was waited for)."""
     if failover is not None and failover.cut:
         moved = (
             "on a VM of another device because the device it ran on had no room for its work VM"

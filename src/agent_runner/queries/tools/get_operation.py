@@ -4,10 +4,10 @@ final, else after `wait_seconds` (default 0) with `status:"pending"`. An operati
 know - an earlier session of the task requested it on another device - is answered from the hub, and so is the end of
 one it still holds as running when the hub may have ended it (`queries.elsewhere`, ADR-4685). An operation of another
 task, or one neither knows, is `not_found` - also of a task of another readable workgroup (ADR-089 section 3:
-parameters and results stay with the session's own task). Workgroup level. A guest before HOT-33 or ADR-390 gets the answer in
-the form its contracts allow (`guest_features.answer_for`). A `pending` answer to a main session about its own
-operation carries `wake` (`pings.note`, `_woken`): it gets a prompt when the operation is final, so it need not ask
-again.
+parameters and results stay with the session's own task). Workgroup level. A guest before HOT-33 or ADR-390 gets the
+answer in the form its contracts allow (`guest_features.answer_for`). A `pending` answer to a main session about its
+own operation carries `wake` (`pings.note`, `_woken`): it gets a prompt when the operation is final, so it need not
+ask again.
 """
 
 from __future__ import annotations

@@ -16,8 +16,8 @@ tasks without one, the sessions of `WOKEN` of them on the device and being woken
 sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over.
 
 Both statements start from the running operations (the partial index `operation_task_running`), the read of a device
-also from the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub, and the read of a device with a history never walks the sessions the device ever
-had (`session_device`).
+also from the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
+and the read of a device with a history never walks the sessions the device ever had (`session_device`).
 
 The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
 them (history, not writes of the hub), as `tests/platform/hub/sessions/test_task_works_timing.py` seeds its rows."""
