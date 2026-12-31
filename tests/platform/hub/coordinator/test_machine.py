@@ -215,6 +215,45 @@ def test_a_state_nobody_can_read_goes_on_as_the_wait_for_a_review_that_may_run()
     assert step(facts(open=False), found).step == "closed"
 
 
+def test_a_closing_job_no_session_got_comes_again_after_a_state_nobody_can_read() -> None:
+    """`machine.rebuilt` drops the job, so the head must not count as closed: red before, it became `done` and nobody
+    was told to close it. A job a session got closes the head, and an undelivered job of another kind changes nothing
+    of it."""
+    reviewed = facts(review1=clean(1), review2=clean(2), ci="success")
+    closing = step(reviewed, State())
+    assert closing.order is not None
+    assert (closing.order.kind, closing.closed_head) == (machine.CLOSING, True)
+
+    def rebuilt(state: State) -> State:
+        value = {key: item for key, item in state.json(NOW).items() if key != "since"}
+        return machine.rebuilt(value, reviewed, NOW)
+
+    lost = rebuilt(closing)
+    assert (lost.order, lost.closed_head) == (None, False)
+    again = step(reviewed, lost)
+    assert again.order is not None
+    assert (again.order.kind, again.closed_head) == (machine.CLOSING, True)
+    assert rebuilt(delivered(closing)).closed_head
+    asked = replace(closing, order=replace(closing.order, kind=machine.ASK, reason=machine.NOT_MERGED))
+    assert rebuilt(asked).closed_head
+
+
+def test_a_closing_job_that_comes_again_gives_the_hub_no_second_closing_comment() -> None:
+    """The hub's own writes of the head are taken over with the rebuilt state (`machine._REBUILT_OF_HEAD`); where they
+    do not read, the closing job of the hub's own comment does not come again."""
+    reviewed = facts(review1=clean(1), review2=clean(2), ci="success", hub_writes=True)
+    closing = step(reviewed, State())
+    [write] = closing.writes
+    value = {key: item for key, item in closing.json(NOW).items() if key != "since"}
+    again = step(reviewed, machine.rebuilt(value, reviewed, NOW))
+    assert again.order is not None
+    assert (again.order.kind, again.order.hub, again.writes) == (machine.CLOSING, True, (write,))
+    unread = machine.rebuilt({**value, "writes": "no list of writes"}, reviewed, NOW)
+    assert (unread.closed_head, unread.writes) == (True, ())
+    other = machine.rebuilt(value, facts(head=OTHER), NOW)
+    assert (other.closed_head, other.writes) == (False, ())
+
+
 def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
     """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
     `DELIVERY_BOUND`; then a review comment of its run posted after the job counts as its delivery, else it is
