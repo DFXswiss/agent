@@ -70,6 +70,9 @@ BIG = (
 )
 
 
+NAMED_BIG = "SELECT count(*) FROM hub.covered_repo WHERE full_name LIKE 'second-org/big-%%' AND github_id IS NOT NULL"
+
+
 def big_body(ident: int) -> bytes:
     """A stored body of exactly `repos.BODY_MAX` bytes that names GitHub's ID `ident` of its repository."""
     frame = json.dumps({"repository": {"id": ident}, "pad": ""}).encode()
@@ -160,14 +163,12 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
     full.reach(HOME, *(f"second-org/app-{number}" for number in range(REPOS, 2 * REPOS)))
     assert full.pass_(60) == 2 * REPOS
     # the pass read the same bodies for the names no installation reaches
-    named_big = "full_name LIKE 'second-org/big-%%' AND github_id IS NOT NULL"
-    assert full.one(f"SELECT count(*) FROM hub.covered_repo WHERE {named_big}") == (repos.READ,)
+    assert full.one(NAMED_BIG) == (repos.READ,)
 
     kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
     assert len(kept) > 15
-    print("\nper statement, the slowest run in ms:")
-    for item in kept:
-        print(f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}")
+    lines = [f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}" for item in kept]
+    print("\nper statement, the slowest run in ms:\n" + "\n".join(lines))
 
 
 @pytest.mark.parametrize("name", ["DUE", "MARK_HEAD", "OPEN"])
