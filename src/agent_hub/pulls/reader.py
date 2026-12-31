@@ -502,15 +502,13 @@ class Reader:
                     or _differs(stored.get(listed.number), listed, counting_base, models, records=records)
                     or self._superseded(Key.pull(repo.id, listed.number), stored.get(listed.number))
                 ):
-                    queued.add(Key.pull(repo.id, listed.number))
-                    self._order(Key.pull(repo.id, listed.number))
+                    self._order(Key.pull(repo.id, listed.number), queued)
             if page.cursor is None:
                 break
             cursor = page.cursor
         for number, row in stored.items():
             if row.state == "open" and number not in seen:
-                queued.add(Key.pull(repo.id, number))
-                self._order(Key.pull(repo.id, number))
+                self._order(Key.pull(repo.id, number), queued)
         self._forget_ended(repo.id, seen)
         # every page is answered: complete now, or once every pull request queued here is written (`_written`)
         if queued:
@@ -519,8 +517,9 @@ class Reader:
             self._complete(context, repo, now)
         return changed
 
-    def _order(self, key: Key) -> None:
-        """Queue the read of a pull request the reconciliation found."""
+    def _order(self, key: Key, queued: set[Key]) -> None:
+        """Queue the read of a pull request the reconciliation found and note it in its `queued`."""
+        queued.add(key)
         if not self.queue.enqueue(key, "reconcile", delay=self.found_wait):
             self.superseding.pop(key, None)  # the queue is full: the next reconciliation orders it again
 
