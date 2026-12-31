@@ -4,9 +4,9 @@
 
 Every function writes in the transaction of its caller. **Locks:** what a device reports locks the row of its own job
 and nothing of the run, so the reports of one run never wait for each other; the job of the hub alone moves a run on
-(`settle`). Only `stop` and `overtaken` lock more than one job and wait for one: a report and each step of the watcher hold a single
-job, and `place`, `give_up` and `settle` skip a row another transaction holds, so no two wait for each other in a
-circle. `start` holds the lock of the repository, so two starts at the same time give one run.
+(`settle`). Only `stop` and `overtaken` lock more than one job and wait for one: a report and each step of the watcher
+hold a single job, and `place`, `give_up` and `settle` skip a row another transaction holds, so no two wait for each
+other in a circle. `start` holds the lock of the repository, so two starts at the same time give one run.
 
 A report names its job, the device and the placement (`Placement`, the number `place` gave). One that does not fit - of
 an ended run, of another device, of a placement before the current one, also on the same device - changes nothing: it is
@@ -205,9 +205,9 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
 
 
 def overtaken(connection: Connection, repo_id: UUID, run_id: UUID, now: datetime) -> list[UUID] | None:
-    """End a run that renews a few rows (`agent_hub.measuring.renewal`) for the run of the night, which its caller starts
-    in the same transaction; the devices that hold a VM of it, as `stop` names them. None, and nothing done, for any
-    other run, for one that has ended and for one whose pull request the hub writes."""
+    """End a run that renews a few rows (`agent_hub.measuring.renewal`) for the run of the night, which the caller
+    starts in the same transaction; the devices that hold a VM of it, as `stop` names them. None, and nothing done, for
+    any other run, for one that has ended and for one whose pull request the hub writes."""
     lock(connection, repo_id)
     found = connection.execute(
         "SELECT 1 FROM hub.measuring_run WHERE id = %s AND ended_at IS NULL AND state <> %s AND night IS NULL"

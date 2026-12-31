@@ -270,11 +270,11 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
 
 For a row that ends at each hour of a day this gives, with the time in Zurich (`test_a_row_that_expires_at_any_hour_of_a_day_gets_its_run`):
 
-| Lead time | The row ends between 02:00 and 05:00 | It ends at another hour |
+| Lead time | The row ends from 02:00 to 05:00 | It ends at another hour |
 |---|---|---|
 | 4 hours | a run of its own 4 hours before, at night | a run of its own 4 hours before; one that would begin in the window of the night waits for the night's run |
 | 24 hours | it enters the lead time in the window of the night, and that night's run renews it | a run of its own 24 hours before |
-| 48 hours | as with 24 hours, two days before | from 14:00 to 02:00 it is left to the coming night, which begins at least 36 hours before the end; else a run of its own 48 hours before |
+| 48 hours | as with 24 hours, two days before | from 14:00 to 02:00 it is left to the coming night, else a run of its own 48 hours before |
 
 A row can still turn develop red by its age:
 

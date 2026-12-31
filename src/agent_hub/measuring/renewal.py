@@ -192,7 +192,9 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
         if not due:
             continue
         held = publish.carried(connection, org_id, repo.id, due, since=fresh, merged=now - TAKEN_OVER)
-        rows = {row: (due[row], 0, MERGE, number) for row, number in held.items() if number is not None}
+        rows: dict[publish.Entry, tuple[datetime, int, str, int | None]] = {
+            row: (due[row], 0, MERGE, number) for row, number in held.items() if number is not None
+        }
         for row, one in tried(connection, org_id, repo.id, lead, now).items():
             if one.spent and one.ended_at is not None and row not in held:
                 rows[row] = (one.due_at, one.tries, one.reason, one.number if one.pull == "open" else None)

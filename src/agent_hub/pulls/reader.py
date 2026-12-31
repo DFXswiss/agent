@@ -741,8 +741,8 @@ class Reader:
 
     async def read_lists(self, context: Any, repo: store.Repo, wanted: tuple[lists.Wanted, ...]) -> bool:
         """Read the content of the files `wanted` with one query and write their rows; False when GitHub did not answer
-        the repository (its next reconciliation keeps that read error). A new list of develop stores the rows that need a
-        person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
+        the repository (its next reconciliation keeps that read error). A new list of develop stores the rows that need
+        a person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
         from agent_hub.dfx_app.results import BASE  # noqa: PLC0415 - the measuring runs import the pulls area
         from agent_hub.measuring import renewal  # noqa: PLC0415 - the same
 

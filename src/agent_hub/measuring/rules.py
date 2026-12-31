@@ -27,8 +27,8 @@ MAX_LOSSES = 2
 NOTHING_MEASURED = "nothing_measured"
 """The reason of a run without a single result: it opens no pull request."""
 NIGHT_BEGAN = "night_began"
-"""The reason of a renewal that had not ended when the window of the night closed: the night's run measures its rows with
-all the others (`agent_hub.measuring.night`)."""
+"""The reason of a renewal the night took over from, because it still ran at `night.LAST`: the night's run measures its
+rows with all the others (`agent_hub.measuring.night`)."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
 DEFAULT_MAXIMUM = 500
