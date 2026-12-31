@@ -13,7 +13,7 @@ from agent_hub.jobs import Job, runner
 from tests.platform.hub.dfx_app.support import INSTALLATION
 from tests.platform.trial import disturbances, figures, invariants
 from tests.platform.trial.actors import Plan, Work
-from tests.platform.trial.clock import VirtualClock
+from tests.platform.trial.clock import START, VirtualClock
 from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import BOT, DEFAULT, REPO, GitHub, Repo, UnknownRoute
 
@@ -125,6 +125,18 @@ def test_a_job_runs_at_its_interval_and_at_once_when_woken() -> None:
     driver.stop_jobs()
     assert ran == [10.0, 50.0, 50.05, 150.05, 250.05]
     assert not runner.wake("trial.job")
+
+
+def test_the_clock_tells_each_new_time_once() -> None:
+    """Red before: the database kept the real time, so the hub took each fact of the trial as weeks old."""
+    clock = VirtualClock()
+    told: list[float] = []
+    clock.moved = lambda now: told.append((now - START).total_seconds())
+    clock.move_to(5)
+    clock.move_to(5)
+    clock.move_to(3)
+    clock.advance(2)
+    assert told == [5.0, 7.0]
 
 
 def test_a_failure_is_kept_and_the_trial_goes_on() -> None:

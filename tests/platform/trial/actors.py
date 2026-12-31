@@ -32,7 +32,10 @@ from agent_hub.profiles.model import BUILTIN
 from agent_hub.pulls.queue import QUEUE, Key
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.contexts.support import INVOLVED
+from tests.platform.hub.operations.support import tag
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.outbox.support import item
 from tests.platform.hub.seeding import seeding
 from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import DEFAULT, REPO, GitHub, Pull, Repo, Run
@@ -234,7 +237,8 @@ class Crew:
                 work = Work(f"t{index + 1}p{place + 1}", task.id, plan)
                 task.works.append(work)
                 self.planned.append(work)
-            self.driver.after(self.draw(task.id_key, (5, 60)), "publish", partial(self.publish, task, 0))
+            # after the first passes of the jobs: a hub in use has long listed the repository
+            self.driver.after(self.draw(task.id_key, (180, 300)), "publish", partial(self.publish, task, 0))
         for place, device in enumerate(self.devices):
             self.driver.every(self.times.heartbeat, "heartbeat", partial(self.heartbeat, device))
             first = 5 + place * self.times.poll / 2
@@ -284,11 +288,47 @@ class Crew:
         work.number, work.published = pull.number, self.driver.clock.elapsed()
         self.works[pull.number] = work
         self.note(work, f"published #{pull.number}")
+        self._created(session, pull.number)
         if place + 1 < len(task.works):
             again = self.draw(f"{task.id_key}/publish", self.times.publish)
             self.driver.after(again, "publish", lambda: self.publish(task, place + 1))
         else:
             self.driver.after(self.draw(task.id_key, self.times.turn), "turn", lambda: self.finished(session))
+
+    def _created(self, session: Session, number: int) -> None:
+        """The device's report of the creation: the operation `github.create_pull_request` with its end, then who took
+        part, which tells the hub whose task published the pull request (`agent_hub.contexts.involvement`)."""
+        device, ops = session.device, self.process.ops
+        body = ops.request(session.id, "github.create_pull_request", device=device)
+        operation = body["operation_id"]
+        self._post(device, "/v1/device/operations", body)
+        seq = ops.outbox.position(device) + 1
+        event = ops.scene.wg_event(device, "operation.result", ref=operation)
+        step = {"operation_id": operation, "at": ops.outbox.now()}
+        done = {**step, "state": "succeeded", "result_event_id": event["header"]["id"]}
+        items = [
+            item(seq, "operation_transition", {**step, "state": "executing"}),
+            ops.outbox.event(seq + 1, event),
+            item(seq + 2, "operation_transition", done),
+        ]
+        self._post(device, "/v1/device/outbox", {"items": items})
+        involved = {
+            "session_id": session.id,
+            "operation_id": operation,
+            "epoch": 1,
+            "tag": tag(f"pull-{number}"),
+            "role": "created",
+            "sealed": INVOLVED,
+            "pull": {"repo": REPO, "number": number},
+        }
+        self._post(device, "/v1/device/pr-involvement", involved)
+
+    def _post(self, device: Actor, path: str, body: Mapping[str, Any]) -> None:
+        client = self.process.fleet.client(device)
+        answer = self._timed(f"POST {path}", lambda: client.post(path, json=body))
+        found = [one for one in answer.json().get("results", ()) if one["status"] != "ok"]
+        if answer.status_code != 200 or found:
+            self.refused[f"{path} {answer.status_code} {found or answer.text[:200]}"] += 1
 
     def _change(self, work: Work) -> dict[str, str | None]:
         """The next text of the files a pull request changes."""
@@ -335,11 +375,11 @@ class Crew:
         if answer.status_code != 200:
             self.refused[f"notices {answer.status_code}"] += 1
             return
-        for item in answer.json()["notices"]:
-            if item["kind"] == "coordinator":
-                self.take(device, item)
+        for notice in answer.json()["notices"]:
+            if notice["kind"] == "coordinator":
+                self.take(device, notice)
             else:
-                self.other_notices[item["kind"]] += 1
+                self.other_notices[notice["kind"]] += 1
 
     def _new_sessions(self, device: Actor) -> None:
         """The main sessions the hub started on the device since: each starts and begins to work."""
@@ -378,21 +418,21 @@ class Crew:
             self.process.desk.transition(session.id, "idle", device=session.device)
             session.state = "idle"
 
-    def take(self, device: Actor, item: Mapping[str, Any]) -> None:
+    def take(self, device: Actor, notice: Mapping[str, Any]) -> None:
         """A prompt of the coordinator: reported as delivered, then each of its jobs is done."""
-        session = self.sessions.get(item["session_id"])
+        session = self.sessions.get(notice["session_id"])
         if session is None or session.state not in ("working", "idle"):
             self.refused["no such session"] += 1
             return
-        orders = self._orders(session.task, set(item["covers"]))
+        orders = self._orders(session.task, set(notice["covers"]))
         body = {
-            "kind": item["kind"],
+            "kind": notice["kind"],
             "outcome": "delivered",
             "session_id": session.id,
-            "covers": item["covers"],
+            "covers": notice["covers"],
         }
         client = self.process.fleet.client(device)
-        path = f"/v1/device/notices/{item['id']}"
+        path = f"/v1/device/notices/{notice['id']}"
         answer = self._timed("POST /v1/device/notices/{id}", lambda: client.post(path, json=body))
         if answer.status_code != 200:
             self.refused[f"delivery {answer.status_code}"] += 1
@@ -638,7 +678,7 @@ def reason_of(state: machine.State | None, work: Work) -> str | None:
             return f"work: {kind}"
     if state is None:
         return None
-    if state.order is not None:
-        return f"job: {state.order.kind}" + (" (undelivered)" if state.order.delivered_at is None else "")
-    named = state.wait_reason or state.start_reason
+    order, named = state.order, state.wait_reason or state.start_reason
+    if order is not None and (order.delivered_at is None or named is None):
+        return f"job: {order.kind}" + (" (undelivered)" if order.delivered_at is None else "")
     return None if named is None else f"wait: {named}"

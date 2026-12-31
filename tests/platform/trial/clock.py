@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 START = datetime(2026, 11, 23, 8, 0, tzinfo=UTC)
@@ -17,10 +18,18 @@ class VirtualClock:
         self._start = start
         self._now = start
         self._lock = threading.Lock()
+        self.moved: Callable[[datetime], None] | None = None
+        """Told each new time: the database of a trial answers it as `now()` (`process.DATABASE_CLOCK`)."""
 
     def __call__(self) -> datetime:
         with self._lock:
             return self._now
+
+    def _tell(self, before: datetime) -> datetime:
+        now = self()
+        if self.moved is not None and now != before:
+            self.moved(now)
+        return now
 
     @property
     def now(self) -> datetime:
@@ -30,13 +39,16 @@ class VirtualClock:
         if seconds < 0:
             raise ValueError("the clock never goes back")
         with self._lock:
+            before = self._now
             self._now += timedelta(seconds=seconds)
-            return self._now
+        return self._tell(before)
 
     def move_to(self, elapsed: float) -> None:
         """Set the clock to `elapsed` seconds after its start; an earlier time leaves it."""
         with self._lock:
-            self._now = max(self._now, self._start + timedelta(seconds=elapsed))
+            before = self._now
+            self._now = max(before, self._start + timedelta(seconds=elapsed))
+        self._tell(before)
 
     def elapsed(self) -> float:
         """The seconds since the start."""

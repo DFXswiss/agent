@@ -94,6 +94,7 @@ def _open(crew: Crew, process: HubProcess) -> dict[str, Any]:
         pull = process.rows("SELECT row_to_json(p) FROM hub.core_pull p WHERE number = %s", work.number)
         facts = process.rows("SELECT row_to_json(f) FROM hub.core_pull_facts f WHERE number = %s", work.number)
         found[work.name] = {
+            "hold": process.hold(work.task, work.number),
             "state": None if state is None else state.json(crew.driver.clock()),
             "pull": pull[0][0] if pull else None,
             "facts": facts[0][0] if facts else None,

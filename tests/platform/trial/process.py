@@ -22,19 +22,20 @@ import uuid
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from psycopg import sql
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access, github_echo, signals
 from agent_hub.automerge import hubdecide, hubfacts, selfmerge
 from agent_hub.config import load_config
-from agent_hub.coordinator import texts
-from agent_hub.db.pool import open_pool
+from agent_hub.coordinator import finish, texts
+from agent_hub.db import pool as db_pool
 from agent_hub.device import signals as device_signals
 from agent_hub.device import state as device_state
 from agent_hub.dfx_app import DfxAppDelivery, shared
@@ -56,6 +57,7 @@ from agent_hub.pulls import skips, told
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.stream import publish
+from tests.platform.hub.automerge.test_executor_handover import kept
 from tests.platform.hub.conftest import (
     HubHarness,
     copy_template,
@@ -64,6 +66,7 @@ from tests.platform.hub.conftest import (
     own_database,
     start_hub,
 )
+from tests.platform.hub.contexts.support import merge_account
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.dfx_app.support import ACCOUNT_ID, INSTALLATION
@@ -119,6 +122,19 @@ MEMORY = (
 )
 """The lists and mappings in which modules of these areas keep a place or a time between two passes: a new process has
 them as the module makes them."""
+
+
+DATABASE_CLOCK = """
+CREATE SCHEMA trial;
+CREATE UNLOGGED TABLE trial.moment (at timestamptz NOT NULL);
+INSERT INTO trial.moment VALUES ({start});
+CREATE FUNCTION trial.now() RETURNS timestamptz LANGUAGE sql STABLE AS 'SELECT at FROM trial.moment';
+GRANT USAGE ON SCHEMA trial TO {writer};
+GRANT SELECT, UPDATE ON trial.moment TO {writer};
+"""
+"""`now()` of the hub's statements in virtual time: some judge the age of what the hub stored by the database's clock
+(`agent_hub.prflow.facts`), and against the real time every kept fact of a trial would be weeks old. The connections of
+the pool find this function first (`_patched`)."""
 
 
 class NoNetwork(AssertionError):
@@ -211,8 +227,12 @@ class HubProcess:
         self._ends.append(lambda: database.__exit__(None, None, None))
         copy_template(found, migrated_template(found.admin_params))
         self.database = found
+        with found.admin() as admin:
+            names = {"start": sql.Literal(self.clock()), "writer": sql.Identifier(found.writer_role)}
+            admin.execute(sql.SQL(DATABASE_CLOCK).format(**names))
+        self.clock.moved = lambda now: self.execute("UPDATE trial.moment SET at = %s", now)
         self.config = load_config(hub_environ(found, AGENT_HUB_PUBLIC_URL=ORIGIN))
-        self.pool = open_pool(parse_connection_string(found.writer_url), min_size=2, max_size=12)
+        self.pool = db_pool.open_pool(parse_connection_string(found.writer_url), min_size=2, max_size=12)
         self._ends.append(self.pool.close)
         self._start()  # the first hub knows no core organization: the scene makes it
         self._scene()
@@ -226,6 +246,7 @@ class HubProcess:
         self.driver.stop_jobs()
         self._stop()
         shared.configure(None)
+        self.clock.moved = None
         for end in reversed(self._ends):
             end()
         self._patch.undo()
@@ -234,6 +255,7 @@ class HubProcess:
         put = self._patch.setattr
         put(httpx.HTTPTransport, "handle_request", _refused)
         put(httpx.AsyncHTTPTransport, "handle_async_request", _refused)
+        put(db_pool, "SESSION", db_pool.SESSION.replace("search_path = ", "search_path = trial, "))
         put(access, "SPREAD", timedelta(0))
         put(fleet_store, "KEEP_SECONDS", 0.0)
         put(hubfacts, "_monotonic", self.clock.monotonic)
@@ -324,6 +346,28 @@ class HubProcess:
         self.fleet = Fleet(world)
         self.ops = Ops(Outbox(self.desk, self.fleet), self.fleet)
         lead(self.desk)
+        # the hub merges by itself only what an admin's task published, with the workgroup's merge account and within
+        # its merge constraints (`agent_hub.automerge.admins`, `agent_hub.coordinator.finish`)
+        self.desk.execute(
+            "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s",
+            self.desk.org,
+            self.desk.scene.writer.id,
+        )
+        merge_account(self.ops)
+        kept(cast(Any, self.ops))
+
+    def hold(self, task: str, number: int) -> object:
+        """What the hub itself says keeps it from the merge of a pull request (`agent_hub.coordinator.finish`)."""
+        found = self.rows(
+            "SELECT p.repo_id, p.base, f.facts FROM hub.core_pull p JOIN hub.core_pull_facts f"
+            " ON f.repo_id = p.repo_id AND f.number = p.number WHERE p.number = %s",
+            number,
+        )
+        if not found:
+            return "no facts"
+        repo_id, base, facts = found[0]
+        with self.pool.connection() as connection:
+            return finish.hold_of(connection, uuid.UUID(task), repo_id, number, base, kept=facts)
 
     def _rebind(self) -> None:
         """The scene's clients speak with the hub that runs now."""
