@@ -145,7 +145,8 @@ The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to
 - A case the hub decided as `legitimate`, or for a session with its own rules of rest, gives no such record.
 - Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
   The agent's own report still does: with it, the agent named the end.
-- The absence of a case proves nothing by itself: the switch `work_through` may be off, the session may have started without the rule, the guest's process may have started again, or the report named an ambiguous time.
+- The absence of a case proves nothing by itself: the session may have started without the rule, the guest's process may have started again, the report named an ambiguous time, or the switch `work_through` is off.
+  That switch is on in every environment (`agent_hub/features.json`), and it exists per environment only, so no organization can switch it off.
   The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
 - A turn with neither a case nor that proof is `blocked/end_unchecked` and is not closed as a delivered result.
   The rule of the ended pull requests closes it as before, since the merge is its proof.
@@ -194,8 +195,10 @@ These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) 
 - A task that ends with a question in plain text stays open while the early-stop check has not found the end legitimate.
   So does a task whose pull requests all ended.
 - A finished task whose last turn nobody checked stays open until a person closes it or a checked turn follows.
-  That is every task without a pull request while `work_through` is off, and every turn from before the update of its device.
+  Today that is every turn from before the update of its device and every turn of a session that started without the rule.
   Each of them counts as stuck and unknown after 15 minutes, so the number of stuck tasks grows until then.
+- Where an environment switched `work_through` off, no turn there would be checked: no task without a pull request would close as a delivered result, and each would count as stuck and unknown after 15 minutes.
+  Tasks whose pull requests all ended would still close.
 - Tasks of ended pull requests closed without a look at the device before; one with a live subagent, a result its agent has not read, unsaved files or a device not updated yet now stays open with its reason.
 - The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes.
 - A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.
