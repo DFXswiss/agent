@@ -610,6 +610,7 @@ auto_merge_release: corepulls | wg_id:uuid org_id:uuid enabled:flag identity_id:
 auto_merge_state: corepulls | wg_id:uuid epoch:number tag:code state:code reason:code head_key:code facts_key:code
   attempt:uuid refusals:number updated_at:time restarted:flag classed:flag dispatched:code method:code readied:code
   told_key:code ordered:uuid reason_detail:clear head_sha:code class_reason:code handed:uuid untold:clear
+  noted:codes
 automation_cursor: automations | id:number seq:number at:time paused:flag held_seq:number held_tries:number
 automation_offer: automations | id:uuid rule_id:uuid run_id:uuid org_id:uuid wg_id:uuid task_id:uuid offered_to:uuid
   created_at:time state:code answered_by:uuid answered_at:time
@@ -651,7 +652,7 @@ ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
-  priority:number result:json
+  priority:number result:json waits:json
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
   asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
