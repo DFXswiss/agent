@@ -355,13 +355,19 @@ def test_a_creation_that_names_another_pull_request_id_does_not_count(world: Wor
         await _pull_operation(area, REPO, 8, n=2, pull_id=None)  # a result without an ID
         await _pull_operation(area, REPO, 12, n=3, pull_id=105)
         await _pull_operation(area, REPO, 12, n=4, owner=OTHER_OWNER, minute=1, pull_id=106)
-        assert (await area.handle("pull", {"repo": REPO, "number": 7, "pull_id": 202}))["owner"] is None
-        assert (await area.handle("pull", {"repo": REPO, "number": 7, "pull_id": 101}))["owner"] == OWNER
-        assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] == OWNER  # an older controller
-        assert (await area.handle("pull", {"repo": REPO, "number": 8, "pull_id": 303}))["owner"] == OWNER
+        async def owner(number: int, pull_id: int | None) -> Any:
+            body: dict[str, Any] = {"repo": REPO, "number": number}
+            if pull_id is not None:
+                body["pull_id"] = pull_id
+            return (await area.handle("pull", body))["owner"]
+
+        assert await owner(7, 202) is None
+        assert await owner(7, 101) == OWNER
+        assert await owner(7, None) == OWNER  # an older controller names no ID
+        assert await owner(8, 303) == OWNER
         # of two creations of #12 the one with the same ID counts, though the other is newer
-        assert (await area.handle("pull", {"repo": REPO, "number": 12, "pull_id": 105}))["owner"] == OWNER
-        assert (await area.handle("pull", {"repo": REPO, "number": 12, "pull_id": 106}))["owner"] == OTHER_OWNER.body()
+        assert await owner(12, 105) == OWNER
+        assert await owner(12, 106) == OTHER_OWNER.body()
         for bad in (True, 0, -1, "105", 1.5, 2**63):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("pull", {"repo": REPO, "number": 7, "pull_id": bad})

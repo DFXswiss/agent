@@ -584,8 +584,9 @@ OPEN_PULLS = "CiOpenPulls"
 OPEN_PULLS_QUERY = (
     f"query {OPEN_PULLS}($owner: String!, $name: String!, $after: String) {{ repository(owner: $owner, name: $name) {{"
     " databaseId pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: CREATED_AT, direction: DESC})"
-    " { pageInfo { hasNextPage endCursor } nodes { number fullDatabaseId title isDraft createdAt headRefName headRefOid"
-    " baseRefName headRepository { databaseId } labels(first: 100) { pageInfo { hasNextPage } nodes { name } } } } } }"
+    " { pageInfo { hasNextPage endCursor } nodes { number fullDatabaseId title isDraft createdAt headRefName"
+    " headRefOid baseRefName headRepository { databaseId }"
+    " labels(first: 100) { pageInfo { hasNextPage } nodes { name } } } } } }"
 )
 DECIMAL = re.compile(r"[1-9][0-9]{0,18}")
 """GraphQL's `BigInt` of `fullDatabaseId`, a decimal text."""

@@ -644,7 +644,12 @@ def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_ado
             await others("succeeded", {"number": 7})
             assert await adopted()
             # results that exclude it: found open already, another number, another ID
-            for result in ({"number": 7, "id": 70, "existing": True}, {"number": 8, "id": 80}, {"number": 7, "id": 71}):
+            excluding: list[dict[str, Any]] = [
+                {"number": 7, "id": 70, "existing": True},
+                {"number": 8, "id": 80},
+                {"number": 7, "id": 71},
+            ]
+            for result in excluding:
                 await others("succeeded", result)
                 assert not await adopted(), result
             # another head, or a span that does not hold GitHub's time
