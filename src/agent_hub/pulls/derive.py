@@ -101,12 +101,16 @@ def behind(ci: str, rows: Iterable[tuple[CheckRow, int]]) -> bool:
     its stored CI `ci`: for `failure` and `pending` one that gives this state itself, for any other state any row. A run
     stands behind nothing once a newer run that supersedes it was written strictly later.
 
-    So a read for this alone (`Stored.miscounted`) is not repeated without a later write: it writes every run GitHub
-    lists with the moment it began, and the run that gave the CI it writes is one of them. Every row it did not write is
-    older, whatever its run, so it supersedes none of them; and of two runs it wrote GitHub lists both, as runs of two
-    Apps or workflows, and both count. A delivery handed over after the read began is later, also one that came while
-    GitHub answered, and orders the next read. (The read of a listed branch at the same head writes its first 100
-    checks: it is later as well for a run beyond them.)"""
+    So a read for this alone (`Stored.miscounted`) is not repeated without a later write: it writes the row of every run
+    GitHub lists with the moment it began, and one of these rows gives the CI it writes (`graphql.one_per_row`). Every
+    row it did not write is older, whatever its run, so it supersedes none of them; and of two runs it wrote GitHub
+    lists both, as runs of two Apps or workflows, and both count.
+
+    Two writes are later. A delivery handed over after the read began orders the next read, also one that came while
+    GitHub answered, when it has a row of its own; in a row the read writes as well, the answer from before the delivery
+    replaces it, and that run waits for the next delivery or read. And the read of a listed branch at the same head: of
+    a head with more checks than it lists it writes only what is new (`store.news`), so it orders a read for a new run
+    and not for the same runs again."""
     by_name: dict[str, list[tuple[CheckRow, int]]] = {}
     for row, written in rows:
         by_name.setdefault(row.name, []).append((row, written))

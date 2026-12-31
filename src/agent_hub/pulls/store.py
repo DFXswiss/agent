@@ -45,15 +45,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, leftovers, review_source, rules, tasks
-from agent_hub.pulls.graphql import Branch, Check, Pull
+from agent_hub.pulls.graphql import Branch, Check, Pull, one_per_row
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
@@ -212,16 +212,54 @@ def write_repo(
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors)
 
 
-def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime) -> bool:
-    """The checks of a head (one row per kind, workflow and name); True when one is new or changed. The column `heavy`
-    is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false."""
-    rows = connection.execute(
-        "SELECT kind, workflow, name, status, conclusion FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
-        (repo.id, head_sha),
-    ).fetchall()
-    stored = {(kind, workflow, name): (status, conclusion) for kind, workflow, name, status, conclusion in rows}
+class Held(NamedTuple):
+    """What the row of a check holds before a write (`HELD`)."""
+
+    status: str
+    conclusion: str | None
+    github_id: int | None
+    read_at: datetime
+
+
+HELD = (
+    "SELECT kind, workflow, name, status, conclusion, github_id, read_at FROM hub.core_check"
+    " WHERE repo_id = %s AND head_sha = %s"
+)
+"""The rows of the checks of a head (`Held` by kind, workflow and name)."""
+LATE = timedelta(seconds=30)
+"""How much earlier than the last write of a row a run may have ended by GitHub's clock and still be new to the row
+(`news`): GitHub names whole seconds, and its clock and the hub's differ. Shorter than the shortest reconciliation, so
+one run is new at two of them at most."""
+
+
+def news(check: Check, held: Held | None) -> bool:
+    """Whether a listing that holds only the first checks of a head says something new of the row `held` of `check`.
+
+    The same check with the same result is nothing new: its row keeps its `read_at`, else a run would pass for later
+    than one beyond the listing at each of them, and order a read each time (`derive.behind`). Another run than the one
+    in the row is new only when it moved since the row was written: a full read stores the worse of two runs that share
+    a row (`graphql.one_per_row`), and that one may stand beyond the listing."""
+    if held is None:
+        return True
+    if check.kind != "check_run" or held.github_id is None or held.github_id == check.github_id:
+        return (held.github_id, held.status, held.conclusion) != (check.github_id, check.status, check.conclusion)
+    moved = check.completed_at or check.started_at
+    return moved is not None and moved + LATE >= held.read_at
+
+
+def _write_checks(
+    connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime, truncated: bool = False
+) -> bool:
+    """The checks of a head (one row per kind, workflow and name, `graphql.one_per_row`); True when one is new or
+    changed. Of a `truncated` listing only what is new is written (`news`). The column `heavy` is written no more
+    (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false."""
+    rows = connection.execute(HELD, (repo.id, head_sha)).fetchall()
+    stored = {(kind, workflow, name): Held(*held) for kind, workflow, name, *held in rows}
     changed = False
-    for check in checks:
+    for check in one_per_row(checks):
+        held = stored.get((check.kind, check.workflow, check.name))
+        if truncated and not news(check, held):
+            continue
         connection.execute(
             "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
@@ -244,7 +282,7 @@ def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[C
                 now,
             ),
         )
-        changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
+        changed = changed or held is None or (held.status, held.conclusion) != (check.status, check.conclusion)
     return changed
 
 
@@ -270,7 +308,7 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
         " WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
+    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now, truncated=branch.truncated)
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
 
 
@@ -329,7 +367,8 @@ class Stored:
     (written before the facts of the head named that check), also beside a failed run that a newer run written later
     superseded (`derive.behind`). It equals GitHub's rollup, so the reconciliation reads the pull request for this alone
     (`reader._differs`). The read writes `none`, or the state of the checks that do count with their rows, so it is not
-    repeated until a delivery brings a later run that supersedes the one behind that state."""
+    repeated until a delivery or the read of a listed branch brings a later run that supersedes the one behind that
+    state."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""

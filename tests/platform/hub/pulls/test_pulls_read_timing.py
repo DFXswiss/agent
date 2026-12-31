@@ -267,6 +267,9 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
         "pulls.store.stored_pulls (heads with the status of a heavy check)": lambda c: pulls_store.stored_pulls(
             c, left, records=True
         ),
+        "pulls.store.HELD (the checks of a head before a write)": lambda c: c.execute(
+            pulls_store.HELD, (left.id, "b" * 40)
+        ).fetchall(),
         "ghmirror.compare.REVIEWS": lambda c: c.execute(
             compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
         ).fetchall(),

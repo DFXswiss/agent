@@ -39,7 +39,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_hub.dfx_app import display
-from agent_hub.pulls.derive import storable
+from agent_hub.pulls.derive import FAILURE, SUCCESS, storable
 from agent_hub.pulls.github_app import GraphQLAnswer
 
 PAGE = 100
@@ -380,12 +380,27 @@ def _keep(found: dict[tuple[str, str, str], Check], check: Check) -> None:
         found[key] = check
 
 
+def _weight(check: Check) -> int:
+    """How much a check's result weighs in the CI (`derive.rollup`): a failure most, a success least."""
+    return 2 if check.conclusion in FAILURE else 0 if check.conclusion in SUCCESS else 1
+
+
 def one_per_row(checks: Iterable[Check]) -> list[Check]:
-    """The checks of every page of a head's contexts, one per kind, workflow and name (`_keep`), as `hub.core_check`
-    stores them: a run whose row another page's run takes counts in no CI."""
+    """The checks of every page of a head's contexts, one per kind, workflow and name, as `hub.core_check` stores them.
+    Of two check runs on two pages that share a row, as runs of two Apps without a workflow do, the one with the worse
+    result is stored (of equal ones the higher ID): both count in the CI, as at GitHub, and so the stored rows give the
+    state of the CI (`derive.behind`). Of anything else, and of one run listed twice, the last one listed is stored."""
     found: dict[tuple[str, str, str], Check] = {}
     for check in checks:
-        _keep(found, check)
+        key = (check.kind, check.workflow, check.name)
+        held = found.get(key)
+        if (
+            held is None
+            or check.kind != "check_run"
+            or held.github_id == check.github_id
+            or (_weight(held), held.github_id) < (_weight(check), check.github_id)
+        ):
+            found[key] = check
     return list(found.values())
 
 
@@ -490,6 +505,8 @@ class Branch:
     head_sha: str | None
     rollup: str | None
     checks: tuple[Check, ...]
+    truncated: bool = False
+    """Whether the head has more contexts than `checks` holds: the query asks the first 100 alone."""
 
 
 @dataclass(frozen=True)
@@ -614,6 +631,7 @@ def _branch(repository: Any, index: int, name: str) -> Branch:
         _sha(commit, "oid"),
         _text(rollup, "state"),
         tuple(branch_checks(_list(rollup, "contexts", "nodes"))),
+        _bool(rollup, "contexts", "pageInfo", "hasNextPage"),
     )
 
 

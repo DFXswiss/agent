@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -397,6 +397,57 @@ def test_of_two_runs_of_one_name_the_one_with_the_higher_id_is_kept(parse: Any) 
     for nodes in ([older, newer], [newer, older]):
         found = [check for check in parse(nodes) if check.kind == "check_run"]
         assert [(check.github_id, check.status) for check in found] == [(9, "in_progress")]
+
+
+def a_run(github_id: int, conclusion: str | None, ended: datetime | None = AT, kind: str = "check_run") -> Check:
+    status = "in_progress" if conclusion is None else "completed"
+    return Check(kind, "test", "", status, conclusion, github_id, AT, ended)
+
+
+@pytest.mark.parametrize(
+    ("checks", "kept"),
+    [
+        ([a_run(1, "failure"), a_run(2, "success")], 0),
+        ([a_run(2, "success"), a_run(1, "failure")], 1),
+        ([a_run(1, None), a_run(2, "success")], 0),
+        ([a_run(1, None), a_run(2, "timed_out")], 1),
+        ([a_run(1, "failure"), a_run(2, "failure")], 1),
+        ([a_run(2, "failure"), a_run(1, "failure")], 0),
+        # one run whose answer changed between the pages, and suites, which count in no CI: the last one listed
+        ([a_run(1, None), a_run(1, "success")], 1),
+        ([a_run(2, "failure", kind="check_suite"), a_run(1, "success", kind="check_suite")], 1),
+    ],
+)
+def test_of_two_runs_that_share_a_row_the_worse_one_is_stored(checks: list[Check], kept: int) -> None:
+    assert graphql.one_per_row(checks) == [checks[kept]]
+
+
+@pytest.mark.parametrize(
+    ("check", "new"),
+    [
+        (a_run(1, "failure"), False),
+        (a_run(1, "success"), True),
+        # another run: only one that moved since the row was written, by GitHub's clock with its tolerance
+        (a_run(2, "success", AT - store.LATE), True),
+        (a_run(2, "success", AT - store.LATE - timedelta(seconds=1)), False),
+        (a_run(2, None, None), True),
+        # no check run shares its row, so another one is always new
+        (a_run(2, "success", AT - timedelta(days=1), "status"), True),
+    ],
+)
+def test_what_a_truncated_listing_says_new_of_a_row(check: Check, new: bool) -> None:
+    """Review of #4709: the listing of a branch with more checks than it names writes only this."""
+    assert store.news(check, store.Held("completed", "failure", 1, AT)) is new
+    assert store.news(check, None)
+
+
+def test_a_listed_branch_says_whether_its_head_has_more_checks() -> None:
+    for more in (True, False):
+        contexts = {"pageInfo": {"hasNextPage": more}, "nodes": [check_run("lint", 1)]}
+        target = {"oid": SHA, "statusCheckRollup": {"state": "SUCCESS", "contexts": contexts}}
+        answer = page_answer(branch0={"target": target})
+        [branch] = graphql.parse_page(answer, first=True, guard=True, branches=("develop",)).branches
+        assert branch.truncated is more
 
 
 def page_answer(**change: Any) -> GraphQLAnswer:

@@ -1238,21 +1238,72 @@ def test_a_run_delivered_while_github_answers_orders_one_more_read(
         assert scene.operations()[count:].count("pull") == 2
 
 
-def test_two_runs_of_one_row_on_two_pages_count_once(scene: Scene) -> None:
-    """Two Apps' runs of one name without a workflow take one row, the newer run's: on two pages of GitHub's answer
-    both counted, so no stored run stood behind the red CI and every reconciliation read the pull request again."""
+@pytest.mark.parametrize("left", [True, False], ids=["heavy_status_left", "no_heavy_status"])
+@pytest.mark.parametrize("failed_first", [True, False], ids=["failed_first", "passed_first"])
+def test_two_runs_of_one_row_on_two_pages_keep_the_ci_red(scene: Scene, failed_first: bool, left: bool) -> None:
+    """Both reviews of #4709: two Apps' runs of one name without a workflow take one row. On two pages of GitHub's
+    answer both count, as at GitHub, and the row holds the failed one, which stands behind the red CI: neither a
+    reconciliation nor one after a further read orders a read."""
     scene.github.page = 2
     pull = scene.github.repos[NAME].pulls[11]
-    pull.contexts, pull.rollup = [ran(21, "FAILURE", None), LEFT, ran(22, "SUCCESS", None)], "FAILURE"
+    runs = [ran(21, "FAILURE", None), ran(22, "SUCCESS", None)]
+    first, last = runs if failed_first else reversed(runs)
+    pull.contexts, pull.rollup = [first, LEFT if left else check_run("lint", 30), last], "FAILURE"
     scene.run()
-    assert scene.pull(11, "ci_counts") == ({"error": 1, "success": 1},)
-    heavy_facts(scene, pull.head_sha)
-    for _ in range(3):
-        scene.run(60)
-        assert scene.pull(11, "ci, ci_counts") == ("success", {"success": 1})
+    if left:
+        heavy_facts(scene, pull.head_sha)
     count = len(scene.github.queries)
-    scene.run(60)
-    assert scene.operations()[count:].count("pull") == 0
+    for reads in (0, 1):
+        for _ in range(4):
+            scene.run(60)
+            assert scene.pull(11, "ci") == ("failure",)
+            assert scene.operations()[count:].count("pull") == reads
+            assert row_of_test(scene, "") == (21, "failure")
+        scene.queue.enqueue(Key.pull(scene.repo().id, 11), "check")
+    assert scene.pull(11, "ci_counts") == ({"failure": 1, "success": 1 if left else 2},)
+
+
+def row_of_test(scene: Scene, workflow: str) -> Any:
+    """The run the row of the name `test` in `workflow` holds at the head of pull request 11."""
+    return scene.one(
+        "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'"
+        " AND name = 'test' AND workflow = %s",
+        HEAD,
+        workflow,
+    )
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["failed_still_listed", "failed_replaced"])
+@pytest.mark.parametrize("workflow", ["CI", None], ids=["rows_of_their_own", "one_row"])
+def test_a_listed_branch_that_sees_the_first_checks_alone_orders_no_read_of_the_same_runs(
+    scene: Scene, workflow: str | None, listed: bool
+) -> None:
+    """Review of #4709: each reconciliation also reads the listed branches with the first checks of their heads. On the
+    head of a pull request the passed run 22 among them was written anew each time and the failed run 21 beyond them
+    was not, so 21 passed for superseded and every reconciliation read the pull request. A run that is new among the
+    first checks orders one read, which corrects the CI or, while GitHub still lists 21, keeps it red."""
+    scene.github.page = 2
+    pull = scene.github.repos[NAME].pulls[11]
+    branch = scene.github.repos[NAME].branches["develop"] = FakeBranch(pull.head_sha, "FAILURE")
+    failed = ran(21, "FAILURE", workflow)
+    pull.contexts = branch.contexts = [ran(22, "SUCCESS", None), LEFT, failed]
+    pull.rollup = "FAILURE"
+    scene.run()
+    heavy_facts(scene, pull.head_sha)
+    count = len(scene.github.queries)
+    for _ in range(4):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("failure",)
+        assert scene.operations()[count:].count("pull") == 0
+    # 23 is new, 40 seconds after the last reconciliation: another App's run beside 21, or the re-run of 21
+    new = ran(23, "SUCCESS", None if listed else workflow)
+    new |= {"startedAt": "2026-11-21T12:04:05Z", "completedAt": "2026-11-21T12:04:10Z"}
+    pull.contexts = branch.contexts = [new, LEFT, failed if listed else check_run("lint", 30)]
+    for _ in range(4):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("failure" if listed else "success",)
+        assert scene.operations()[count:].count("pull") == 1
+    assert row_of_test(scene, workflow or "") == ((21, "failure") if listed else (23, "success"))
 
 
 def test_without_the_app_every_repository_is_not_configured(
