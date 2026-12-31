@@ -280,9 +280,11 @@ CREATE TEMP TABLE seed ON COMMIT DROP AS SELECT i, overlay({V7}::text placing lp
   from 35 for 2)::uuid AS id,
   CASE WHEN i > %(resting)s AND i <= %(resting)s + %(closed)s THEN 'closed' ELSE 'idle' END AS state
   FROM generate_series(1, %(resting)s + %(closed)s + %(due)s) i;
-INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, open_todos)
-SELECT id, %(org)s, %(wg)s, %(owner)s, state, %(at)s, %(at)s, %(at)s, CASE state WHEN 'closed' THEN %(at)s END,
-  CASE state WHEN 'idle' THEN i %% 2 ELSE 0 END FROM seed;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, open_todos,
+  number, status, status_at, rank)
+SELECT id, %(org)s, %(wg)s, %(owner)s, state, %(at)s, %(at)s, %(at)s,
+  CASE state WHEN 'closed' THEN %(at)s::timestamptz END, CASE state WHEN 'idle' THEN i %% 2 ELSE 0 END,
+  1000000 + i, CASE state WHEN 'closed' THEN 'completed' ELSE 'inProgress' END, %(at)s, 'a' FROM seed;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)
 SELECT {V7}, id, %(org)s, %(wg)s, %(owner)s, 0, CASE state WHEN 'idle' THEN 'idle' ELSE 'stopped' END, %(at)s FROM seed;
 INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
