@@ -10,6 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import pytest
@@ -153,7 +154,9 @@ def test_a_ticket_is_asked_for_before_anything_is_said(head_of_one: str, start: 
     ]
     body = gitwire.fetch_request([head_of_one], depth=1)
     for signed, status, code in cases:
-        answers = [bench.upload_pack(sent, repo=repo, signed=signed) for repo in (REPO, "acme/no") for sent in (body, b"")]
+        answers = [
+            bench.upload_pack(sent, repo=repo, signed=signed) for repo in (REPO, "acme/no") for sent in (body, b"")
+        ]
         assert {(answer.status, answer.body) for answer in answers} == {(status, b'{"error":"%s"}' % code.encode())}
     basic = {"Authorization": "Basic eA=="}
     assert bench.ask("POST", f"/{REPO}.git/git-upload-pack", body, basic).error == "ticket_missing"
@@ -219,8 +222,11 @@ def test_other_requests(head_of_one: str, start: Start) -> None:
     for method, path in [("GET", "/"), ("GET", service), ("POST", "/"), ("PUT", "/health"), ("POST", "/a/..git/x")]:
         answer = bench.ask(method, path)
         assert (answer.status, answer.error) == (404, "not_found")
-    with pytest.raises(Exception, match="404"):
-        urlopen(f"http://127.0.0.1:{bench.service.figures.server_port}/health")
+    figures = f"http://127.0.0.1:{bench.service.figures.server_port}"
+    for address, data in ((f"{figures}/health", None), (f"{figures}/metrics", b"")):
+        with pytest.raises(HTTPError, match="404") as refused:
+            urlopen(address, data)
+        refused.value.close()
 
 
 def raw(bench: Bench, *pieces: bytes, close: bool = False) -> bytes:
@@ -233,7 +239,7 @@ def raw(bench: Bench, *pieces: bytes, close: bool = False) -> bytes:
         return b"".join(iter(lambda: connection.recv(65536), b""))
 
 
-def test_a_malformed_head_and_a_body_cut_short(head_of_one: str, start: Start) -> None:
+def test_a_malformed_head_and_a_body_cut_short(head_of_one: str, start: Start, monkeypatch: pytest.MonkeyPatch) -> None:
     bench = start()
     assert b" 400 " in raw(bench, b"GET /health HTTP/9.9\r\n\r\n").partition(b"\r\n")[0]
     assert raw(bench, b"GET /" + b"x" * 70_000 + b" HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 400")
@@ -241,6 +247,8 @@ def test_a_malformed_head_and_a_body_cut_short(head_of_one: str, start: Start) -
     start_line = f"POST /v1/sync HTTP/1.1\r\nAuthorization: Bearer {signed}\r\n"
     assert b"request_invalid" in raw(bench, f"{start_line}Content-Length: 9\r\n\r\n{{".encode(), close=True)
     assert b"request_invalid" in raw(bench, f"{start_line}\r\n".encode())
+    monkeypatch.setattr(server, "UNREAD_SECONDS", 0.0)
+    assert raw(bench, b"PUT / HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 404")
 
 
 def test_a_slow_client_times_out(head_of_one: str, start: Start, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,9 +278,7 @@ def test_only_so_many_answers_at_once(head_of_one: str, start: Start) -> None:
     assert bench.fetch([head_of_one]).status == 200
 
 
-def test_only_so_many_connections_at_once(
-    head_of_one: str, start: Start, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_only_so_many_connections_at_once(head_of_one: str, start: Start, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "CONNECTIONS", 1)
     bench = start()
     port = bench.service.main.server_port
@@ -320,7 +326,7 @@ def test_an_upload_pack_that_fails(
     answer = bench.fetch([head_of_one])
     assert (answer.status, answer.error) == (500, "internal")
     monkeypatch.setattr(bench.service.git, "command", [broken("echo begun; exit 3", tmp_path)])
-    with pytest.raises(Exception, match="IncompleteRead|bytes read"):
+    with pytest.raises(Exception, match=r"IncompleteRead|bytes read"):
         bench.fetch([head_of_one])
     until(
         lambda: bench.service.metrics.value("gitmirror_requests_total", repo=REPO, result="error") == 2,
@@ -349,6 +355,7 @@ def test_the_site_reads_the_clock_it_is_given(head_of_one: str, start: Start) ->
     """The age of a repository against the upstream, which an alarm watches."""
     bench = start()
     service = bench.service
+    assert service.store.maintain(REPO)
     ended = service.store.last_sync(REPO)
     assert ended is not None
     parts = (service.settings, service.git, service.store, service.scheduler, service.metrics)
@@ -357,5 +364,6 @@ def test_the_site_reads_the_clock_it_is_given(head_of_one: str, start: Start) ->
     age = next(line for line in lines if line.startswith("gitmirror_repo_age_seconds{"))
     assert float(age.split()[1]) == pytest.approx(901, abs=0.01)
     assert {"gitmirror_up 1", "# TYPE gitmirror_serve_seconds summary"} <= set(lines)
-    assert any(line.startswith("gitmirror_disk_free_bytes ") for line in lines)
+    for name in ("gitmirror_disk_free_bytes ", "gitmirror_maintenance_last_timestamp_seconds{"):
+        assert any(line.startswith(name) for line in lines)
     assert later.health() == (503, {"status": "stale", "repos": 1, "stale": 1})

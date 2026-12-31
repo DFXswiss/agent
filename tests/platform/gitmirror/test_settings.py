@@ -104,8 +104,8 @@ def test_a_bad_setting_of_the_app(tmp_path: Path, name: str, value: str) -> None
 
 
 def test_the_entry_point_refuses_with_exit_code_2(tmp_path: Path) -> None:
-    named = {"PATH": os.environ["PATH"], "PYTHONPATH": os.pathsep.join(sys.path)}
-    given = named | environ(tmp_path, UPSTREAM, COLOUR="secret-value")
+    named = {"PYTHONPATH": os.pathsep.join(sys.path)}
+    given = os.environ | named | environ(tmp_path, UPSTREAM, COLOUR="secret-value")
     done = subprocess.run(
         [sys.executable, "-m", "agent_gitmirror"], env=given, capture_output=True, text=True, check=False, timeout=60
     )
@@ -142,8 +142,8 @@ def test_a_start_that_a_setting_makes_impossible(
 
 def test_the_process_runs_until_sigterm(tmp_path: Path) -> None:
     """The whole process: it starts, holds its data directory against a second one, and ends with exit code 0."""
-    named = {"PATH": os.environ["PATH"], "PYTHONPATH": os.pathsep.join(sys.path)}
-    given = named | environ(tmp_path / "root", f"file://{tmp_path}/none")
+    named = {"PYTHONPATH": os.pathsep.join(sys.path)}
+    given = os.environ | named | environ(tmp_path / "root", f"file://{tmp_path}/none")
     command = [sys.executable, "-m", "agent_gitmirror"]
     with subprocess.Popen(command, env=given, stderr=subprocess.PIPE, text=True) as first:
         try:

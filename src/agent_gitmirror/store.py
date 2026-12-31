@@ -215,7 +215,7 @@ class Store:
         deadline = time.monotonic() + timeout
         token = None if self.tokens is None else self.tokens.token(repo.partition("/")[0], timeout=timeout)
         address = f"{self.settings.upstream}/{repo}.git"
-        args = [f"--git-dir={self.path(repo)}", *FETCH,*options, "--end-of-options", address, *refspecs]
+        args = [f"--git-dir={self.path(repo)}", *FETCH, *options, "--end-of-options", address, *refspecs]
         return self.git.run(args, timeout=deadline - time.monotonic(), token=token)
 
     def maintain(self, repo: str) -> bool:
@@ -230,7 +230,7 @@ class Store:
         )
         try:
             for step in steps:
-                done = self.git.run([f"--git-dir={path}", *step],timeout=MAINTAIN_SECONDS)
+                done = self.git.run([f"--git-dir={path}", *step], timeout=MAINTAIN_SECONDS)
                 if not done.ok:
                     LOG.warning("maintenance repo=%s step=%s failed: %s", repo, step[0], done.reason())
                     return False

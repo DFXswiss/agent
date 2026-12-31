@@ -222,17 +222,17 @@ def test_no_token(github: GitHub, key_socket: tuple[Path, list[int]], status: in
     ],
 )
 def test_a_delivery_that_is_no_key(tmp_path: Path, answer: bytes) -> None:
-    with delivering(tmp_path / "s", answer), pytest.raises(AppTokenError, match="^key_invalid$"):
+    with delivering(tmp_path / "s", answer), pytest.raises(AppTokenError, match=r"^key_invalid$"):
         read_key(tmp_path / "s", timeout=30)
 
 
 def test_no_delivery_in_time(github: GitHub, tmp_path: Path) -> None:
-    with pytest.raises(AppTokenError, match="^key_unavailable$"):
+    with pytest.raises(AppTokenError, match=r"^key_unavailable$"):
         read_key(tmp_path / "absent", timeout=1)
-    with delivering(tmp_path / "s", line(), wait=5), pytest.raises(AppTokenError, match="^key_unavailable$"):
+    with delivering(tmp_path / "s", line(), wait=5), pytest.raises(AppTokenError, match=r"^key_unavailable$"):
         read_key(tmp_path / "s", timeout=0.1)
     made = tokens(github, tmp_path / "absent")
-    with made._lock, pytest.raises(AppTokenError, match="^busy$"):
+    with made._lock, pytest.raises(AppTokenError, match=r"^busy$"):
         made.token("acme", timeout=0)
 
 

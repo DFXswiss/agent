@@ -95,7 +95,9 @@ def test_the_token_reaches_git_only_through_askpass(tmp_path: Path) -> None:
 def test_a_child_that_outlives_its_time_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Also one that ignores `SIGTERM`, with the processes it started."""
     monkeypatch.setattr(git_module, "END_SECONDS", 0.2)
-    made = Git(tmp_path / "run", "https", script(tmp_path / "git", "trap '' TERM; echo begun; while :; do sleep 0.1; done"))
+    made = Git(
+        tmp_path / "run", "https", script(tmp_path / "git", "trap '' TERM; echo begun; while :; do sleep 0.1; done")
+    )
     begun = time.monotonic()
     done = made.run([], timeout=0.5)
     assert (done.code, done.out, done.reason()) == (None, b"begun\n", "time limit")
@@ -142,9 +144,7 @@ def certificate(directory: Path) -> bytes:
     return made
 
 
-def test_the_tls_listener(
-    upstream: Upstream, start: Start, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_tls_listener(upstream: Upstream, start: Start, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """A fetch over TLS, a client without TLS, and a renewed pair that is taken over once it is complete."""
     caplog.set_level("INFO", "agent_gitmirror")
     first = upstream.create()

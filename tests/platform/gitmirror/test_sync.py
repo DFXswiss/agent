@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -204,12 +205,19 @@ def test_the_maintenance_runs_by_itself(upstream: Upstream, made: Store, monkeyp
     upstream.create()
     calls: list[str] = []
     maintain = made.maintain
-    monkeypatch.setattr(made, "maintain", lambda repo: calls.append(repo) or maintain(repo))
+
+    def counted(repo: str) -> bool:
+        calls.append(repo)
+        return maintain(repo)
+
+    monkeypatch.setattr(made, "maintain", counted)
     scheduler = Scheduler(made, look=0.02)
     scheduler.start()
     try:
         until(lambda: made.last_maintenance(REPO), "the maintenance")
         until(lambda: not scheduler._busy, "its end")
+        time.sleep(0.2)  # some more looks, at which it is not due
+        assert calls == [REPO]
         (made.path(REPO) / store.MAINTAINED).unlink()
         assert not scheduler._due(REPO)
         monkeypatch.setattr(schedule, "RETRY_SECONDS", 0.0)

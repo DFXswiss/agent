@@ -138,8 +138,8 @@ class Git:
             self._end(process)
             timer.join()
             self._forget(process)
-            if process.stdout is not None:
-                process.stdout.close()
+            assert process.stdout is not None  # a pipe (`_start`)
+            process.stdout.close()
 
     def stop(self) -> None:
         """End every child and start no other one."""

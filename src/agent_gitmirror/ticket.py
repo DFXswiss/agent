@@ -92,7 +92,7 @@ def _well_formed(payload: object) -> bool:
     if not isinstance(payload, dict) or not isinstance(payload.get("use"), str):
         return False
     texts = [payload.get("repo"), payload.get("device", ""), payload.get("op", "")]
-    if set(payload) != KEYS.get(payload["use"]) or not all(isinstance(text, str) for text in texts):
+    if payload.keys() != KEYS.get(payload["use"], frozenset()) or not all(isinstance(text, str) for text in texts):
         return False
     uuids = [payload[name] for name in ("device", "op") if name in payload]
     return (

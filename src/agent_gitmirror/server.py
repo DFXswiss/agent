@@ -18,6 +18,7 @@ line per request names the route, the covered repository and the result, never t
 
 from __future__ import annotations
 
+import abc
 import contextlib
 import io
 import json
@@ -84,6 +85,7 @@ class Site:
         store: Store,
         scheduler: Scheduler,
         metrics: Metrics,
+        *,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.settings = settings
@@ -145,6 +147,7 @@ class Server(ThreadingHTTPServer):
     ) -> None:
         self.site = site
         self.context = context
+        self._handler = handler
         self._guard = threading.Lock()
         self._open: set[socket.socket] = set()
         self._stopping = False
@@ -198,7 +201,7 @@ class Server(ThreadingHTTPServer):
                     self._open.discard(connection)
                     self._open.add(secured)
                 connection = secured
-            self.RequestHandlerClass(connection, client_address, self)
+            self._handler(connection, client_address, self)
         finally:
             with self._guard:
                 self._open.discard(connection)
@@ -213,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
     """What both listeners share: one bounded request per connection, JSON refusals and one log line."""
 
     server: Server
+    page = ""
+    """The one address of the listener that answers `GET`."""
     protocol_version = "HTTP/1.1"
     timeout = REQUEST_SECONDS
     route = "none"
@@ -226,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.site = self.server.site
         self.rfile.close()
-        self.rfile =io.BufferedReader(_Request(self.connection))
+        self.rfile = io.BufferedReader(_Request(self.connection))
         self.unread = False
         """Whether a part of the request may be left on the connection."""
 
@@ -250,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         """A request the base class refuses: an unknown method, or a head that is malformed or too long."""
         self.unread = True
+        self.request_version = self.protocol_version  # a head that names none still gets a status line
         refusal = (404, "not_found") if code == 501 else (400, "request_invalid")
         LOG.info("request route=none status=%d result=%s", *refusal)
         self.answer(refusal[0], {"error": refusal[1]})
@@ -262,7 +268,14 @@ class Handler(BaseHTTPRequestHandler):
         self.answered(self.post)
 
     def get(self) -> None:
-        raise Refused(404, "not_found")
+        if self.path != self.page:
+            raise Refused(404, "not_found")
+        self.route = self.page[1:]
+        self.answer(*self.shown())
+
+    @abc.abstractmethod
+    def shown(self) -> tuple[int, dict[str, object] | str]:
+        """The status and the body of `page`."""
 
     def post(self) -> None:
         raise Refused(404, "not_found")
@@ -316,19 +329,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class MetricsHandler(Handler):
-    def get(self) -> None:
-        if self.path != "/metrics":
-            raise Refused(404, "not_found")
-        self.route = "metrics"
-        self.answer(200, self.site.figures())
+    page = "/metrics"
+
+    def shown(self) -> tuple[int, dict[str, object] | str]:
+        return 200, self.site.figures()
 
 
 class MainHandler(Handler):
-    def get(self) -> None:
-        if self.path != "/health":
-            raise Refused(404, "not_found")
-        self.route = "health"
-        self.answer(*self.site.health())
+    page = "/health"
+
+    def shown(self) -> tuple[int, dict[str, object] | str]:
+        return self.site.health()
 
     def post(self) -> None:
         if self.path == "/v1/sync":
