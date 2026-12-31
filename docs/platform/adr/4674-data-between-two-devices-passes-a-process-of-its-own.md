@@ -56,7 +56,7 @@ Each admission took a thread of the device calls and held up every later frame a
 - The hub judges the ends that wait, of all devices, together: one thread and one connection of the general lane at a time.
 - A device socket handles different streams and its heartbeats side by side, and the frames of one stream in their order.
 - The audit rows of the streams are written in their order by one task, soon after the frame and with the frame's time.
-  It waits at most 80 ms for the audit lock and then lets the connection go before it tries again.
+  It waits 80 ms for the audit lock, lets the connection go and tries again with a longer wait, at most 320 ms, so it gets its turn also while other writers queue for the lock without a gap.
 - Rows that wait are lost when the process is killed; an orderly stop writes them, and names in the log what it could not write.
 - No connection is added to either pool.
 

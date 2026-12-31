@@ -11,14 +11,17 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Callable, Coroutine, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any, cast
+from typing import Any
+from unittest.mock import patch
 
 import pytest
+from psycopg.errors import LockNotAvailable
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld, AuditRow
 from agent_hub.http import timing
@@ -44,10 +47,25 @@ from tests.platform.hub.stream.test_work_call_stream import (
 __all__ = ["fleet", "relay", "scene", "switches"]
 
 
+def _executor(live: LiveHub) -> timing.TimedExecutor:
+    """The executor of the served hub's loop: the one that takes a piece of work handed over there."""
+    found: list[timing.TimedExecutor] = []
+    submit = timing.TimedExecutor.submit
+
+    def seen(self: timing.TimedExecutor, *args: Any, **named: Any) -> Any:
+        found.append(self)
+        return submit(self, *args, **named)
+
+    assert live.service.loop is not None
+    with patch.object(timing.TimedExecutor, "submit", seen):
+        asyncio.run_coroutine_threadsafe(asyncio.to_thread(int), live.service.loop).result(10)
+    return found[0]
+
+
 @contextmanager
 def _device_threads_taken(live: LiveHub) -> Iterator[timing.TimedExecutor]:
     """Every thread of the device lane is held, as by slow device calls."""
-    executor = cast(timing.TimedExecutor, cast(Any, live.service.loop)._default_executor)
+    executor = _executor(live)
     release = threading.Event()
     token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/work-placements/report"))
     try:
@@ -92,6 +110,35 @@ def test_both_ends_get_their_tickets_while_the_device_calls_and_the_audit_lock_a
         assert executor.device_queued == 2
     assert [row[0] for row in _audited(scene, placement, 4)] == ["run_stream.connect", "run_stream.close"] * 2
     assert wait_for(lambda: executor.device_queued == executor.device_busy == 0)
+
+
+def test_the_rows_get_their_turn_while_the_audit_lock_is_never_free(
+    hub: HubHarness, live: LiveHub, scene: Moves, relay: Any
+) -> None:
+    """In production the lock was held in every sample, with writers queued behind it. Here two of them take it in turn
+    for 150 ms each: whoever joins the queue waits longer than 80 ms and less than 320 ms."""
+    placement = _running(scene)
+    source, target = _device(live, scene, scene.short), _device(live, scene, scene.room)
+    ended = threading.Event()
+
+    def writer() -> None:
+        while not ended.is_set():
+            with _audit_lock_held(hub):
+                time.sleep(0.15)
+
+    writers = [threading.Thread(target=writer) for _ in range(2)]
+    for thread in writers:
+        thread.start()
+    try:
+        for socket, role in ((source, "source"), (target, "target")):
+            _send(socket, "run.open", placement, role, phase=PHASE)
+            assert _next(socket, "run.")["type"] == "run.relay"
+        _send(source, "run.began", placement, "source", phase=PHASE)
+        assert [row[0] for row in _audited(scene, placement, 1)] == ["run_stream.connect"]
+    finally:
+        ended.set()
+        for thread in writers:
+            thread.join(10)
 
 
 def test_an_admission_that_fails_ends_the_socket_as_an_internal_failure(
@@ -226,12 +273,14 @@ def test_rows_are_kept_in_their_order_until_they_are_written(
     monkeypatch.setattr(backlog, "HELD_SECONDS", 0.01)
     monkeypatch.setattr(backlog, "RETRY_SECONDS", 0.01)
     monkeypatch.setattr(backlog, "ROWS_WAITING", 3)
+    waits: list[int] = []
 
     async def body() -> None:
-        failures: list[Exception] = [AuditHeld(), RuntimeError("away"), AuditHeld()]
+        failures: list[Exception] = [AuditHeld(), RuntimeError("away"), LockNotAvailable(), AuditHeld(), AuditHeld()]
         written: list[str | None] = []
 
-        def write(rows: Sequence[AuditRow]) -> None:
+        def write(rows: Sequence[AuditRow], wait_ms: int) -> None:
+            waits.append(wait_ms)
             if failures:
                 raise failures.pop(0)
             written.extend(row.target_id for row in rows)
@@ -243,6 +292,7 @@ def test_rows_are_kept_in_their_order_until_they_are_written(
         assert written == [str(number) for number in range(8)]
 
     _run(body)
+    assert waits[:7] == [80, 80, 80, 160, 320, 320, 80]  # longer with each refusal, and from the start once written
     assert [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR] == [
         "3 audit rows of streams could not be written yet"
     ]
@@ -250,7 +300,7 @@ def test_rows_are_kept_in_their_order_until_they_are_written(
 
 def test_rows_that_cannot_be_written_before_the_hub_ends_are_named(caplog: pytest.LogCaptureFixture) -> None:
     async def body() -> None:
-        def held(_rows: Sequence[AuditRow]) -> None:
+        def held(_rows: Sequence[AuditRow], _wait_ms: int) -> None:
             raise AuditHeld
 
         rows = Rows("live.audit", held)

@@ -51,7 +51,7 @@ import psycopg
 from fastapi import FastAPI
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agent_hub.audit.chain import AuditRow, append_audits, brief_audit_lock, prepare
+from agent_hub.audit.chain import AuditRow, append_audits, prepare
 from agent_hub.auth.keys import resolver_for
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -65,6 +65,7 @@ from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.jobs.turns import bound
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
@@ -863,12 +864,12 @@ class StreamService:
                 peers.append(target if role == "source" else source)
         return peers
 
-    def _write_rows(self, rows: Sequence[AuditRow]) -> None:
-        self._transaction(self._append_rows, rows)
+    def _write_rows(self, rows: Sequence[AuditRow], wait_ms: int) -> None:
+        self._transaction(self._append_rows, rows, wait_ms)
 
     @staticmethod
-    def _append_rows(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> None:
-        brief_audit_lock(connection)
+    def _append_rows(connection: psycopg.Connection[Any], rows: Sequence[AuditRow], wait_ms: int) -> None:
+        bound(connection, wait_ms)
         append_audits(connection, rows)
 
     async def _audit_run_stream(self, action: str, device: UUID, placement: UUID, detail: Any) -> None:

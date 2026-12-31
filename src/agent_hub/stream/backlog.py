@@ -20,8 +20,9 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Hashable, Sequence
 
-from agent_hub.audit.chain import AuditHeld, AuditRow
+from agent_hub.audit.chain import AuditRow
 from agent_hub.http import timing
+from agent_hub.jobs.turns import REFUSED, WAITS_MS
 
 LOG = logging.getLogger("agent_hub.stream")
 WORK_PER_SOCKET = 128
@@ -127,11 +128,13 @@ class Asked[Q, A]:
 
 class Rows:
     """Audit rows written by one task: `write` gets all that wait, at most `TOGETHER`, in one worker thread and one
-    transaction. A failure keeps them for the next try, in their order. `write` raises `AuditHeld` instead of waiting
-    long for the audit lock, so the connection is free for others between two tries. A connection that breaks during
-    the commit leaves open whether it was made, and its rows are then written again."""
+    transaction. A failure keeps them for the next try, in their order. `write` bounds its wait for the audit lock by the
+    milliseconds it gets (`agent_hub.jobs.turns.bound`), so the connection is free for others between two tries; each
+    refusal lengthens the next wait (`WAITS_MS`), because a short one never gets its turn while other writers queue for
+    the lock without a gap. A connection that breaks during the commit leaves open whether it was made, and its rows are
+    then written again."""
 
-    def __init__(self, owner: str, write: Callable[[Sequence[AuditRow]], None]) -> None:
+    def __init__(self, owner: str, write: Callable[[Sequence[AuditRow], int], None]) -> None:
         self._owner = owner
         self._write = write
         self._rows: list[AuditRow] = []
@@ -156,12 +159,15 @@ class Rows:
             LOG.error("audit row not written: %s of %s at %s", row.action, row.target_id, row.at.isoformat())
 
     async def _run(self) -> None:
+        refused = 0
         try:
             while self._rows:
                 rows = self._rows[:TOGETHER]
                 try:
-                    await asyncio.to_thread(self._write, rows)
-                except AuditHeld:
+                    await asyncio.to_thread(self._write, rows, WAITS_MS[min(refused, len(WAITS_MS) - 1)])
+                    refused = 0
+                except REFUSED:
+                    refused += 1
                     await asyncio.sleep(HELD_SECONDS)
                     continue
                 except Exception:
