@@ -444,7 +444,9 @@ def _assessed(given: Given) -> Assessment:
         **{**LIGHT[given["light"]], **({"checks": "failure", "red_checks": True} if given["rows"] else {})},
     )
     alone = {"red": given["light"] == "failed", "checks": LIGHT[given["light"]].get("checks", "success")}
-    kept = {checks.ROWS: "failure", checks.LIGHT_ALONE: alone} if given["rows"] else {checks.ROWS: "success"}
+    kept: dict[str, Any] = {checks.ROWS: "failure", checks.LIGHT_ALONE: alone} if given["rows"] else {}
+    kept.setdefault(checks.ROWS, "success")
+    kept["triage"] = {"rerun": [[1, 1]], "going": False}  # a red run is one the hub may re-run
     assessment = facts.assessment_of(found, AT, review2_after=given["after"], kept=kept)
     return replace(assessment, light_timed_out=True, send_back=True)
 

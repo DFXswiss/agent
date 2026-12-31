@@ -100,6 +100,8 @@ OPERATION_TYPES = frozenset(
         "pull.note_list",
         # ADR-889, addendum of 2026-12-29: only while `ci_start_action` is on (`agent_hub.cistart.operations`)
         "ci.rerun",
+        # ADR-4767: only from the main session of a hosted orchestrator (`agent_hub.personacts.rulesops`)
+        "github.release_rules",
     }
 )
 FEATURE_TYPES: Mapping[str, str] = MappingProxyType(

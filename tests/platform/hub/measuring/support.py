@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -16,11 +17,23 @@ from agent_hub.dfx_app import results
 from agent_hub.dfx_app.pending import Pending
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import writer
+from agent_hub.notifications import signals as worker
 from agent_hub.pulls import lists
 
 CORE = "invented-org/core"
 TESTS, TIMES = lists.DEFAULT[lists.TESTS], lists.DEFAULT[lists.TIMES]
 Files = dict[str, str]
+
+
+@contextmanager
+def prompted(context: Any) -> Iterator[None]:
+    """The notification worker with the hub's context, as the running hub binds it; its work is done at the end."""
+    worker.bind(context)
+    try:
+        yield
+    finally:
+        worker.wait()
+        worker.bind(None)
 
 
 @dataclass(frozen=True)

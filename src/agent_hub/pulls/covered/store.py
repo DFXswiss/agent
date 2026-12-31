@@ -60,6 +60,8 @@ class Repo:
 _REPO: LiteralString = (
     "c.id, c.org_id, c.full_name, c.default_branch, c.state, c.interval_seconds, c.due_at, c.only_created"
 )
+REPO_COLUMNS: LiteralString = _REPO
+"""The columns of `hub.covered_repo c` in the order of `Repo`."""
 READ_STATES: LiteralString = "c.state IN ('covered', 'forbidden')"
 """The states the reader reads: a refused repository is asked again, so a lifted refusal shows."""
 READABLE: LiteralString = (

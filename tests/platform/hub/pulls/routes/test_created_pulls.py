@@ -60,6 +60,7 @@ def test_a_repository_without_a_webhook_shows_only_what_the_platform_created(des
     ("repo", "step", "reader", "error"),
     [
         ({"state": "not_installed", **UNREAD}, "read_failed", "ok", "not_installed"),
+        ({"state": "not_installed", "read_failure": "not_configured", **UNREAD}, "read_failed", "not_configured", None),
         ({"state": "forbidden", "read_error": "forbidden"}, "read_failed", "ok", "forbidden"),
         ({"state": "archived"}, "read_failed", "failing", None),
         ({"read_failure": "rate_limited", **UNREAD}, "read_throttled", "throttled", None),

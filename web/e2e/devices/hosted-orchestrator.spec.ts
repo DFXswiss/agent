@@ -156,6 +156,7 @@ test('the menu entry always opens the same hosted orchestrator, created on first
     'github.list_pull_requests',
     'github.list_repositories',
     'github.list_reviews',
+    'github.release_rules',
     'github.update_issue',
     'github.update_pull_request',
     'pull.note',
