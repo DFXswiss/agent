@@ -428,11 +428,12 @@ class State:
     clears it (`_handed_tell`), so it reaches
     the session exactly once (amendment of 2026-12-28 to ADR-695 section 10 point 9)."""
     noted: list[str] | None = None
-    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes one audit row per
-    head and reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of `reads.READ_REASONS` in
-    it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time.
+    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes no second
+    audit row of a reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of
+    `reads.READ_REASONS` in it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits
+    it a second time.
     `OUTDATED` in it marks that the pass named a reason in place of an order taken back, or the other way round, so the
-    next decision rests on what the last one left (`_taken_back`)."""
+    next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`)."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -1009,12 +1010,31 @@ def _unmarked(noted: list[str]) -> list[str]:
     return [key for key in noted if key not in READ_REASONS and key != OUTDATED]
 
 
+def _with_mark(noted: list[str], key: str) -> list[str]:
+    """`noted` with the mark `OUTDATED` where `_marked` finds it again: first beside a shown `outdated`, else last,
+    right behind the shown wait `key`."""
+    if key == OUTDATED:
+        return [OUTDATED, *noted]
+    return [*(name for name in noted if name != key), key, OUTDATED]
+
+
+def _marked(state: State) -> bool:
+    """Whether the mark `OUTDATED` in `State.noted` was written with the reason the row shows (`_with_mark`). A hub
+    before the column, back after a rollback, writes a reason and leaves `noted`: a mark beside another reason than its
+    own says nothing."""
+    noted = state.noted or []
+    if state.reason == OUTDATED:
+        return noted[:1] == [OUTDATED]
+    return state.reason is not None and noted[-2:] == [_wait_key(state.reason, state.class_reason), OUTDATED]
+
+
 def _repeats(before: State | None, head_key: str | None, key: str) -> bool:
-    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and nothing of
-    `RESUMED` came in between. An `outdated` the hub's own pass named ended no attempt."""
+    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and the link
+    does not come from a reason of `RESUMED`. After one, a refused or outdated attempt or a failed read, the wait gets
+    another row although the head has one. An `outdated` the hub's own pass named ended no attempt."""
     if before is None or key not in _noted(before, head_key):
         return False
-    return before.reason not in RESUMED or (before.reason == OUTDATED and OUTDATED in (before.noted or ()))
+    return before.reason not in RESUMED or (before.reason == OUTDATED and _marked(before))
 
 
 def _at_head(state: State, facts: Facts) -> State:
@@ -1239,6 +1259,24 @@ def _write(
     return now
 
 
+def _stored(
+    connection: Connection,
+    link: Link,
+    before: State | None,
+    after: State | None,
+    *,
+    now: datetime,
+    prefetched: Prefetched,
+) -> datetime | None:
+    """`_write` of a decision, which notes whose link says something new (`Prefetched.renamed`)."""
+    said, says = (
+        None if state is None else (state.state, state.reason, state.class_reason) for state in (before, after)
+    )
+    if said != says:
+        prefetched.renamed.add((link.org_id, link.wg_id))
+    return _write(connection, (str(link.wg_id), link.epoch, link.tag), before, after, now)
+
+
 def _audit(
     connection: Connection,
     link: Link,
@@ -1356,8 +1394,12 @@ class Prefetched:
     once per report in one statement: a report that tells `not_ready` or decides a Ready for many links probes the
     device once, not once per link (ADR-1191, #1939)."""
     looks: readying.Looks | None = None
-    """The Ready reads of the report's links whose state marks a head readied (`readying.Looks`, registered by
-    `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191, #1939)."""
+    """The Ready reads of the report's links whose state marks a head readied, and of its drafts (`readying.Looks`,
+    registered by `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191,
+    #1939)."""
+    renamed: set[tuple[UUID, UUID]] = field(default_factory=set)
+    """The organization and the workgroup of every link a decision of this round stored another state or reason of
+    (`_stored`): after its commit a report wakes the job that shows it (`contexts.linkstates.wake_to_tell`)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1418,19 +1460,25 @@ def prefetch(
 
 def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]) -> readying.Looks:
     """The heads the report's links mark readied, registered for the report's Ready reads (`readying.Looks`, ADR-1191,
-    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`; no statement of its own."""
+    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`. The head of a draft the link does
+    not mark is one whose tries may be used up (`_not_marked`). No statement of its own."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     looks = readying.Looks()
     for key, state in locked.items():
         found = kept.get(key)
-        if state is None or found is None or state.readied is None or state.head_sha is None:
+        if found is None:
             continue
-        pull = (UUID(str(found.repo_id)), int(found.number), state.head_sha)
-        if state.readied == state.head_key:
-            looks.heads.append(pull)
-        else:
-            looks.marks.append((*pull, state.readied))
+        pull = (UUID(str(found.repo_id)), int(found.number))
+        marked = None
+        if state is not None and state.readied is not None and state.head_sha is not None:
+            if state.readied == state.head_key:
+                marked = state.head_sha
+                looks.heads.append((*pull, marked))
+            else:
+                looks.marks.append((*pull, state.head_sha, state.readied))
+        if found.facts.get("draft") is True and marked != found.head_sha:
+            looks.drafts.append((*pull, found.head_sha))
     return looks
 
 
@@ -1644,10 +1692,11 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
 def _taken_back(state: State | None) -> bool:
     """Whether the hub took the link's last order back (`_not_ordered`): waiting `outdated`, no attempt, no facts. The
     reason the hub's own pass named since says nothing of it (`name_wait`): the mark `OUTDATED` in `State.noted` turns
-    the answer round, so it is always that of the last decision."""
+    the answer round, so it is always that of the last decision; a mark a previous hub left beside a reason of its own
+    turns nothing (`_marked`)."""
     if state is None or (state.state, state.attempt, state.facts_key) != (WAITING, None, None):
         return False
-    return (state.reason == OUTDATED) is not (OUTDATED in (state.noted or ()))
+    return (state.reason == OUTDATED) is not _marked(state)
 
 
 def _rests(connection: Connection, link: Link, state: State | None, found: hubfacts.Kept, memo: Prefetched) -> bool:
@@ -1964,8 +2013,7 @@ def _not_marked(
     head ended without the write (`readying.MAX_ATTEMPTS`; the last one that still runs or wrote is no end, whichever
     link of the pull request asked for it). None while the hub does mark it ready. `before` is the state the decision
     began with. Shown only: `_readied` and `_ready_failed` decide with the same reads. One statement, the attempts of
-    the head; those of `_ready_failed`, which `looks` keeps, for a head marked readied and once the tries are used
-    up."""
+    the head, and those of `failed` once the tries are used up; `looks` reads them once for every draft of a report."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     hold = draft_hold.hold_for(kept.facts.get(hubfacts.READY_HOLD))
@@ -2018,8 +2066,9 @@ def name_wait(
     """Name why the link waits, without a device's report (ADR-695, addendum of 2026-12-31): the hub's own pass keeps no
     decision that is only a wait (`hubdecide._decide_one`), so the reason it would show was lost with it. Stores the
     reason, the head and nothing else of `before`, the state the caller locked: no mark that a task was told, no
-    Ready, no start of the checks and no attempt; the facts of a refused attempt stay. One audit row per head and
-    reason (`State.noted`); a refused attempt is audited as such already, an order taken back never is. Nothing without
+    Ready, no start of the checks and no attempt; the facts of a refused attempt stay. An audit row only for a reason
+    the head has none of yet (`State.noted`; a report may add another, `_repeats`); a refused attempt is audited as such
+    already, an order taken back never is. Nothing without
     fresh facts, for a link that is no candidate or awaits an outcome, for one at rest during a freeze (`_rests`), which
     no report decides either, and nothing is written while the reason stays. For a head that misses nothing the caller
     says whether its pass just tried it and ordered nothing (`tried`): then the reason is why the hub cannot hand it
@@ -2059,7 +2108,7 @@ def name_wait(
     if not named:
         noted = _with(noted, _wait_key(reason, why))
     if (reason == OUTDATED) is not (_taken_back(before) and state.head_key == facts.head_key):
-        noted = [*noted, OUTDATED]
+        noted = _with_mark(noted, _wait_key(reason, why))
     after = replace(after, state=WAITING, reason=reason, class_reason=why, detail=None, noted=noted or None)
     _write(connection, key, before, after, now)
     SETTLED.pop(key, None)  # the pass's decision just undone has the same stamp: the next report decides in full
@@ -2214,7 +2263,7 @@ def decide(
     tell = _handed_tell(decision, tell, reported=delivers, task_open=link.task_open)
     if _mark_told(decision, tell, delivers=delivers):
         link = replace(link, state=decision.state)
-    stamp = _write(connection, key, before, decision.state, now)
+    stamp = _stored(connection, link, before, decision.state, now=now, prefetched=prefetched)
     # a wait for the hand-over is remembered with what it rests on (`_settled`); a stamp of a write this transaction
     # rolls back matches no row read later (`name_wait` forgets it), so it only costs a full decision
     _settle(key, decision.state, stamp, link, prefetched.kept.get(key))

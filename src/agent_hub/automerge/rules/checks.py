@@ -71,17 +71,27 @@ def marked(run: Run) -> dict[str, Any]:
     return {APART: True} if display.apart(run) else {}
 
 
+def undisplaced(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Of the runs of one name those no other one replaced: each whose ID is missing or out of form, then the newest by
+    GitHub's ID, if one has any. A run without an ID has no place in that order, so like one of `APART` it neither
+    replaces another one nor is replaced; every one is judged, and the worst result counts (the hub's own, no copy)."""
+    placed = [run for run in runs if type(run.get("id")) is int]
+    newest_placed = [max(placed, key=lambda run: int(run["id"]))] if placed else []
+    return [*(run for run in runs if type(run.get("id")) is not int), *newest_placed]
+
+
 def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`statuses` with the App's newest own check run `name` (`OWN`, by GitHub's ID) read as a status of that context;
-    where a status of it stands as well, the worse of the two, so neither hides a red or unfinished other one. The
-    lists hold no run a newer green status outlived (`hubfacts._counting`)."""
+    where a status of it or a run without an ID (`undisplaced`) stands as well, the worst of them, so none hides a red
+    or unfinished other one. The lists hold no run a newer green status outlived (`hubfacts._counting`)."""
     own = [run for run in runs if run["name"] == name and run.get(OWN)]
     if not own:
         return statuses
-    newest = max(own, key=lambda run: run.get("id") or 0)
-    states = [run_state(newest), *(status_state(status) for status in statuses if status["context"] == name)]
+    counted = undisplaced(own)
+    states = [run_state(run) for run in counted]
+    states += [status_state(status) for status in statuses if status["context"] == name]
     rest = [status for status in statuses if status["context"] != name]
-    return [*rest, {"context": name, "state": worst(states), "id": newest.get("id")}]
+    return [*rest, {"context": name, "state": worst(states), "id": counted[-1].get("id")}]
 
 
 ACTIONS_SLUG = "github-actions"
@@ -235,18 +245,28 @@ def newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
     return found
 
 
+def latest(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`newest` and each other workflow run of the same second whose `id` did not read (None): nothing says which of
+    them is the newest, so none replaces another (`undisplaced`; the hub's own, no copy). Empty without a run."""
+    last = newest(runs)
+    if last is None:
+        return []
+    unread = [run for run in runs if run is not last and "id" in run and run["id"] is None]
+    return [last, *(run for run in unread if run["order"][0] == last["order"][0])]
+
+
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
     """The required workflows over the workflow runs: the newest run that did work decides (else the newest skipped
-    one), only `success` passes, none or a running one is `pending`."""
+    one), only `success` passes, none or a running one is `pending`; the worst of several no order tells apart
+    (`latest`)."""
     states: list[str] = []
     for path in paths:
         own = [run for run in runs if run["path"] == path]
         worked = [run for run in own if not skipped(run)]
-        deciding = newest(worked or own)
-        if deciding is None or deciding["status"] != "completed":
+        deciding = latest(worked or own)
+        states += [str(run["conclusion"]) if run["status"] == "completed" else "pending" for run in deciding]
+        if not deciding:
             states.append("pending")
-        else:
-            states.append(str(deciding["conclusion"]))
     return worst(states)
 
 
@@ -395,8 +415,8 @@ def lifecycle_open(
     missing = not_run(paths, workflows)
     running: list[str] = []
     for path in paths:
-        deciding = newest([run for run in workflows if run["path"] == path and not skipped(run)])
-        if deciding is not None and deciding["status"] != "completed":
+        deciding = latest([run for run in workflows if run["path"] == path and not skipped(run)])
+        if any(run["status"] != "completed" for run in deciding):
             running.append(path)
     found = [str(run["name"]) for run in runs if not placeholder(run)]
     found += [str(status["context"]) for status in statuses]
