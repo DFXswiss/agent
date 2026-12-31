@@ -471,9 +471,8 @@ class Model:
         the branch and then reads. Without a reader `found` only develop's rule orders a read."""
         wanted = self.miscounted()
         if found is not None and self.ci in ("failure", "pending"):
-            rows = [row_of(check) for check in self.rows.values()]
-            judged = frozenset((row.kind, row.github_id, row.conclusion) for row in rows)
-            newest = derive.superseded_by(self.ci, rows)
+            judged = frozenset(row_of(check) for check in self.rows.values())
+            newest = derive.superseded_by(self.ci, judged)
             pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=judged))
             wanted = pull is not None and pull.miscounted
         self.write(self.listed)
@@ -613,7 +612,7 @@ def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_i
     failed, other = run_of(21, "CI", "failure"), "d" * 40
 
     def ordered(run: int = 22, result: str | None = "success", head_sha: str = SHA) -> bool:
-        judged = frozenset({("check_run", 21, "failure"), ("check_run", run, result)})
+        judged = frozenset({row_of(failed), row_of(run_of(run, "", result))})
         pull = found._judged(KEY, stored(ci="failure", head_sha=head_sha, superseded_by=run, judged=judged))
         return pull is not None and pull.miscounted
 
@@ -633,8 +632,10 @@ def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_i
         assert ordered(23, head_sha=other)
         found._answer(KEY, answer_of(failed, head_sha=other), "failure")
         assert ordered(23), "nothing is kept of an earlier head"
-        found._answer(KEY, answer_of(failed, run_of(24, "", "success")), "failure")
-        assert not ordered(24), "GitHub lists the run that replaced the awaited one"
+        found._answer(KEY, answer_of(failed, run_of(24, "Nightly", "failure")), "failure")
+        assert found.answers[KEY].awaited == row_of(run_of(23, "", "success")), "another workflow's run replaces none"
+        found._answer(KEY, answer_of(failed, run_of(24, "", "failure")), "failure")
+        assert found.answers[KEY].awaited is None, "GitHub lists the run that replaced it"
         # an unfinished run that ended before GitHub was asked is listed
         assert ordered(25, None)
         found._answer(KEY, answer_of(failed, run_of(25, "", "success")), "failure")
@@ -650,8 +651,8 @@ def test_rows_the_last_answer_listed_order_no_read_by_develop_s_rule() -> None:
     found = reader.Reader(None)
     answer = answer_of(run_of(24, "CI", "failure"), run_of(30, "CI", "success"))
 
-    def ordered(*states: derive.CheckState, ci: str = "failure", head_sha: str = SHA) -> bool:
-        judged = frozenset({("check_run", 30, "success"), *states})
+    def ordered(*others: Check, ci: str = "failure", head_sha: str = SHA) -> bool:
+        judged = frozenset(row_of(check) for check in (run_of(30, "CI", "success"), *others))
         pull = found._judged(KEY, stored(ci=ci, head_sha=head_sha, miscounted=True, judged=judged))
         return pull is not None and pull.miscounted
 
@@ -662,7 +663,7 @@ def test_rows_the_last_answer_listed_order_no_read_by_develop_s_rule() -> None:
         assert ordered(ci="pending"), "another CI than that answer gave"
         assert ordered(head_sha="d" * 40)
         for _ in range(8):
-            assert ordered(("check_run", 31, None)), "a row GitHub does not list, as on develop without a limit"
+            assert ordered(run_of(31, "", None)), "a row GitHub does not list, as on develop without a limit"
             found._answer(KEY, answer, "failure")
         assert not ordered()
     finally:

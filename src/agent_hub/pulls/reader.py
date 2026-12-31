@@ -155,8 +155,20 @@ class Answer:
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
     ci: str | None = None
-    awaited: derive.CheckState | None = None
+    awaited: derive.CheckRow | None = None
     missed: int = 0
+
+
+def _state(check: Check | derive.CheckRow) -> derive.CheckState:
+    return check.kind, check.github_id, check.conclusion
+
+
+def _settles(check: Check, run: derive.CheckRow) -> bool:
+    """Whether the listed `check` answers what the stored `run` is: it is that run, as stored or further on, or the
+    newer one of its workflow and name, beside which GitHub's answer holds no older one."""
+    if (check.kind, check.github_id) == (run.kind, run.github_id):
+        return run.conclusion in (None, check.conclusion)
+    return (check.kind, check.workflow, check.name) == run[:3] and check.github_id > run.github_id
 
 
 @dataclass(frozen=True)
@@ -542,22 +554,21 @@ class Reader:
         """The stored pull request as `_differs` judges it: `miscounted` says whether a red CI beside the status of a
         heavy check orders a read. It does for a superseding run (`Stored.superseded_by`) and where no row gives the CI
         (`Stored.miscounted`; two runs GitHub lists may share a row), unless GitHub's last answer gave this CI and
-        listed that run, or every row, as stored. The awaited run orders reads also when its row is gone, until GitHub
-        lists a higher superseding run. For such a run alone at most `TRIES` answers are asked; unlisted rows of a
-        `miscounted` CI have no such limit."""
+        listed that run, or every row, as stored. The awaited run orders reads also when its row is gone. For such a
+        run alone at most `TRIES` answers are asked; unlisted rows of a `miscounted` CI have no such limit."""
         if stored is None or not stored.judged:
             return stored
         last = self._last(key, stored.head_sha)
         awaited = last.awaited
-        run = frozenset(state for state in stored.judged if state[:2] == ("check_run", stored.superseded_by))
+        newer = ("check_run", stored.superseded_by)
+        run = frozenset(row for row in stored.judged if (row.kind, row.github_id) == newer)
         shown = run or (stored.judged if stored.miscounted else run)
-        unlisted = [state for state in shown - last.checks if state[0] == "check_run"]
-        newest = max(unlisted, key=lambda state: state[1], default=None)
-        news = bool(shown) and not (last.ci == stored.ci and shown <= last.checks)
-        if newest and newest != awaited and (awaited is None or newest[1] >= awaited[1]):
+        unlisted = [row for row in shown if _state(row) not in last.checks]
+        runs = (row for row in unlisted if row.kind == "check_run")
+        newest = max(runs, key=lambda row: row.github_id, default=None)
+        if newest and newest != awaited and (awaited is None or newest.github_id >= awaited.github_id):
             last = self.answers[key] = replace(last, awaited=newest, missed=0)
-        elif awaited and not news and awaited[1] < (stored.superseded_by or 0):
-            last = self.answers[key] = replace(last, awaited=None)
+        news = bool(shown) and (last.ci != stored.ci or bool(unlisted))
         tries = last.missed < TRIES
         return replace(stored, miscounted=(last.awaited is not None and tries) or (news and (tries or not run)))
 
@@ -567,13 +578,12 @@ class Reader:
             self.answers.pop(key, None)
         elif ci is not None:
             last = self._last(key, pull.head_sha)
-            checks = frozenset((check.kind, check.github_id, check.conclusion) for check in pull.checks)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
             awaited = last.awaited
-            if awaited in checks or (awaited and awaited[2] is None and awaited[1] in {run for _, run, _ in checks}):
-                awaited = None  # GitHub lists it as stored, or an unfinished one already further on
+            if awaited and any(_settles(check, awaited) for check in pull.checks):
+                awaited = None
             missed = last.missed + (awaited is not None or given != ci)
-            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed)
+            self.answers[key] = Answer(pull.head_sha, frozenset(map(_state, pull.checks)), given, awaited, missed)
 
     def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
         """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse

@@ -556,8 +556,8 @@ class Stored:
     None when one of them is superseded by none. GitHub's rollup stays red by that status, so it does not show that the
     stored `ci` is out of date; the reader reads the pull request until GitHub lists that run
     (`reader.Reader._judged`)."""
-    judged: frozenset[derive.CheckState] = frozenset()
-    """The states of the counted checks `superseded_by` was judged from; none for every other pull request."""
+    judged: frozenset[derive.CheckRow] = frozenset()
+    """The counted checks `superseded_by` was judged from; none for every other pull request."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -657,9 +657,8 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[
         values[-2] = tuple(values[-2])  # own
         stored = Stored(*values)
         if checks is not None:
-            counted = [derive.CheckRow(*check) for check in checks]
-            judged = frozenset((row.kind, row.github_id, row.conclusion) for row in counted)
-            stored = replace(stored, superseded_by=derive.superseded_by(stored.ci, counted), judged=judged)
+            judged = frozenset(derive.CheckRow(*check) for check in checks)
+            stored = replace(stored, superseded_by=derive.superseded_by(stored.ci, judged), judged=judged)
         found[number] = stored
     return found
 
