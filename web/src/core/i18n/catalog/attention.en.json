@@ -78,6 +78,7 @@
   "reason.conflict_untold": "A merge conflict of its pull request could not be told to the agent – see the pull request's reason",
   "reason.urgency_hold": "Paused by its urgency – the organization's free subscription quota is low",
   "reason.pulls_unfinished": "The agent stopped while reviews of a pull request it changed are missing – the platform's reminder did not finish them",
+  "reason.model_refused": "Stopped – the model provider refused the request (a rate limit, an overload or a refused access) and nothing continues by itself",
   "reason.github_wait": "Waiting for GitHub quota",
   "reason.github_wait.at": "Waiting for GitHub quota – checks again at {time}",
   "reason.model_retry": "Continues after a model provider error",

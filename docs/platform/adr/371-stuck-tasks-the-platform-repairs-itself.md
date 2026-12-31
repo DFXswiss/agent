@@ -463,21 +463,50 @@ smallest ID, so mostly on the device it had just failed on.
   The heartbeat comes every 15 s and does not pass the outbox; the runner sent the list all along and the hub dropped it, so no runner and no contract changes.
   Only the watchdog reads it (`watchdog.judged`): every state the hub shows and acts on still comes from the transitions.
 - A session the device names `working` is never ended by the watchdog, `stopping` excepted.
-- A session it names in another state than the hub reads has moved on (`moved_on`); its limit runs out `LAG_CAP_SECONDS` later at the earliest.
+- A session it names in another state than the hub reads has moved on (`moved_on`); its limit runs out later (30 min here, 60 min since the second addendum below).
 - A session it names in the very state the hub reads is in it and is judged as before.
 - **The watchdog waits at most 80 ms for each lock** (`brief_audit_lock`, as `scheduler.reschedule`): the end and its attempt are audit rows and need the global lock, the waiting does not.
   When the audit lock stays held, the pass ends and the next one begins again after 30 s; a session whose further locks are held is passed over.
 
 ### Consequences
 - A start that hangs in the state both sides name is ended as before.
-- A device whose outbox never empties again keeps a session it names `working`, which works; any other one ends 30 min after its limit.
+- A device whose outbox never empties again keeps a session it names `working`, which works; any other one ends 30 min after its limit (60 min since the second addendum below).
 - While the audit lock is busy without a pause, a stalled session is ended later than its limit; the log names it (`watchdog.held`).
-- Of a heartbeat split into several frames the hub keeps the last frame's share; a session it does not name is judged by the addendum before alone.
+- Of a heartbeat split into several frames the hub keeps the last frame's share; a session it does not name is judged by the addendum before alone (since the second addendum below only once no frame named it `working` for 45 s).
 
 ### Alternatives
 - **The age by the device's own time of the transition**: it needs a bound against a wrong clock, and a start that hangs and a report that is late still look the same.
 - **No end at all on a device known to be late**: a start that hangs there would stay without a limit, and the hub knows the delay only from reports that arrive.
 - **The transitions past the outbox**: their order behind the other items of the device is what the hub's bookkeeping relies on.
+
+## Second addendum (2026-12-31): a turn that ended behind late reports, and a longer bound
+
+### Finding
+- A waiting session took a prompt, worked and waited again before one report of it arrived: the newest heartbeat names it waiting, as if it had never taken the prompt.
+  Where the measured delay was none, because the last report was on time or older than 20 min, the session was ended after 5 min and its prompt carried out twice.
+- A start the heartbeat named further on was ended 32 min after its placement when another device had room, below the delay of 38 min measured on 2026-12-30.
+- The last frame of a heartbeat split into several names no session, and a new connection names none before its first heartbeat: a session at work looked as if the device said nothing of it.
+- A heartbeat stored between the evidence and the locks changes neither the session's row nor its transitions, so the watchdog did not see it.
+- A prompt that came to a session after a long wait at its terminal got no later limit, because that counted from the start of the wait.
+
+### Decision
+- **The hub keeps when a heartbeat last named each session `working`** (`device_presence.worked_at`, migration `20261231005000_device_worked_at`).
+  When that is later than the prompt's arrival and than the end of the last turn the hub knows, a turn the hub holds no report of took the prompt (`Judged.prompt_behind`), and the limit runs out later.
+  That end counts by the device's own time of its report, because the report may be late itself and arrive after the next turn; a clock that runs behind holds the limit back by the bound below at most.
+  The first 10 s after that end prove nothing, since a heartbeat and the report of a turn's end may cross.
+  The column holds the 2,000 sessions named last at most (`WORKED_KEPT_SESSIONS`), because the device names them itself and the hub does not check them there.
+- **What the heartbeat proves holds a limit back 60 min** (`HELD_SECONDS`), for this turn and for a session that moved on; it replaces the 30 min of the addendum before there.
+  The measured delay keeps its bound of 30 min, because it rests on the device's own clock.
+  A prompt that came to a session at its terminal gets the 60 min from its own arrival (`Judged.delivering`).
+- **A session the newest frame does not name works while a frame named it `working` within 45 s** (`HEARD_SECONDS`, three heartbeats), and a device that connected within that time and sent no heartbeat yet is not judged (`Heard.works`).
+- **What the heartbeat says is read again in the statement that locks the session row**; when it says something else than the evidence, the next pass judges the session.
+  No statement was added under the audit lock.
+
+### Consequences
+- A session that hangs is ended up to 45 s later after a reconnect of its device; a connection that sends no heartbeat counts as offline after 30 s.
+- A prompt lost after such a turn, on a device whose reports are late, is given to a new session up to 60 min later than its limit.
+- A start that hangs behind late reports, in a later state than the hub reads, ends up to 60 min later than its limit.
+- A turn that began and ended between two heartbeats, under 15 s, is not seen; only the measured delay covers it.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

@@ -302,7 +302,11 @@ belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `
 base's current file, and leaves out the statuses of an earlier definition.
 
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
-writes only statuses on the commit of a head and the release pull requests of step 6.
+writes only statuses or check runs on the commit of a head and the release pull requests of step 6.
+
+Where the repository's `reports` names check runs (`repos.py`), each "status" above is a check run of the same name and
+text (`ci.github.AppGitHub.check_run`, ADR-4550). Which runs are the controller's own is kept in the spool beside the
+ledger (`ci.check_runs`), and each poll ends every unfinished one that nothing above will end (`_tidy_runs`).
 
 **The page of a head** (ADR-691): every head the controller accepts gets a run ID (`Head.run`, a new UUIDv7). Each
 change of a check's state as its page shows it (`shown`: `held` while waiting for Review 1, `queued`, `running`, the
@@ -398,6 +402,7 @@ from agent_runner.ci.definition import (
     deprecated,
     parse,
     stamped,
+    version_in,
     version_of,
 )
 from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
@@ -522,12 +527,9 @@ BYPASS_KEEP_S = 2 * 3600.0
 confirmed (`StartIntent.since`), by the monotonic clock: longer than the hub keeps a start open
 (`agent_hub.cistart.store.OPEN_FOR_S`, one hour), so a start that is forgotten can never be taken again. One the hub
 still lists is never forgotten, nor is any while its list cannot be read."""
-CLOCK_BEHIND_S = 120.0
-"""How far this device's clock may be behind the hub's (`agent_hub.auth.gate`, `401 time_skew`): a start created further
-in the device's future shows a clock that says nothing about the start's age (`Controller._stands`)."""
-BEGAN_SLACK_S = 1.0
-"""A start the hub took this short before the controller's first poll counts as taken after it: the hub names times in
-whole milliseconds, by its own clock (`Controller._stands`)."""
+CLOCK_DRIFT = 1.001
+"""How much faster this device's monotonic clock may run than the hub's clock says time passes (`_given`): twice the
+most a clock is slewed while it is set right (500 ppm), so an age is never taken for too short."""
 (HEAD_NOT_SYNCED,) = WAITING
 """What a start of ADR-4463 waits for of the poll (`Controller._start_lacks`): it does not follow the head by itself.
 Reported to the hub, which shows it and keeps the start open."""
@@ -646,6 +648,20 @@ class GitHub(Protocol):
     async def ahead(self, repository: Repository, base: str, head: str) -> int | None: ...
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int: ...
+
+
+class CheckRuns(Protocol):
+    """The check runs the controller created (`ci.github.AppGitHub`, ADR-4550)."""
+
+    def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]: ...
+
+    def forget_run(self, repository: Repository, sha: str, context: str) -> None: ...
+
+    async def tidy_runs(self, repository: Repository, shas: set[str]) -> None: ...
+
+
+RUN_ENDED = "no result: this head is no longer checked"
+"""The text of a check run that no followed pull request reports any more (`Controller._tidy_runs`)."""
 
 
 def release_title(head: str, base: str) -> str:
@@ -1277,12 +1293,14 @@ class StartIntent:
         return found
 
 
-def _created(value: object) -> float | None:
-    """The hub's `created_at` of a start as a wall-clock time, None when it does not say one."""
-    try:
-        return datetime.fromisoformat(str(value)).timestamp()
-    except ValueError:
+def _given(age: object, asked: float) -> float | None:
+    """The earliest moment, by this controller's monotonic clock, at which the hub can have taken a start that was `age`
+    milliseconds old when the hub answered: the controller asked at `asked`, and the hub answered no earlier. No wall
+    clock of this device is read, and a device that slept counts the start as older, never as younger. None when the
+    answer says no age: an older hub or runner, or a hub whose clock was set back."""
+    if not isinstance(age, int) or isinstance(age, bool) or age < 0:
         return None
+    return asked - age / 1000.0 * CLOCK_DRIFT
 
 
 def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
@@ -1322,20 +1340,24 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
 class PollOnly:
     """What only starts of ADR-4463 asked for on the head `sha` (`Controller.poll_only`): none of it causes a read of
     facts at GitHub that the poll would not make without them (KONZEPT E-93). `orders` are their pending orders, `runs`
-    the checks queued for them alone. A command, an ordinary start, or the head's own light checks take a check out."""
+    the checks queued for them alone. A command, an ordinary start, or the head's own light checks take a check out.
+    `ordered` are the checks whose run counts as ordered (`Run.ordered`) by them alone, whoever queued it: the label
+    `ci` queues a light check, and such a start orders it then (`Controller._order_run`)."""
 
     sha: str
     orders: set[str] = field(default_factory=set)
     runs: set[str] = field(default_factory=set)
+    ordered: set[str] = field(default_factory=set)
 
     def covers(self, name: str) -> bool:
         """Whether the pending order `name` is one of theirs, or a mark that orders nothing (`SERVED`)."""
         return name.startswith(SERVED) or name in self.orders
 
     def entry(self, key: tuple[str, int]) -> dict[str, Any]:
-        """The ledger's entry (`poll_only`)."""
+        """The ledger's entry (`poll_only`); `ordered` only where there is one, as in a ledger of an older start."""
         found = {"repo": key[0], "number": key[1], "sha": self.sha}
-        return {**found, "orders": sorted(self.orders), "runs": sorted(self.runs)}
+        ordered = {"ordered": sorted(self.ordered)} if self.ordered else {}
+        return {**found, "orders": sorted(self.orders), "runs": sorted(self.runs), **ordered}
 
 
 def poll_only_of(value: object) -> tuple[tuple[str, int], PollOnly] | None:
@@ -1343,8 +1365,10 @@ def poll_only_of(value: object) -> tuple[tuple[str, int], PollOnly] | None:
     if not isinstance(value, dict):
         return None
     orders = command_of({**value, "names": _without_heavy(value.get("orders"))})
-    runs = _names_of(value.get("runs"))
-    return None if orders is None or runs is None else (orders[:2], PollOnly(orders[2], set(orders[3]), set(runs)))
+    runs, ordered = _names_of(value.get("runs")), _names_of(value.get("ordered", []))
+    if orders is None or runs is None or ordered is None:
+        return None
+    return orders[:2], PollOnly(orders[2], set(orders[3]), set(runs), set(ordered))
 
 
 @dataclass
@@ -1711,6 +1735,8 @@ class Controller:
     """Heads that ended with reports the runner has not taken yet, and since when (`advance` asks again)."""
     commands: Callable[[Repository], Awaitable[Commands]] | None = None
     """Reads the manual commands of a repository (`AppGitHub.orders`, ADR-889; None: no manual start)."""
+    runs: CheckRuns | None = None
+    """The check runs of the repositories that report them (`_tidy_runs`; None: statuses only)."""
     budgets: Any = None
     """Reports the App's GitHub budgets to the hub's shared view in a background task of its own (`ci.budgets.Budgets.
     run`, started by `serve`, ADR-1051), so no tick waits for the runner or the hub; None: not reported."""
@@ -1983,6 +2009,7 @@ class Controller:
             self._prune_gate_reads(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
+            await self._tidy_runs(repository, pulls)
             await self._releases(repository, pulls)
         if complete:
             self.metrics.polled_at = self.clock()
@@ -2008,7 +2035,8 @@ class Controller:
         also an unreviewed one whose checks all started, and one whose held checks only starts of ADR-4463 queued, for
         which no tick reads GitHub (`_for_poll_only`). So a followed head whose gate was started before a restart is
         read here once more, whether or not such a start waits: this start of the controller does not know its Review 1
-        yet."""
+        yet. Where a start of ADR-4463 left no check held, the Review 1 is counted here instead of by the tick; the gate
+        then begins with the next poll, as it does without the start, so the start causes no read of GitHub."""
         key = (repository.key, pull.number, pull.head_sha)
         if not light_allowed(pull):  # the label compared as the gate compares it
             return
@@ -2025,10 +2053,14 @@ class Controller:
         if ticks or (read_at is not None and now - read_at < self.config.poll_seconds):
             return
         self.gate_read_at[key] = now
+        marks = self.poll_only.get((repository.key, pull.number))
+        early = head is not None and not head.reviewed and marks is not None and marks.sha == head.sha
         source, _wait = await self._review1(repository, pull.number, pull.head_sha, head=head)
         if source in (None, BY_RECORD) or key in self.gated:
             return  # held (`_review1` named why), or the clean record starts the light checks (docstring above)
-        outcome = await self._gate_outcome(repository, pull, source != BY_GITHUB)
+        if early:
+            del self.gate_read_at[key]  # the next poll goes on
+        outcome = None if early else await self._gate_outcome(repository, pull, source != BY_GITHUB)
         if outcome is None:
             return
         self.gated[key] = None
@@ -2588,9 +2620,9 @@ class Controller:
         still waits for the hub's schedule (`ended` with `pending`): the restarted controller follows the head for it,
         also a draft without the label `ci`, so `_new_run` restores the decision and `_judge` decides (Review 1 of
         #1181) - only for the base's current definition (`version`), the only one `_new_run` restores. Asked without a
-        check, to follow the head, one queued for a start of ADR-4463 alone gives no reason (`PollOnly.runs`)."""
+        check, to follow the head, one queued or ordered for a start of ADR-4463 alone gives no reason (`PollOnly`)."""
         marks = self.poll_only.get((repository.key, number))
-        left = marks.runs if marks is not None and marks.sha == sha and name is None else set[str]()
+        left = marks.runs | marks.ordered if marks is not None and marks.sha == sha and name is None else set[str]()
         return any(
             key[:3] == (repository.key, number, sha)
             and key[4] not in left
@@ -2634,7 +2666,9 @@ class Controller:
         releases it."""
         orders = self._open_orders(head, check)
         ordered = orders_check(check, orders)
-        run = Run(check, now, want=("pending", "queued"), ordered=ordered)
+        run = Run(check, now, want=("pending", "queued"))
+        if ordered:
+            self._order_run(head, run, orders)
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found, left = self.ended_runs.pop(key, None), self.left_runs.get(key)
         if found is not None:
@@ -3099,6 +3133,17 @@ class Controller:
         elif queued:
             kept.runs.add(check.name)
 
+    def _order_run(self, head: Head, run: Run, orders: set[str]) -> None:
+        """`orders` name the check of the run, so it counts as ordered (`Run.ordered`): by starts of ADR-4463 alone
+        (`PollOnly.ordered`) while no other order named it, now or before."""
+        kept, name = self.poll_only.get((head.repository.key, head.number)), run.check.name
+        if kept is not None and kept.sha == head.sha:
+            if orders_check(run.check, {order for order in orders if not kept.covers(order)}):
+                kept.ordered.discard(name)
+            elif not run.ordered:
+                kept.ordered.add(name)
+        run.ordered = True
+
     def _for_poll_only(self, head: Head, run: Run) -> bool:
         """The run was queued for starts of ADR-4463 alone, so no Review 1 comment is read for it and no draft followed
         (`PollOnly.runs`)."""
@@ -3157,11 +3202,14 @@ class Controller:
 
         The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
         answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False. `fresh` asks
-        the runner to read the hub also while its read rests (`comments_fresh`)."""
+        the runner to read the hub also while its read rests (`comments_fresh`). An admin's start past the review rule
+        gets the moment it was given at the earliest (`given`, `_given`), from its age and the moment this read was
+        asked for."""
         self.comments_end = False
         self.comments_fresh = fresh
         if not self.starts_on:
             return None
+        asked = self.clock()
         try:
             answer = await (self._call("starts", fresh=True) if fresh else self._call("starts"))
         except LinkRefused as refused:
@@ -3199,7 +3247,10 @@ class Controller:
             ),
             *({**start, "automatic": True} for start in own),
             *({**start, "automatic": False, "rerun": True} for start in again),
-            *({**start, "automatic": False, "past_review": True} for start in over),
+            *(
+                {**start, "automatic": False, "past_review": True, "given": _given(start.get("age_ms"), asked)}
+                for start in over
+            ),
             *({**start, "automatic": False, "poll_only": True} for start in polled),
         ]
 
@@ -3274,7 +3325,9 @@ class Controller:
     def _note_heads(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Keep since when this controller sees each open pull request at its head without a break (`stood`)."""
         now = self.clock()
-        came, known = self.stood.get(repository.key, ((now if self.began is None else self.began) - BEGAN_SLACK_S, {}))
+        began = now if self.began is None else self.began
+        # a start of the very moment of the first poll stands, one of the moment of a list without its head does not
+        came, known = self.stood.get(repository.key, (math.nextafter(began, -math.inf), {}))
         heads: dict[int, tuple[str, float]] = {}
         for pull in pulls:
             sha, gone = known.get(pull.number, ("", came))
@@ -3284,16 +3337,16 @@ class Controller:
     def _stands(self, start: Mapping[str, Any]) -> bool:
         """Whether this controller saw the pull request at the start's head without a break since the hub took the
         start (`stood`). It may read a start late - it was not running, its read failed, or a full page did not show the
-        start - and by then the pull request may have left and come back. The hub's time of the start (`created_at`)
-        tells the two apart; where it is missing (an older runner), or this device's clock is behind the hub's, nothing
-        does. Another head is `_revoke_left`'s to see."""
+        start - and by then the pull request may have left and come back. The age the hub says the start has (`given`,
+        `_given`) tells the two apart; without one nothing does, and the start is over. That an earlier list of the
+        hub's starts did not show the start proves nothing: the hub leaves one out while its own records show another
+        head. Another head is `_revoke_left`'s to see."""
         _came, heads = self.stood.get(str(start.get("repo")), (0.0, {}))
         sha, gone = heads.get(cast(int, start.get("number")), ("", 0.0))
         if sha != start.get("head_sha"):
             return True
-        created = _created(start.get("created_at"))
-        age = math.inf if created is None else self.wall() - created
-        return age >= -CLOCK_BEHIND_S and self.clock() - max(age, 0.0) > gone
+        given = start.get("given")
+        return isinstance(given, float) and given > gone
 
     def _revoke(self, intent: StartIntent) -> None:
         """The one revocation of an admin's start past the review rule (`StartIntent`): from here on no answer of the
@@ -3553,11 +3606,12 @@ class Controller:
         self.log(f"ci.review_passed_over number={intent.number} sha={intent.sha[:12]} checks={len(intent.names)}")
 
     def _say_cut(self, head: Head, run: Run) -> None:
-        """The check comes back after a restart that ended the release it waited with (`cut`): its status says so."""
+        """The check comes back after a restart that ended the release it waited with (`cut`): its status says so, once
+        per check."""
         sha, names = self.cut.get((head.repository.key, head.number), ("", set[str]()))
         if sha == head.sha and run.check.name in names:
             run.unreleased = RESTARTED
-            names.discard(run.check.name)
+            names.remove(run.check.name)
 
     def _exempt(self, head: Head) -> Exemption | None:
         """What an admin's starts released of exactly this head under its definition for the workgroup that bears its
@@ -3723,7 +3777,7 @@ class Controller:
         name = run.check.name
         sha, names = self.pending.get((head.repository.key, head.number), ("", set()))
         if sha == head.sha and orders_check(run.check, names):
-            run.ordered = True
+            self._order_run(head, run, names)
             if SERVED + name not in names:
                 self._renew_key(head, run, open_names(name, names))
                 self._bind_release(head, run)  # before the mark, which ends what waits for the order
@@ -3906,13 +3960,19 @@ class Controller:
         stays in the ledger with its `attempts` until the label, ready for review or a command attributes the head. An
         `error` end of the head whose retry decision still waits needs this start as well, but only one of the base's
         current definition (`version`, `_waiting_version`), which `_new_run` restores (`_waits`). A check queued for a
-        start of ADR-4463 alone (`PollOnly.runs`) gives no reason either: it stays in the ledger until the regular poll
-        follows the head."""
+        start of ADR-4463 alone (`PollOnly.runs`) gives no reason either, nor does the order of such a start alone
+        (`PollOnly.ordered`) for a check that has not started: it stays in the ledger until the regular poll follows the
+        head."""
         marks = self.poll_only.get((repository.key, pull.number))
-        left = marks.runs if marks is not None and marks.sha == pull.head_sha else set[str]()
+        if marks is None or marks.sha != pull.head_sha:
+            marks = PollOnly(pull.head_sha)
         return any(
             (orphan.repo.lower(), orphan.number, orphan.sha) == (repository.key, pull.number, pull.head_sha)
-            and replace(orphan, checks=tuple(check for check in orphan.checks if check[0] not in left)).live
+            and replace(
+                orphan,
+                checks=tuple(check for check in orphan.checks if check[0] not in marks.runs),
+                ordered=tuple(name for name in orphan.ordered if name not in marks.ordered),
+            ).live
             for orphan in self.orphans
         ) or (version is not None and self._waits(repository, pull.number, pull.head_sha, version))
 
@@ -4109,7 +4169,8 @@ class Controller:
                 # without it the hub would show the start `taken` while nothing runs
                 self._order_again(head, run)
             if run.state not in FINAL and orders_check(run.check, head.orders):
-                run.ordered = True  # also the run that fulfilled the orders already (`SERVED`): they asked for it
+                # also the run that fulfilled the orders already (`SERVED`): they asked for it
+                self._order_run(head, run, head.orders)
             if named:
                 self._mark_run(head, run.check, queued=False)
                 self._renew_key(head, run, orders)
@@ -5051,6 +5112,52 @@ class Controller:
             if item.state in ("success", "failure"):
                 self._replaced(item.place, item.state, item.order)
 
+    async def _tidy_runs(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """End every check run nobody will end any more (ADR-4550), after the poll decided on every head and orphan of
+        the repository: GitHub keeps an unfinished one for up to 14 days, unlike a `pending` status, which only stands
+        on an old commit. That is each unfinished run of a head that is not followed any more (its pull request closed
+        or merged, its last word was dropped) or of a check its head no longer reports: `error`, so `cancelled`, with
+        `RUN_ENDED`. One another followed pull request on the commit reports is brought to what that one says
+        (`_ask_again`). A run waits while a last word goes to it (`leftovers`) or the ledger still holds its head
+        (`orphans`, an end whose retry decision waits). The rest is `AppGitHub.tidy_runs`."""
+        if self.runs is None:
+            return
+        waiting = {orphan.sha for orphan in self.orphans if orphan.repo.lower() == repository.key}
+        waiting |= {
+            key[2] for key, found in self.ended_runs.items() if key[0] == repository.key and found[6] is not None
+        }
+        owed = {item.place for item in self.leftovers}
+        for sha, context, text in self.runs.open_runs(repository) if repository.as_check_runs else []:
+            if sha in waiting or (repository.key, sha, context) in owed:
+                continue
+            item = Leftover(repository, sha, context, "error", text, None, self.clock())
+            reporters = self._reporters(item, 0)
+            if any(self._reports_it(head, run, text) for head, run in reporters) or (
+                reporters and self._ask_again(item, 0)
+            ):
+                continue
+            version = version_in(text)
+            word = RUN_ENDED if version is None else stamped(version, RUN_ENDED)
+            try:
+                await self.github.status(repository, sha, state="error", context=context, description=word)
+            except GitHubUnavailable as error:
+                self.metrics.github["check_run"] += 1
+                self.log(f"ci.github_failed call=check_run error={error.kind}")
+                if error.kind in PERMANENT:
+                    self.runs.forget_run(repository, sha, context)
+        shas = {pull.head_sha for pull in pulls} | waiting | {item[1] for item in owed if item[0] == repository.key}
+        await self.runs.tidy_runs(repository, shas)
+
+    @staticmethod
+    def _reports_it(head: Head, run: Run | None, text: str) -> bool:
+        """Whether the text of a check run is what the head reports there (`run`, None: the aggregate), or the head
+        still owes a report, which the next tick posts. GitHub's 140 characters may have cut the text."""
+        want, posted = (head.summary(), head.summary_posted) if run is None else (run.want, run.posted)
+        if want is None or want != posted:
+            return True
+        length = aggregate.DESCRIPTION_MAX - len("...")
+        return stamped(head.version, want[1])[:length] == text[:length]
+
     # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
 
     def link_of(self, head: Head) -> str | None:
@@ -5378,6 +5485,7 @@ def main(  # noqa: PLR0911 - one return per command
     starts with the warning `ci.build_rules_ignored` and builds nothing (`repos.CiConfig.builds_ignored`).
     `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
     from agent_runner.ci.budgets import Budgets  # noqa: PLC0415 - the service only
+    from agent_runner.ci.check_runs import FILE, Book  # noqa: PLC0415 - the service only
     from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
     from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
     from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
@@ -5413,7 +5521,7 @@ def main(  # noqa: PLR0911 - one return per command
         return 2
 
     rlimits.bound_ci(line)  # ADR-2020 L2 and L3: the service bounds its account's processes and its own files
-    github = AppGitHub(config, config.key_file.read_bytes)
+    github = AppGitHub(config, config.key_file.read_bytes, runs=Book.at(config.spool / FILE, line), log=line)
     controller = Controller(
         config,
         RunnerLink(config.socket),
@@ -5422,7 +5530,9 @@ def main(  # noqa: PLR0911 - one return per command
         metrics=Metrics(commit=running_commit(), requests=github.meter),
         app=github.app_slug,
         commands=github.orders,
+        runs=github,
     )
+    github.failed = lambda call: controller.metrics.github.update([call])
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
     controller.budgets = Budgets(github, controller.link, line)
 

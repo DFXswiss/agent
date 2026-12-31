@@ -127,6 +127,7 @@ HISTORY_EXPORT: Mapping[str, str] = {
         "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
         f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
         " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' - 'reported_states'"
+        " - 'worked_at'"
         " ELSE old_values END"
     ),
 }
@@ -163,6 +164,7 @@ CEREMONY_EXPORT: Mapping[str, str] = {
 PRESENCE_EXPORT: Mapping[str, str] = {
     "inbox_drained": "NULL::uuid[]",
     "reported_states": "NULL::jsonb",
+    "worked_at": "NULL::jsonb",
     "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
 }
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
@@ -170,7 +172,8 @@ offline until it connects to the restored hub (as without the row). The workgrou
 (`inbox_drained`) stay behind: a platform device drains the workgroups of every org it serves, and the row is in the
 export of every such org, which the restore compares; the column is read only while the connection lasts
 (`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none. The same holds for the
-session states of its last heartbeat (`reported_states`): a platform device runs sessions of every org it serves."""
+session states of its last heartbeat (`reported_states`) and the times its sessions were last named at work
+(`worked_at`): a platform device runs sessions of every org it serves."""
 
 
 @dataclass(frozen=True)
@@ -482,6 +485,8 @@ RULES: tuple[TableRule, ...] = (
     # them
     TableRule("ci_head", ORG_ROWS),
     TableRule("ci_check", ORG_ROWS),
+    # the check runs that report those heads (20261230184500_hub_ci_report)
+    TableRule("ci_report", ORG_ROWS),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
@@ -1297,6 +1302,11 @@ EXCLUDED: Mapping[str, str] = {
     "pr_link_task_total": (
         "the number of links in the list of each task (migration 20261229143000_pr_link_state), derived from the links"
         " and hub.pr_link_state: the job contexts.link_states_fill counts them with the rows"
+    ),
+    "subscription_overview": (
+        "the figures of a person's subscriptions a small view shows (ADR-4570, migration"
+        " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
+        " restored hub holds none and its job subscriptions.overview computes them"
     ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"

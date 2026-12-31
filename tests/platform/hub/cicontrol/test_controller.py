@@ -17,6 +17,7 @@ from agent_hub.events.store import ci_run_binding
 from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
+from agent_hub.prflow import checkrun
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
 from tests.platform.hub.merging.support import HEAD
@@ -25,7 +26,7 @@ from tests.platform.hub.tasks.support import audit_rows
 __all__ = ["github", "scene"]
 
 
-def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_gets_its_statuses(scene: Scene) -> None:
+def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_shows_them(scene: Scene) -> None:
     """The whole way of a head with no controller on any device: held until its Review 1, placed, linked, claimed,
     reported and green."""
     scene.turn()
@@ -56,9 +57,10 @@ def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_gets_its_statuses
     assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
     assert scene.github.last() == ("success", "2 of 2 passed")
     assert scene.orders() == []
-    before = len(scene.github.posted)
+    before = len(scene.github.sent)
     scene.turn()
-    assert len(scene.github.posted) == before  # nothing is written twice
+    assert len(scene.github.sent) == before  # nothing is written twice
+    assert scene.github.posted == []  # and no commit status beside the check runs
     kept = audit_rows(scene.desk, "ci.job")
     assert {row[:2] for row in kept} == {("hub", None)}
     assert [row[3]["stage"] for row in kept] == ["accepted", "ended", "ended"]
@@ -78,7 +80,7 @@ def test_the_hub_stays_silent_while_a_devices_controller_asks_and_takes_over_aft
     scene.asks()
     assert not jobs.leads(scene.context)
     scene.turn()
-    assert (scene.github.posted, scene.checks()) == ([], {})
+    assert (scene.github.sent, scene.checks()) == ([], {})
     scene.wait(int(lead.SILENT.total_seconds()))
     scene.desk.online(scene.checkpoints.outbox.device)
     scene.turn()
@@ -101,7 +103,7 @@ def test_the_time_the_hub_was_down_is_no_silence_of_the_controller(scene: Scene)
     assert jobs.leads(scene.context)
 
 
-def test_a_controller_that_comes_back_leaves_no_status_of_the_hub_open(scene: Scene) -> None:
+def test_a_controller_that_comes_back_leaves_no_check_run_of_the_hub_open(scene: Scene) -> None:
     scene.review()
     scene.turn()
     assert scene.github.last() == ("pending", "0 of 2 running, 2 queued")
@@ -116,6 +118,7 @@ def test_a_controller_that_comes_back_leaves_no_status_of_the_hub_open(scene: Sc
     scene.turn()
     heads = scene.desk.rows("SELECT head_sha, state FROM hub.ci_head")
     assert [tuple(row) for row in heads] == [(HEAD, "ended")]
+    assert scene.github.unfinished() == []
 
 
 def test_only_a_device_that_can_run_the_controller_silences_the_hub(scene: Scene) -> None:
@@ -198,7 +201,7 @@ def test_the_last_words_of_a_head_that_is_over_are_given_up_after_a_while(scene:
     scene.hub.clock.advance(int(statuses.GIVE_UP.total_seconds()))
     assert jobs.write_statuses(scene.context) == 0
     [head] = scene.desk.rows("SELECT state, settled_at IS NOT NULL FROM hub.ci_head")
-    assert (tuple(head), scene.github.posted) == (("ended", True), [])
+    assert (tuple(head), scene.github.sent, scene.github.posted) == (("ended", True), [], [])
 
 
 def test_a_start_waits_when_another_pass_ended_its_head(scene: Scene) -> None:
@@ -390,10 +393,11 @@ def test_a_push_ends_the_head_before_and_stops_its_running_check(scene: Scene) -
     scene.turn()
     [stopped] = [item for item in scene.orders() if item["id"] == order["id"]]
     assert stopped["cancel"] == "superseded"
-    assert scene.github.last("agent/checks") in {
-        ("error", "superseded by a newer head"),
-        ("pending", "waiting for a clean Review 1 record of this head"),
-    }
+    assert scene.github.last("agent/checks", HEAD) == ("error", "superseded by a newer head")
+    assert scene.github.last("agent/checks", "d" * 40) == (
+        "pending",
+        "waiting for a clean Review 1 record of this head",
+    )
     heads = scene.desk.rows("SELECT head_sha, state, reason FROM hub.ci_head ORDER BY created_at")
     assert [tuple(row) for row in heads] == [(HEAD, "ended", "superseded"), ("d" * 40, "open", None)]
     scene.report(order, "ended", state="cancelled", reason="superseded")
@@ -515,11 +519,11 @@ def test_a_start_past_the_review_runs_the_checks_of_an_unreviewed_head(scene: Sc
     assert scene.carry() == ["checks"]
 
 
-def test_a_status_github_did_not_take_is_written_later(scene: Scene) -> None:
+def test_a_report_github_did_not_take_is_written_later(scene: Scene) -> None:
     jobs.plan(scene.context)
-    scene.github.fault = NotWritten("status_http_502")
+    scene.github.answer = "held:unreachable"
     assert jobs.write_statuses(scene.context) == 0
-    scene.github.fault = None
+    scene.github.answer = checkrun.DONE
     assert jobs.write_statuses(scene.context) == 0  # the claim still stands
     scene.hub.clock.advance(int(statuses.AGAIN.total_seconds()) + 1)
     assert jobs.write_statuses(scene.context) == 3

@@ -50,7 +50,9 @@ class Client(Protocol):
         self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
     ) -> Any: ...
 
-    def kept(self, commit: str, number: int) -> None: ...
+    def record(self, commit: str, keep: Callable[[], None]) -> None: ...
+
+    def recover(self, commit: str, number: int) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -157,8 +159,9 @@ class Repository:
     def finish(self, number: int, commit: str, title: str, body: str) -> None:
         """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then
         write the text of the open pull request `number`. GitHub refuses the first step when somebody else's commit is
-        the head or the branch is gone, so no text is ever written for another head, and nothing is read for it."""
-        self.client.kept(commit, number)
+        the head or the branch is gone, so no text is ever written for another head, and nothing is read for it. The
+        provider refuses both steps when its own look at the hub's record finds no such refresh pending."""
+        self.client.recover(commit, number)
         self._move(commit)
         self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
 
@@ -189,7 +192,7 @@ class Repository:
         if not _verified(made):
             raise NotWritten("commit_unverified")
         commit = str(made["sha"])
-        proposal.keep(commit, body)
+        self.client.record(commit, lambda: proposal.keep(commit, body))
         if standing.branch is None:
             self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
         else:

@@ -9,7 +9,8 @@ of `sessions.extensions`.
   them in background tasks (`schedule_start`, `schedule_stop`); the reconcile run never waits for a VM.
   * a desired main session in state `requested` that is not known locally, in a workgroup this device is assigned to
     by the verified log, is started when its owner has access to the workgroup in that log (otherwise it is refused
-    and audited once, `runner.inbound_rejected` with code `owner_not_member`);
+    and audited once, `runner.inbound_rejected` with code `owner_not_member`); while the daemon ends
+    (`selfcheck.check.ending`) it is left `requested` for the next daemon, which would fail a start cut off;
   * a desired session in state `stopping`, a local session the hub no longer lists, and a local session whose
     workgroup is no longer assigned (reason `unassigned`) are stopped;
   * a local session left in a start state before `agent_starting` without a start task (the daemon restarted during
@@ -52,6 +53,7 @@ from agent_runner.inbox.pull import inbox_for
 from agent_runner.model import dfxkey, selection
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import book_for
+from agent_runner.selfcheck.check import ending
 from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.desired import Desired
@@ -175,7 +177,9 @@ class SessionService:
     async def _desired(self, item: Desired, book: Any, known: set[str], local_ids: set[str]) -> None:
         """One assigned main session of the desired state against the store."""
         if item.state == "requested" and item.session_id not in known:
-            if self._owner_member(book, item):
+            if ending(self.env.context):  # the next daemon starts it
+                self.env.line(f"start_left session_id={item.session_id} reason=daemon_ends")
+            elif self._owner_member(book, item):
                 self.schedule_start(item)
             else:
                 await self._refuse_owner(book, item)

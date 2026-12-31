@@ -59,11 +59,14 @@ the merge writer, the coordination writes and the approval check - takes its tok
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
-  `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`), refuses a
+  `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`; it finishes what an
+  earlier client began only as the hub's own record names it, `ScopedClient.recover`, `recovery_refused`), refuses a
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
   those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
-  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends the text write of `pull.text`
+  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends with `ci.checks` only the check
+  runs the hub's CI controller reports, `agent/ci` and `agent/<check>`, and no other verdict
+  (`agent_hub.dfx_app.ci_checks.refusal`, `verdict_forgery`, ADR-4550), sends the text write of `pull.text`
   with exactly the field `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
   for an operation that allows it, a mutation only from the fixed texts of its operation (`MUTATIONS`); a protected
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
@@ -148,9 +151,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, display, release_pull, results
+from agent_hub.dfx_app import boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
+from agent_hub.dfx_app.pending import Pending
 from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
@@ -210,6 +214,12 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the check runs that only show a run on the page of a pull request (ADR-3794): only the names and the form of
     # `display.refusal`, so never `agent/approval` or another verdict
     "run.display": (
+        ("POST", re.compile(r"check-runs")),
+        ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
+    ),
+    # the check runs of the hub's CI controller (ADR-4550): only the names and the form of `ci_checks.refusal`, so never
+    # `agent/approval`, `agent/light-checks` or another verdict it does not report itself
+    "ci.checks": (
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
     ),
@@ -509,6 +519,7 @@ class DfxAppProvider:
         binding: Callable[[str, int], Binding | None],
         head_read: Callable[[str, int], Binding | None] | None = None,
         further: Callable[[str, int], tuple[Binding, ...]] | None = None,
+        pending: Pending | None = None,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
@@ -521,7 +532,8 @@ class DfxAppProvider:
         self.identity = identity
         self.approval_names = frozenset(name.lower() for name in identity.approval_names)
         self.tenant = tenant
-        self._binding = binding
+        # `pending` is the hub's record of the refreshes that are still open (`ScopedClient.recover`); None: no record
+        self._binding, self._pending = binding, pending
         self._head_binding = head_read
         self._head: HeadRead | None = None
         self._head_refusal: str | None = None
@@ -1841,10 +1853,25 @@ class ScopedClient:
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
 
-    def kept(self, commit: str, number: int) -> None:
-        """Name what the hub kept of an earlier client of `measuring.results` (`results.Seen.kept`); no other operation
-        asks for it."""
-        self._results.kept(commit, number)
+    def record(self, commit: str, keep: Callable[[], None]) -> None:
+        """Let the hub keep the commit of a refresh (`keep`) only when this client of `measuring.results` made it of the
+        two lists and GitHub verified it, so the record `recover` trusts never holds another one."""
+        if self.operation.name != "measuring.results" or not self._results.made(commit):
+            raise DfxAppError("commit_unverified")
+        keep()
+
+    def recover(self, commit: str, number: int) -> None:
+        """Finish the refresh an earlier client of `measuring.results` began: only with the commit and the pull request
+        the hub's own record names as pending for this client's organization and repository (`pending`). The caller's
+        word is never enough, and without a record to ask nothing is pending."""
+        pending = self._provider._pending
+        if (
+            self.operation.name != "measuring.results"
+            or pending is None
+            or not pending(self._key.tenant, self.repo, commit, number)
+        ):
+            raise DfxAppError("recovery_refused")
+        self._results.recovers(commit, number)
 
     def _rest_path(self, path: str) -> str:
         if (
@@ -1892,10 +1919,12 @@ class ScopedClient:
         self._check_named(method, body)
 
     def _check_named(self, method: str, body: Any) -> None:
-        """What the hub shows on a commit carries no name of a verdict."""
+        """What the hub shows on a commit carries no name of a verdict, and what its CI controller reports no name of
+        another one."""
         name = self.operation.name
-        if name == "run.display":
-            refused = display.refusal(method, body, self._provider.approval_names)
+        rule = {"run.display": display.refusal, "ci.checks": ci_checks.refusal}.get(name)
+        if rule is not None:
+            refused = rule(method, body, self._provider.approval_names)
             if refused is not None:
                 raise DfxAppError(refused)
         if name == "status.hub" and isinstance(body, dict):

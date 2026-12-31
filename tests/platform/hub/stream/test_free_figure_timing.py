@@ -8,8 +8,9 @@ certified platform devices (`_CANDIDATES`), and on top: every
 device reports its disk figures and container size, the history `hub.device_load` holds `HISTORY` measurements per
 device (15 s apart) with the newest copied to the device, `WAITING_STARTS` granted work starts and a session VM per
 device count as the hub's reservations. Measured (the slowest of `TRIES` calls each): the heartbeat of the scene's
-device with a load measurement (`presence.heartbeat`, which writes the changed capacity, the history row with the free
-figure and its copy in one transaction), its `record_load` alone and the read of the reservations it adds
+device with a load measurement and `NAMED_SESSIONS` sessions (`presence.heartbeat`, which writes the changed capacity,
+what the frame names of the sessions, the history row with the free figure and its copy in one transaction), its
+`record_load` alone and the read of the reservations it adds
 (`diskroom.reservations` of one device), and the five device lists that serve the figure at the hub: `GET
 /v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and `GET /v1/workgroups/{wg}/device-candidates`
 (`agent_hub.workgroups.read`), `GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
@@ -35,10 +36,18 @@ from agent_hub.stream import presence
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.fleet_beat import built
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime, _at_hub, _estate, _ok, _slowest
+from tests.platform.hub.scheduler.test_runner_version_timing import (
+    SEEDED,
+    TRIES,
+    HubTime,
+    _at_hub,
+    _estate,
+    _ok,
+    _slowest,
+)
 from tests.platform.hub.tasks.support import Desk
 
 BASE = os.environ.get("E87_BASE") == "1"
@@ -49,6 +58,8 @@ HISTORY = 2_000
 """Measurements per device in `hub.device_load`: 8 hours and 20 minutes of heartbeats, 600,000 rows at 300 devices."""
 WAITING_STARTS = 1_000
 """Granted work starts within the reservations' window, spread over the devices."""
+NAMED_SESSIONS = 1_000
+"""The sessions the measured heartbeat names, all at work: the most one frame may name (03-api.md section 6.2)."""
 BOUNDED = frozenset(
     {
         "presence.heartbeat (measured)",
@@ -155,11 +166,17 @@ def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], 
         found = {**CAPACITY, "cpu_use_pct": 19, "memory_use_pct": 14, "disk_measured_s": at}
         return found if BASE else {**found, "disk_container_size_mib": SIZE}
 
+    def named() -> dict[str, Any]:
+        # other sessions each time, so the kept times reach their bound (`presence.WORKED_KEPT_SESSIONS`) as well
+        return {} if BASE else {"states": {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}}
+
+    frames = iter([named() for _ in range(TRIES)])
+
     def heartbeat() -> None:
-        now = clock.advance(1)
+        now, states = clock.advance(1), next(frames)
         with connection.transaction():
             beat = presence.heartbeat(
-                connection, device, instance=instance, connected_at=connected_at, now=now, capacity=capacity()
+                connection, device, instance=instance, connected_at=connected_at, now=now, capacity=capacity(), **states
             )
         assert beat.current
 

@@ -107,6 +107,32 @@ final class SummaryTests: XCTestCase {
         XCTAssertNil(page.tokens.note)
     }
 
+    /// The answers the contract of the hub allows (`contracts/fixtures`, SUB-OVERVIEW) are the ones the app reads: a
+    /// field the hub renames, leaves out or gives another type would count as an older hub here.
+    func testTheAnswersOfTheContractAreReadWhole() throws {
+        func overview(_ name: String) throws -> Overview {
+            let file = "../../contracts/fixtures/api/subscriptions-summary.response/valid/\(name).json"
+            let answer = try Data(contentsOf: Resources.package.appendingPathComponent(file))
+            let data = Data(#"{"ok":true,"answer":"#.utf8) + answer + Data("}".utf8)
+            return try XCTUnwrap(SummaryResponse.decode(data).answer.overview?.value, name)
+        }
+        let full = try overview("overview")
+        XCTAssertEqual(full.releases?.map(\.gain), [20, 52, 7.5])
+        XCTAssertEqual(full.releases?.map(\.free), [40.5, 92.5, 100])
+        XCTAssertEqual(full.tenths, [2, 0, 0, 0, 2, 0, 0, 0, 0, 0])
+        XCTAssertEqual(full.urgency.paused, ["low", "normal"])
+        XCTAssertEqual(full.urgency.lowest, 5)
+        XCTAssertNotNil(full.urgency.lowRunsAgain)
+        XCTAssertTrue(full.tokens.prepared)
+        XCTAssertEqual(full.tokens.sums.map(\.today), [1500, 1200, 300])
+        XCTAssertEqual(full.tokens.sums.map(\.average), [900, 900, 0])
+        XCTAssertEqual(full.tokens.sum(nil)?.today, 1500)
+        let empty = try overview("overview-no-figure")
+        XCTAssertNil(empty.releases)
+        XCTAssertEqual(empty.urgency, .init())
+        XCTAssertFalse(empty.tokens.prepared)
+    }
+
     func testAMalformedOverviewCountsAsMissingAndLeavesTheOtherFigures() throws {
         for (old, new) in [("[7,0,0,1,0,0,0,0,0,2]", "[7,0,0]"), ("[7,0,0,1,", "[-7,0,0,1,"), ("Europe/Zurich", "Nowhere/None"),
                            (#""day":"2026-12-28""#, #""day":"2026-13-28""#), (#""day":"2026-12-28""#, #""day":"today""#),

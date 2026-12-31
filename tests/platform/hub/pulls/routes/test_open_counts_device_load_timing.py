@@ -69,7 +69,8 @@ POOL = 10
 lanes."""
 DEVICE_SECONDS = 3.0
 """How long the device work's own rate is measured before the reads."""
-DEVICE = timing.Owner("POST", "/v1/device/outbox")
+DEVICE = timing.Owner("POST", "/v1/device/work-start")
+"""A device call of the device lane; the outbox push has a lane of its own (`timing.report_work`)."""
 
 
 def served_pool(database: HubDatabase) -> Any:

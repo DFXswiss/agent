@@ -125,6 +125,7 @@ from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import child_model, desired_of, listed
+from agent_runner.selfcheck.check import ending
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired, Program, desired_sessions, with_program, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
@@ -1137,6 +1138,8 @@ class Subagents:
         if item.session_id not in known:
             if item.state != "requested":
                 return False
+            if ending(self.env.context):
+                return True  # the next daemon starts it: a start begun now would be cut off
             self.remote.place(item, placed[item.session_id], known=False)
             return True
         if placed[item.session_id]:

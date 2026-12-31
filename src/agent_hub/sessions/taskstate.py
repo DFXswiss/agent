@@ -61,7 +61,9 @@ from agent_hub.sessions.derive import (
     SCHEDULING,
     WORKING,
     MainSession,
+    model_stop_sql,
     task_state,
+    works_sql,
 )
 from agent_hub.sessions.effects import Effects
 
@@ -278,8 +280,9 @@ def _write_state(
     *,
     actor: Actor,
     effects: Effects,
+    since: datetime | None = None,
 ) -> TaskRow:
-    return _write_states(connection, [task], state, reason, now, actor=actor, effects=effects)[0]
+    return _write_states(connection, [task], state, reason, now, actor=actor, effects=effects, since=since)[0]
 
 
 def _write_states(
@@ -292,11 +295,13 @@ def _write_states(
     actor: Actor,
     effects: Effects,
     activity: bool = False,
+    since: datetime | None = None,
 ) -> list[TaskRow]:
     """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
     and record the signal `task.state` of each in their order. `activity` also sets their `last_activity_at` to `now` in
     the same statement (`close_tasks`): a second update of the same rows would run the triggers of `hub.task` (its row
-    history) once more for every task."""
+    history) once more for every task. `since` is the `state_at` of a state that began before this write (the stop by
+    the model provider of an `idle` task, ADR-4581); the transition keeps `now`."""
     closed = state == CLOSED
     ids = [task.id for task in tasks]
     touched = ", last_activity_at = %s" if activity else ""
@@ -306,7 +311,7 @@ def _write_states(
         (
             state,
             reason,
-            now,
+            now if since is None else min(since, now),
             now if closed else None,
             completed_by(actor) if closed else None,
             *((now,) if activity else ()),
@@ -378,21 +383,27 @@ def refresh_task(
     if task.state == CLOSED and not reopen:
         attention.refresh(connection, task.id, now, effects)
         return task
-    working = connection.execute(
-        f"SELECT EXISTS (SELECT 1 FROM hub.session WHERE task_id = %s AND state = %s AND NOT {INTERRUPTED_SQL})",
-        (task.id, WORKING),
-    ).fetchone()
+    works = connection.execute(_WORKS, {"task": task.id}).fetchone()
     reason = scheduling_reason
     if reason is None and task.state == SCHEDULING:
         reason = task.state_reason
     state, state_reason = task_state(
         closed=False,
-        any_working=bool(working and working[0]),
+        any_working=bool(works and works[0]),
         main=_main_session(connection, task.id),
         scheduling_reason=reason,
+        model_stop=None if works is None else works[1],
     )
     if (state, state_reason) != (task.state, task.state_reason):
-        task = _write_state(connection, task, state, state_reason, now, actor=actor, effects=effects)
+        # a stop by the model provider began when the hub received it, also when the task comes back to it later
+        since = works[2] if works is not None and state == IDLE and state_reason is not None else None
+        task = _write_state(connection, task, state, state_reason, now, actor=actor, effects=effects, since=since)
+    elif works is not None and state == IDLE and state_reason is not None and works[2] is not None:
+        # the same class of stop, but of another session: the stop that held before ended (its session worked again or
+        # ended) and an older one still holds, whose time the task names
+        connection.execute(
+            "UPDATE hub.task SET state_at = %s WHERE id = %s AND state_at <> %s", (works[2], task.id, works[2])
+        )
     connection.execute(
         "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
     )
@@ -404,6 +415,49 @@ def refresh_task(
 
         return agent_done(connection, task, now, effects) or task
     return task
+
+
+_WORKS = (
+    f"SELECT w.works, s.reason, s.received_at FROM (SELECT {works_sql('%(task)s')} AS works) w"
+    f" LEFT JOIN LATERAL {model_stop_sql('%(task)s')} s ON true"
+)
+"""Whether a task works, and the stop by the model provider that holds it with the time the hub received it
+(`agent_hub.sessions.derive`), in one statement however many sessions the task has."""
+_SETTLE = (
+    f"SELECT {_COLUMNS}, {works_sql('hub.task.id')} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
+)
+"""The task rows `settle_all` holds, each with whether its task works: the lock and the read in one statement."""
+SETTLED_BY_OPERATIONS = frozenset({IDLE, WORKING})
+"""The task states a running operation decides between (`settle_all`): every other state is the main session's."""
+
+
+def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Actor, effects: Effects) -> None:
+    """`settle_all` of one task."""
+    settle_all(connection, [UUID(str(task_id))], now, actor, effects)
+
+
+def settle_all(connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects) -> None:
+    """After an operation of each task began or ended (ADR-4581): the task state follows, then the attention record.
+
+    A running operation of a live session makes its task `working`, and its end leaves the task to its sessions
+    (`agent_hub.sessions.derive`). The writers of an operation's state hold the global audit lock when they call this
+    (a registration, a reported step and the expiry job, which tried it), so the task rows are taken without asking
+    for it again, in the order of their IDs and after the operation rows, as a push that reports a step and then a
+    session's wait takes them. One statement locks the rows and reads whether each task works; only a task whose
+    stored state disagrees is derived again (`refresh_task`, which refreshes its attention record), the records of the
+    others are refreshed together as before."""
+    tasks = sorted(set(task_ids))
+    if not tasks:
+        return
+    rest = []
+    for row in connection.execute(_SETTLE, (tasks,)).fetchall():
+        task, works = _task(tuple(row[:-1])), bool(row[-1])
+        if task.state in SETTLED_BY_OPERATIONS and works != (task.state == WORKING):
+            refresh_task(connection, task, now, actor, effects)
+        else:
+            rest.append(task.id)
+    if rest:
+        attention.refresh_all(connection, rest, now, effects)
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:

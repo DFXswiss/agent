@@ -156,6 +156,11 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   It asks for no restart when only `idle.session_s` or `idle.vm_s` changed (`decisions.READ_AT_USE`): they are read at each use, and the hub shortens them while sessions wait for room (ADR-4588).
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon.
+  A planned restart (reasons `vm_class` and `decisions`) waits while a session starts or resumes, for at most 20 minutes, and while `image build` or `workvm image build` runs beside the daemon, for at most 2 hours (`check.PLANNED_WAIT_S`).
+  It writes `runner.selfcheck restart_waits reason=<reason> for=session_start|image_build` once per wait, `restart_wait_over` when the time is up and the restart comes all the same.
+  A build holds a shared lock on `$AGENT_RUNNER_HOME/image-build.lock` while it runs (`vm.building`), because it needs the store the daemon stops at its end.
+  Once a restart is decided or the daemon stops, it starts no session of the device state any more (`start_left`): the session stays `requested` and the next daemon starts it.
+  A restart for a fault of the process waits for nothing.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
   The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,
@@ -4741,6 +4746,8 @@ what the runner does: it carries the order out and reports facts.
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
   dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).
+  The `idle` transition of a turn the model provider refused carries the class as its reason (ADR-4581, `agent_runner.sessions.journal.MODEL_STOPS`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error`.
+  The runner reports that transition before the wait of its continuation, so the hub expects the report of the wait for 60 seconds before it names a stop nothing continues (`blocked/model_refused`).
   A prompt of a
   person or of the platform (the wake of a finished subagent) that the guest accepts first drops the continuation:
   it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn.

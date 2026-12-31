@@ -20,10 +20,11 @@ No session is replaced that
   long (`machine.hidden`), so the hub cannot tell whether the session could take the job. A hold that began and ended
   between two passes that judge the session, or while the job was hidden, is not seen: a short one starts nothing again.
   Only a device back less than `DELIVERY_BOUND` after that contact, and at most `DELIVERY_BOUND` ago, keeps the time,
-  also when it was lost again since: its outage was shorter, whenever the pass runs (`_watched`). So a session always
-  gets this time to take the job in place, also when the order is hours old. A resume alone keeps the time (`resuming`),
-  however long it takes and however often it fails; everything that starts the time again in rest does so during it as
-  well;
+  also when it was lost again since: its outage was shorter, whenever the pass runs (`_watched`). So a session gets this
+  time to take the job in place, also when the order is hours old. Stale facts that hid the job for a shorter time do
+  not stop the time, so the job may have been listed for less than all of it (ADR-3478 point 9). A resume alone keeps
+  the time (`resuming`), however long it takes and however often it fails; everything that starts the time again in rest
+  does so during it as well;
 - rests on a device that is offline or connected less than `DELIVERY_BOUND` ago: a runner that restarts fetches the job
   by itself soon after its connection. A connection that keeps breaking while the passes watch it holds the session no
   longer than `outdated.GRACE` and `DELIVERY_BOUND` after `able_since` (`_steady`), so no job rests without an end;
