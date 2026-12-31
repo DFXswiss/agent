@@ -408,7 +408,8 @@ final class MenuBarStore: ObservableObject {
     /// Reads the tokens per hour, unless a read is on its way or the hub named no days. During the check of the pairing
     /// nothing starts: the summary read beside it asks for them again.
     func requestTokenUse() {
-        guard available, demo == nil, check == nil, tokenJob == nil, let days = summary.value?.overview?.tokens else { return }
+        guard available, demo == nil, check == nil, tokenJob == nil,
+              let days = summary.value?.overview?.tokens else { return }
         tokenJob = Task { [weak self, client] in
             let result: Result<TokenUse, Error>
             do { result = .success(try await client.fetchTokenUse(days)) } catch { result = .failure(error) }

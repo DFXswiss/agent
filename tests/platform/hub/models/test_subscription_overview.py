@@ -577,9 +577,9 @@ def test_a_private_organizations_figure_counts_only_with_a_subscription_of_its_o
 def test_the_operators_records_count_for_a_private_organization_only_when_it_is_granted_them(
     keys: Keys, variant: str, own: bool
 ) -> None:
-    """A record of the operator's pool is released for the private organization itself by the verified platform state
-    alone (ADR-1907): granted to it its own 5 % judges its sessions, granted to the serving organization that one's
-    80 % does."""
+    """A record the operator shares is released for the private organization itself by the verified platform state alone
+    (ADR-1907): granted to it its own 5 % judges its sessions, granted to the serving organization that one's 80 %
+    does."""
     private, operator = _served_private(keys, variant), keys.bill.scene.writer.id
     _further(keys, operator, orgs=[], pool=True, kind=KIND_OF[variant])
     log = PlatformLog()
