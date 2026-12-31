@@ -28,7 +28,7 @@ ORDER, PLACEMENT = "order", "placement"
 """The kinds of a late decision (module docstring)."""
 KINDS = (ORDER, PLACEMENT)
 ALARM_SECONDS = 240
-"""How long a measurement counts for the alarm: four writes of the textfile, whose rule fires after two minutes."""
+"""How long a measurement counts for the alarm: four writes of the textfile, whose rule fires at the first one."""
 
 UNJUDGED_SQL = (
     "SELECT min(GREATEST(s.created_at, COALESCE(s.not_before, s.created_at)))"
