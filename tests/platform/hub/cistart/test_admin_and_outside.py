@@ -28,8 +28,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cistart import jobs, store
-from agent_hub.cistart.age import Taken
+from agent_hub.cistart import age, jobs, store
 from tests.platform.hub.cistart.support import ask, device_end, device_open, listed, review_row, reviewed, unled
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
@@ -101,10 +100,10 @@ def test_the_age_of_a_start_does_not_go_back_with_the_hubs_clock(
     pull(checkpoints, 48)
     status, made = ask(checkpoints, checkpoints.scene.admin, 48, past_review=True)
     assert (status, made["past_review"]) == (200, True), made
-    monkeypatch.setattr(store.TAKEN, "monotonic", lambda: time.monotonic() + 20.0)
+    monkeypatch.setattr(age.TAKEN, "monotonic", lambda: time.monotonic() + 20.0)
     [item] = device_open(checkpoints)[1]["past_review"]
     assert 20_000 <= item["age_ms"] < 80_000
-    monkeypatch.setattr(store, "TAKEN", Taken())
+    monkeypatch.setattr(store, "TAKEN", age.Taken())
     [item] = device_open(checkpoints)[1]["past_review"]
     assert (item["id"], item["age_ms"]) == (made["id"], None)
 

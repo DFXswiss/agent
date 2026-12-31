@@ -509,8 +509,8 @@ class World:
         self.link.hub.off = 0.0  # type: ignore[attr-defined]
 
     def do_setback(self, share: float) -> None:
-        """The hub's wall clock is set back, mostly by less than two minutes."""
-        self.link.hub.off -= CLOCK_JUMP_S if share > 0.9 else 1.0 + 130.0 * share  # type: ignore[attr-defined]
+        """The hub's wall clock is set back, mostly by less than a start of this course is old."""
+        self.link.hub.off -= CLOCK_JUMP_S if share > 0.9 else 1.0 + 90.0 * share  # type: ignore[attr-defined]
 
     def do_deploy(self, _share: float) -> None:
         self.link.hub.begin()  # type: ignore[attr-defined]
@@ -555,14 +555,14 @@ class World:
     def settle(self) -> None:
         """Everything is healthy again. No start whose head left stays open, and a new start of an admin runs its check:
         what was revoked never holds a later order. No check stays `pending` that nothing holds: a retry decision that
-        waited is over before the label follows the draft again, and at the end every status of the head is final but one
-        that waits for its Review 1 or for the workgroup it was ordered for."""
+        waited is over before the label follows the draft again, and at the end every status of the head is final but
+        one that waits for its Review 1 or for the workgroup it was ordered for."""
         for name in ("clock", "hear", "find", "mend", "uncrowd", "room", "label", "open", "mirror", "finish"):
             self.step(name, 0.1)
             self.check()
             if name == "room":
                 held = json.loads((self.tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))
-                assert [entry for entry in held["ended"] if "pending" in entry] == [], self.course
+                assert [entry for entry in held.get("ended", []) if "pending" in entry] == [], self.course
         for _ in range(3):
             self.step("finish", 0.2)
             self.check()
@@ -579,9 +579,7 @@ class World:
         self.check()
         assert sum(f"/{LINT}" in key for key in self.link.launched) == before + 1, self.course
         self.step("finish", 0.2)
-        last = {
-            context: (state, text) for sha, context, state, text, _url in self.github.statuses if sha == self.pull
-        }
+        last = {context: (state, text) for sha, context, state, text, _url in self.github.statuses if sha == self.pull}
         holds = (HELD, HELD_RECORD, "it was started for another workgroup")
         stuck = {
             name: text
@@ -594,13 +592,15 @@ class World:
 @dataclass(frozen=True)
 class Theme:
     """`script`: the events in their order; `noise`: the ones that may stand between them; `outside`: the pull request
-    is outside the core repositories; `foreign`: some starts are of a workgroup that does not bear the checks."""
+    is outside the core repositories; `foreign`: some starts are of a workgroup that does not bear the checks; `rare`:
+    the script lets a check through only for some sizes of its steps, so it has as many seeds as one without one."""
 
     script: tuple[str, ...]
     noise: tuple[str, ...]
     reviewed: bool = False
     outside: bool = False
     foreign: bool = False
+    rare: bool = False
 
     def course(self, seed: random.Random) -> list[tuple[str, float]]:
         """`STEPS` events at most: the script once or twice, seldom without one of its events, noise between them."""
@@ -659,14 +659,16 @@ THEMES = {
         foreign=True,
     ),
     "the hub's clock is set back": Theme(
-        ("crowd", "past", "close", "setback", "open", "uncrowd", "tick", "finish"), (*QUIET, *HUB_EVENTS)
+        ("crowd", "past", "close", "setback", "open", "uncrowd", "tick", "finish"), QUIET, rare=True
     ),
     "everything, and the hub's clock": Theme(
-        (), (*EVERYTHING, *HUB_EVENTS * 4, "past", "past", "past", "late", "tick", "close", "open", "label"), foreign=True
+        (),
+        (*EVERYTHING, *HUB_EVENTS * 4, "past", "past", "past", "late", "tick", "close", "open", "label"),
+        foreign=True,
     ),
 }
 SEEDS = {True: range(6), False: range(25)}
-"""The seeds of a theme with a script, and of one without."""
+"""The seeds of a theme with a script, and of one without or a `rare` one."""
 
 
 def _run(
@@ -695,7 +697,8 @@ def _run(
 
 
 @pytest.mark.parametrize(
-    ("theme", "seed"), [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script)]]
+    ("theme", "seed"),
+    [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script) and not theme.rare]],
 )
 def test_no_course_of_events_runs_a_check_nobody_released(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, seed: int

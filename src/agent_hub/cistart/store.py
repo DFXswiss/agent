@@ -645,8 +645,9 @@ def create(
     comment otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module
     docstring). `past_review`: an admin's start that a missing Review 1 does not hold (module docstring, "An admin").
     `beyond`: the hub keeps pull requests outside the core repositories (`pull`). `by`: the operation of a session that
-    orders the rerun for `user`; its ID is the start's, and only write rights let it. A start past the review rule is
-    noted by the process's monotonic clock before it is stored, so no answer names one without its age (`TAKEN`)."""
+    orders the rerun for `user`; its ID is the start's, and only write rights let it. The start is noted by the
+    process's monotonic clock before it is stored, so no answer names one past the review rule without its age
+    (`TAKEN`)."""
     asked_at = TAKEN.monotonic()
     if by is not None:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
@@ -689,8 +690,7 @@ def create(
         if contexts - {row[0] for row in connection.execute(ENDED, asked_of).fetchall()}:
             raise refuse("not_ended")
     ident = UUID(uuid7(int(now.timestamp() * 1000))) if by is None else by.operation
-    if missing:
-        TAKEN.note(ident, asked_at)
+    TAKEN.note(ident, asked_at)
     values = (ident, org, wg, name, number, head_sha, names, user, now, rerun, missing, by_admin)
     row = cast(tuple[Any, ...], connection.execute(INSERT, values).fetchone())
     append_audit(

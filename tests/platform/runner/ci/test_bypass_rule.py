@@ -505,7 +505,7 @@ def _undecided(tmp_path: Path) -> tuple[Controller, StartsLink, Any, Counted, li
 
 
 def _waiting(tmp_path: Path) -> list[str]:
-    return [entry["name"] for entry in _ledger(tmp_path)["ended"] if "pending" in entry]
+    return [entry["name"] for entry in _ledger(tmp_path).get("ended", []) if "pending" in entry]
 
 
 @pytest.mark.parametrize("schedule", ["known again", "stays away"])
@@ -539,7 +539,7 @@ def test_a_retry_decision_of_a_draft_not_followed_ends_its_check(tmp_path: Path,
 
 
 def test_a_retry_decision_github_did_not_hear_of_outlives_a_restart(tmp_path: Path) -> None:
-    """The decision is over once GitHub took the statuses: one it refused stays in the ledger for the next controller."""
+    """The decision is over once GitHub took the statuses: one it refused stays in the ledger for the next start."""
     control, link, github, _counted, clock = _undecided(tmp_path)
     del link.fail["retry"]
     github.fail["status"] = ["server_error"] * 500

@@ -27,7 +27,8 @@ KEEP_S = 2 * 3600.0
 
 @dataclass
 class Taken:
-    """When this hub process took each start past the review rule, by its monotonic clock; in memory only."""
+    """When this hub process took each start somebody gave, by its monotonic clock; in memory only. Only the age of one
+    past the review rule is asked for."""
 
     monotonic: Callable[[], float] = time.monotonic
     _at: dict[UUID, float] = field(default_factory=dict)

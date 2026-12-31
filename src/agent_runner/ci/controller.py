@@ -1300,9 +1300,9 @@ class StartIntent:
 def _given(age: object, asked: float) -> float | None:
     """The earliest moment, by this controller's monotonic clock, at which the hub can have taken a start that was `age`
     milliseconds old when the hub answered: the controller asked at `asked`, and the hub answered no earlier. No wall
-    clock of this device is read, and a device that slept counts the start as older, never as younger. The hub counts the
-    age by a clock nobody sets back (`agent_hub.cistart.age`). None when the answer says no age: an older hub or runner,
-    or a hub that started again since it took the start."""
+    clock of this device is read, and a device that slept counts the start as older, never as younger. The hub counts
+    the age by a clock nobody sets back (`agent_hub.cistart.age`). None when the answer says no age: an older hub or
+    runner, or a hub that started again since it took the start."""
     if not isinstance(age, int) or isinstance(age, bool) or age < 0:
         return None
     return asked - age / 1000.0 * CLOCK_DRIFT
@@ -2666,10 +2666,11 @@ class Controller:
                 words.append((f"agent/{name}", STATUS_OF[state], text))
         if repository.aggregated:
             place = (repository.key, pull.number, pull.head_sha, version)
-            known = {key[4]: found[1] for key, found in self.ended_runs.items() if key[:4] == place and found[6] is None}
-            known |= {name: found[1] for name, found in ended.items()}
-            state = aggregate.aggregate(sorted(known.items()), held=False)[0]
-            named = ", ".join(f"{name} ({aggregate.WORDS[how]})" for name, how in sorted(known.items()) if how != "passed")
+            known = {key[4]: end[1] for key, end in self.ended_runs.items() if key[:4] == place and end[6] is None}
+            known |= {name: end[1] for name, end in ended.items()}
+            checks = sorted((name, how) for name, how in known.items() if how != "passed")
+            state = aggregate.aggregate(checks, held=False)[0]
+            named = ", ".join(f"{name} ({aggregate.WORDS[how]})" for name, how in checks)
             words.append((aggregate.CONTEXT, state, aggregate.shorten(f"not passed: {named}")))
         taken = True
         for context, state, text in words:
