@@ -50,8 +50,10 @@ OTHER = "b" * 40
 @pytest.fixture(autouse=True)
 def fresh_position() -> Iterator[None]:
     decide._after[0] = decide.FIRST
+    decide._ASKED.clear()
     yield
     decide._after[0] = decide.FIRST
+    decide._ASKED.clear()
 
 
 def stored(facts: Any) -> dict[str, Any]:
@@ -128,6 +130,8 @@ class FakePool:
         """The answer of `decide._KEPT_VIEW`: the base of the kept facts, the stored view and the time of its facts."""
         self.checks: list[tuple[Any, ...]] = []
         """The rows of `decide._EXCUSED`: the checks that did not succeed and that the facts read."""
+        self.ended_reviews: tuple[Any, ...] | None = None
+        """The row of `decide._ENDED_REVIEWS`: the view kept of a pull request that ended and its review columns."""
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
@@ -142,8 +146,10 @@ class FakePool:
                 pool.asked.append((sql, params))
                 if sql == decide._OPEN:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
-                if sql == decide._KEPT_VIEW:
-                    return SimpleNamespace(fetchone=lambda: pool.kept)
+                if sql in (decide._KEPT_VIEW, decide._ENDED_REVIEWS):
+                    return SimpleNamespace(
+                        fetchone=lambda: pool.kept if sql == decide._KEPT_VIEW else pool.ended_reviews
+                    )
                 if sql == decide._EXCUSED:
                     return SimpleNamespace(fetchall=lambda: pool.checks)
                 if sql in ROWS:
@@ -169,10 +175,88 @@ def context(pool: Any, *features: str) -> Any:
     )
 
 
-def test_the_job_is_discovered_and_runs_every_minute() -> None:
+def test_the_job_is_discovered_and_runs_every_minute_and_at_once_when_woken() -> None:
     found = [job for area, jobs in discover(JOB_POINT) if area == "evaluation" for job in jobs]
-    assert [(job.name, job.interval_seconds) for job in found] == [("evaluation.decide", 60.0)]
+    assert [(job.name, job.interval_seconds, job.wakeable) for job in found] == [("evaluation.decide", 60.0, True)]
     assert JOBS[0].run is decide.sweep
+
+
+def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-101: the entries of the reviews are stored, so the view follows a record with the next pass and not
+    with the pull request's turn in the cycle. Each name counts once, for one pass, and moves the cycle nowhere."""
+    woken: list[str] = []
+    monkeypatch.setattr(decide, "wake", woken.append)
+    monkeypatch.setattr(decide, "BATCH", 2)
+    decided: list[int] = []
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches) -> str:
+        decided.append(number)
+        return "wait"
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {})
+    for number in (43, 99, 43):
+        decide.again(REPO_ID, number)
+    assert woken == [decide.JOB] * 3
+    assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY)) == {"wait": 3}
+    assert decided == [43, 99, 42]
+    assert decide._after[0] == (REPO_ID, 43), "the position is that of the batch"
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert decided[3:] == [42, 43]
+
+
+@pytest.mark.parametrize(
+    ("features", "kept", "asked", "written"),
+    [
+        ((RECORDS_DECIDE,), True, True, True),
+        ((RECORDS_DECIDE,), False, True, False),
+        ((RECORDS_DECIDE,), True, False, False),
+        ((), True, True, False),
+    ],
+    ids=["a record after the end", "no view kept", "nothing recorded", "the records do not decide"],
+)
+def test_a_record_after_the_end_changes_only_the_reviews_of_the_kept_view(
+    monkeypatch: pytest.MonkeyPatch, *, features: tuple[str, ...], kept: bool, asked: bool, written: bool
+) -> None:
+    monkeypatch.setattr(decide, "wake", lambda _name: True)
+    view = {**VIEW, "rules": [["review2", "not_applicable", "missing"], ["merge_blockers", "pass", None]]}
+    pool = FakePool([(REPO_ID, 42)], {})
+    pool.ended_reviews = (view, "no_defect", True, "defects", True, None, None, NOW) if kept else None
+    if asked:
+        decide.again(REPO_ID, 42)
+    assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, *features)) == {"not_open": 1}
+    marks = [params for sql, params in pool.asked if sql == decide._MARK]
+    if not written:
+        assert marks == []
+        return
+    [(found, repo_id, number)] = marks
+    assert (repo_id, number) == (REPO_ID, 42)
+    entries = {"review1": [tree.MET, "review_clean"], "review2": [tree.NOT_NEEDED, "review_found"]}
+    assert found.obj == {**view, "reviews": entries, "reviews_at": format_time(NOW)}
+
+
+@pytest.mark.parametrize("found", ["fresh", "aged", "none", "failed"])
+def test_every_view_holds_the_reviews_of_the_records_with_the_time_they_were_read(found: str) -> None:
+    """KONZEPT E-101. Red before: the request combined them with the stored rule and stamped its own time. With the
+    switch `records_decide` off the view names none, and the rules alone answer."""
+    facts = stored(feature_facts(APP, change_class="tests", review1="missing", review2="missing"))
+    base = {"fresh": row(facts), "aged": aged(facts), "none": row(None),
+            "failed": row({"head_at": "never", checks.ROWS: "success"})}[found]  # fmt: skip
+    kept: Any = ("develop", None, None)
+
+    def view(records: bool) -> Any:
+        columns = ONLY_REVIEW1 if records else ()
+        decision = decide.decision_of((*base, *columns), APP.name, "develop", NOW, records=records)
+        return decide.view_of(decision, HEAD, "develop", base[7], kept)[0]
+
+    told = view(True)
+    assert (told["head"], told["base"], told["reviews_at"]) == (HEAD, "develop", format_time(NOW))
+    assert told["reviews"]["review1"] == [tree.MET, "review_clean"]
+    judged = found in ("fresh", "aged")
+    assert told["reviews"]["review2"] == [tree.OPEN if judged else tree.UNKNOWN, "review_missing"]
+    assert tree.before(told)["reviews"]["review1"] == [tree.MET, "review_clean"]
+    unrecorded = view(False)
+    assert unrecorded is None or "reviews" not in unrecorded
 
 
 def test_off_the_job_reads_and_writes_nothing() -> None:
@@ -566,7 +650,8 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     written = lost.written()[0]
     assert len(written) == 17
     assert found.rules is not None
-    shown = tree.view({**found.rules, "approvals": facts["approvals"]}, "develop")
+    outcomes = tree.view({**found.rules, "approvals": facts["approvals"]}, "develop")
+    shown = tree.reviewed(outcomes, ("clean", "clean"), format_time(NOW))
     assert (written[15].obj, written[16]) == (shown, rows[42][7])  # type: ignore[index]
     assert written[14] == HEAD  # the head the decision found ready
     assert written[11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
@@ -619,7 +704,7 @@ def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_cl
     facts = stored(feature_facts(APP, change_class=change_class, checks="pending"))
     found = decide.decision_of(row(facts), APP.name, "develop", NOW)
     assert found.rules is not None
-    assert (found.rules["head"], found.rules["stage"]) == (HEAD, "feature")
+    assert (found.rules["head"], found.rules["base"], found.rules["stage"]) == (HEAD, "develop", "feature")
     outcomes = {code: (outcome, word) for code, outcome, word in found.rules["rules"]}
     assert set(outcomes) == {*tree.FEATURE_RULES, "not_eligible", "not_admin"} - {"merge_blockers"}
     assert outcomes["checks"] == ("fail", "pending")
@@ -704,7 +789,7 @@ def test_the_view_of_the_page_is_made_with_the_decision_and_says_itself_what_is_
     assert late_read == [decide._ROW, decide._KEPT_VIEW, decide._EXCUSED, decide._WRITE]
     now, before = fresh.written()[0][13].obj, late.written()[0][13].obj
     assert (now["refreshing"], now["head"], now["base"], now["stage"]) == (False, HEAD, "develop", "feature")
-    assert (before["refreshing"], before["ended"]) == (True, now)
+    assert (before["refreshing"], before[tree.BEFORE]) == (True, now)
     assert {outcome for _code, outcome, _word in before["rules"]}.isdisjoint({"pass", "not_applicable"})
     outcomes = {code: outcome for code, outcome, _word in before["rules"]}
     assert (outcomes["draft"], outcomes["pr_text"]) == ("fail", tree.HELD)
@@ -966,6 +1051,7 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert "LIMIT %s)" in decide._END
     assert "d.verdict <> 'ended'" in decide._END
     assert decide._MARK.endswith("WHERE repo_id = %s AND number = %s")
+    assert " WHERE p.repo_id = %s AND p.number = %s AND p.state <> 'open'" in decide._ENDED_REVIEWS
     assert all(statement.endswith("WHERE p.repo_id = %s AND p.number = %s") for statement in ROWS)
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE_GUARDED

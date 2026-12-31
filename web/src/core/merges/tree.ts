@@ -9,6 +9,7 @@ import { isBranch, isSha } from './model';
 
 export const STATES = ['met', 'open', 'running', 'unknown', 'not_needed'] as const;
 export type EntryState = (typeof STATES)[number];
+const PULL_STATES = ['open', 'closed', 'merged'] as const;
 const LINKS = ['pull', 'files', 'checks', 'run', 'review', 'settings'] as const;
 
 /** The most levels, and the most entries of one level. */
@@ -39,14 +40,16 @@ export interface Entry {
 
 export interface ConditionTree {
   readonly headSha: string;
-  /** Whether the hub's stored decision judges exactly this head. */
+  /** Whether the hub's stored decision judges exactly this head for this base. */
   readonly judged: boolean;
-  /** Whether the hub ever read facts of this head. */
+  /** Whether the hub ever read facts of this head for this base. */
   readonly read: boolean;
   /** When the facts shown were read, as the hub stored it; null while it never read any, or for a hub that names none. */
   readonly factsAt: string | null;
   /** Whether the hub reads these facts again, as it stored it with them. */
   readonly outdated: boolean;
+  /** Whether the pull request is closed or merged, by the stored state: what is shown is its last state then. */
+  readonly ended: boolean;
   /** The points that are met or need nothing, as the hub counted them. */
   readonly done: number;
   readonly points: readonly Entry[];
@@ -129,6 +132,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
   if (
     !(factsAt === undefined || isTime(factsAt)) ||
     typeof outdated !== 'boolean' ||
+    !oneOf(PULL_STATES, answer.state) ||
     answer.number !== number ||
     !isSha(headSha) ||
     !isBranch(answer.base) ||
@@ -146,6 +150,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
     read: factsAt !== null,
     factsAt: factsAt ?? null,
     outdated,
+    ended: answer.state !== 'open',
     done: done as number,
     points,
   };

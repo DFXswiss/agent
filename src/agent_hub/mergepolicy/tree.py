@@ -8,16 +8,18 @@ Nothing is judged here a second time:
 
 - A rule of the assessment (`agent_hub.mergepolicy.assess`) has the outcome the stored decision keeps
   (`hub.core_pull_decision.rules`, written by `agent_hub.evaluation.decide` with `stored`): `pass` is met, `fail` open,
-  `unknown` unknown and `not_applicable` not needed. Rules of another commit than the current one count for nothing.
+  `unknown` unknown and `not_applicable` not needed. Rules of another commit or another base than the current one count
+  for nothing, and neither do their stage and their blockers (`Tree.current`).
 - The outcomes come from the one view the background stored with that decision (`Source.shown_rules`, `view`): those of
   fresh facts, or, while the hub reads the facts again, those of the newest facts of exactly this head, already stored
   as running where they held (`refreshed`). The view also holds the time of these facts, the flag that they are read
-  again, the checks the passed rule excused (`excused`), the number of approvals and, with the flag, the entries of the
+  again, the checks the passed rule excused (`excused`), the number of approvals, the entries of Review 1, Review 2 and
+  the reviews of a release with the time their rows were read (`reviewed`) and, with the flag, the entries of the
   workgroup's green checks and approvals. The request only reads these (KONZEPT E-101): it compares no age or time for
   them, gives an outcome its state by a fixed table (`OUTCOMES`) and finds an excused check by its kind, ID, status and
   conclusion. Without a view of this head it takes the decision's own rules where that judged fresh facts, excuses no
   check and knows no approvals of a link. What the hub never read of the head is unknown and says so (`never_read`).
-- What the hub's own rows hold (open, draft, conflict, reviews, blockers, checks) comes from them as they are at the
+- What the hub's own rows hold (open, draft, conflict, merge blockers, checks) comes from them as they are at the
   request, whatever the view says. A passed rule on the checks or the conflict is no longer met once the pull request
   changed after the decision (`Source.outdated`, `Tree.awaited`).
 - The request puts these together: the groups with how many entries hold, the order and the figures of the checks, the
@@ -375,10 +377,9 @@ class Source:
     base it is of."""
     shown_at: datetime | None = None
     """When the facts behind `shown_rules` were built."""
+    reviews_at: datetime | None = None
+    """When the background read the rows behind the entries of the reviews in `shown_rules` (`reviewed`)."""
     draft: bool = False
-    reviewed: tuple[str, str] | None = None
-    """Review 1 and Review 2 of the head by the hub's own rows (`review_columns.words`); None while the records do not
-    decide."""
     executor_ready: bool = True
     """The hub can hand a merge of the organization to its executor now (`agent_hub.merging.policy`)."""
     facts_at: datetime | None = None
@@ -447,8 +448,9 @@ BY_OWNER = "by_owner"
 at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
 
 
-def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
-    """The rules of an assessment as `hub.core_pull_decision.rules` keeps them: codes and words only (E-67)."""
+def stored(found: Assessment, inputs: Inputs, head_sha: str, base: str) -> dict[str, Any]:
+    """The rules of an assessment as `hub.core_pull_decision.rules` keeps them, with the head and the base they judged:
+    codes and words only (E-67)."""
     facts = inputs.facts
     rules: list[list[str | None]] = []
     for rule in found.rules:
@@ -473,7 +475,8 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
             rules.append([NOT_ADMIN, "pass", BY_OWNER])
         else:
             rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
-    return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
+    kept = {"head": head_sha, "base": base, "stage": found.stage, "authorization": found.authorization}
+    return {**kept, "rules": rules}
 
 
 HELD, UNASKED = "held", "unasked"
@@ -491,6 +494,10 @@ HOLDING = frozenset({"pass", "not_applicable", HELD, UNASKED})
 NOT_ASKED = frozenset({"not_applicable", UNASKED})
 STILL_RUNNING = frozenset({"pending"})
 """The words of a failing rule whose fact is still on its way."""
+BEFORE = "before_refresh"
+"""The key of the view as it was before the hub read its facts again (`refreshed`)."""
+BEFORE_FORMER = "ended"
+"""The name of `BEFORE` in the views #4580 stored; read, and never written new."""
 Excused = Mapping[tuple[str, int, str, str | None], tuple[str, str]]
 """The stored outcome and finding of each check a passed rule excused (`excused`), by the check's kind, GitHub ID,
 status and conclusion."""
@@ -544,16 +551,19 @@ def of_branches(rules: Sequence[Rule], head_sha: str) -> dict[str, Any]:
 
 def refreshed(shown: Mapping[str, Any]) -> dict[str, Any]:
     """The view `shown` while the hub reads its facts again: what held is stored as running (`HELD`, `UNASKED`), so no
-    outdated value is ever shown as met, and `ended` keeps the view as it was, which a pull request that is not open
-    shows.
+    outdated value is ever shown as met, and `BEFORE` keeps the view as it was before that, which a pull request that is
+    not open shows. The conflict is left out: the row of the pull request holds GitHub's own answer on it.
 
     With it stand the entries of the workgroup's two constraints on the facts, which the executor's check judges on
     fresh facts alone: the green checks with the outcome of the rule of all checks, and the approvals as `HELD` when the
-    facts counted them. A check only the passed rule excused is stored as running (`UNASKED`), a skipped one stays."""
+    facts counted them. A check only the passed rule excused is stored as running (`UNASKED`), a skipped one stays. The
+    entries of the reviews stay as they are: they come from the hub's own rows and not from the facts (`reviewed`)."""
     if shown["refreshing"]:
         return dict(shown)
     held = {"pass": HELD, "not_applicable": UNASKED}
-    rules = [[code, held.get(outcome, outcome), word] for code, outcome, word in shown["rules"]]
+    rules = [
+        [code, held.get(outcome, outcome), word] for code, outcome, word in shown["rules"] if code != "not_mergeable"
+    ]
     if shown["stage"] in STAGE_RULES and "stage" not in _outcomes(shown):
         rules.append(["stage", HELD, None])
     outcome, word = _outcomes({"rules": rules}).get(checks_rule(shown["stage"]), ("unknown", None))
@@ -564,7 +574,56 @@ def refreshed(shown: Mapping[str, Any]) -> dict[str, Any]:
     checks = [
         [*one[:4], UNASKED if one[5] == "check_ignored" else one[4], one[5]] for one in shown.get("excused", ())
     ]  # fmt: skip
-    return {**shown, "refreshing": True, "rules": rules, "excused": checks, "ended": dict(shown)}
+    return {**shown, "refreshing": True, "rules": rules, "excused": checks, BEFORE: dict(shown)}
+
+
+def before(view: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The view as it was before the hub read its facts again (`refreshed`), else `view` itself."""
+    return cast(Mapping[str, Any], view.get(BEFORE, view.get(BEFORE_FORMER, view)))
+
+
+REVIEW_ENTRIES: Mapping[str, tuple[str, str]] = {
+    "clean": (MET, "review_clean"),
+    "defects": (OPEN, "review_blocked"),
+    "missing": (OPEN, "review_missing"),
+}
+"""The state and the finding of each word of a review (`review_columns.words`)."""
+
+
+def reviewed(view: Mapping[str, Any], words: tuple[str, str], at: str, *, opened: bool = True) -> dict[str, Any]:
+    """`view` with the entries of the reviews by the hub's own rows of the head: `words` are Review 1 and Review 2 as
+    the background read them at `at`, `opened` whether the pull request is open. Each entry is a state and a finding, so
+    the page combines nothing (KONZEPT E-101): `review1`, `review2`, `release_reviews` (both together, for a base whose
+    rule asks for them) and the merge blockers of a review that is missing. An entry only a rule can answer is left to
+    the rule: a missing Review 2 that follows the merge, and the reviews of a release into a base that asks for none or
+    whose rule nobody judged. The view from before (`BEFORE`) gets its entries too."""
+    rules = _outcomes(view)
+
+    def outcome(code: str) -> str:
+        return rules.get(code, ("unknown", None))[0]
+
+    entries: dict[str, list[str]] = {}
+    for run, word in enumerate(words, start=1):
+        code, follows = f"review{run}", run == 2 and outcome("review2") in NOT_ASKED
+        state, found = REVIEW_ENTRIES[word]
+        if word == "missing":
+            if outcome("merge_blockers") == "unknown":
+                entries[f"{code}_blockers"] = [UNKNOWN, found]
+            if follows:
+                continue
+            if run == 2 and outcome(code) == "unknown":  # whether it holds the merge is a setting the rule knows
+                state = UNKNOWN
+        elif word == "defects" and follows and not opened:  # found after the merge, repaired in a follow-up
+            state, found = NOT_NEEDED, "review_found"
+        entries[code] = [state, found]
+    if outcome("release_reviews") not in (*NOT_ASKED, "unknown"):
+        worst = next((word for word in ("defects", "missing") if word in words), "clean")
+        entries["release_reviews"] = list(REVIEW_ENTRIES[worst])
+    made: dict[str, Any] = {**view, "reviews": entries, "reviews_at": at}
+    for key in (BEFORE, BEFORE_FORMER):
+        if key in view:
+            made[key] = reviewed(view[key], words, at, opened=opened)
+    return made
 
 
 # ---------------------------------------------------------------------------------------------- the entries
@@ -658,12 +717,17 @@ class Tree:
     def __init__(self, source: Source) -> None:
         self.source = source
         rules = source.rules if isinstance(source.rules, Mapping) else {}
-        self.current = rules.get("head") == source.head_sha and source.decided_head == source.head_sha
-        """The stored rules judged exactly the current commit."""
+        shown = source.shown_rules if isinstance(source.shown_rules, Mapping) else {}
+        # a decision from before its rules named their base has it in its view; one with neither counts only for a pull
+        # request that is not open, whose base nobody moves any more
+        base = rules.get("base", shown.get("base"))
+        same_base = source.state != "open" if base is None else base == source.base
+        judged = rules.get("head") == source.head_sha and source.decided_head == source.head_sha
+        self.current = judged and same_base
+        """The stored rules judged exactly the current commit for the current base."""
         fresh = self.current and "facts" not in _outcomes(rules) and bool(rules.get("rules"))
         self.fresh = fresh
-        """The decision judged fresh facts of the current commit."""
-        shown = source.shown_rules if isinstance(source.shown_rules, Mapping) else {}
+        """The decision judged fresh facts of the current commit for the current base."""
         # a row of the hub from before the flag holds no view: its decision alone counts until the next one is stored
         kept = shown.get("head") == source.head_sha and shown.get("base") == source.base and "refreshing" in shown
         found = shown if kept else (rules if fresh else {})
@@ -677,8 +741,10 @@ class Tree:
         """The checks the passed rule of all checks excused, as the background stored them; none without a view."""
         self.approvals: int | None = found.get("approvals")
         """The approvals the facts of the view counted; None without a view of this head."""
+        self.reviews: Mapping[str, Sequence[str]] = found.get("reviews") or {}
+        """The entries of the reviews, as the background stored them (`reviewed`); none without a view."""
         self.facts_at = source.shown_at if kept else (source.facts_at if fresh else None)
-        """When the facts behind `rules` were built; None while the hub never read any of this head."""
+        """When the facts behind `rules` were built; None while the hub never read any of this head for this base."""
         self.path_known = self.facts_at is not None and found.get("stage") in STAGE_RULES
         stage = found.get("stage") if self.path_known else (rules.get("stage") if self.current else None)
         self.stage = str(stage) if stage in STAGE_RULES else guessed(source.base)
@@ -720,8 +786,16 @@ class Tree:
 
     def unread(self) -> str:
         """The finding of an entry the hub has no answer for: its facts of the head did not say it, or it never read
-        any of this head."""
+        any of this head for this base."""
         return "never_read" if self.facts_at is None else "unread"
+
+    def given(self, code: str, kind: str, link: Mapping[str, str | int] | None) -> Node | None:
+        """The stored entry `code` of the reviews (`reviewed`) with the time their rows were read, None without one."""
+        entry = self.reviews.get(code)
+        if entry is None:
+            return None
+        state, found = entry
+        return Node(kind, state, found, read_at=self.source.reviews_at, link=link)
 
     def awaited(self, node: Node) -> Node:
         """`node`, an entry of a rule that rests on checks or on GitHub's answer; not met while the decision is
@@ -764,8 +838,8 @@ class Tree:
     def conflict(self) -> Node:
         base = {"base": self.source.base}
         clean = self.rule("not_mergeable", "no_conflict", "conflict", values=base, link=PULL)
-        if self.refreshing or "not_mergeable" not in self.rules:
-            # GitHub's answer for the current base stands in the row of the pull request, whatever the facts say
+        if "not_mergeable" not in self.rules:
+            # no rule on fresh facts: GitHub's answer for the current base stands in the row of the pull request
             clean = self.own("not_mergeable", self.source.mergeable == "clean", "no_conflict", "conflict", **base)
             if self.source.mergeable not in ("clean", "conflict"):
                 clean = replace(clean, state=UNKNOWN, found="conflict_unjudged")
@@ -785,14 +859,12 @@ class Tree:
     def review(self, run: int) -> Node:
         link = self.record(run)
         words = {"clean": "review_clean", "defects": "review_blocked"}
-        given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
-        follows = self.rules.get(f"review{run}", ("", None))[0] in NOT_ASKED
-        if self.source.reviewed is not None:
-            row = self.reviewed(run, given)
-            follows, given = follows and row is given, row
-        if follows:  # it follows the merge (`Conditions.review2_after`)
-            blocked = given.found == "review_blocked"
-            given = replace(given, found="review_found" if blocked else "review_follows")
+        given = self.given(f"review{run}", PLACES[f"review{run}"], link)
+        if given is None:  # the records do not decide, or only the rule can say it (`reviewed`)
+            given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
+            if self.rules.get(f"review{run}", ("", None))[0] in NOT_ASKED:  # it follows the merge
+                blocked = given.found == "review_blocked"  # (`Conditions.review2_after`)
+                given = replace(given, found="review_found" if blocked else "review_follows")
         found = [given]
         if "merge_blockers" in self.rules or "review1" not in self.rules:  # not while its switch leaves the rule out
             found.append(self.blockers(run))
@@ -801,20 +873,6 @@ class Tree:
         else:
             found.append(self.changes())
         return group(f"review{run}", found)
-
-    def reviewed(self, run: int, given: Node) -> Node:
-        """The entry of the review `run` by the hub's own rows of the head (`Source.reviewed`). Whether a missing
-        Review 2 holds the merge or follows it is a setting only the rule knows (`given`), so its entry stays then."""
-        word = cast(tuple[str, str], self.source.reviewed)[run - 1]
-        state, found = {"clean": (MET, "review_clean"), "defects": (OPEN, "review_blocked")}.get(
-            word, (OPEN, "review_missing")
-        )
-        if found == "review_missing" and run == 2:
-            outcome = self.rules.get("review2", ("unknown", None))[0]
-            if outcome in NOT_ASKED:
-                return given
-            state = UNKNOWN if outcome == "unknown" else OPEN
-        return Node(given.kind, state, found, read_at=self.source.now, link=given.link)
 
     def record(self, run: int) -> Mapping[str, str | int] | None:
         """The link to the review record of `run`, None while the head has none."""
@@ -836,13 +894,19 @@ class Tree:
             return replace(entry, refreshing=self.refreshing)
         record = next((review for review in self.source.reviews if review.run == run), None)
         if record is None:
+            missing = self.given(kind, kind, link)
+            if missing is not None:
+                return missing
             state = self.rule("merge_blockers", "no_blockers", "blockers", kind=kind, link=link)
             if state.state == OPEN:  # of the other run, or of a record that is gone
                 return Node(kind, UNKNOWN, "unread", read_at=state.read_at, link=link)
-            missing = self.source.reviewed is not None and state.state == UNKNOWN
-            return replace(state, found="review_missing") if missing else state
-        if record.blockers == 0:  # the record of the head says it now, whatever the rule found before
-            return Node(kind, MET, "no_blockers", read_at=self.source.now, link=link)
+            return state
+        return self.recorded(kind, record, link)
+
+    def recorded(self, kind: str, record: Review, link: Mapping[str, str | int] | None) -> Node:
+        """The merge blockers of one review record of the head, with the time of the record."""
+        if record.blockers == 0:  # the record of the head says it, whatever the rule found before
+            return Node(kind, MET, "no_blockers", read_at=record.at, link=link)
         entries = [
             Node("blocker", OPEN, f"harm_{harm}", values={"position": position}, read_at=record.at, link=link)
             for position, harm in record.harms
@@ -869,17 +933,14 @@ class Tree:
         return self.rule("changes_requested", "no_changes_requested", "changes_requested", link=PULL)
 
     def release_reviews(self) -> Node:
-        given = self.rule("release_reviews", "review_clean", "review_missing", link=self.record(1))
-        if self.rules.get("release_reviews", ("", None))[0] in NOT_ASKED:
-            given = replace(given, found="reviews_not_asked", link=None)
-        elif self.source.reviewed is not None and given.state != UNKNOWN:
-            # whether the base asks for reviews is the rule's; what they found stands in the hub's own rows of now
-            state, found = MET, "review_clean"
-            if "defects" in self.source.reviewed:
-                state, found = OPEN, "review_blocked"
-            elif "missing" in self.source.reviewed:
-                state, found = OPEN, "review_missing"
-            given = Node(given.kind, state, found, read_at=self.source.now, link=given.link)
+        """The reviews a release needs: the entry the background stored of both together (`reviewed`), else the
+        rule's."""
+        code, link = "release_reviews", self.record(1)
+        given = self.given(code, PLACES[code], link)
+        if given is None:
+            given = self.rule(code, "review_clean", "review_missing", link=link)
+            if self.rules.get(code, ("", None))[0] in NOT_ASKED:
+                given = replace(given, found="reviews_not_asked", link=None)
         return group("reviews", [given, self.changes()])
 
     def checks(self) -> Node:
@@ -921,10 +982,9 @@ class Tree:
         if source.details is None:
             return []
         outcome = source.start or "recorded"
-        held = OUTCOMES.get(self.rules.get("review1", ("unknown", None))[0]) == OPEN
-        if source.reviewed is not None:
-            held = source.reviewed[0] != "clean"
-        if self.stage == FEATURE and held:
+        by_rule = OUTCOMES.get(self.rules.get("review1", ("unknown", None))[0])
+        given = self.given("review1", PLACES["review1"], None)
+        if self.stage == FEATURE and (by_rule if given is None else given.state) == OPEN:
             reason = "not_started_review1"
         elif outcome in ("claimed", "done"):
             reason = "not_started_sent"

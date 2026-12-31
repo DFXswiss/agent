@@ -18,6 +18,7 @@ import {
   mixedChecks,
   pointsWith,
   type RawEntry,
+  READ_AT,
   treeAnswer,
 } from '../core/merges/tree-answers';
 
@@ -95,6 +96,15 @@ describe('the tree of the merge conditions', () => {
     show(metPoints(), '/', { facts_built_at: readAt, facts_outdated: true });
     expect(screen.getByTestId('merge.conditions.facts')).toHaveTextContent('Shown is the last state it read:');
     expect(time()).toHaveAttribute('datetime', readAt);
+  });
+
+  it.each(['closed', 'merged'])('says of a pull request that is %s that its last state is shown', (state) => {
+    show(metPoints(), '/', { state });
+    expect(screen.getByTestId('merge.conditions.facts')).toHaveTextContent(
+      'The pull request has ended. Shown is the last state the hub read:',
+    );
+    expect(screen.getByTestId('merge.conditions.facts_at').querySelector('time')).toHaveAttribute('datetime', READ_AT);
+    expect(screen.queryByText(/State read by the hub/)).toBeNull();
   });
 
   it('says what the hub reads again by the stored flag, with its time, and counts none of it', () => {

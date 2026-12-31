@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from agent_hub.automerge import review_columns
+from agent_hub.automerge.rules.policy import SHIPPED, load
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
@@ -34,8 +35,10 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
-from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy import engine, tree
 from agent_hub.mergepolicy.inputs import KEY, config_subset
+from agent_hub.pulls import handoff, signals
+from agent_hub.pulls.queue import DirtyQueue
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.evaluation import test_decide_timing as volume
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
@@ -49,8 +52,10 @@ ALL_ON = (E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB)
 @pytest.fixture(autouse=True)
 def fresh_position() -> Iterator[None]:
     decide._after[0] = decide.FIRST
+    decide._ASKED.clear()
     yield
     decide._after[0] = decide.FIRST
+    decide._ASKED.clear()
 
 
 def _facts() -> dict[str, Any]:
@@ -262,7 +267,7 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     # the end marks a view that says its facts are current, and leaves one that does not as it is
     query = "SELECT shown_rules FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s"
     [(before,)] = owner.execute(query, (repo, OPEN_WITH_FACTS)).fetchall()
-    for view in (before, before["ended"]):
+    for view in (before, before[tree.BEFORE]):
         owner.execute(
             "UPDATE hub.core_pull_decision SET shown_rules = %s, verdict = 'unknown'"
             " WHERE repo_id = %s AND number = %s",
@@ -281,7 +286,71 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
         "UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE repo_id = %s AND number = %s",
         ("b" * 40, later + timedelta(hours=1), repo, OPEN_WITH_FACTS),
     )
-    assert decided(later + timedelta(hours=2)) == ("unknown", ["facts"], None, None, None)
+    # of the new head the hub knows its reviews alone, and those only while the records decide
+    nothing = ("b" * 40, False, None) if records else (None, None, None)
+    assert decided(later + timedelta(hours=2)) == ("unknown", ["facts"], *nothing)
+
+
+def _recorded(owner: psycopg.Connection[Any], repo: UUID, run: int, blockers: int) -> None:
+    """A review record at `HEAD` with its review row and the review columns of its pull request, as the records storage
+    writes them, and the signal the registration sends after its commit."""
+    ident, result = _record(owner, repo, HEAD, run, blockers), "defects" if blockers else "no_defect"
+    owner.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-one', %s, %s)",
+        (uuid7(), ORG, repo, OPEN_WITH_FACTS, ident, run, HEAD, result, blockers, NOW, NOW),
+    )
+    owner.execute(
+        f"UPDATE hub.core_pull SET review{run}_count = 1, review{run}_result = %s, review{run}_head_sha = %s,"
+        f" review{run}_on_head = true WHERE repo_id = %s AND number = %s",
+        (result, HEAD, repo, OPEN_WITH_FACTS),
+    )
+    signals.on_recorded(signals.RECORDED, {"repo_id": repo, "number": OPEN_WITH_FACTS})
+
+
+def test_the_stored_reviews_of_a_release_follow_each_record_also_after_the_end(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-101. Red before: the view held no reviews and the request combined them. The pass a record begins
+    decides its pull request although its turn in the cycle is far off, and writes what a record after the end of the
+    pull request says into the view kept of it."""
+    repo, clock = _seed(owner), FixedClock(NOW)
+    monkeypatch.setattr(handoff, "QUEUE", DirtyQueue())
+    asks = {"heads": ["staging"], "reviews": "a38", "merge": "human"}  # the shipped policy asks for none into `main`
+    policy = load({**SHIPPED, "bases": {**SHIPPED["bases"], "main": asks}})
+    monkeypatch.setattr(engine, "_policy", lambda: policy)
+    owner.execute(
+        "UPDATE hub.core_pull SET base = 'main', head = 'staging' WHERE repo_id = %s AND number = %s",
+        (repo, OPEN_WITH_FACTS),
+    )
+    owner.execute("UPDATE hub.core_pull_facts SET base_ref = 'main' WHERE repo_id = %s", (repo,))
+
+    def passed() -> tuple[Any, Any]:
+        clock.advance(1)
+        decide._after[0] = (UUID(int=2**128 - 1), 0)  # no pull request has its turn in this pass
+        decide.sweep(_context(hub_pool, clock, *ALL_ON, RECORDS_DECIDE))
+        [(view,)] = owner.execute(
+            "SELECT shown_rules FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+        ).fetchall()
+        return view["reviews"], view["reviews_at"]
+
+    decide.sweep(_context(hub_pool, clock, *ALL_ON, RECORDS_DECIDE))
+    first, read_at = passed()
+    assert first["release_reviews"] == [tree.OPEN, "review_missing"]
+    assert read_at == format_time(NOW), "a pass that is not asked for it leaves the view as it is"
+    _recorded(owner, repo, 1, 1)
+    blocked, read_at = passed()
+    assert blocked["release_reviews"] == blocked["review1"] == [tree.OPEN, "review_blocked"]
+    assert read_at == format_time(clock())
+    owner.execute(
+        "UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s AND number = %s",
+        (NOW, repo, OPEN_WITH_FACTS),
+    )
+    assert passed()[0] == blocked, "the end keeps the last ones"
+    _recorded(owner, repo, 2, 0)
+    after, read_at = passed()
+    assert after["review2"] == [tree.MET, "review_clean"]
+    assert (after["review1"], read_at) == (blocked["review1"], format_time(clock()))
 
 
 def _check(owner: psycopg.Connection[Any], repo: UUID, ident: int, conclusion: str, *, head: str, at: Any) -> None:
@@ -741,14 +810,16 @@ def test_an_older_reader_state_that_waited_on_the_newer_decision_writes_nothing(
     assert _rows(owner, repo)[OPEN_WITH_FACTS][:4] == (HEAD, None, "unknown", ["facts"])
 
 
-def _record(owner: psycopg.Connection[Any], repo: UUID, head: str, run: int, blockers: int) -> None:
-    """A review record of `run` at `head` with `blockers` merge blockers, as the records storage keeps it."""
+def _record(owner: psycopg.Connection[Any], repo: UUID, head: str, run: int, blockers: int) -> UUID:
+    """A review record of `run` at `head` with `blockers` merge blockers, as the records storage keeps it; its ID."""
+    ident = UUID(str(uuid7()))
     owner.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
         " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s, 1,"
         " ARRAY['model-x'], %s, 0, 0)",
-        (uuid7(), ORG, uuid7(), repo, OPEN_WITH_FACTS, head, uuid7(), uuid7(), NOW, run, blockers),
+        (ident, ORG, uuid7(), repo, OPEN_WITH_FACTS, head, uuid7(), uuid7(), NOW, run, blockers),
     )
+    return ident
 
 
 def _classes_decided(pool: ConnectionPool[psycopg.Connection[Any]], repo: UUID) -> decide.Decision:

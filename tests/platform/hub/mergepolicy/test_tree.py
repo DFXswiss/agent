@@ -60,15 +60,18 @@ OF_THE_ROW = ("closed", "draft", "not_mergeable")
 """The rules the reader's row of the pull request answers without a decision."""
 
 
+BASES = {tree.FEATURE: "develop", tree.STAGING: "staging", tree.MAIN: "main", tree.DIRECT: "main"}
+
+
 def rules_of(stage: str, **outcomes: tuple[str, str | None]) -> dict[str, Any]:
     codes = [*tree.STAGE_RULES[stage], *(("not_eligible", "not_admin") if stage == tree.FEATURE else ())]
     rules = [[code, *outcomes.get(code, ("pass", WORDS.get(code)))] for code in codes]
-    return {"head": HEAD, "stage": stage, "authorization": "person_order", "rules": rules}
+    return {"head": HEAD, "base": BASES[stage], "stage": stage, "authorization": "person_order", "rules": rules}
 
 
 def source(stage: str = tree.FEATURE, **changes: Any) -> tree.Source:
     """A pull request whose every condition holds."""
-    base = {tree.FEATURE: "develop", tree.STAGING: "staging"}.get(stage, "main")
+    base = BASES[stage]
     kept = tuple((code, True) for code in (constraints.CRITERIA, constraints.PROTECTED, constraints.VERDICTS,
                                            constraints.DUTIES))  # fmt: skip
     facts = tuple((code, True) for code in (constraints.UNREAD, constraints.NOT_GREEN, constraints.APPROVALS))
@@ -168,9 +171,16 @@ def test_a_rule_the_decision_could_not_judge_is_unknown_and_a_pending_one_runs()
 
 @pytest.mark.parametrize(
     "changes",
-    [{"rules": None}, {"rules": {**rules_of(tree.FEATURE), "head": OTHER}}, {"decided_head": OTHER}],
-    ids=["not judged", "rules of another commit", "decision of another commit"],
-)
+    [
+        {"rules": None},
+        {"rules": {**rules_of(tree.FEATURE), "head": OTHER}},
+        {"decided_head": OTHER},
+        {"rules": {**rules_of(tree.FEATURE), "base": "main"}},
+        {"rules": {key: value for key, value in rules_of(tree.FEATURE).items() if key != "base"}},
+    ],
+    ids=["not judged", "rules of another commit", "decision of another commit", "rules for another base",
+         "rules that name no base"],
+)  # fmt: skip
 def test_without_rules_of_exactly_this_commit_nothing_that_rests_on_them_is_met(changes: dict[str, Any]) -> None:
     found = answer(source(**changes))
     assert_shape(found)
@@ -189,24 +199,41 @@ AGED = NOW - timedelta(minutes=20)
 """When the facts of `aged` were built."""
 
 
-def aged(stage: str = tree.FEATURE, *, shown: dict[str, Any] | None = None, **changes: Any) -> tree.Source:
+READ = NOW - timedelta(minutes=1)
+"""When the background read the reviews of `aged` and `recorded`."""
+
+
+def aged(
+    stage: str = tree.FEATURE,
+    *,
+    shown: dict[str, Any] | None = None,
+    words: tuple[str, str] = ("clean", "clean"),
+    **changes: Any,
+) -> tree.Source:
     """A pull request the hub decided without fresh facts, with the outcomes on the older facts of its head, which
-    counted one approval and read the checks that are not newer."""
-    unread = {"head": HEAD, "stage": stage, "authorization": "person_order", "rules": [["facts", "unknown", "x"]]}
-    kept: dict[str, Any] = {"rules": unread, "decision_blockers": ("facts",), "reviewed": ("clean", "clean")}
+    counted one approval and read the checks that are not newer, and with the reviews `words` of its records."""
+    base = BASES[stage]
+    unread = {**rules_of(stage), "rules": [["facts", "unknown", "x"]]}
+    kept: dict[str, Any] = {"rules": unread, "decision_blockers": ("facts",)}
     of_facts = tuple((code, None) for code in (constraints.UNREAD, constraints.NOT_GREEN, constraints.APPROVALS))
-    base = str(changes.get("base", source(stage).base))
     seen = tuple(one for one in changes.get("checks", ()) if one.read_at <= AGED)
     view = view_of({"approvals": 1, **(shown or rules_of(stage))}, base, seen)
     kept |= {"shown_rules": view, "shown_at": AGED, "facts": of_facts}
-    return source(stage, **{**kept, **changes})
+    return recorded(source(stage, **{**kept, **changes}), *words)
+
+
+def recorded(found: tree.Source, first: str, second: str) -> tree.Source:
+    """`found` with the entries of the reviews the background stores by the records of its head."""
+    view = tree.view(found.rules or {}, found.base) if found.shown_rules is None else found.shown_rules
+    entries = tree.reviewed(view, (first, second), format_time(READ), opened=found.state == "open")
+    return replace(found, shown_rules=entries, shown_at=found.shown_at or found.facts_at, reviews_at=READ)
 
 
 def view_of(outcomes: dict[str, Any], base: str = "develop", seen: tuple[tree.Check, ...] = ()) -> dict[str, Any]:
     """What the background stores of `outcomes` while the hub reads their facts again, as the route selects it; `seen`
     are the checks these facts read."""
     view = tree.refreshed(tree.view(outcomes, base, tree.excused(outcomes, seen)))
-    return {key: value for key, value in view.items() if key != "ended"}
+    return {key: value for key, value in view.items() if key != tree.BEFORE}
 
 
 def viewed(found: tree.Source, seen: tuple[tree.Check, ...] | None = None, *, approvals: int = 1) -> tree.Source:
@@ -265,10 +292,99 @@ def test_the_reviews_of_a_head_without_fresh_facts_are_those_of_the_records(
     words: tuple[str, str], shown: tuple[str, str] | None, expected: list[tuple[str, str]]
 ) -> None:
     """Whether a missing Review 2 holds the merge is a setting only a rule knows."""
-    rules = None if shown is None else view_of(rules_of(tree.FEATURE, review2=shown))
-    found = answer(replace(aged(reviewed=words, reviews=()), shown_rules=rules))
-    given = [path_of(found, f"review{run}_given")[-1] for run in (1, 2)]
+    of_facts = None if shown is None else rules_of(tree.FEATURE, review2=shown)
+    found = aged(shown=of_facts, words=words, reviews=())
+    if shown is None:  # the hub keeps nothing of the head but its records (`decide.view_of`)
+        nothing = tree.view(tree.of_branches((), HEAD), "develop")
+        found = replace(recorded(replace(found, shown_rules=nothing), *words), shown_at=None)
+    given = [path_of(answer(found), f"review{run}_given")[-1] for run in (1, 2)]
     assert [(node["state"], node["found"]["code"]) for node in given] == expected
+    assert given[0]["read_at"] == format_time(READ), "the time the background read the records"
+
+
+@pytest.mark.parametrize("rule", ["pass", "fail", "not_applicable", "unknown"])
+@pytest.mark.parametrize("second", ["clean", "defects", "missing"])
+@pytest.mark.parametrize("first", ["clean", "defects", "missing"])
+def test_the_background_combines_the_reviews_of_a_release_and_the_page_only_shows_them(
+    first: str, second: str, rule: str
+) -> None:
+    """KONZEPT E-101. Red before: the request combined both reviews with the stored rule. A base that asks for no
+    reviews, or whose rule nobody judged, keeps the answer of the rule."""
+    view = tree.view(rules_of(tree.MAIN, release_reviews=(rule, None)), "main")
+    stored = tree.reviewed(view, (first, second), format_time(READ))
+    words = {first, second}
+    worst = "defects" if "defects" in words else ("missing" if "missing" in words else "clean")
+    combined = {"clean": [tree.MET, "review_clean"], "defects": [tree.OPEN, "review_blocked"],
+                "missing": [tree.OPEN, "review_missing"]}[worst]  # fmt: skip
+    asked = rule in ("pass", "fail")
+    assert stored["reviews"].get("release_reviews") == (combined if asked else None)
+    entry = path_of(answer(source(tree.MAIN, shown_rules=stored, shown_at=AGED, reviews_at=READ)), "release_reviews")
+    by_rule = {"not_applicable": [tree.NOT_NEEDED, "reviews_not_asked"], "unknown": [tree.UNKNOWN, "unread"]}
+    assert [entry[-1]["state"], entry[-1]["found"]["code"]] == (combined if asked else by_rule[rule])
+    assert entry[-1]["read_at"] == format_time(READ if asked else AGED)
+    # the page shows the stored words as they are: another entry than the rows give changes the answer, the rows do not
+    told = {**stored, "reviews": {"release_reviews": [tree.OPEN, "review_blocked"]}}
+    for reviews in ((), source().reviews):
+        shown = source(tree.MAIN, shown_rules=told, shown_at=AGED, reviews_at=READ, reviews=reviews)
+        assert path_of(answer(shown), "release_reviews")[-1]["found"]["code"] == "review_blocked"
+
+
+def test_a_missing_review_without_a_judged_rule_leaves_its_blockers_unknown_by_the_stored_entry() -> None:
+    nothing = source(
+        rules=None, reviews=(), shown_rules=tree.view(tree.of_branches((), HEAD), "develop"), facts_at=None
+    )
+    found = answer(recorded(nothing, "missing", "clean"))
+    first, second = (path_of(found, f"review{run}_blockers")[-1] for run in (1, 2))
+    assert (first["state"], first["found"]["code"], first["read_at"]) == (
+        tree.UNKNOWN, "review_missing", format_time(READ),
+    )  # fmt: skip
+    assert (second["state"], second["found"]["code"]) == (tree.UNKNOWN, "never_read")
+
+
+@pytest.mark.parametrize(
+    ("opened", "expected"), [(True, [tree.OPEN, "review_blocked"]), (False, [tree.NOT_NEEDED, "review_found"])]
+)
+def test_a_review_that_follows_holds_the_merge_only_while_the_pull_request_is_open(
+    opened: bool, expected: list[str]
+) -> None:
+    view = tree.view(rules_of(tree.FEATURE, review2=("not_applicable", "missing")), "develop")
+    assert "review2" not in tree.reviewed(view, ("clean", "missing"), "t", opened=opened)["reviews"], "the rule says it"
+    for stored in (view, tree.refreshed(view)):
+        found = tree.reviewed(stored, ("clean", "defects"), "t", opened=opened)
+        assert found["reviews"] == {"review1": [tree.MET, "review_clean"], "review2": expected}
+        assert (tree.before(found)["reviews"]["review2"], tree.before(found)["reviews_at"]) == (expected, "t")
+
+
+OF_THE_REQUEST = {
+    "criteria_kept", "base_free", "verdicts", "duties", "green_checks", "github_approvals", "extra_approvals",
+    "extra_checks", "extra_quiet", "switch", "account", "not_set_off", "no_freeze", "fresh_facts", "same_commit",
+    "same_policy", "base_idle", "last_attempt", "driver", "approval",
+}  # fmt: skip
+"""The entries on the workgroup's and the hub's own state, which the executor's check judges at the request: they say so
+with its time, as before the stored view."""
+
+
+@pytest.mark.parametrize("stage", list(tree.STAGE_RULES))
+@pytest.mark.parametrize("form", ["fresh", "read again", "moved to another base", "ended"])
+@pytest.mark.parametrize("words", [("clean", "clean"), ("missing", "defects")], ids=["clean", "open"])
+def test_the_same_rows_give_the_same_answer_whenever_they_are_asked(
+    stage: str, form: str, words: tuple[str, str]
+) -> None:
+    """KONZEPT E-101. Red before: the entries of the reviews carried the time of the request. No state, finding, order
+    or count depends on it, and no time but that of the entries the request itself judges (`OF_THE_REQUEST`)."""
+    given = aged(stage, words=words) if form == "read again" else recorded(viewed(source(stage)), *words)
+    if form == "moved to another base":
+        given = replace(given, base="other")
+    if form == "ended":
+        given = recorded(replace(given, state="merged"), *words)
+    early, late = (answer(replace(given, now=NOW + timedelta(hours=hours))) for hours in (1, 30))
+    stamped = set()
+    for one, other in zip(walk(early["points"]), walk(late["points"]), strict=True):
+        if one[-1]["read_at"] != other[-1]["read_at"]:
+            stamped.add(one[-1]["kind"])
+            one[-1]["read_at"] = other[-1]["read_at"] = None
+    assert early == late
+    assert stamped <= OF_THE_REQUEST
 
 
 def test_a_failed_rule_of_aged_facts_stays_open_and_a_newer_red_check_is_shown() -> None:
@@ -379,14 +495,47 @@ def test_a_view_without_its_flag_or_of_another_base_counts_for_nothing() -> None
         assert found["facts_outdated"] is False
 
 
+@pytest.mark.parametrize("form", ["fresh", "read again"])
+@pytest.mark.parametrize(("stage", "base"), [(tree.FEATURE, "main"), (tree.FEATURE, "staging"), (tree.MAIN, "develop")])
+def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_decision_for_the_old_one(
+    stage: str, base: str, form: str
+) -> None:
+    """Red before: the view was refused, but the rules and the stage of the same decision still counted, so a pull
+    request moved from develop to main showed the path of a change and its rules as met. The head stays the same."""
+    judged = recorded(viewed(source(stage)), "clean", "clean") if form == "fresh" else aged(stage)
+    before = answer(judged)
+    assert (before["stage"], before["judged"]) == (stage, True)
+    found = answer(replace(judged, base=base, decision_blockers=("merge_criteria",)))
+    assert_shape(found)
+    assert (found["stage"], found["judged"]) == (tree.guessed(base), False), "the name of the new base alone"
+    assert (found["facts_built_at"], found["facts_outdated"]) == (None, False)
+    hidden = set(tree.STAGE_RULES[tree.guessed(base)]) - {*OF_THE_ROW, *OF_THE_LINK, "merge_blockers", "merge_criteria"}
+    for code in hidden:
+        entry = path_of(found, tree.PLACES[code])[-1]
+        assert (entry["state"], entry["found"]["code"], entry["read_at"]) == (tree.UNKNOWN, "never_read", None), code
+    assert path_of(found, "path")[-1]["state"] == tree.UNKNOWN
+    assert path_of(found, "criteria_kept")[-1]["state"] == tree.MET, "the workgroup's own row, no gate of that decision"
+    for code in OF_THE_ROW:
+        assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.MET, "the hub's own rows say it"
+
+
+def test_a_decision_from_before_the_base_was_kept_counts_by_the_base_of_its_view() -> None:
+    bare = {key: value for key, value in rules_of(tree.FEATURE).items() if key != "base"}
+    given = source(rules=bare, shown_rules=tree.view(bare, "develop"), shown_at=AGED)
+    assert answer(given)["judged"] is True
+    assert answer(replace(given, base="main"))["judged"] is False
+    assert answer(source(rules=bare, state="merged"))["judged"] is True, "nobody moves the base of one that ended"
+
+
 def test_the_own_rows_win_over_a_decision_that_is_still_fresh() -> None:
     """Red before: a draft set back on the same head stayed met, and a review recorded since stayed missing, until the
     next decision."""
     rules = rules_of(tree.FEATURE, review1=("fail", "missing"))
-    found = answer(source(rules=rules, draft=True, reviewed=("clean", "defects"), reviews=(tree.Review(1, 0, NOW),)))
+    given = source(rules=rules, draft=True, reviews=(tree.Review(1, 0, NOW),))
+    found = answer(recorded(given, "clean", "defects"))
     states = {kind: path_of(found, kind)[-1]["state"] for kind in ("no_draft", "review1_given", "review2_given")}
     assert states == {"no_draft": tree.OPEN, "review1_given": tree.MET, "review2_given": tree.OPEN}
-    released = answer(source(tree.MAIN, draft=True, reviewed=("defects", "clean")))
+    released = answer(recorded(source(tree.MAIN, draft=True), "defects", "clean"))
     assert path_of(released, "no_draft")[-1]["state"] == tree.OPEN
     assert path_of(released, "release_reviews")[-1]["found"]["code"] == "review_blocked"
 
@@ -404,10 +553,21 @@ def test_a_new_head_without_facts_shows_what_its_branches_answer_and_nothing_mor
 
 def test_a_finished_pull_request_shows_its_last_outcomes_and_reads_nothing_again() -> None:
     """The route selects the form from before for a pull request that is not open (`conditions.PULL`)."""
-    ended = tree.refreshed(tree.view(rules_of(tree.FEATURE), "develop"))["ended"]
+    ended = tree.before(tree.refreshed(tree.view(rules_of(tree.FEATURE), "develop")))
     found = answer(aged(state="merged", shown_rules=ended))
     text = path_of(found, "text")[-1]
     assert (text["state"], text["refreshing"], found["facts_outdated"]) == (tree.MET, False, False)
+    assert (found["state"], found["facts_built_at"]) == ("merged", format_time(AGED)), "the stored word of its end"
+
+
+def test_a_view_stored_with_the_former_name_of_the_view_before_stays_readable() -> None:
+    first = tree.view(rules_of(tree.FEATURE), "develop")
+    again = tree.refreshed(first)
+    former = {tree.BEFORE_FORMER if key == tree.BEFORE else key: value for key, value in again.items()}
+    assert (tree.before(first), tree.before(again), tree.before(former)) == (first, first, first)
+    noted = tree.reviewed(former, ("clean", "defects"), "t")
+    assert tree.before(noted)["reviews"] == noted["reviews"] != {}
+    assert tree.refreshed(former) == former, "what is read again already stays as it is stored"
 
 
 HOLDS: list[tuple[str, dict[str, Any], str]] = [
@@ -727,7 +887,7 @@ def test_the_background_names_the_checks_the_passed_rule_excused_and_the_page_on
     assert len(tree.excused(rules, many)) == 300, "a cut would show the rest as open although the rule passed"
     again = tree.refreshed(tree.view(rules, "develop", kept))
     assert [one[4] for one in again["excused"]] == [tree.UNASKED, "not_applicable"], "a skipped one is skipped anyway"
-    assert again["ended"]["excused"] == kept
+    assert again[tree.BEFORE]["excused"] == kept
 
 
 @pytest.mark.parametrize(

@@ -8,8 +8,8 @@ of every open one, and `ENDED_LIVE` live decisions of closed pull requests that 
 time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
 one pull request by its key, of the view its page shows and of the checks this view excuses, the write of its decision
-(a changed verdict, so its history row is written too), the mark of the view of an ended one and the end of the ended
-decisions - every call, never an average.
+(a changed verdict, so its history row is written too), the read of the reviews of an ended one with its kept view, the
+mark of this view and the end of the ended decisions - every call, never an average.
 The reads of the switch `records_decide` join the organization's freeze and its revision by its key (ADR-2363)
 and are measured without a freeze row, frozen and thawed.
 The write of the switch off is the one from before; with the switch on, the guarded write, which compares the inputs it
@@ -70,7 +70,13 @@ EXCUSED_CHECKS = 256
 EXCUSED = [
     ["check_run", 10**10 + n, "completed", "failure", "not_applicable", "check_ignored"] for n in range(EXCUSED_CHECKS)
 ]
-LARGEST = Jsonb(tree.refreshed(tree.view({**OUTCOMES, "approvals": 1}, "develop", EXCUSED)))
+LARGEST = Jsonb(
+    tree.reviewed(
+        tree.refreshed(tree.view({**OUTCOMES, "approvals": 1}, "develop", EXCUSED)),
+        ("defects", "defects"),
+        "2026-12-31T00:00:00.000Z",
+    )
+)
 SHOWN = (LARGEST, None)
 """The view of the measured decision in its largest form, with the one from before (`decide.view_of`)."""
 CHECKS_OF_A_COMMIT = 10
@@ -109,6 +115,13 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " CROSS JOIN LATERAL (VALUES (0, lpad(to_hex(n), 40, '0')), (1, md5(n::text) || repeat('1', 8)))"
         " AS h (place, sha)",
         (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, CHECKS_OF_A_COMMIT),
+    )
+    # the open pull request in the middle has as many checks that did not succeed as the measured view excuses
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT gen_random_uuid(), %s, %s, lpad(to_hex(%s::integer), 40, '0'), 'check_run', 'CI',"
+        " 'more-' || c, 'completed', 'failure', 20000000000 + c, %s FROM generate_series(1, %s::integer) AS c",
+        (ORG, repo, CLOSED + OPEN // 2, now, EXCUSED_CHECKS - CHECKS_OF_A_COMMIT),
     )
     # a live decision of every open pull request and of the `ENDED_LIVE` newest closed ones
     owner.execute(
@@ -252,6 +265,19 @@ def _writes(
     assert set(written) == {0}
 
 
+def _reviews_of_an_ended_one(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """The read of the largest view and the review columns of a pull request that ended (`decide.review_after_end`)."""
+    writer.execute(decide._MARK, (LARGEST, repo, CLOSED))
+
+    def read() -> None:
+        with writer.transaction():
+            kept = writer.execute(decide._ENDED_REVIEWS, (repo, CLOSED)).fetchone()
+        assert kept is not None
+        assert kept[0] == LARGEST.obj
+
+    _each_call("reviews of an ended one", read)
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_decision_job_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -300,7 +326,7 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
     _each_call("kept view", lambda: writer.execute(decide._KEPT_VIEW, kept).fetchone())
     for fresh in (True, False):
         read = {**kept, "head": found[2], "built": now, "fresh": fresh, "changed": found[9]}
-        assert len(writer.execute(decide._EXCUSED, read).fetchall()) == CHECKS_OF_A_COMMIT  # half of both commits'
+        assert len(writer.execute(decide._EXCUSED, read).fetchall()) == EXCUSED_CHECKS  # as many as the write keeps
         plan = _plan(writer, decide._EXCUSED, read)
         assert "core_check_repo_id_head_sha" in plan, plan
         _each_call("excused checks", lambda read=read: writer.execute(decide._EXCUSED, read).fetchall())  # type: ignore[misc]
@@ -312,6 +338,7 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
         with writer.transaction():
             ended.append(writer.execute(decide._END, (now, decide.ENDED_BATCH)).rowcount)
 
+    _reviews_of_an_ended_one(writer, repo)
     _each_call("mark", lambda: writer.execute(decide._MARK, (LARGEST, repo, middle)))
     _each_call("end", end)
     assert sum(ended) == ENDED_LIVE  # every closed pull request's decision ended, at most a batch per call

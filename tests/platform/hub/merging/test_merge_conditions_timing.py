@@ -27,6 +27,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from agent_hub.mergepolicy import tree
@@ -188,7 +189,11 @@ def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_o
     outcomes = {**rules(checks=("fail", "pending"), merge_blockers=("fail", None)), "approvals": 1}
     desk.execute(
         "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s",
-        Jsonb(tree.refreshed(tree.view(outcomes, "develop", excused))),
+        Jsonb(
+            tree.reviewed(
+                tree.refreshed(tree.view(outcomes, "develop", excused)), ("defects", "defects"), format_time(now)
+            )
+        ),
         repo,
         NUMBER,
     )

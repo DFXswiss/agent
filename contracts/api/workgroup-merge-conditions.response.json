@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-conditions.response.json",
   "title": "GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions (contracts/changes/HUB-MERGE-REQUESTS.md, \"The tree of the merge conditions\"): every condition of the hub's merge of the pull request at its current head, at most three levels with at most ten entries each. judged is false while the hub's stored decision does not judge exactly this head; done counts the points that are met or not needed. A pull request that is not linked to a task of the workgroup is 404 not_found.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions (contracts/changes/HUB-MERGE-REQUESTS.md, \"The tree of the merge conditions\"): every condition of the hub's merge of the pull request at its current head, at most three levels with at most ten entries each. judged is false while the hub's stored decision does not judge exactly this head for this base; with a state other than open the entries are the last ones the hub read before the pull request ended; done counts the points that are met or not needed. A pull request that is not linked to a task of the workgroup is 404 not_found.",
   "type": "object",
   "properties": {
     "repo": {
@@ -52,7 +52,7 @@
       ]
     },
     "facts_built_at": {
-      "description": "When the facts of this head behind the entries were read, as the hub stored it with them; null while it never read any.",
+      "description": "When the facts of this head and base behind the entries were read, as the hub stored it with them; null while it never read any.",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/time"
