@@ -43,6 +43,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    A head may leave a kind of cause open: the code behind a stopped run or behind a red list, the rows of a list the hub could not read.
    Such a head keeps an open cause of that kind until the checks or the list that named it pass, and it is no proof that a commit was free of the cause.
    A cause of the code that only `platform tests`, `check` and `light checks of develop` named is hard to end that way, because the same three fail with a red list as well.
+   A run started by hand adds two statuses that belong to them: `platform-pr-check / check (workflow_dispatch)` and `platform-static / static (workflow_dispatch)`.
    Here one fact helps: `platform-pr-check.yml` posts the two list statuses only after JSON, Markdown, lint, format and types passed.
    So a cause named while they were missing (`before_lists`) is over once both stand; both, because `platform-heavy-results-check.yml`, started by hand, posts one of them without these steps.
 7. **What a check name means is a setting**, `hub.core_branch_rule` per repository.
@@ -55,10 +56,40 @@ The orders for open pull requests start from pull requests alone, and the note a
    Without a row a failed check counts as `code`, or as `unclear` where a row of a list fails as well.
 8. **Each cause has its own origin**: the first commit with it, the last one without it, and the pull requests merged between them.
    With one origin per red phase, the pull requests of a second cause would never be named.
-   A cause goes on only while a check that named it still fails, or a row that came with it.
-   Else it is over, also when the head has another defect of the same kind: that one is a new cause with its own origin.
-   A check or a row that fails later beside an open cause does not join its origin; it gets its own once that cause is over.
-   A cause no commit brought ends as soon as a row that did not expire fails beside it, because a commit brought that one.
+   One cause of a kind is open at a time, and a head ends it only where it proves it over.
+   Then another defect of that kind is a new cause with its own origin; until then that one waits and joins no origin.
+   For a cause that failed checks named, each of these checks counts by its result on the new head:
+
+   | A check that named the cause | The cause |
+   |---|---|
+   | still fails, also beside other failed checks | goes on, by the checks that still fail |
+   | passed | no longer has this check, and is over with none left |
+   | is cancelled, stopped, still open or in error | goes on |
+   | is not there, on a head with such a run or a red list | goes on |
+   | is not there, on a complete head | no longer has this check, and is over with none left |
+
+   The checks that turn red with a list (the carriers) say less, so where they alone named the cause these rows go first:
+
+   | The carriers on the new head | The cause |
+   |---|---|
+   | one of them passed | is over, since a defect turns all of them red |
+   | they fail, both list statuses stand, the cause is from before them | is over (point 6) |
+   | they fail with a red list, the cause showed beside the statuses | goes on, since the list may hide it |
+   | they fail before the lists, the cause showed beside the statuses | gives way to the defect that stops them now |
+   | they fail with another check beside them | goes on where none of the rows above ends it |
+
+   A failure on a commit that was green before (`passed_before`) counts by the first table on the next commits too, so it blames none of them; a check that fails beside it there is a cause `code` of its own.
+   A cause `rows` counts by the rows that came with it:
+
+   | The rows that came with the cause | The cause |
+   |---|---|
+   | one still fails | goes on; the rows that fail beside it are marked as late |
+   | their list was not read | goes on with them, and the head proves nothing about any other row |
+   | all pass | is over |
+   | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
+   | they were never read, and a later head shows the rows | goes on, with the origin looked up again from that head |
+
+   A cause `infrastructure`, and any other `unclear` one, goes on while the head names it by one of the same checks.
    The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it.
    An earlier head with a cause of the same kind need not have had this one, so its own stored checks tell: passed there, failed there, or not known.
    After a forced push or a lost delivery the hub says that it does not know, and names no pull request.
@@ -85,6 +116,7 @@ The orders for open pull requests start from pull requests alone, and the note a
   So a defect that showed beside posted list statuses stays open behind a red list, repaired or not, until the lists pass.
 - When the script of a list crashes or GitHub does not take its status, a head whose static checks passed looks like one where they failed.
 - Two defects that fail the same checks one after the other read as one cause, with the origin of the first.
+- A defect that waits behind an open cause of its kind is not named until that one is over; the red checks of the head show it.
 - The hub keeps the rows of the newest head alone.
   A row that failed later beside an open cause therefore names every pull request since the last good commit once that cause is over.
   A row that expired and that a later pull request then enters as failed counts as the same row.

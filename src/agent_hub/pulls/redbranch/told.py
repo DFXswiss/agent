@@ -90,8 +90,8 @@ class Commit(NamedTuple):
 
 
 def ended(pool: Any, commits: Sequence[Commit]) -> None:
-    """Announce the repositories in which one of `commits` is a head of a listed branch (`HEADS`), once the delivery is
-    committed; one statement, and none without a commit."""
+    """Announce the repositories in which one of `commits` is a head of a listed branch (`HEADS`), once their deliveries
+    are committed; one statement, and none without a commit."""
     found = sorted(set(commits))
     if not found:
         return

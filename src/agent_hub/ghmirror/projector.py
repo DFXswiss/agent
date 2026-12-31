@@ -35,9 +35,9 @@ that commit `unknown` for every owner.
 A pass projects at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS` while the switch `github_mirror`
 is on (`src/agent_hub/features.json`), and reads and writes nothing while it is off.
 
-The judge of the red branches (ADR-4679) reads the workflow runs and merges of the mirror, so `drain` tells it after the
-commit of each delivery that ended a run or merged a pull request (`_told`, `agent_hub.pulls.redbranch.told.ended`);
-a replay tells nothing new.
+The judge of the red branches (ADR-4679) reads the workflow runs and merges of the mirror, so `drain` tells it at the
+end of a pass of every run that ended and every merge in it, in one statement (`_told`,
+`agent_hub.pulls.redbranch.told.ended`); a replay tells nothing new.
 """
 
 from __future__ import annotations
@@ -310,14 +310,16 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
     # ADR-2294: the comments' reviews read as the hub's reader of pull requests reads them (`facts._review`)
     named = {"classes": True} if context.config.features.enabled(FINDING_CLASSES) else {}
     projected = 0
-    while projected < limit:
-        ended: list[told.Commit] = []
-        with transaction(context.pool) as connection:
-            step = project_one(connection, now_of(), checks_on=checks_on, ended=ended, **named)
-        if step is None:
-            break
+    ended: list[told.Commit] = []
+    try:
+        while projected < limit:
+            with transaction(context.pool) as connection:
+                step = project_one(connection, now_of(), checks_on=checks_on, ended=ended, **named)
+            if step is None:
+                break
+            projected += 1
+    finally:  # also what a pass that failed later has committed
         told.ended(context.pool, ended)
-        projected += 1
     return projected
 
 

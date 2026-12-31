@@ -2557,7 +2557,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_branch_head` **(new, ADR-4679)**
   - Columns: `branch_id` → `core_branch`, `org_id`, `head_sha`, `before_sha` NULL (the head a plain push named before it; NULL where the hub does not know it), `seen_at`,
     `kinds` text[] NULL (the kinds of cause its last verdict named, empty for a green head, NULL until there is one), `green_at` NULL (when it was green first),
-    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them)
+    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them; `rows` is in both where it named rows of a list the hub could not read there)
   - Keys: PK (`branch_id`, `head_sha`)
   - Notes: a head the hub saw on a listed branch (hub migration `20261231070500_core_branch_red`), written by a delivered push (`agent_hub.pulls.redbranch.heads`) and by the judge.
     The hub deletes no row (E-66); every overwrite is kept by `hub.keep_row()`, as in the three tables below.
@@ -2571,10 +2571,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `org_id`, `red_id` → `core_branch_red`, `kind` (`code`, `rows`, `infrastructure`, `unclear`), `reason`, `since`, `ended_at` NULL,
     `entries` jsonb (at most 200 rows of the lists by `list` and `entry`; `late` marks one that did not come with the cause), `entries_total`,
     `first_red_sha` NULL (the commit that brought it; NULL when none did), `last_good_sha` NULL (the last commit without it), `unjudged`, `pulls` integer[] NULL (at most 200), `pulls_unnamed`,
-    `checks` text[] (the red checks that named it and still fail, at most 200), `before_lists` (default false: they named it on a head without the statuses of the lists, `lists_after_checks` below)
+    `checks` text[] (the red checks that named it and have not passed since, at most 200), `before_lists` (default false: they named it on a head without the statuses of the lists, `lists_after_checks` below)
   - Keys: PK (`id`); UNIQUE (`red_id`, `kind`) WHERE `ended_at` IS NULL (`core_branch_red_cause_open`)
   - Notes: one cause of a red phase with its own begin and end; several may be open at once.
-    It ends when none of its `checks`, or of the rows that came with it, fails any more; another defect of the same kind is a new row with an origin of its own.
+    It ends only where a head proves it over (ADR-4679, point 8); another defect of the same kind is then a new row with an origin of its own.
     A new head from which the way back does not reach `first_red_sha`, as after a forced push, has the origin looked up again.
     `pulls` holds the pull requests merged after `last_good_sha` up to `first_red_sha`; it is NULL where the hub does not know what lies between, and empty where no commit brought the cause and for `infrastructure`.
     `unjudged` counts the heads between the two that say nothing about the cause, `pulls_unnamed` those whose pull request the hub does not know.

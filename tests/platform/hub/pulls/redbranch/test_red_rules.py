@@ -297,10 +297,10 @@ def test_an_open_cause_goes_on_only_with_a_check_that_named_it() -> None:
     held = Held("code", "failed_check", ago(40), (), ("tests", "types"))
     found = judge(run("types", "failure"), run("tests"), run("lint", "failure"), held=[held])
     assert found is not None
-    assert (found.causes[0].checks, found.on) == (("types",), {"code"})
+    assert (found.causes[0].checks, found.on) == (("types",), frozenset({"code"}))
     found = judge(run("types"), run("tests"), run("lint", "failure"), held=[held])
     assert found is not None
-    assert (found.causes[0].checks, found.on) == (("lint",), set())
+    assert (found.causes[0].checks, found.on) == (("lint",), frozenset())
     # a run that never ends may have no check to go on by
     stuck = Held("infrastructure", "unfinished_run", ago(400))
     found = judge(running=[ago(300)], held=[stuck])
@@ -334,7 +334,85 @@ def test_the_statuses_of_the_lists_prove_only_the_steps_before_them() -> None:
     # on the head that named the cause they only came later
     late = judge(status("heavy results"), *red[1:], rule=after, held=[before._replace(here=True)])
     assert late is not None
-    assert (late.on, late.causes[0].before_lists) == ({"code"}, False)
+    assert (late.on, late.causes[0].before_lists) == (frozenset({"code"}), False)
+
+
+CODE = Held("code", "failed_check", ago(40), (), ("tests", "types"))
+AGAIN = Held("unclear", "passed_before", ago(40), (), ("types",), unbrought=True)
+EARLY = Held("code", "failed_check", ago(40), (), ("check",), before_lists=True)
+BESIDE = EARLY._replace(before_lists=False)
+STATIC = run("check", "failure", 20)
+WEB = run("web", "failure", 20)
+RED_LIST = (status("heavy results", "failure"), status("times"))
+GREEN_LISTS = (status("heavy results"), status("times"))
+
+
+@pytest.mark.parametrize(
+    ("held", "checks", "left"),
+    [
+        # a check outside the carriers: failed, passed, without a result, no longer there
+        (CODE, (run("types", "failure"), run("tests")), ("types",)),
+        (CODE, (run("types"), run("tests"), WEB), ()),
+        (CODE, (run("types", "cancelled", 15), run("tests"), WEB), ("types",)),
+        (CODE, (run("types", "error"), run("tests"), WEB), ("types",)),
+        (CODE, (run("types", "timed_out"),), ("tests", "types")),
+        (CODE, (run("tests"), WEB), ()),
+        # the same for a failure no commit brought
+        (AGAIN, (run("types", "failure"), WEB), ("types",)),
+        (AGAIN, (run("types", "cancelled", 15),), ("types",)),
+        (AGAIN, (run("types", "error"),), ("types",)),
+        (AGAIN, (run("types"), WEB), ()),
+        (AGAIN, (WEB,), ()),
+        # carriers alone, for a defect from before the lists
+        (EARLY, (STATIC,), ("check",)),
+        (EARLY, (STATIC, WEB), ("check",)),
+        (EARLY, (run("check"), WEB), ()),
+        (EARLY, (run("check", "cancelled", 15), WEB), ("check",)),
+        (EARLY, (*RED_LIST, STATIC), ()),
+        (EARLY, (*GREEN_LISTS, STATIC), ()),
+        (EARLY, (*RED_LIST[:1], STATIC), ("check",)),
+        # and for one that showed beside them
+        (BESIDE, (*GREEN_LISTS, STATIC), ("check",)),
+        (BESIDE, (*GREEN_LISTS, STATIC, WEB), ("check",)),
+        (BESIDE, (*RED_LIST, STATIC), ("check",)),
+        (BESIDE, (*GREEN_LISTS, run("check"), WEB), ()),
+        (BESIDE, (STATIC,), ()),
+        (BESIDE, (STATIC, WEB), ()),
+        (BESIDE, (run("check", "cancelled", 15),), ("check",)),
+        # an older status of a list may stand beside a failure on a green commit, so it tells nothing about it
+        (AGAIN._replace(checks=("check",)), (STATIC,), ("check",)),
+    ],
+)
+def test_an_open_defect_is_over_only_where_the_head_proves_it(
+    held: Held, checks: tuple[Check, ...], left: tuple[str, ...]
+) -> None:
+    found = judge(*checks, rule=replace(RULE, lists_after_checks=True), held=[held])
+    assert found is not None
+    named = [cause for cause in found.causes if cause.kind == held.kind and cause.kind in found.on]
+    assert [cause.reason for cause in named] == [held.reason for _cause in named]
+    assert [one.checks for one in (*named, *found.kept)] == ([left] if left else [])
+
+
+def test_on_a_green_commit_every_failure_is_one_no_commit_brought() -> None:
+    found = judge(run("types", "failure"), WEB, was_green=True, held=[AGAIN])
+    assert found is not None
+    assert (said(found), found.causes[0].checks) == ([("unclear", "passed_before")], ("types", "web"))
+    # also where failing rows might explain it
+    assert said(judge(WEB, was_green=True, entries=[ROW])) == [("unclear", "passed_before")]
+
+
+def test_a_cause_of_the_rows_keeps_only_those_of_a_list_the_head_leaves_open() -> None:
+    lost = Entry("response-times", "GET /v1/me")
+    held = Held("rows", "row_expired", ago(20), (Entry(ROW.list, ROW.entry), lost))
+    found = judge(run("types", "timed_out"), rule=RULE, held=[held], known={ROW.list})
+    assert found is not None
+    assert found.kept == (held._replace(entries=(lost,)),)
+
+
+def test_a_head_that_names_rows_of_an_unread_list_leaves_the_others_open() -> None:
+    held = Held("rows", "list_check_failed", ago(20), (Entry(ROW.list, ROW.entry),), ("heavy results",))
+    assert unsure(*RED_LIST, rule=RULE, held=[held]) == {"rows"}
+    assert unsure(*RED_LIST, rule=RULE, held=[held], entries=[ROW], known=KNOWN) == set()
 
 
 @pytest.mark.parametrize(

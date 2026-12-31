@@ -8,7 +8,8 @@
 --
 -- `core_branch_head` holds one row per head the hub saw on a listed branch: the head before it (`before_sha`, from a
 -- plain push alone; null where the hub does not know it), the kinds of cause its last verdict named (`kinds`, null
--- until there is one, empty for a green head) and those it left open (`unsure`): no proof that the head was free of them.
+-- until there is one, empty for a green head) and those it left open (`unsure`): no proof that the head was free of them;
+-- `rows` is in both where it named rows of a list the hub could not read there.
 -- `core_branch_red` is one red phase of a branch, open while `ended_at` is null; `core_branch_red_cause` is one cause of
 -- it with its own begin and end, the red checks that named it, the commit that brought it and the last one without it.
 -- `unjudged` counts the heads between those two that say nothing about it; `pulls` is null where the hub does not know
@@ -108,7 +109,8 @@ GRANT SELECT, INSERT, UPDATE ON hub.core_branch_head, hub.core_branch_red, hub.c
   hub.core_branch_rule TO {writer};
 
 -- the checks of this platform's own repository as `.github/workflows/platform-pr-check.yml` names them; its lists are
--- judged by a check on develop alone, and that workflow posts both statuses only when lint, format and types passed.
+-- judged by a check on develop alone, and that workflow posts both statuses only when lint, format and types passed. A
+-- run of it started by hand posts its result, and that of these static checks, as two statuses more.
 -- Four workflows judge no branch, each named with its job: the release gate and the check of a release's source, the
 -- release automation (auto-release-pr.yaml) and the gate after a review (ci-after-review-1.yml), whose job stands on the
 -- head of the default branch for every comment. `heavy results check run` only repeats the status its workflow posts; that
@@ -117,7 +119,8 @@ GRANT SELECT, INSERT, UPDATE ON hub.core_branch_head, hub.core_branch_red, hub.c
 INSERT INTO hub.core_branch_rule (id, repo, tests_check, times_check, list_branches, carriers, ignored_checks,
   lists_after_checks, set_at)
 VALUES ('01a2cb00-0000-7000-8000-000000000001', 'dfxswiss/agent', 'heavy results check', 'response times check', ARRAY['develop'],
-  ARRAY['check', 'light checks of develop', 'platform tests'],
+  ARRAY['check', 'light checks of develop', 'platform tests', 'platform-pr-check / check (workflow_dispatch)',
+    'platform-static / static (workflow_dispatch)'],
   ARRAY['release gate', 'release gate run', 'release source branch', 'platform-release-source', 'Create Release PR',
     'Auto Release PR', 'dispatch light checks', 'ci after review 1', 'heavy results check run'],
   true, TIMESTAMPTZ '2026-12-31 07:05:00+00');

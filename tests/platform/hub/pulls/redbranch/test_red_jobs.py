@@ -166,6 +166,31 @@ def test_the_end_of_a_run_brings_the_verdict_to_the_page_without_the_sweep(
     assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_pass_of_the_projector_tells_all_its_ended_runs_at_once(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, broken: bool
+) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(told, "ended", lambda _pool, commits: calls.append([commit.sha for commit in commits]))
+    for head in ("a", "b"):
+        world.workflow(head, "completed")
+    if broken:
+        project, seen = projector.project_one, []
+
+        def fails(*args: Any, **named: Any) -> Any:
+            seen.append(args)
+            if len(seen) > 2:
+                raise RuntimeError("invented")
+            return project(*args, **named)
+
+        monkeypatch.setattr(projector, "project_one", fails)
+        with pytest.raises(RuntimeError, match="invented"):
+            projector.drain(context)
+    else:
+        assert projector.drain(context) == 2
+    assert calls == [[sha("a"), sha("b")]]
+
+
 def test_only_the_owner_of_the_repository_ends_a_run_of_its_branch(
     world: World, context: Any, woken: list[str]
 ) -> None:

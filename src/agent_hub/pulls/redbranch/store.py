@@ -352,6 +352,7 @@ def _origin(
     head: str,
     facts: rules.Facts,
     cause: rules.Cause | rules.Held,
+    *,
     without: str | None = None,
 ) -> origin.Origin:
     """Where `cause`, which the head `head` has, came in. Of the rows only those that came with it say when: all that
@@ -376,7 +377,7 @@ def _again(connection: Any, red: Episode, facts: rules.Facts) -> dict[UUID, orig
         if first is None or cause.came.complete(cause.kind):
             continue
         held = cause.held(here=False)
-        found[cause.id] = _origin(connection, red.branch_id, first, facts, held, cause.came.last_good_sha)
+        found[cause.id] = _origin(connection, red.branch_id, first, facts, held, without=cause.came.last_good_sha)
     return found
 
 
@@ -391,24 +392,23 @@ def _entries(cause: rules.Cause) -> list[dict[str, Any]]:
     return found
 
 
-def _goes_on(one: Standing, old: Cause, new: rules.Cause | None) -> Cause:
-    """The open cause `old` as the verdict leaves it; `new` is None where the head says nothing about it."""
+def _goes_on(one: Standing, old: Cause, new: rules.Cause | rules.Held) -> Cause:
+    """The open cause `old` as the verdict leaves it: named again, or kept with the checks and rows it still has."""
     came = one.came.get(old.id, old.came)
-    if new is None:
-        return replace(old, came=came)
+    if isinstance(new, rules.Held):
+        left = {entry.key for entry in new.entries}
+        kept = tuple(row for row in old.entries if (row["list"], row["entry"]) in left)
+        total = old.entries_total - len(old.entries) + len(kept)
+        return replace(old, came=came, checks=new.checks, entries=kept, entries_total=total)
     entries, total = tuple(_entries(new)), len(new.entries)
     return Cause(old.id, old.kind, new.reason, old.since, entries, total, came, new.checks, new.before_lists)
 
 
 def _after(one: Standing, red: Episode, verdict: rules.Verdict) -> list[tuple[Cause, Cause]]:
     """Each cause of `red` that stays open, as it is stored and as it is to be stored."""
-    named = {cause.kind: cause for cause in verdict.causes if cause.kind in verdict.on}
-    kept = {held.kind for held in verdict.kept}
-    return [
-        (cause, _goes_on(one, cause, named.get(cause.kind)))
-        for cause in red.causes
-        if cause.kind in named or cause.kind in kept
-    ]
+    left: dict[str, rules.Cause | rules.Held] = {held.kind: held for held in verdict.kept}
+    left.update({cause.kind: cause for cause in verdict.causes if cause.kind in verdict.on})
+    return [(cause, _goes_on(one, cause, left[cause.kind])) for cause in red.causes if cause.kind in left]
 
 
 def news(one: Standing, verdict: rules.Verdict | rules.Wait) -> bool:
@@ -482,7 +482,8 @@ def _opened_by(causes: Sequence[rules.Cause]) -> str:
 
 def _free_before(one: Standing, red: Episode, cause: rules.Cause) -> str | None:
     """The head judged before this one, where its stored cause shows that the rows new in `cause` did not fail there:
-    it names rows of their lists, all it had, and none of these."""
+    it names rows of their lists, all it had, and none of these. The way back takes it only where the hub read these
+    lists there (`origin.CHAIN`)."""
     old = next((held for held in red.causes if held.kind == rules.ROWS), None)
     if cause.kind != rules.ROWS or old is None or red.head_sha == one.head or old.entries_total > len(old.entries):
         return None
@@ -493,9 +494,9 @@ def _free_before(one: Standing, red: Episode, cause: rules.Cause) -> str | None:
 
 
 def _begin(
-    connection: Any, one: Standing, red: UUID | str, cause: rules.Cause, now: datetime, without: str | None = None
+    connection: Any, one: Standing, red: UUID | str, cause: rules.Cause, now: datetime, *, without: str | None = None
 ) -> None:
-    came = _origin(connection, one.id, one.head, one.facts, cause, without)
+    came = _origin(connection, one.id, one.head, one.facts, cause, without=without)
     connection.execute(
         "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
         " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks, before_lists)"
@@ -575,12 +576,15 @@ def _settled(
 ) -> list[tuple[Cause, Cause]]:
     """The causes that stay open with their origin looked up again from this head where the stored one no longer holds:
     the way back from a new head does not reach its first commit - a forced push took it from the branch, or the hub
-    does not know the way -, or the statuses of the lists came after the checks."""
+    does not know the way -, the statuses of the lists came after the checks, or the hub reads the rows of the cause for
+    the first time, which this head may have brought."""
     way = None if red.head_sha == one.head else origin.way(connection, one.id, one.head)
     found = []
     for old, new in stay:
         first, settled = new.came.first_red_sha, new
-        if (way is not None and first is not None and first not in way) or old.before_lists != new.before_lists:
+        gone = way is not None and first is not None and first not in way
+        read = old.kind == rules.ROWS and not old.entries and bool(new.entries)
+        if gone or read or old.before_lists != new.before_lists:
             settled = replace(new, came=_origin(connection, one.id, one.head, one.facts, new.held(here=True)))
         found.append((old, settled))
     return found
@@ -606,7 +610,7 @@ def _change(connection: Any, one: Standing, red: Episode, verdict: rules.Verdict
             changed = True
     begun = [cause for cause in verdict.causes if cause.kind not in verdict.on]
     for cause in begun:
-        _begin(connection, one, red.id, cause, now, _free_before(one, red, cause))
+        _begin(connection, one, red.id, cause, now, without=_free_before(one, red, cause))
     causes: list[rules.Cause | rules.Held] = list(verdict.causes)
     causes.extend(verdict.kept)
     before, after = _words(red.causes), _words(causes)

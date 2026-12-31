@@ -86,17 +86,29 @@ class World:
         self.status(head, TIMES, "success")
 
     def platform_run(
-        self, head: str, *, static: str = "success", tests: str = "success", runs: str = "success"
+        self,
+        head: str,
+        *,
+        static: str = "success",
+        tests: str = "success",
+        runs: str = "success",
+        web: str = "success",
+        by_hand: bool = False,
     ) -> None:
         """The light checks of `head` as `.github/workflows/platform-pr-check.yml` reports a push to develop: the job
         `platform tests` runs the static checks, then the consistency tests, then judges the lists, whose statuses are
-        posted only when the static checks passed. `check` and `light checks of develop` repeat its result."""
+        posted only when the static checks passed. `check` and `light checks of develop` repeat its result and the one
+        of the web part. A run started `by_hand` posts two statuses more."""
         result = "success" if static == tests == runs == "success" else "failure"
-        self.check(head, static="success", web_checks_and_release_build="success", platform_tests=result, check=result)
+        both = result if web == "success" else "failure"
+        self.check(head, static="success", web_checks_and_release_build=web, platform_tests=result, check=both)
         if static == "success":
             self.status(head, "heavy results check", runs)
             self.status(head, "response times check", "success")
-        self.status(head, "light checks of develop", result)
+        self.status(head, "light checks of develop", both)
+        if by_hand:
+            self.status(head, "platform-static / static (workflow_dispatch)", static)
+            self.status(head, "platform-pr-check / check (workflow_dispatch)", both)
 
     def merged(self, number: int, head: str, owner: str = OWNER) -> None:
         """The pull request `number` whose merge gave the commit `head`, as the hub mirrors it from a delivery of the

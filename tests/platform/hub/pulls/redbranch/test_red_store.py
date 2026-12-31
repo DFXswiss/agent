@@ -137,6 +137,128 @@ def test_defects_before_and_beside_the_lists_have_their_own_origins(world: World
     assert world.causes()["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
 
 
+def test_a_run_started_by_hand_names_the_same_causes(world: World) -> None:
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.platform_run("b", static="failure", by_hand=True)
+    assert world.step(60)
+    first = world.causes()["code"]
+    by_hand = ("platform-pr-check / check (workflow_dispatch)", "platform-static / static (workflow_dispatch)")
+    assert (first.checks, first.came) == ((*CARRIERS, *by_hand), Origin(sha("b"), sha("a"), pulls=(12,)))
+    world.push("c", "b", pull=13)  # its run has fewer checks and the same defect
+    world.platform_run("c", static="failure")
+    assert world.step(60)
+    second = world.causes()["code"]
+    assert (second.id, second.checks, second.came) == (first.id, CARRIERS, first.came)
+    # only a row is left, which turns the checks of the run by hand red as well
+    world.push("d", "c", pull=14)
+    world.runs(missing=None)
+    world.platform_run("d", runs="failure", by_hand=True)
+    assert world.step(60)
+    assert set(world.causes()) == {"rows"}
+
+
+def test_a_defect_stays_named_while_another_check_fails_beside_it(world: World) -> None:
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.platform_run("b", static="failure")
+    assert world.step(60)
+    first = world.causes()["code"]
+    world.push("c", "b", pull=13)
+    world.platform_run("c", static="failure", web="failure")
+    assert world.step(60)
+    assert world.causes()["code"] == first
+    assert first.came == Origin(sha("b"), sha("a"), pulls=(12,))
+    # with it repaired the other one has a cause of its own
+    world.push("d", "c", pull=14)
+    world.platform_run("d", web="failure")
+    assert world.step(60)
+    second = world.causes()["code"]
+    assert second.checks == ("web checks and release build",)
+    assert second.came == Origin(sha("c"), sha("b"), pulls=(13,))
+
+
+def test_a_failure_that_no_commit_brought_blames_none_that_follows(world: World) -> None:
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="success", tests="success")
+    assert world.step(60)
+    world.check("b", types="failure")
+    assert world.step(1)
+    first = world.causes()["unclear"]
+    assert (first.reason, first.came) == ("passed_before", Origin(None, sha("b"), pulls=()))
+    world.push("c", "b", pull=13)
+    world.check("c", types="failure", tests="failure")
+    assert world.step(1)
+    causes = world.causes()
+    assert set(causes) == {"code", "unclear"}
+    assert causes["unclear"] == first
+    assert (causes["code"].checks, causes["code"].came) == (("tests",), Origin(sha("c"), sha("b"), pulls=(13,)))
+    # a cancelled run says nothing about it
+    world.push("d", "c", pull=14)
+    world.check("d", types="cancelled", tests="success")
+    assert world.step(600)
+    assert world.causes() == {"unclear": first}
+    world.push("e", "d", pull=15)
+    world.check("e", types="failure", tests="success")
+    assert world.step(1)
+    assert world.causes() == {"unclear": first}
+    world.push("f", "e", pull=16)
+    world.check("f", types="success", tests="success")
+    assert world.step(60)
+    assert world.state() == ("green", world.clock() - MINUTE)
+
+
+def test_a_head_whose_lists_the_hub_could_not_read_clears_no_pull_request(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.runs(one=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    world.push("c", "b", pull=13)  # it may have brought the second row
+    world.light_checks("c", runs="failure")
+    assert world.step(60)
+    assert world.causes()["rows"] == first
+    world.push("d", "c", pull=14)
+    world.runs(one=MINUTE, two=None)
+    world.light_checks("d", runs="failure")
+    assert world.step(60)
+    second = world.causes()["rows"]
+    assert second.id != first.id
+    assert second.came == Origin(sha("d"), sha("a"), unjudged=2, pulls=(12, 13, 14))
+
+
+def test_rows_read_first_on_a_later_head_may_have_come_with_it(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert (first.entries, first.came) == ((), Origin(sha("b"), sha("a")))
+    world.push("c", "b", pull=13)
+    world.runs(one=None)
+    world.light_checks("c", runs="failure")
+    assert world.step(60)
+    second = world.causes()["rows"]
+    assert (second.id, second.came) == (first.id, Origin(sha("c"), sha("a"), unjudged=1, pulls=(12, 13)))
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+
+
 def test_a_check_that_judges_no_branch_leaves_it_green(world: World) -> None:
     world.platform_rule()
     world.push("a")
