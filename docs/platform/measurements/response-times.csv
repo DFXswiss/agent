@@ -381,6 +381,8 @@ GET /platform/invites,0.6,2026-12-26T09:30:36.605Z,,500,
 
 GET /platform/invites/all,0,0,,500,
 
+GET /platform/operations/sources,0,0,,500,
+
 GET /recover,0.5,2026-12-26T09:30:36.490Z,,500,
 
 GET /security,0.5,2026-12-26T09:30:36.609Z,,500,
@@ -983,6 +985,8 @@ POST /v1/notifications/read,4.1,2026-12-26T11:01:12.059Z,,500,
 
 GET /v1/operations/{id},4.1,2026-12-26T11:01:12.656Z,,500,
 
+POST /v1/ops/reports,0,0,,500,
+
 POST /v1/orgs,24.9,2026-12-26T15:51:23.536Z,,500,
 
 GET /v1/orgs/{org},3.4,2026-12-26T10:21:56.336Z,,500,
@@ -1417,6 +1421,12 @@ GET /v1/platform/log,2.9,2026-12-26T11:04:58.081Z,,500,
 
 POST /v1/platform/log,3.6,2026-12-26T11:11:46.433Z,,500,
 
+GET /v1/platform/ops-sources,0,0,,500,
+
+POST /v1/platform/ops-sources,0,0,,500,
+
+POST /v1/platform/ops-sources/{id}/retire,0,0,,500,
+
 PUT /v1/platform/support/{user},1.8,2026-12-26T09:30:15.596Z,,500,
 
 GET /v1/platform/ui-health,1.7,2026-12-26T11:11:24.546Z,,500,
@@ -1635,6 +1645,8 @@ GET /v1/workgroups/{wg}/ci-starts,4.6,2026-12-26T22:46:54.752Z,,500,
 
 POST /v1/workgroups/{wg}/ci-starts,2.1,2026-12-26T09:25:22.319Z,,500,
 
+POST /v1/workgroups/{wg}/coordinator-figures,0,0,,500,
+
 GET /v1/workgroups/{wg}/deploy-targets,3.4,2026-12-27T13:17:33.441Z,,500,
 
 POST /v1/workgroups/{wg}/deploy-targets,3.1,2026-12-26T10:53:38.757Z,,500,
@@ -1799,6 +1811,8 @@ WORK merge_owners.unlinked_pulls,0,0,,500,
 
 WORK merge_owners.unlinked_row,0,0,,500,
 
+WORK opssources.probe,0,0,,500,
+
 WORK outcomes.of_former,0,0,,500,
 
 WORK overview_sync.pass_beside_lock,0,0,,500,
@@ -1812,6 +1826,8 @@ WORK pr_outcomes.statement_at_volume,0,0,,500,
 WORK pulls.open_history,0,0,,500,
 
 WORK read_log.admit_sweep_flush,0,0,,500,
+
+WORK readying.long_outage,0,0,,500,
 
 WORK review_carry.outside_statements,0,0,,500,
 
