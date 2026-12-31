@@ -832,6 +832,19 @@ def off_at(alias: str, repo: str, number: str) -> str:
     )
 
 
+def tie_allows(setting: str, pull: str) -> str:
+    """Whether the link of the setting row aliased `setting` may be the pull request its name says (`pull`, an alias with
+    `org_id`, `repo` and `number`): the row keeps no core pull request (`hub.pr_link_auto_merge.repo_id`), or exactly
+    this one, as after the organization took the repository off its list. The tie comes from what the link's task did
+    there, while a name may be given by hand, so a link tied to another pull request is that one's whatever its name
+    says (`off_at` finds it there). One probe of the primary key of `hub.core_repo`, and only for a tied link."""
+    return (
+        f"({setting}.repo_id IS NULL OR ({setting}.number = {pull}.number AND EXISTS (SELECT 1 FROM hub.core_repo"
+        f" {setting}r WHERE {setting}r.id = {setting}.repo_id AND {setting}r.org_id = {pull}.org_id"
+        f" AND {setting}r.full_name = {pull}.repo)))"
+    )
+
+
 _OFF_LINK = (
     " JOIN hub.pr_link_auto_merge fs ON fs.wg_id = {key}.wg_id AND fs.epoch = {key}.epoch AND fs.tag = {key}.tag"
     " AND fs.setting = 'off'"
@@ -853,7 +866,9 @@ OUTSIDE_OFF = (
     + _OFF_LINK.format(key="fn")
     + " JOIN hub.pr_link fl ON fl.wg_id = fn.wg_id AND fl.epoch = fn.epoch AND fl.tag = fn.tag"
     " AND fl.outcome IS DISTINCT FROM 'merged'"
-    " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id)"
+    " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id AND "
+    + tie_allows("fs", "p")
+    + ")"
     # an unnamed link counts only while the organization does not list the repository: a core pull request has its own
     # rows
     " OR (" + outside_records.UNLISTED_PULL + " AND ("
@@ -862,14 +877,14 @@ OUTSIDE_OFF = (
     + _NAMED
     + " JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND (coalesce(fl.same_epoch, fl.epoch), coalesce(fl.same_tag,"
     " fl.tag)) = (coalesce(fm.same_epoch, fm.epoch), coalesce(fm.same_tag, fm.tag))" + _UNNAMED_OFF + ")"
-    # an unnamed link of a task that worked on it: the row's, a named link's, one that wrote to a named link's pull
-    # request, one that gave a record of it
+    # an unnamed link of a task that worked on it: the row's, a named link's, one in a working role under a named link,
+    # one that gave a record of it
     " OR EXISTS (SELECT 1 FROM (SELECT p.task_id UNION SELECT fm.task_id FROM "
     + _NAMED
     + " UNION SELECT fi.task_id FROM "
     + _NAMED
     + " JOIN hub.pr_involvement fi ON fi.wg_id = fm.wg_id AND fi.epoch = fm.epoch AND fi.tag = fm.tag"
-    " AND fi.role IN ('created', 'adopted', 'pushed', 'rebased')"
+    f" AND fi.role IN ({_OWNING})"
     " UNION "
     + outside_records.RECORDED_BY
     + ") ft(task_id) JOIN hub.pr_link fl ON fl.task_id = ft.task_id"
@@ -879,11 +894,12 @@ OUTSIDE_OFF = (
 """Whether a link of the pull request `p` outside the core repositories (its row of `hub.pull_record_pull`) is set `off`
 and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
 pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
-(`hub.pr_link_pull`, `agent_hub.pulls.linked`). A link without a name may be this pull request's as well - one made
+(`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`). A
+link without a name may be this pull request's as well - one made
 before its device named pull requests, or under an older key epoch -, so an `off` of it holds too while it is marked
 same as a named link (`pr_link_root`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`):
-the row's, a named link's, one that created, adopted, pushed or rebased it under a named link (`pr_involvement_pull`) or
-one that gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A
+the row's, a named link's, one in a working role under a named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that
+gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A
 name (`agent-platform pr name`) ends that doubt. Once the organization lists the repository only the named links count
 here: the row is a leftover then, and the core pull request has its own (`off_at`)."""
 PULL_OFF = (

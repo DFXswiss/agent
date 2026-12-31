@@ -406,21 +406,25 @@ def test_which_links_hold_the_pull_request(ops: Ops, bound: str, outcome: str) -
     assert merged(ops) == {outcome: 1}
 
 
-@pytest.mark.parametrize("known_by", ["push", "record"])
+@pytest.mark.parametrize("known_by", [*(role for role in requests.OWNING_ROLES if role != "created"), "record"])
 def test_the_off_of_an_unnamed_link_holds_from_every_task_known_to_have_worked_on_it(ops: Ops, known_by: str) -> None:
-    """Review 1 of #4723: the row names only the task that registered it last, so an earlier one is found by its push
-    under a named link or by its record of the pull request."""
+    """Review 1 of #4723: the row names only the task that registered it last, so an earlier one is found by its working
+    role under a named link (a conflict it resolved or a person's order among them) or by its record of the pull
+    request."""
     ready(ops)
     earlier, _session = ops.session()
     set_to(ops, another_link(ops, earlier, number=None), "off")
-    if known_by == "push":
+    if known_by != "record":
+        by_person = known_by == "asked"
         ops.desk.execute(
-            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-            " SELECT %s, wg_id, epoch, tag, %s, %s, 'pushed', sealed, at, created_at FROM hub.pr_involvement"
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, user_id, role, sealed, at,"
+            " created_at) SELECT %s, wg_id, epoch, tag, %s, %s, %s, %s, sealed, at, created_at FROM hub.pr_involvement"
             " WHERE role = 'created' LIMIT 1",
             new_id(),
             earlier,
-            new_id(),
+            None if by_person else new_id(),
+            ops.scene.writer.id if by_person else None,
+            known_by,
         )
     else:
         ops.desk.execute(
@@ -434,6 +438,53 @@ def test_the_off_of_an_unnamed_link_holds_from_every_task_known_to_have_worked_o
         )
     assert merged(ops) == {"opt_out": 1}
     assert asked(ops) == []
+
+
+@pytest.mark.parametrize(
+    ("full_name", "number", "outcome"),
+    [("example-org/another-core", NUMBER, "asked"), (REPO.lower(), OTHER, "asked"), (REPO.lower(), NUMBER, "opt_out")],
+    ids=["another-repository", "another-number", "this-one-listed-once"],
+)
+def test_a_link_tied_to_another_core_pull_request_holds_it_and_not_the_one_it_is_named_as(
+    ops: Ops, full_name: str, number: int, outcome: str
+) -> None:
+    """Review 1 of #4723: what the link's task did ties it to a core pull request, so a wrong name does not carry its
+    `off` to this one, neither for the merge nor for what the other links show. A tie to this very pull request, from
+    when the organization listed the repository, keeps the `off`."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    own, wrong = created_link(ops), another_link(ops, task)
+    repo, involvement = new_id(), new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at) VALUES (%s, %s, %s, now(), now())",
+        repo,
+        ops.desk.org,
+        full_name,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT %s, %s, %s, %s, task_id, session_id, 'pushed', sealed, at, created_at FROM hub.pr_involvement"
+        " WHERE role = 'created' LIMIT 1",
+        involvement,
+        *wrong,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+        involvement,
+        ops.desk.org,
+        repo,
+        number,
+        task,
+        new_id(),
+        new_id(),
+    )
+    set_to(ops, wrong, "off")
+    assert ops.desk.rows("SELECT repo_id::text, number FROM hub.pr_link_auto_merge WHERE epoch = 2") == [(repo, number)]
+    with ops.hub.pool.connection() as connection:
+        shows = automerge.links(connection, [own])[own].setting
+    assert shows == ("off" if outcome == "opt_out" else "inherit")
+    assert merged(ops) == {outcome: 1}
 
 
 def test_in_a_listed_repository_only_the_named_links_of_the_old_row_hold(ops: Ops) -> None:
