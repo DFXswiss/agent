@@ -832,12 +832,13 @@ def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
 def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
     """A marked start without the workflows that ran already (`_ran`); the second start after a time limit runs all of
     them again. `judged` are the kept facts from before the check that allowed the start (`_kept_runs`). `DEFERRED` when
-    they changed since: a build may have found the run of the workflow the check saw missing, and facts that name none
-    missing would send every one again. The next pass judges and chooses anew."""
-    if restarts(write.kind, write.detail):
-        return write
+    they changed since, for the second start as well: a build may have found the run of the workflow the check saw
+    missing, or one that began after the time limit, and the start would send every workflow again. The next pass
+    judges and chooses anew."""
     kept = _kept_runs(connection, row)
-    return replace(write, begun=_ran(kept)) if kept == judged else DEFERRED
+    if kept != judged:
+        return DEFERRED
+    return write if restarts(write.kind, write.detail) else replace(write, begun=_ran(kept))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
