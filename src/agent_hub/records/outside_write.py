@@ -120,9 +120,9 @@ OWNERS: LiteralString = "SELECT org_id, wg_id, task_id, number FROM hub.pull_rec
 
 def tell_refused(connection: Any, row_id: Any, hold: str, outcome: str | None, now: datetime) -> None:
     """Audit a refused write (`outcome` `refused:<code>`) as `pr.merge_held` on the pull request with the reason
-    `<hold>:<code>` (`records.store.READY_REFUSED`, `LIGHT_REFUSED`), in the transaction that keeps the outcome: once per
-    write, which is never sent again, so a repository the App may not write to is named instead of tried again. The page
-    shows the same hold (`records.store.OUTSIDE_PULL`). Nothing for any other outcome."""
+    `<hold>:<code>` (`records.store.READY_REFUSED`, `LIGHT_REFUSED`), in the transaction that keeps the outcome: once
+    per write, which is never sent again, so a repository the App may not write to is named instead of tried again. The
+    page shows the same hold (`records.store.OUTSIDE_PULL`). Nothing for any other outcome."""
     if outcome is None or not outcome.startswith(REFUSED):
         return
     org, wg, task, number = connection.execute(OWNERS, (row_id,)).fetchone()
