@@ -394,11 +394,11 @@ def _age(value: str | None) -> str | None:
         raise _invalid("age") from None
 
 
-def _person_form(form: str | None, named: bool) -> None:
-    """The query `form` of a read that takes `person` (`every.FORM`). A page from before #4386 means a person's pull
+def _person_form(form: str | None, named: bool, forms: tuple[str, ...] = (every.FORM,)) -> None:
+    """The query `form` of a read that takes `person`, one of `forms`. A page from before #4386 means a person's pull
     requests of every workgroup the caller reads; the hub stores those of one workgroup, so without `form` a read for a
     person is `409 client_outdated` and never answers other figures under the same filter (ADR-1516 section 13)."""
-    if _choice("form", form, (every.FORM,)) is None and named:
+    if _choice("form", form, forms) is None and named:
         raise HubError("client_outdated")
 
 
@@ -497,7 +497,8 @@ async def get_open_all(
     own (`every.AGES`: `day`, `week`, `month`); a value of the other set is `400 request_invalid` at `/age` (ADR-1516
     section 11). `person=none` is not combined with `wg`: a pull request of a workgroup has a responsible task. Without
     `form` the answer has the words of a client from before #4386, and a query it does not know or the hub stores no
-    total for is `409 client_outdated` (`every.FORM`, `every.Filter`)."""
+    total for is `409 client_outdated` (`every.FORM`, `every.Filter`); only with `every.STEPS_FORM` it names the steps
+    that client does not know (`every.LATER_STEPS`)."""
     ages = every.PAGE_AGES if context.config.features.enabled(features.PULLS_AGE_FILTER) else every.AGES
     group, no_task = _id("wg", wg), person == every.NONE
     wanted = None if no_task else _id("person", person)
@@ -513,9 +514,10 @@ async def get_open_all(
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
         limit=_limit(limit, every.OPEN_ALL_MAX),
-        former=_choice("form", form, (every.FORM,)) is None,
+        former=_choice("form", form, every.FORMS) is None,
+        earlier=form != every.STEPS_FORM,
     )
-    _person_form(form, group is not None or wanted is not None)
+    _person_form(form, group is not None or wanted is not None, every.FORMS)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, wanted)

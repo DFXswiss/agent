@@ -381,6 +381,7 @@ The two need different work, so one figure for both led nobody anywhere.
 
 A page that was open during the deployment runs a client that knows neither the two states nor the new next actors nor a total of null, and refuses the whole list for one of them.
 So the present client asks for the present words with `form=2`, as this repository does with a field an older side does not know (contracts/changes/PR-3378.md); without it the hub answers in the former words.
+For this list it asks with `form=3` since the amendment of [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) of 2026-12-31: the same words and two more steps of `work`, which any other request gets as `unknown`.
 A former client expects a number for every total, and no request counts one, not for it either.
 So without `form` the hub answers only the filters whose total it stores, and refuses every other set of filters, and every value only the present form knows, with `409 client_outdated`: that page shows a failed read until it is loaded again.
 A person's figures are of one workgroup now, where that page means the sum over every workgroup the caller reads.

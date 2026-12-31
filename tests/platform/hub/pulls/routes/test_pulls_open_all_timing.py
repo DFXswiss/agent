@@ -240,7 +240,7 @@ def pages_of(desk: Desk, query: dict[str, str]) -> Pages:
     """Every page of one list."""
     asked = {name: value for name, value in query.items() if name not in FORMER}
     if asked == query:
-        asked["form"] = every.FORM
+        asked["form"] = every.STEPS_FORM
     scene = desk.scene
     path = f"/v1/orgs/{scene.org}/pulls/open-all"
     rows: list[dict[str, Any]] = []

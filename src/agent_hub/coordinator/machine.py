@@ -253,9 +253,10 @@ every decision is the one above):
 - Migrations that no longer fit the tip of the base (`Facts.unfit`) are ordered at once, before the review the head
   lacks (`_unfit`): their repair is a new head, whose reviews start again.
 - A head whose every red check is red at the tip of its base too waits with the reason `base_red` and no job
-  (`_on_red_base`, `Facts.base_checks`), at most `CHECKS_WAIT`; its Review 1 goes on. Once the base is green the job
-  `fix_checks` comes, whose first step takes the base in. After the bound that job comes as well: the red check of the
-  pull request that repairs the base may be its own.
+  (`_on_red_base`, `Facts.base_checks`), at most `CHECKS_WAIT` in all per head (`State.base_used`); its Review 1 and the
+  job for the findings go on. A new tip without a result yet leaves what the hub last knew (`State.base_names`). Once
+  the base is green the job `fix_checks` comes, whose first step takes the base in. After the bound that job comes as
+  well: the red check of the pull request that repairs the base may be its own.
 - A pull request that waits for a person (`Facts.held`) gets every job before Ready and the merge; only those two wait
   for the person (ADR-3398): the finished head rests in `done` with the reason `person_wait`.
 - Every wait has a named reason (`_named`): the turn, a review, a fix, the person, Ready, the merge. A wait without one
@@ -1293,9 +1294,12 @@ class State:
     """How often nobody worked on the job for the rows of this head before it went back into the queue
     (`Order.rested`): so often it stands behind the others, and its next job goes on with the growing bound."""
     base_since: datetime | None = None
-    """Since when the head waits for its red base (`_on_red_base`); kept after `CHECKS_WAIT`, so it waits once."""
+    """Since when the head waits for its red base (`_on_red_base`); None while it does not."""
+    base_used: int = 0
+    """The seconds the head's earlier waits for its red base took (`_base_over`), at most `CHECKS_WAIT`."""
     base_names: tuple[str, ...] = ()
-    """The checks of that wait: a new tip of the base that has no result of them yet does not end it."""
+    """The red checks of the head that were red at the tip of its base when the hub last knew their result there
+    (`_base_known`): a new tip that has no result of them yet ends neither that wait nor Review 1."""
 
     @property
     def waiting(self) -> bool:
@@ -1351,6 +1355,7 @@ class State:
             **({"queued_since": format_time(self.queued_since)} if self.queued_since is not None else {}),
             **({"heavy_rested": self.heavy_rested} if self.heavy_rested else {}),
             **({"base_since": format_time(self.base_since)} if self.base_since is not None else {}),
+            **({"base_used": self.base_used} if self.base_used else {}),
             **({"base_names": list(self.base_names)} if self.base_names else {}),
             **({} if self.taken is None else {"taken": [str(self.taken[0]), format_time(self.taken[1])]}),
             "step": self.step,
@@ -1433,6 +1438,7 @@ class State:
             queued_since=None if value.get("queued_since") is None else parse_time(value["queued_since"]),
             heavy_rested=int(value.get("heavy_rested") or 0),
             base_since=None if value.get("base_since") is None else parse_time(value["base_since"]),
+            base_used=int(value.get("base_used") or 0),
             base_names=tuple(str(name) for name in value.get("base_names") or ()),
             step=value["step"],
             repo=value["repo"],
@@ -1500,7 +1506,10 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         decided = replace(decided, order=replace(order, leads=True), conflict_given=given)
     unread = facts.review2_unread and facts.review2 is None
     decided = replace(decided, unread_since=(decided.unread_since or now) if unread else None)
-    return _lateness(facts, _named(facts, decided, now), now)
+    named = _named(facts, decided, now)
+    if named.wait_reason not in (BASE_RED, TURN_OPEN):  # an open turn decides nothing: that wait goes on
+        named = _base_over(named, now)
+    return _lateness(facts, named, now)
 
 
 def _requested(stand: tuple[int, ...] | None, state: State) -> State:
@@ -1559,7 +1568,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         return _started(state, why)
     if not facts.open:
         return _closed(state, now)
-    state = _observed(facts, state, now)
+    state = _base_known(facts, _observed(facts, state, now))
     if state.hidden_since is not None and not hidden(facts, state):
         state = _waiting(replace(state, hidden_since=None), NO_WHY)  # the facts are fresh again, or a session got it
     if state.waiting and (
@@ -1807,9 +1816,10 @@ def _cause_over(facts: Facts, state: State) -> bool:
     order = state.order
     if not facts.leads or order is None:
         return False
-    if _before_reviews(order) and facts.unfit is not None:
-        # the hub reads what holds a head from its merge only once its checks are green: the fact itself decides here
-        return not facts.unfit
+    if _before_reviews(order):
+        # the hub reads what holds a head from its merge only once its checks are green: the fact itself decides here,
+        # and while it is unknown the job stays
+        return facts.unfit is False
     if order.reason in (*SESSION_HOLDS, NOT_MERGED):
         read = facts.hold_read
         if order.reason == CHANGES_REQUESTED:
@@ -2129,10 +2139,19 @@ def _judged(facts: Facts, state: State, reviews: dict[int, Review | None], now: 
     review1, review2 = reviews[1], reviews[2]
     # a check that is red on the base as well orders nothing, so Review 1 and the fix of its findings go on
     first = (review1 is None or review1.result != NO_DEFECT) and facts.ci == "failure"
-    ends = _ends_wait(facts, review1) and not (first and _on_red_base(facts, state, now))
-    if ends and (review2 is None or review2.result == INVALID):
+    goes_on = first and (_on_red_base(facts, state, now) or _findings_worked(facts, state, review1, now))
+    if _ends_wait(facts, review1) and not goes_on and (review2 is None or review2.result == INVALID):
         return _light_red(facts, state, now, make_id, review1)
     return _reviewed(facts, state, now, make_id, reviews)
+
+
+def _findings_worked(facts: Facts, state: State, review1: Review | None, now: datetime) -> bool:
+    """While the hub leads, somebody still works on the delivered job for the findings `review1` of the head (`_idle`),
+    at most `CHECKS_WAIT` after its delivery: a red check gives no second job beside it, whatever became of the base
+    meanwhile. Its new head runs the checks again; without one the job for both follows (`_light_red`)."""
+    if not facts.leads or review1 is None or not _fixing(state, FIX_REVIEW, review1.comment_id):
+        return False
+    return now - _began(state) <= CHECKS_WAIT and not _idle(facts, state, cast(Order, state.order), now)
 
 
 def _ends_wait(facts: Facts, review1: Review | None) -> bool:
@@ -2751,7 +2770,7 @@ def _base_until(facts: Facts, state: State) -> datetime | None:
     say neither that the base is red still nor that it is not. None in every other case."""
     if state.step != CHECKS or state.base_since is None or not (facts.leads and facts.checks_stale):
         return None
-    return state.base_since + CHECKS_WAIT
+    return _base_end(state, state.base_since)
 
 
 def _checks_begin(state: State, now: datetime, until: datetime | None) -> State:
@@ -2759,9 +2778,9 @@ def _checks_begin(state: State, now: datetime, until: datetime | None) -> State:
     for its checks, so that wait begins after it; `until` the end of the wait for a base nobody could read
     (`_base_until`), which stays the head's one."""
     if until is not None:
-        state = replace(state, since=max(cast(datetime, state.since), until))
+        state = replace(_base_over(state, now), since=max(cast(datetime, state.since), until))
     elif state.step == CHECKS and state.base_since is not None:
-        state = replace(state, since=now, base_since=None, base_names=())  # the checks run again
+        state = replace(_base_over(state, now), since=now)  # the checks run again
     return state if state.queue_place is None else replace(state, since=now, queue_place=None)
 
 
@@ -2823,9 +2842,7 @@ def _red(
     also when it returns after a longer wait for the checks or after a job for a light check (`State.rows_got`)."""
     why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
     if why is None and _on_red_base(facts, state, now):
-        return _based(facts, state, now, left)
-    if state.base_since is not None and now - state.base_since <= CHECKS_WAIT:
-        state = replace(state, base_since=None, base_names=())  # the base is green, or the head has a cause of its own
+        return _based(state, now, left)
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         before = cast(Order, state.order)
         told = set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice)
@@ -2866,28 +2883,56 @@ def _red(
 
 def _on_red_base(facts: Facts, state: State, now: datetime) -> bool:
     """The head waits for its base (`BASE_RED`): each of its red checks is red at the tip of the base as well, or has no
-    result there yet while the head waits for it already, and nothing of the head itself is refused. At most
-    `CHECKS_WAIT` in all, once per head, and never beside a fix job somebody works on."""
+    result there yet and was red there when the hub last knew one (`_base_known`), and nothing of the head itself is
+    refused. At most `CHECKS_WAIT` in all per head (`State.base_used`), and never beside a job `fix_checks` somebody
+    works on; the job for the findings of Review 1 goes on beside it (`_judged`)."""
     if not (facts.leads and facts.base_checks) or facts.refused or facts.notice:
         return False
-    if state.step == FIXING and state.order is not None and not _idle(facts, state, state.order, now):
+    order = state.order
+    fixes = state.step == FIXING and order is not None and order.kind == FIX_CHECKS
+    if fixes and not _idle(facts, state, cast(Order, order), now):
         return False
-    if state.base_since is not None and now - state.base_since > CHECKS_WAIT:
+    if timedelta(seconds=state.base_used) >= CHECKS_WAIT or now > _base_end(state, state.base_since or now):
         return False
     return all(found == "red" or (found == "open" and name in state.base_names) for name, found in facts.base_checks)
 
 
-def _based(facts: Facts, state: State, now: datetime, left: tuple[int, datetime | None] | None) -> State:
+def _base_known(facts: Facts, state: State) -> State:
+    """The state with the red checks of the head that were red at the tip of the base when the hub last knew their
+    result (`State.base_names`), kept in every pass and also while Review 1 or a job goes on: a tip without a result
+    takes no name away, only a result that is not red does."""
+    if not (facts.leads and facts.base_checks):
+        return state
+    red = {name for name, found in facts.base_checks if found == "red"}
+    green = {name for name, found in facts.base_checks if found == "green"}
+    names = tuple(sorted((set(state.base_names) | red) - green))
+    return state if names == state.base_names else replace(state, base_names=names)
+
+
+def _base_end(state: State, since: datetime) -> datetime:
+    """Until when a wait for the red base that began at `since` lasts: what the head's earlier ones left of
+    `CHECKS_WAIT`."""
+    return since + CHECKS_WAIT - timedelta(seconds=state.base_used)
+
+
+def _base_over(state: State, now: datetime) -> State:
+    """The state whose wait for its red base, if it has one, is over (`decide`, `_checks_begin`): its time counts for
+    the head's next one, so `CHECKS_WAIT` never starts again on the same head."""
+    if state.base_since is None:
+        return state
+    used = state.base_used + max(0, int((now - state.base_since).total_seconds()))
+    return replace(state, base_since=None, base_used=min(used, int(CHECKS_WAIT.total_seconds())))
+
+
+def _based(state: State, now: datetime, left: tuple[int, datetime | None] | None) -> State:
     """The wait for the red base (`_on_red_base`) in the step `checks`, without a job and without a round; `left` the
     review whose subagent may still run (`_red`), kept with its tries."""
-    since = state.base_since or now
     if state.step != CHECKS:
         state = replace(_step(state, CHECKS, now), tries=state.tries)
+    since = state.base_since or now
     if left is not None:
         state = replace(state, running=left[0], running_since=left[1])
-    names = tuple(sorted({name for name, _found in facts.base_checks}))
-    waits = _waiting(state, (BASE_RED, None, ()), since + CHECKS_WAIT)
-    return replace(waits, base_since=since, base_names=names)
+    return replace(_waiting(state, (BASE_RED, None, ()), _base_end(state, since)), base_since=since)
 
 
 def distance(facts: Facts, state: State) -> int:

@@ -558,6 +558,44 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
         assert {item["number"]: item["next"] for item in read(desk, actor=caller)["pulls"]} == actors
 
 
+def test_a_client_gets_a_step_it_does_not_know_as_an_unknown_one(desk: Desk, seed: Seed) -> None:
+    """A client refuses the whole list for one step it does not list, and a page open during the deployment asks with
+    `every.FORM`, or without a form where it is older still. Red before: it got `heavy_queue` and `base_red` and lost
+    its list (Review 1 of #4698)."""
+    led = work_world(desk, seed)["led"]
+    [(state,)] = desk.fleet.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", led)
+    waits: dict[int, Json] = {1: {"wait_reason": "heavy_queue", "queue_place": 2}, 2: {"wait_reason": "base_red"}}
+    for number, wait in waits.items():
+        state["others"][f"example-org/app#{number}"] |= {"step": "checks", **wait}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = %(state)s WHERE task_id = %(task)s",
+        {"state": json.dumps(state), "task": led},
+    )
+    store(desk)
+
+    def steps(answer: Json) -> dict[int, Json]:
+        return {item["number"]: item["work"] for item in answer["pulls"]}
+
+    present = steps(read(desk, form=every.STEPS_FORM))
+    assert [(present[number]["step"], present[number]["unknown"]) for number in waits] == [
+        ("heavy_queue", None),
+        ("base_red", None),
+    ]
+    assert present[1]["place"] == 2
+    expected = {number: dict(work) for number, work in present.items()}
+    del expected[1]["place"]
+    for number, wait in waits.items():
+        expected[number] |= {"step": "unknown", "unknown": wait["wait_reason"]}
+    assert steps(read(desk)) == steps(former(desk)) == expected
+    # the form knows everything the one before knows, and no other read of the page takes it
+    mine = {"wg": str(desk.scene.wg), "person": str(desk.scene.writer.id)}
+    assert read(desk, form=every.STEPS_FORM, **mine) != read(desk, form=every.STEPS_FORM)
+    counts = desk.scene.reader.browser.get(
+        f"/v1/orgs/{desk.scene.org}/pulls/open-counts", params={"form": every.STEPS_FORM}, extensions=NOT_CONTRACT
+    )
+    assert (counts.status_code, counts.json()["detail"]) == (400, {"pointers": ["/form"]})
+
+
 def test_a_review_with_defects_is_no_wait_for_a_person(desk: Desk, seed: Seed) -> None:
     """Defect 8 (ADR-1516 section 13): a pull request the machine does not lead has a wait for a person and Review 1
     found defects. Red before: the stored step was `person_wait`, beside the state `review`, though the wait holds only

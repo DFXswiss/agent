@@ -14,8 +14,11 @@
 //   gets its former words. A hub from before does not know the parameter and refuses it (`400 request_invalid`): the
 //   page is then asked for once more without it, and its one state `review` is read as it is - but only where that hub
 //   means the same pull requests by the query (`formerlyKnown`); else the read fails and no wider list is shown.
+// - `STEPS_FORM` asks for the steps `heavy_queue` and `base_red` as well, which the hub names to no other client. A hub
+//   from before them refuses that value at `/form`: the page is then asked for with `FORM`, which means the same list.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
+import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import { FORM, setPerson, unknownParameter } from './openCounts';
@@ -121,6 +124,8 @@ export const SORTS = ['newest', 'oldest', 'changed', 'state'] as const;
 export const NO_TASK = 'none';
 /** The rows of one page of the hub (`agent_hub.pulls.every.OPEN_ALL_MAX`). */
 export const OPEN_ALL_PAGE = 50;
+/** The form of the list this client reads (`agent_hub.pulls.every.STEPS_FORM`): `FORM` with all of `WORK_STEPS`. */
+export const STEPS_FORM = '3';
 
 /** What happens next on a pull request, as the hub worked it out and stored it (ADR-3368). A time the hub does not know is null. */
 export interface OpenWork {
@@ -309,6 +314,13 @@ function formerlyKnown(query: OpenAllQuery): boolean {
   return query.state !== 'review_defects' && query.state !== 'review_missing';
 }
 
+/** Whether a hub from before `STEPS_FORM` refused that value of the query `form`. */
+function refusedForm(error: unknown): boolean {
+  if (!(error instanceof HubError) || error.code !== 'request_invalid' || !isRecord(error.detail)) return false;
+  const { pointers } = error.detail;
+  return Array.isArray(pointers) && pointers.includes('/form');
+}
+
 /** One page of the list after the pull request `after` (null: the first page). */
 export async function loadOpenAll(
   context: TasksContext,
@@ -318,9 +330,13 @@ export async function loadOpenAll(
   limit: number | null = null,
 ): Promise<OpenAll> {
   const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
-  const search = openAllQuery(query, after, limit);
-  search.set('form', FORM);
-  const body = await context.client.request('GET', `${route}?${search.toString()}`).catch((error: unknown) => {
+  const read = (form: string): Promise<unknown> => {
+    const search = openAllQuery(query, after, limit);
+    search.set('form', form);
+    return context.client.request('GET', `${route}?${search.toString()}`);
+  };
+  const body = await read(STEPS_FORM).catch((error: unknown) => {
+    if (refusedForm(error)) return read(FORM);
     if (!unknownParameter(error)) throw error;
     if (!formerlyKnown(query)) invalid();
     const former = openAllQuery(query, after, limit).toString();

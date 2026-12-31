@@ -98,7 +98,7 @@ describe('the list page', () => {
     await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1));
     expect(screen.getByTestId('pulls.open.total')).toHaveAttribute('data-total', '100');
     // no default: an address without a kind, a person and an age asks for every kind, everyone and every age
-    expect(asked[0]!.toString()).toBe('kind=all&form=2');
+    expect(asked[0]!.toString()).toBe('kind=all&form=3');
     for (let pages = 2; pages <= MAX_PAGES; pages += 1) {
       readOn('pulls.open.rows');
       await waitFor(() => expect(screen.getByTestId('pulls.open.rows')).toHaveAttribute('data-total', String(pages)));
@@ -133,9 +133,9 @@ describe('the list page', () => {
     const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open?onext=session`);
     await screen.findByTestId('pulls.every.row');
-    expect(asked.at(-1)!.toString()).toBe('kind=all&next=session&form=2');
+    expect(asked.at(-1)!.toString()).toBe('kind=all&next=session&form=3');
     await act(() => router.navigate(`/o/${t.org}/pulls/open?kind=feature&onext=hub`));
-    await waitFor(() => expect(asked.at(-1)!.toString()).toBe('next=hub&form=2'));
+    await waitFor(() => expect(asked.at(-1)!.toString()).toBe('next=hub&form=3'));
     expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Feature pull requests');
   });
 
@@ -145,7 +145,7 @@ describe('the list page', () => {
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open?kind=all&onext=session`);
     await screen.findByTestId('pulls.every.row');
     await waitFor(() => expect(router.state.location.search).toBe('?onext=session'));
-    expect(asked.at(-1)!.toString()).toBe('kind=all&next=session&form=2');
+    expect(asked.at(-1)!.toString()).toBe('kind=all&next=session&form=3');
     const chips = [...document.querySelectorAll<HTMLElement>('[data-testid$=".chip"]')];
     expect(chips.map((chip) => chip.dataset.key)).toEqual(['onext']);
   });
@@ -162,7 +162,7 @@ describe('the list page', () => {
     cleanup();
     mount(t, ROUTES, `/o/${t.org}/pulls/open?person=all&wg=${t.wg}`);
     await screen.findByTestId('pulls.every.row');
-    expect(asked.at(-1)!.toString()).toBe('kind=all&form=2');
+    expect(asked.at(-1)!.toString()).toBe('kind=all&form=3');
     expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
     // a workgroup the person cannot read has no name here
     cleanup();
@@ -198,7 +198,7 @@ describe('the list page', () => {
     const asked = serve(t, () => ({ ...NOTHING, total: 7, pulls }));
     mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${t.wg}&ostate=review`);
     expect(await screen.findByTestId('pulls.open.total')).toHaveTextContent(/^7 open$/);
-    expect(asked.at(-1)!.toString()).toBe(`kind=all&state=review&person=${t.me.id}&form=2&wg=${t.wg}`);
+    expect(asked.at(-1)!.toString()).toBe(`kind=all&state=review&person=${t.me.id}&form=3&wg=${t.wg}`);
     expect(screen.getAllByTestId('pulls.every.state').map((state) => state.textContent)).toEqual([
       'Review found defects',
       'Review missing',

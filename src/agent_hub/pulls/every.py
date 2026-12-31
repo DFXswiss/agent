@@ -27,6 +27,11 @@ client_outdated`, whose text asks to load the page again. So is a `person` other
 other reads of the page: that client means the person's pull requests of every workgroup the caller reads. The filter
 `state=review` of a kept address means both states of `shown.REVIEWS` with either form, with a stored figure of its own.
 
+A client refuses the whole list for one step of `work` it does not list, so a step that joined the contract later has a
+form of its own: `STEPS_FORM` asks for this answer with `LATER_STEPS`. A request with `FORM` or without a form comes
+from a client from before them and gets each as the step `unknown` with the hub's word (`_earlier`), which every client
+shows.
+
 `total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a
 kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters, for a `repo`
 without a current count and while no repository has a current count, when a page goes on by `more` and `next` alone.
@@ -82,6 +87,11 @@ NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
 FORM = "2"
 """`form` of a client that knows the present words (module docstring)."""
+STEPS_FORM = "3"
+"""`form` of a client that also knows `LATER_STEPS`; only this list takes it."""
+FORMS = (FORM, STEPS_FORM)
+LATER_STEPS = ("heavy_queue", "base_red")
+"""The steps of `work` (`agent_hub.coordinator.nextstep.STEPS`) a client that asks with `FORM` does not know."""
 STATES = (*shown.STATES, shown.REVIEW)
 """The filter `state`: each state, and the former one of both `shown.REVIEWS`."""
 
@@ -123,6 +133,8 @@ class Filter:
     """The rows of the page, 1 to `OPEN_ALL_MAX` (the route checks it); None: `OPEN_ALL_MAX`."""
     former: bool = False
     """The answer is for a client that knows the former words only (module docstring)."""
+    earlier: bool = False
+    """The answer is for a client that does not know `LATER_STEPS` (module docstring)."""
 
     @property
     def present(self) -> bool:
@@ -248,6 +260,16 @@ def _former(row: Mapping[str, Any]) -> dict[str, Any]:
     return {**row, "state": state, "next": actor}
 
 
+def _earlier(row: dict[str, Any]) -> dict[str, Any]:
+    """A row in the steps of a client that does not know `LATER_STEPS` (module docstring): such a step is `unknown` with
+    its word, and has no place in a queue."""
+    work = row["work"]
+    if work["step"] not in LATER_STEPS:
+        return row
+    kept = {name: value for name, value in work.items() if name != "place"}
+    return {**row, "work": {**kept, "step": "unknown", "unknown": work["step"]}}
+
+
 def _total(connection: Connection, org_id: UUID, found: Filter, scope: shown.Scope, repo: str | None) -> int | None:
     """The stored figure with exactly the filters of `found`, None where the hub keeps none (module docstring)."""
     figure = found.figure()
@@ -308,6 +330,8 @@ def open_all(
     page = [_row(row, names, frozenset(wgs)) for row in inside]
     if found.former:
         page = [_former(row) for row in page]
+    if found.earlier:
+        page = [_earlier(row) for row in page]
     more = len(rows) > size
     return {
         "total": total,

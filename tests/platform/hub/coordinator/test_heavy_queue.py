@@ -461,10 +461,135 @@ def test_checks_that_run_again_or_stay_unread_end_the_wait_for_the_base() -> Non
     waits = step(led(**BASED), machine.State())
     pending: dict[str, Any] = {"review1": clean(1), "ci": "pending", "records": True}
     runs = step(led(**pending, wait=("checks_pending", None, ())), waits, MINUTE)
-    assert (runs.wait_reason, runs.base_since, runs.base_names) == ("checks_pending", None, ())
+    assert (runs.wait_reason, runs.base_since, runs.base_used) == ("checks_pending", None, 60)
+    assert runs.base_names == ("tests",)  # what the hub knew of the base stays
     unread = led(**pending, wait=("read_failed", None, ()), checks_stale=True)
     assert step(unread, waits, MINUTE).wait_reason == machine.BASE_RED
     late = step(unread, waits, machine.CHECKS_WAIT + MINUTE)
     assert (late.wait_reason, late.since) == ("read_failed", NOW + machine.CHECKS_WAIT)
+    assert late.base_used == machine.CHECKS_WAIT.total_seconds()  # never more than the bound
     # a hub that no longer leads names no such wait
     assert step(replace(unread, leads=False), waits, MINUTE).wait_reason == "read_failed"
+
+
+FLAWED: dict[str, Any] = {**BASED, "review1": machine.Review(machine.DEFECTS, 201, NOW)}
+OPEN_TIP: dict[str, Any] = {"base_checks": (("tests", basered.OPEN),)}
+GREEN_TIP: dict[str, Any] = {"base_checks": (("tests", basered.GREEN),)}
+
+
+def _findings() -> machine.State:
+    """A head with findings beside a red base whose job `fix_review` a session got."""
+    fixing = delivered(step(led(**FLAWED), machine.State()))
+    assert cast(machine.Order, fixing.order).kind == machine.FIX_REVIEW
+    return fixing
+
+
+@pytest.mark.parametrize("work", ["helping", "operating"])
+@pytest.mark.parametrize(
+    "base",
+    [{}, OPEN_TIP, GREEN_TIP, {"base_checks": (("lint", basered.OPEN),)}, {"refused": (("a.test", "late"),)}],
+    ids=["red", "no result", "green", "another check", "refused"],
+)
+def test_the_fix_of_the_findings_is_never_replaced_while_somebody_works_on_it(base: dict[str, Any], work: str) -> None:
+    """The turn of the main session is over, and its subagent or operation goes on past the bound of an idle job."""
+    state = fixing = _findings()
+    found = led(**{**FLAWED, **base, "helpers_read": True, work: True})
+    for later in (MINUTE, machine.REVIEW_IDLE + MINUTE, machine.FIX_WAIT + MINUTE, machine.CHECKS_WAIT):
+        state = step(found, state, later)
+        assert (state.step, state.order, state.rounds) == (machine.FIXING, fixing.order, 1)
+
+
+def test_the_fix_of_the_findings_nobody_works_on_comes_again() -> None:
+    fixing, idle = _findings(), machine.REVIEW_IDLE + MINUTE
+    again = cast(machine.Order, step(led(**FLAWED, helpers_read=True), fixing, idle).order)
+    assert (again.kind, again.rested, again.delivered_at) == (machine.FIX_REVIEW, 1, None)
+    # with a base that is green the red check is the head's own: one job for both
+    both = step(led(**{**FLAWED, **GREEN_TIP}, helpers_read=True), fixing, idle)
+    assert (cast(machine.Order, both.order).kind, cast(machine.Order, both.order).comment_id) == ("fix_checks", 201)
+    # work without an end holds it no longer than the checks of a head
+    late = step(led(**{**FLAWED, **GREEN_TIP}, helpers_read=True, helping=True), fixing, machine.CHECKS_WAIT + MINUTE)
+    assert cast(machine.Order, late.order).kind == machine.FIX_CHECKS
+
+
+def test_a_new_tip_without_results_ends_no_running_review_1() -> None:
+    review = delivered(step(led(**{**BASED, "review1": None}), machine.State()))
+    assert (cast(machine.Order, review.order).kind, review.base_names) == (machine.REVIEW_1, ("tests",))
+    goes_on = step(led(**{**BASED, **OPEN_TIP, "review1": None}), review, MINUTE)
+    assert (goes_on.order, goes_on.base_names) == (review.order, ("tests",))
+    assert machine.State.of(goes_on.json(NOW)) == goes_on
+    # a result that is green, or a check the base was never red in, is no red base
+    green = step(led(**{**BASED, **GREEN_TIP, "review1": None}), goes_on, 2 * MINUTE)
+    assert (cast(machine.Order, green.order).kind, green.base_names) == (machine.FIX_CHECKS, ())
+    never = {**BASED, "review1": None, "base_checks": (("tests", basered.RED), ("lint", basered.OPEN))}
+    assert cast(machine.Order, step(led(**never), review, MINUTE).order).kind == machine.FIX_CHECKS
+
+
+def test_the_red_checks_of_the_base_are_kept_while_a_turn_runs() -> None:
+    writes = step(led(**{**BASED, "review1": None}, turn_ended=False), machine.State())
+    assert (writes.order, writes.base_names) == (None, ("tests",))
+    after = step(led(**{**BASED, **OPEN_TIP}), writes, MINUTE)
+    assert (after.order, after.wait_reason) == (None, machine.BASE_RED)
+
+
+def test_a_running_review_1_survives_a_push_to_its_red_base(ops: Ops) -> None:
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _session(ops, session, "idle")
+    _tip(ops, repo, TIP)
+    for sha in (HEAD, TIP):
+        _check(ops, repo, sha, "tests", "failure")
+    _look(ops, repo, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    given = _state(ops, task).order
+    assert given is not None
+    assert given.kind == "review_1"
+    _tip(ops, repo, NEW_TIP)
+    _look(ops, repo, now + MINUTE)
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.id == given.id
+    _check(ops, repo, NEW_TIP, "tests", "success")
+    _look(ops, repo, now + 2 * MINUTE)
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.kind == "fix_checks"
+
+
+def test_the_waits_for_a_red_base_share_one_bound_per_head() -> None:
+    hour = timedelta(hours=1)
+    waits = step(led(**BASED), machine.State())
+    pending: dict[str, Any] = {"review1": clean(1), "ci": "pending", "records": True}
+    runs = step(led(**pending, wait=("checks_pending", None, ())), waits, 2 * hour)
+    again = step(led(**BASED), runs, 3 * hour)
+    assert (again.wait_reason, again.base_since, again.base_used) == ("base_red", NOW + 3 * hour, 7200)
+    assert again.wait_until == NOW + 7 * hour
+    assert machine.State.of(again.json(NOW)) == again
+    assert step(led(**BASED), again, 7 * hour).wait_reason == machine.BASE_RED
+    over = step(led(**BASED), again, 7 * hour + MINUTE)
+    assert (cast(machine.Order, over.order).kind, over.base_since) == (machine.FIX_CHECKS, None)
+    assert over.base_used == machine.CHECKS_WAIT.total_seconds()
+    # none is left once the time is used, also for a job nobody works on
+    rests = step(led(**BASED, helpers_read=True), delivered(over), 8 * hour)
+    assert cast(machine.Order, rests.order).kind == machine.FIX_CHECKS
+    # a new head has its own time
+    fresh = step(led(**BASED, head=OTHER), again, 4 * hour)
+    assert (fresh.wait_reason, fresh.base_used, fresh.wait_until) == ("base_red", 0, NOW + 10 * hour)
+
+
+def test_a_base_that_turned_green_in_between_gives_no_new_time() -> None:
+    hour = timedelta(hours=1)
+    waits = step(led(**BASED), machine.State())
+    fixing = delivered(step(led(**{**BASED, **GREEN_TIP}), waits, hour))
+    assert (cast(machine.Order, fixing.order).kind, fixing.base_used) == (machine.FIX_CHECKS, 3600)
+    again = step(led(**BASED, helpers_read=True), fixing, 2 * hour)
+    assert (again.wait_reason, again.base_used, again.wait_until) == ("base_red", 3600, NOW + 7 * hour)
+
+
+@pytest.mark.parametrize("more", [{}, {"ci": "success", "hold_read": True}, {"ci": "failure"}])
+def test_an_unknown_state_of_the_migrations_ends_no_job_for_them(more: dict[str, Any]) -> None:
+    asked = step(led(unfit=True), machine.State())
+    assert cast(machine.Order, asked.order).reason == machine.MIGRATIONS
+    for state in (asked, delivered(asked)):
+        assert step(led(unfit=None, **more), state, MINUTE).order == state.order

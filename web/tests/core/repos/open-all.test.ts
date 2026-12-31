@@ -92,7 +92,7 @@ describe('the answer of the hub', () => {
       };
     });
     const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review_missing' }, null);
-    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review_missing&form=2`]);
+    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review_missing&form=3`]);
     expect(page.total).toBe(3);
     expect(page.uncounted).toBe(1);
     expect(page.next).toBe(ROW.id);
@@ -120,10 +120,10 @@ describe('the answer of the hub', () => {
     expect(page.pulls[1]!.work).toMatchObject({ kind: 'hidden', step: null, by: null });
     expect(page.pulls[2]!.work).toBeNull();
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
-    expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all?form=2`);
+    expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all?form=3`);
     // a preview asks for its rows only
     await loadOpenAll(t.context, t.org, { kind: 'release' }, null, 10);
-    expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10&form=2`);
+    expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10&form=3`);
   });
 
   it('reads the place of a pull request in the queue for the heavy runs, where the hub names one', async () => {
@@ -242,7 +242,7 @@ describe('a hub from before the present form of the answer', () => {
     const asked = former(t);
     const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review', wg: 'w' }, null, 10);
     expect([page.total, page.pulls.map((pull) => pull.state)]).toEqual([3, ['review', 'review', 'review']]);
-    expect(asked.map(String)).toEqual(['state=review&limit=10&form=2', 'state=review&limit=10']);
+    expect(asked.map(String)).toEqual(['state=review&limit=10&form=3', 'state=review&limit=10']);
     await loadOpenAll(t.context, t.org, { kind: 'release', person: 'none', wg: 'w' }, null);
     expect(asked.at(-1)!.toString()).toBe('kind=release&person=none');
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
@@ -264,7 +264,7 @@ describe('a hub from before the present form of the answer', () => {
       await expect(loadOpenAll(t.context, t.org, { kind: 'feature', ...only }, null)).rejects.toMatchObject({
         code: 'response_invalid',
       });
-      expect(asked.map((query) => query.get('form'))).toEqual(['2']);
+      expect(asked.map((query) => query.get('form'))).toEqual(['3']);
     }
   });
 
@@ -342,6 +342,36 @@ describe('a hub from before the present form of the answer', () => {
       await expect(loadOpenAll(t.context, t.org, { kind: 'feature' }, null)).rejects.toBe(refusal);
       expect(reads).toBe(1);
     }
+  });
+});
+
+describe('a hub from before the steps of the present form', () => {
+  // red before: a web client deployed ahead of the hub would have shown a failed read for every list
+  it('is asked for the same list in the form it knows, also for a person', async () => {
+    const t = await taskWorld();
+    const asked: string[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
+      const query = new URL(target, 'https://hub.example').searchParams;
+      asked.push(query.toString());
+      if (query.get('form') !== '2') throw new HubError('request_invalid', 400, { pointers: ['/form'] });
+      return { total: 1, uncounted: 0, pulls: [ROW], more: false, next: null };
+    });
+    const page = await loadOpenAll(t.context, t.org, { kind: 'all', person: 'p', wg: 'w' }, null, 10);
+    expect(page.pulls.map((pull) => pull.number)).toEqual([42]);
+    expect(asked).toEqual(['kind=all&person=p&form=3&wg=w&limit=10', 'kind=all&person=p&form=2&wg=w&limit=10']);
+  });
+
+  it('names a step it does not know with its own word', async () => {
+    const t = await taskWorld();
+    const waits = { ...ROW.work, kind: 'waiting', step: 'unknown', unknown: 'base_red' };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total: 1,
+      uncounted: 0,
+      pulls: [{ ...ROW, work: waits }],
+      more: false,
+      next: null,
+    }));
+    expect((await loadOpenAll(t.context, t.org, { kind: 'feature' }, null)).pulls[0]!.work).toEqual(waits);
   });
 });
 

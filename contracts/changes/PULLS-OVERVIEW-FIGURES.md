@@ -122,6 +122,7 @@ They also check the answer for `counted_at` (`open-counts`, `open-list`) or `cou
 ## Clients
 
 - The web client of this change sends `form=2` and reads the new states and actors and a null `total`; it shows no new figure.
+  For `open-all` a later one sends `form=3`, the same answer with two more steps of `work` ([PULLS-NEXT-STEP](PULLS-NEXT-STEP.md)).
 - A kept address with the former state `review` shows both states of a review; the filter offers it only while the address names it.
 - With a chosen person it sends `form=2` in the other three reads as well.
 - Any other caller of `open-all` sends `form=2` for the states, actors and totals above.

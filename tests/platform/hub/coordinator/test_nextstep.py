@@ -89,7 +89,8 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
     assert tuple(row["next"]["enum"]) == facts.NEXT
     asked = json.loads(CONTRACT.with_name("pulls-open-all.request.json").read_text())["properties"]
     assert tuple(asked["state"]["enum"]) == every.STATES
-    assert asked["form"]["enum"] == [every.FORM]
+    assert tuple(asked["form"]["enum"]) == every.FORMS
+    assert set(every.LATER_STEPS) <= set(nextstep.STEPS)
     assert tuple(asked["next"]["enum"]) == facts.NEXT
 
 

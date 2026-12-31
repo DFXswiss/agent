@@ -524,7 +524,10 @@ describe('the links of the page', () => {
       // each list page asks for the same workgroup and leads back to it
       expect(searchOf(await screen.findByTestId(back)), href).toEqual(named);
       await waitFor(() => expect(asked(from).some((read) => read.part === part)).toBe(true));
-      expect(asked(from).every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
+      for (const read of asked(from)) {
+        const form = read.part === 'open-all' ? '3' : '2';
+        expect(read).toEqual({ part: read.part, person: OTHER, wg: one, form });
+      }
     }
     expect(searchOf(await screen.findByTestId('open-pulls.all.link'))).toEqual({ ...named, orepo: 'example-org/app' });
     // without a person, and for those of no task, the figures are no workgroup's

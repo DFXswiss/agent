@@ -6133,7 +6133,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Each is the `total` of `open-all` with the same scope, age and kind and that one filter.
   - `counted_at` is when the hub last checked the figures against its rows after it worked out every pull request of the organization, null before the first time; every value of the answer is stored by the job `coordinator.next_steps` (`hub.core_pull_counted`, `hub.core_pull_figure`).
   - Query `wg` and `person` (optional, IDs): every count and figure holds only the open pull requests whose responsible task lies in that workgroup, and with `person` whose responsible person is that person; a malformed ID is `400 request_invalid` at its name.
-    `person` needs `form=2`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
+    `person` needs `form=2`, here, in `open-list`, `open-all` (or `form=3`) and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
   - Query `limit` (optional, 1 to 50; contracts/changes/LISTS-OPEN-PULLS.md): `repos` holds only the first repositories of the setting, and the answer adds `repos_total`, the number of repositories of the setting; `total` and `uncounted` stay those of the whole setting.
     Any other value is `400 request_invalid` at `/limit`; without it the answer has no `repos_total`.
   - The repositories of this answer are more than the setting's ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md), contracts/changes/PULLS-EVERY-REPOSITORY.md).
@@ -6183,6 +6183,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Without it a client from before gets its former words: one state `review` for both states of a review, `person` or `author` for the next actors `session` and `hub`, and the stored number for every total (0 where nothing it asks for is counted).
     Filters without a stored total, and what that client does not know or means otherwise (`next`, `wg`, a `person` other than `none`, `kind=all`, `state` `review_defects` or `review_missing`), are `409 client_outdated` without it; no request counts.
     The filter `state=review` means `review_defects` and `review_missing` with either form.
+    `form=3`, which this read alone takes, asks for the same answer with the steps `heavy_queue` and `base_red`; any other request gets these as `unknown` with the word (contracts/changes/PULLS-NEXT-STEP.md).
   - `age` is the largest bound of `24h`, `3d` and `7d` the pull request is open for longer than, null within its first 24 hours.
   - `uncounted` is the number of repositories of the setting without a current count, whose pull requests no row holds.
   - `state` is the first that holds of `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready` (`agent_hub.pulls.shown`).

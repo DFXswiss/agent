@@ -15,11 +15,11 @@ import {
   NEXT,
   REVIEW,
   STATES,
+  STEPS_FORM,
   WORK_ACTORS,
   WORK_KINDS,
   WORK_STEPS,
 } from '../../src/core/repos/openAll';
-import { FORM } from '../../src/core/repos/openCounts';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -86,7 +86,7 @@ function serve(t: TaskWorld, pulls: readonly unknown[]): URLSearchParams[] {
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
     const query = new URL(target, 'https://hub.example').searchParams;
     // every read asks for the present form of the answer; the tests name the rest of the query
-    expect(query.get('form')).toBe(FORM);
+    expect(query.get('form')).toBe(STEPS_FORM);
     query.delete('form');
     asked.push(query);
     return { total: pulls.length, uncounted: 0, pulls, more: false, next: null };

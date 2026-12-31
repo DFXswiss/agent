@@ -18,13 +18,18 @@ Additive contract change (ADR-027 section 3) without a feature switch.
     `owner` with `person_merge` is a finished pull request only a person makes Ready or merges, never a superseded one: that is `idle` with `closing` where the hub leads it; `waiting` with `earlier_open` waits for the merge of an earlier one.
   - `step`: the next step, for `idle` what is missing, null only for `hidden`.
     A word of the hub this contract does not list is `unknown`, and `unknown` then holds that word.
-    Since the amendment of ADR-3486 of 2026-12-31 also `heavy_queue` and `base_red`.
+    Since the amendment of ADR-3486 of 2026-12-31 also `heavy_queue` and `base_red`, each only for a request with `form=3`; any other gets it as `unknown` with that word and without `place`.
   - `place`: only with the step `heavy_queue`, the place in the queue for the heavy runs of the task, 1 for the next one; absent otherwise.
   - `by`: `{kind, id}` with `session`, `review`, `operation`, `test_run`, `hub`, `checks`, `github` or `owner`; `id` names the session or the operation and is null for the others.
   - `since` and `until`: null where the hub does not know them.
     `until` is the time by which the state must have ended, for `idle` the time the hub orders the job again when nobody works on it; `overdue` says that it passed.
 
-No other field changes, and the request stays as it is.
+- Contract: `api/pulls-open-all.request.json`
+  - Since the same amendment `form` also takes `3`, the answer of `form=2` with the steps `heavy_queue` and `base_red`.
+    A client refuses the whole list for one step it does not list, so a page that was open during the deployment keeps its list this way.
+    The other three reads of the page have no steps and take `form=2` alone.
+
+No other field changes.
 Since [PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md) `next` is derived together with `work`, `person_wait` needs a finished head, and both are stored in `hub.core_pull_shown`; `hub.core_pull_next` below stays for a hub of the release before.
 
 ## Hub
@@ -40,7 +45,10 @@ Since [PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md) `next` is derived toge
 ## Clients
 
 - The web client shows the field in the list of every open pull request (`EveryOpenPull.tsx`), in every language, and computes nothing of it; for null, of a hub from before, it says that the hub has not worked it out yet.
+- It asks with `form=3`; a hub from before refuses that value with `400 request_invalid` at `/form`, and the client then asks for the same list with `form=2`.
+  So hub and web client may go in either order.
 
 ## Fixtures
 
 - `api/pulls-open-all.response/valid/basic.json`, `valid/more.json`, `invalid/unlisted-step.json`.
+- `api/pulls-open-all.request/valid/later-steps.json`.

@@ -84,15 +84,19 @@ All of this holds while the hub leads.
 2. **Migrations that do not fit the base are repaired before the next review** (`machine.Facts.unfit`).
    Their job came only for a finished head, and its new head lost both reviews.
    It comes now before Review 1 or Review 2, whichever the head lacks, but not beside a fix, findings, a running review or an author who still writes.
-   Migrations the hub could not read order nothing.
+   Migrations the hub could not read order nothing, and end no job for them that was given.
    A head with both reviews gets the job as before ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)), and no review is carried over that was not before.
 3. **A head whose every red check is red at the tip of its base as well waits with the reason `base_red`** (`agent_hub.coordinator.basered`).
    Such a check gave one job `fix_checks` per pull request, although no branch but the one that repairs the base can end it.
    The hub compares the rows GitHub's events brought it, and asks GitHub nothing.
-   A check the base has no result of is no reason to begin the wait, and a new tip without a result yet does not end it.
-   Review 1 of the head and the fix of its findings go on.
+   A check the base never had a result of is no reason to begin the wait.
+   While a new tip has no result yet, the last one the hub knew counts (`machine.State.base_names`), also while Review 1 or a job runs.
+   Review 1 of the head and the fix of its findings go on, and that fix is not replaced while somebody works on it, whatever becomes of the base meanwhile.
    Once the check is green at the base the job `fix_checks` comes, whose first step takes the base in.
-   The wait lasts at most six hours (`CHECKS_WAIT`) per head: the pull request that repairs the base may have the same red check for a cause of its own.
+   The waits last at most six hours (`CHECKS_WAIT`) together per head: the pull request that repairs the base may have the same red check for a cause of its own.
+   A wait that ended and begins again on the same head goes on with the time already used (`machine.State.base_used`).
+4. **The list of open pull requests names the two new waits only to a client that asks for them** (`agent_hub.pulls.every.LATER_STEPS`).
+   A page from before refuses the whole list for one step it does not know, so it gets them as an unknown step with the hub's word.
 
 ## Consequences
 
