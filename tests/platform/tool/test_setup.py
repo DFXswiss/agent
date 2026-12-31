@@ -1268,8 +1268,9 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
     assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
 
 
+@pytest.mark.usefixtures("account")
 @pytest.mark.parametrize(
-    ("record", "found", "says"),
+    "case",
     [
         ("wake_pending", "task_waking", "is waking its agent"),
         ("wake_unknown", "task_wake_unknown", "whether the agent works is unknown"),
@@ -1279,11 +1280,12 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
 )
 @pytest.mark.parametrize("since", ["2026-12-31T10:00:00.000Z", "garbage", None])
 def test_diagnose_a_task_whose_agent_is_woken_for_a_step(
-    tool: Tool, hub: HubFake, account: User, record: str, found: str, says: str, since: str | None
+    tool: Tool, hub: HubFake, case: tuple[str, str, str], since: str | None
 ) -> None:
     """KONZEPT E-106: a task whose step ended and whose agent is being woken neither runs nor is it finished, whether
     its agent works is unknown while its device is away, and it is stuck once the hub gave the wake up. The finding
     names the cause and the beginning, a malformed time never."""
+    record, found, says = case
     task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
     sessions = [{"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}}]
     attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE, "since": since}
