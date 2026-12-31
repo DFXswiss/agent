@@ -4378,6 +4378,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   An admin of the organization releases or takes back with one button; everybody else only reads.
   A pull request that takes no release and one the hub does not keep have no card; only an organization that links or names the pull request says that its read failed.
   The tab "Details" of the task page shows the same card for the task (`GET /v1/tasks/{task}/merge-release`).
+  Both are live: every frame `pulls` of the organization, which the hub sends after a change of either release, and every reconnect read the card again.
   Test IDs: `merge.after`, `.org`, `.info`, `.line`, `.by`, `.person`, `.at`, `.release`, `.take_back`, `.failed`, `.unread`, `.retry`.
 - The notes of tasks ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md), `ui/records/PullNotes.tsx`): below the records, one card per organization of the user, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes`; without a note, or for a pull request the hub keeps no row of, there is no card.
   Only an organization that links or names the pull request says that its read failed.

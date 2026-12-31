@@ -7,6 +7,7 @@
 //   release of its own.
 // - An admin of the organization releases or takes back with one button; everybody else only reads. The hub decides who
 //   may, and a refusal is said in words with its code.
+// - Both cards are live: another person's change shows without a reload (`useRelease`).
 // - A pull request that takes no release (into `staging` or `main`) and one the hub does not keep have no card.
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
@@ -28,9 +29,11 @@ import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
+import { useLiveReload } from '../hooks/useLiveReload';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
+import { useChanges } from '../screens/repos/hooks';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { Again, ChangeFailed, PersonName, useChange } from './parts';
@@ -45,8 +48,12 @@ type Load<T> =
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'failed'; readonly code: string };
 
-/** The answer of `read`, hidden for what the hub does not keep, with "read again" and the answer of a change. */
-function useRelease<T>(read: () => Promise<T>) {
+/** The answer of `read`, hidden for what the hub does not keep, with "read again" and the answer of a change. It is read
+ *  again on every live frame `pulls` of `org`, which the hub sends after each change of a release, of a pull request as
+ *  of a task, and after every reconnect, since missed frames are not replayed; the answer shown stays until then. */
+function useRelease<T>(org: string, read: () => Promise<T>) {
+  const { app } = useAppEnv();
+  const changes = useChanges(org);
   const [load, setLoad] = useState<Load<T>>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -62,8 +69,9 @@ function useRelease<T>(read: () => Promise<T>) {
     return () => {
       live = false;
     };
-  }, [read, attempt]);
+  }, [read, attempt, changes]);
   const again = useCallback(() => setAttempt((value) => value + 1), []);
+  useLiveReload(app.store, again);
   const keep = useCallback((value: T) => setLoad({ kind: 'ready', value }), []);
   return { load, again, keep };
 }
@@ -185,13 +193,13 @@ export function PullMergeAfter({ pull, found }: { readonly pull: PullRef; readon
   return (
     <>
       {orgs.map((org) => (
-        <PullCard key={org} org={org} pull={pull} named={named.has(org)} several={orgs.length > 1} />
+        <OrgMergeAfter key={org} org={org} pull={pull} named={named.has(org)} several={orgs.length > 1} />
       ))}
     </>
   );
 }
 
-function PullCard({
+function OrgMergeAfter({
   org,
   pull,
   named,
@@ -209,7 +217,7 @@ function PullCard({
   const admin = useAdmin(org);
   const { repo, number } = pull;
   const read = useCallback(() => loadPullRelease(app.tasks, org, repo, number), [app, org, repo, number]);
-  const { load, again, keep } = useRelease<PullRelease>(read);
+  const { load, again, keep } = useRelease<PullRelease>(org, read);
   if (load.kind === 'loading' || load.kind === 'hidden' || (load.kind === 'failed' && !named)) return null;
   const value = load.kind === 'ready' ? load.value : null;
   if (value !== null && !value.releasable && !value.released) return null;
@@ -241,7 +249,7 @@ export function TaskMergeAfter({ row }: { readonly row: TaskRow }) {
   const { task_id: task, org_id: org } = row;
   const admin = useAdmin(org);
   const read = useCallback(() => loadTaskRelease(app.tasks, task), [app, task]);
-  const { load, again, keep } = useRelease<Release>(read);
+  const { load, again, keep } = useRelease<Release>(org, read);
   if (load.kind === 'loading' || load.kind === 'hidden') return null;
   const value = load.kind === 'ready' ? load.value : null;
   return (

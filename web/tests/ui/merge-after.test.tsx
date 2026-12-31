@@ -1,13 +1,14 @@
 // U-WEB-ui-merge-after (ADR-1153, amendment of 2026-12-30): the card "Merge after Review 1" of a pull request and of a
 // task in jsdom against the core task world and a fake hub - what holds with its level, who released it and when, an
 // admin's release and take back, no button for a member, a refused change, no card for a pull request that takes no
-// release or that the hub does not keep, a failed read with "Try again"; the core reads refuse an answer outside the
-// contract.
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+// release or that the hub does not keep, a failed read with "Try again", another person's change shown by the live
+// frame `pulls` and after a reconnect; the core reads refuse an answer outside the contract.
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { loadPullRelease, loadTaskRelease } from '../../src/core/merges/mergeAfter';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { DeepLinkFound } from '../../src/core/pulls/deeplink';
+import { frames } from '../../src/core/store/slices/repos';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { PullMergeAfter, TaskMergeAfter } from '../../src/ui/merges/MergeAfter';
 import { taskRow, taskWorld } from '../core/tasks/world';
@@ -62,10 +63,42 @@ async function taskCard(options: Options = {}) {
   t.client.on(`PUT ${path}`, options.save ?? saved(answer, t.me.id));
   const row = taskRow(t, { task_id: TASK }) as TaskRow;
   mount(t, [{ path: '/', element: <TaskMergeAfter row={row} /> }], '/', options.locale);
-  return { t, sent: () => t.client.of(`PUT ${path}`).map((call) => call.body) };
+  return {
+    t,
+    reads: () => t.client.of(`GET ${path}`),
+    sent: () => t.client.of(`PUT ${path}`).map((call) => call.body),
+  };
 }
 
 const part = (name: string) => screen.getByTestId(`merge.after.${name}`);
+
+/** Another person releases and takes back: the frame `pulls` of the organization shows the first, a reconnect the
+ *  second, and a frame of another organization reads nothing. */
+async function live(
+  card: typeof pullCard | typeof taskCard,
+  none: object,
+  given: object,
+  waits: string,
+  holds: string,
+) {
+  let answer = none;
+  const { t, reads } = await card({ member: true, read: () => answer });
+  expect(await screen.findByTestId('merge.after.line')).toHaveTextContent(waits);
+  const before = reads().length;
+  answer = given;
+  act(() => frames.pulls(t.store, { org_id: '0190f000-0000-7000-8000-0000000000ff' }));
+  expect(reads()).toHaveLength(before);
+  act(() => frames.pulls(t.store, { org_id: t.org }));
+  await waitFor(() => expect(part('line')).toHaveTextContent(holds));
+  expect(part('at')).toBeInTheDocument();
+  expect(reads()).toHaveLength(before + 1);
+  answer = none;
+  act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+  await waitFor(() => expect(part('line')).toHaveTextContent(waits));
+  expect(reads()).toHaveLength(before + 2);
+}
+
+const GIVEN = { merge_after: 'review1', set_by: '0190f000-0000-7000-8000-0000000000aa', set_at: AT };
 
 describe('the release of a pull request', () => {
   it('is set and taken back by an admin, with who set it and when', async () => {
@@ -97,6 +130,11 @@ describe('the release of a pull request', () => {
     await pullCard({ member: true });
     expect(await screen.findByTestId('merge.after.line')).toBeInTheDocument();
     expect(screen.queryByTestId('merge.after.release')).toBeNull();
+  });
+
+  it("shows another person's change by the live frame and after a reconnect", async () => {
+    const given = { ...ANSWER, ...GIVEN, level: 'pull' };
+    await live(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
   });
 
   it('says a refused change and keeps what holds', async () => {
@@ -154,6 +192,11 @@ describe('the release of a task', () => {
     fireEvent.click(part('take_back'));
     await waitFor(() => expect(part('line')).toHaveTextContent('Not released'));
     expect(sent()).toEqual([{ merge_after: 'review1' }, { merge_after: 'inherit' }]);
+  });
+
+  it("shows another person's change by the live frame and after a reconnect", async () => {
+    const none = { task_id: TASK, ...NONE };
+    await live(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
   });
 
   it('is only read by a member', async () => {

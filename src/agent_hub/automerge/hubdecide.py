@@ -436,18 +436,18 @@ _UNLINKED_PULLS = (
 )
 _UNLINKED_DRAFTS = _UNLINKED_PULLS.replace("p.state = 'open' AND NOT p.draft", "p.state = 'open' AND p.draft", 1)
 _UNLINKED_REVIEWED = (
-    "SELECT p.repo_id, p.number, p.built_at, " + unlinked.WHOSE + " FROM ("
-    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls, p.head_sha FROM hub.core_pull p"
-    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    "SELECT p.repo_id, p.number, p.built_at, (p.ruled OR "
+    + mergerules.RELEASED
+    + ") AND "
+    + unlinked.WHOSE
+    + " FROM (SELECT p.org_id, p.repo_id, p.number, p.base, p.release, r.full_name, f.built_at, p.head_sha,"
+    " mr.org_id IS NOT NULL AS ruled FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
     " AND mr.merge_after = 'review1'"
     + _UNLINKED_FACTS
     + " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
-    " AND (mr.org_id IS NOT NULL OR "
-    + mergerules.RELEASED
-    + ") AND r.unlisted_at IS NULL AND r.coordinated"
-    + _UNLINKED_WINDOW
+    " AND r.unlisted_at IS NULL AND r.coordinated" + _UNLINKED_WINDOW
 )
 """The same three selections for the pull requests of a person whose pull requests the hub merges at once that no link
 auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`), decided by
@@ -455,8 +455,11 @@ auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`)
 (`after_*`) in the order of their keys, through the partial index of its condition (`core_pull_finished`,
 `core_pull_finished_draft`, `core_pull_review1_clean`), the facts of each by their key (`OFFSET 0`, `+ interval '0'`
 as in `_REVIEWED_ONCE`), without those left alone on the same build (`unlinked.LEFT_OUT`), and answers for each whether
-it is one of this path. So no statement reads more than its window, however many pull requests are finished;
-`_UNLINKED_AFTER` says why none is hidden behind the others. Written out in full rather than from `_FINISHED_PULLS` and
+it is one of this path. Whether a rule or a release (`mergerules.RELEASED`) lets a clean Review 1 merge is a part of
+that answer, asked of the window alone: as a condition of the window it was asked of every clean Review 1 until 25 were
+found, so without a rule and with few releases each call walked all of them (`test_mergereleases_timing.py`). So no
+statement reads more than its window, however many pull requests are finished; `_UNLINKED_AFTER` says why none is
+hidden behind the others. Written out in full rather than from `_FINISHED_PULLS` and
 `_REVIEWED_ONCE`, so the link path's statements and this path's change apart."""
 _UNLINKED_START = (UUID(int=0), 0)
 """The cursor before every key: a window from the start."""

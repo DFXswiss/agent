@@ -336,6 +336,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   As for the setting, it acts only while the hub merges by itself (`hub_self_merge`), and a head the approval gate judged before is judged again on the pull request's next event or on its hourly pass.
 - **Visible.**
   The two pages, `pr show` and the tree of the merge conditions name the level, the person and the time.
+  Both cards follow a change live, by the frame `pulls` of the organization and again after a reconnect.
   The stored decision names no level, since it would go stale with the next change.
   A reader who may not read the workgroup of the released task sees the release without the task's ID.
 - **Kept.**

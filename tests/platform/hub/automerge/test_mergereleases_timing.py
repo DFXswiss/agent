@@ -5,22 +5,40 @@ every database statement of them stays within 100 ms, for a pull request with as
 again and again.
 
 Measured as the routes of the merge rules (`test_mergerules_timing.py`). Every figure is printed before it is checked.
-Synthetic data only."""
+
+And the statements that ask of many pull requests whether a release lets a clean Review 1 merge (`mergerules.RELEASED`),
+where that costs most: no repository has a rule for Review 1, so the question is asked of every row, and few pull
+requests are released, over the volume of the merge owners (`test_merge_owners_timing.py`: 50 repositories with 1,000
+open pull requests each, 12,500 of them with a clean Review 1 and no Review 2):
+
+- `hubdecide._REVIEWED_ONCE` and `hubdecide._UNLINKED_REVIEWED`, every window of a whole round over them (`round_of`),
+  which finds only released ones, those released by themselves behind all others included;
+- the order of the facts builds, `hubfacts.due` with `mergerules.NAMED` in it, over two repositories whose 2,000 open
+  pull requests all have a clean Review 1 and are due.
+
+They judge no time (ADR-3753): the slowest call of each goes to `tests/platform/hub/measured.py` as its piece of work,
+and the row `WORK <name>` of the response times judges it. Synthetic data only."""
 
 from __future__ import annotations
 
 import gc
+import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.automerge import hubdecide, hubfacts, owners, selfmerge, unlinked
 from agent_hub.http import limits, timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
+from tests.platform.hub.automerge.test_merge_owners_timing import closed, seeded
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.measured import measured as measured_work
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.pulls.routes.test_pull_overview_lock_timing import Holder
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
@@ -147,3 +165,149 @@ def test_the_routes_of_the_releases_stay_below_100_ms(
         (item.shape.text[:80], round(item.largest * 1000, 1)) for item in statements if item.largest >= BOUND_SECONDS
     ]
     assert slow == []
+
+
+Pull = tuple[UUID, int]
+DUE_CALLS = 50
+"""Calls of each form of `hubfacts.due`, none left out as a warm-up."""
+REVIEWED = """
+UPDATE hub.core_pull SET review2_on_head = false, review2_result = NULL, ci = 'success', base = 'develop',
+  release = false WHERE org_id = %(org)s AND number %% 4 = 0
+"""
+"""Every finished pull request of the seed has a clean Review 1 alone, into `develop`."""
+RELEASED_PULLS = """
+INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)
+SELECT repo_id, number, org_id, true, %(org)s, %(now)s FROM hub.core_pull
+WHERE org_id = %(org)s AND number %% 4 = 0 AND number %% 50 <> 0 ORDER BY repo_id DESC, number DESC LIMIT 5
+RETURNING repo_id, number
+"""
+"""Five released pull requests, the last ones in the order of the keys that a task wrote to (`timing_links`), so all
+others lie before them."""
+RELEASED_TASK = f"""
+INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)
+SELECT task_id, org_id, true, %(org)s, %(now)s FROM hub.core_pull_task WHERE org_id = %(org)s AND number %% 4 = 0
+AND source = 'operation' AND role IN {owners.WRITES} ORDER BY task_id LIMIT 1
+"""
+"""One released task; it wrote to the pull request of the same number in every repository."""
+RELEASED_ONES = f"""
+SELECT p.repo_id, p.number FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 4 = 0 AND (
+  EXISTS (SELECT 1 FROM hub.core_pull_merge_release m WHERE m.repo_id = p.repo_id AND m.number = p.number)
+  OR EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task_merge_release m ON m.task_id = ct.task_id
+    WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND ct.source = 'operation' AND ct.role IN {owners.WRITES}))
+"""
+ALL_DUE = """
+UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = false,
+  review2_result = NULL, ci = 'success', draft = false, mergeable = 'clean' WHERE repo_id = ANY(%(repos)s);
+UPDATE hub.core_pull_facts SET built_at = %(now)s - interval '8 minutes' WHERE repo_id = ANY(%(repos)s)
+"""
+"""Every pull request of the repositories has a clean Review 1 alone and facts that expire (`hubfacts.RENEW_S`)."""
+
+
+def released(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, str, Any, tuple[set[Pull], set[Pull]]]:
+    """The volume of the module docstring with the switch `hub_self_merge` on: the hub, the organization, the time and
+    the released pull requests with a clean Review 1, those released by themselves and all of them."""
+    hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    values = {"org": org, "now": now}
+    owner.execute(REVIEWED, values)
+    five = {(repo, int(number)) for repo, number in owner.execute(RELEASED_PULLS, values).fetchall()}
+    owner.execute(RELEASED_TASK, values)
+    quiet(migrated_db, "hub.core_pull", *TABLES)
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    assert owner.execute("SELECT count(*) FROM hub.core_merge_rule WHERE org_id = %s", (org,)).fetchone() == (0,)
+    ones = {(repo, int(number)) for repo, number in owner.execute(RELEASED_ONES, values).fetchall()}
+    assert len(five) == 5
+    assert five < ones, "the released task has no pull request"
+    return hub, org, now, (five, ones)
+
+
+def round_of(
+    connection: psycopg.Connection[Any], statement: str, window: int, params: dict[str, Any]
+) -> tuple[set[Pull], list[float]]:
+    """The windows of `statement` from the start until a short one ends the round, as the sweeps read them: the pull
+    requests the round finds and the seconds of every call, the first cold one included."""
+    text = statement.replace("{pulls}", "").replace("{window}", str(window))
+    found: set[Pull] = set()
+    durations: list[float] = []
+    after = hubdecide.FINISHED_START
+    while True:
+        started = time.perf_counter()
+        rows = connection.execute(text, {**params, "after_repo": after[0], "after_number": after[1]}).fetchall()
+        durations.append(time.perf_counter() - started)
+        found |= {(row[0], int(row[1])) for row in rows if row[3] is True}
+        if len(rows) < window:
+            return found, durations
+        after = (rows[-1][0], int(rows[-1][1]))
+
+
+def tell(work: str, name: str, durations: list[float]) -> None:
+    print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)], "calls", len(durations))
+    measured_work(work, max(durations), name)
+
+
+@pytest.mark.timing
+def test_the_selections_that_ask_for_a_release_are_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A round of each selection over 12,500 pull requests with a clean Review 1, no rule and few releases. Before, the
+    release was a condition of the window of `_UNLINKED_REVIEWED`: each call walked every one of them."""
+    hub, org, now, (five, ones) = released(checkpoints, owner, migrated_db, monkeypatch)
+    params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S)}
+    with hub.pool.connection() as connection:
+        found, durations = round_of(connection, hubdecide._REVIEWED_ONCE, hubdecide.FINISHED_WINDOW_LIMIT, params)
+    tell("merge_releases.reviewed_once", "hubdecide._REVIEWED_ONCE, no rule", durations)
+    assert five <= found <= ones
+    params |= unlinked.left_alone(None)
+    for case in ("the seed's links", "no pull request linked"):
+        if case.startswith("no"):
+            closed(owner, migrated_db, org, now)
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute(hubdecide.NO_JIT)
+            found, durations = round_of(
+                connection, hubdecide._UNLINKED_REVIEWED, hubdecide.UNLINKED_ASKED_LIMIT, params
+            )
+        tell("merge_releases.unlinked_reviewed", f"hubdecide._UNLINKED_REVIEWED, no rule, {case}", durations)
+        assert found <= ones
+        if case.startswith("no"):  # an open link decides the others
+            assert five <= found
+
+
+@pytest.mark.timing
+def test_the_order_of_the_facts_builds_that_asks_for_a_release_is_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`hubfacts.due` on a renewal's turn, of the reader (`urgent` and not) and of the job `pulls.ready` (`told`), over
+    two repositories with 2,000 due pull requests; with the switch `hub_self_merge` off, which asks for no release, only
+    printed to compare."""
+    hub, org, now, (_five, ones) = released(checkpoints, owner, migrated_db, monkeypatch)
+    repos = [
+        row[0]
+        for row in owner.execute(
+            "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY id DESC LIMIT 2", (org,)
+        ).fetchall()
+    ]
+    for statement in ALL_DUE.split(";"):
+        owner.execute(statement, {"repos": repos, "now": now})
+    quiet(migrated_db, "hub.core_pull", "hub.core_pull_facts")
+    forms: dict[str, dict[str, Any]] = {
+        "urgent": {"urgent": True},
+        "not urgent": {"urgent": False},
+        "told": {"told": []},
+        "told, awaited": {"told": [], "awaited": True},
+    }
+    for on in (False, True):
+        monkeypatch.setattr(selfmerge, "_BOUND", [on])
+        with hub.pool.connection() as connection:
+            for name, form in forms.items():
+                durations = []
+                for _ in range(DUE_CALLS):
+                    started = time.perf_counter()
+                    due = hubfacts.due(connection, now, 10, repos=repos, renew=True, **form)
+                    durations.append(time.perf_counter() - started)
+                label = f"hubfacts.due, a renewal's turn, {name}, hub_self_merge {on}"
+                if on:
+                    tell("merge_releases.facts_due", label, durations)
+                    assert {(pull.repo_id, pull.number) for pull in due} & ones, name
+                else:
+                    print("ms max/p99/median", label, [round(value, 1) for value in figures(durations)])

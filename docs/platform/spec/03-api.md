@@ -841,6 +841,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:read / org:admin
   - Request → Response: → `{task_id, merge_after, set_by, set_at}` / `{merge_after}` → the answer of `GET`: the same for one task and every pull request it wrote to by an operation, now and later (`hub.task_merge_release`).
     Who changes it, how it counts and what the same value does are as above; the limits of a release are judged for each pull request at the decision.
+    A change sends the frame `pulls` of the organization as well, which the task's page takes.
     Audit `task.merge_release {before_merge_after, merge_after}` of the task; read audit `read.task.merge_release`
 - Endpoint: `GET /v1/orgs/{org}/release-branches` / `PUT /v1/orgs/{org}/release-branches` **(ADR-3800, amendment of 2026-12-29)**
   - Right: org:member / org:admin

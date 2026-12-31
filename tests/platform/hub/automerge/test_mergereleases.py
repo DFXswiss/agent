@@ -145,17 +145,24 @@ def test_an_admin_releases_one_pull_request_everybody_reads_it_and_it_is_audited
     assert desk.rows(history) == [(1,)]
 
 
-def test_an_admin_releases_one_task_and_its_audit_is_the_tasks(checkpoints: Checkpoints) -> None:
+def test_an_admin_releases_one_task_and_its_audit_is_the_tasks(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
     waiting_for_review_2(checkpoints)
     admin, task = str(checkpoints.scene.admin.id), task_of(checkpoints)
     path = task_path(task)
     nothing = {"task_id": task, "merge_after": "inherit", "set_by": None, "set_at": None}
     assert read(checkpoints, path) == nothing
+    before_ = frames(published)  # those of the scene
     assert save(checkpoints, path, "inherit") == (200, nothing)
+    assert frames(published) == before_
     status, answer = save(checkpoints, path)
     assert (status, answer["merge_after"], answer["set_by"]) == (200, "review1", admin)
+    [told] = [item for item in published.items() if item.frame == "pulls"][before_:]
+    assert told.data == {"org_id": str(checkpoints.scene.org)}  # what the card of the task's page takes
     assert read(checkpoints, path) == answer
     assert save(checkpoints, path) == (200, answer)
+    assert frames(published) == before_ + 1
     shown = read(checkpoints, pull_path(checkpoints))  # the page of its pull request names it
     assert (shown["merge_after"], shown["level"]) == ("inherit", "task")
     assert shown["task"] == {"task_id": task, "set_by": admin, "set_at": answer["set_at"]}
@@ -536,6 +543,27 @@ def test_a_released_pull_request_without_a_link_is_merged_too(checkpoints: Check
     assert save(checkpoints, path_of(checkpoints, level))[0] == 200  # a closed task takes one too
     assert again(checkpoints) == 1
     assert request_of(checkpoints)[1] == "owner"
+
+
+def test_a_window_of_the_reviewed_ones_holds_those_without_a_release_too(checkpoints: Checkpoints) -> None:
+    """The release is a part of the answer for each key of the window, never a condition of the window: so a window ends
+    after its keys however few are released (`hubdecide._UNLINKED_REVIEWED`)."""
+    waiting_for_review_2(checkpoints)
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    hub, pull = checkpoints.outbox.desk.hub, pull_of(checkpoints)
+
+    def window() -> tuple[list[Any], set[Any]]:
+        with hub.pool.connection() as connection:
+            [(_name, keys, ours)] = [
+                item for item in hubdecide._unlinked(connection, hub.clock(), None)[1] if item[0] == "reviewed"
+            ]
+        return [(str(repo), number) for repo, number in keys], {(str(repo), number) for repo, number in ours}
+
+    key = (str(pull[0]), pull[1])
+    assert window() == ([key], set())
+    assert save(checkpoints, pull_path(checkpoints))[0] == 200
+    assert window() == ([key], {key})
 
 
 def assessed(checkpoints: Checkpoints) -> str | None:
