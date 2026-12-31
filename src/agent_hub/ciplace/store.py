@@ -13,10 +13,11 @@ of the queue for `HOLDS_FOR`, so a smaller check never takes the room it waits f
 the state, the reason, times and counts, never a line of the output.
 
 **Why one of them waits** (`waits`, migration `20261231140000_ci_placement_waits`): the job keeps it with the row, and
-its check run says it (`agent_hub.cicontrol.texts`). `room`: every device was judged and none may take it, with the
-first point each one fails on (`Judged.short`). `queue`: it stands behind an earlier check and was not judged. `busy`:
-no step of the job got the placement lock, so no device was judged either. Null: no round kept a reason yet. Only `room`
-says anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
+its check run says it without the devices, since it is public (`agent_hub.cicontrol.texts`). `room`: every device was
+judged and none may take it, with the first point each one fails on (`Judged.short`). `queue`: it stands behind an
+earlier check and was not judged. `busy`: no step of the job got its locks (the placement lock, or a row another
+transaction holds), so no judgement of the devices was kept either. Null: no round kept a reason yet. Only `room` says
+anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
 refuses the check again and again would otherwise change the words of its check run with every turn.
 
 **Who may ask** (`_owned`): the controller's device for a session of a workgroup it is assigned to whose pull request a
@@ -169,8 +170,8 @@ UNPLACED_AFTER = timedelta(seconds=30)
 WAIT_LEASE = timedelta(seconds=60)
 """How long a check counts as waiting after `room` found no device for it (`hub.ci_wait`, one row per source, workgroup
 and size). Its controller keeps it queued and asks again every few seconds, so a check that no longer waits stops
-holding devices by itself. The measuring runs read it: they get no VM on a device such a check could take
-(`agent_hub.measuring.precedence`, ADR-2852)."""
+holding devices by itself. The measuring runs read it: beyond their guaranteed share they get no VM on a device such a
+check could take (`agent_hub.measuring.precedence`, ADR-2852)."""
 SAMPLED_SQL = (
     f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
     f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
@@ -204,10 +205,11 @@ OFFLINE, PAUSED, OUTSIDE, ORGANIZATION, VERSION, CREDIT, DECLINED, NO_FEATURE = 
 JUDGED_EVERY = timedelta(minutes=1)
 """How often at most the time of the newest judgement is written into `waits` while nothing else in it changed."""
 TOLD_EVERY = timedelta(minutes=10)
-"""How often at most the devices of `waits` change while the check still waits for room: each change is a write to
-GitHub, and those of the whole hub share one budget (`agent_hub.prflow.live`, "Pace"). The words name the time."""
+"""How often at most the devices of `waits` and their time change while the check still waits for room: the check run
+names that time, so each change is a write to GitHub, and those of the whole hub share one budget
+(`agent_hub.prflow.live`, "Pace")."""
 KNOWN_FOR = timedelta(minutes=2)
-"""How long the judgement of a check stands while the job gets no placement lock for it (`BUSY`)."""
+"""How long the judgement of a check stands while the job gets no lock for it (`BUSY`)."""
 
 
 @dataclass(frozen=True)

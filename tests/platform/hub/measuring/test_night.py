@@ -12,7 +12,7 @@ import pytest
 from agent_hub.features import environment_of
 from agent_hub.measuring import jobs, night, plan, repositories
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.measuring.test_routes import CORE, LISTS, ended, listed, lists, seed, start, stop
+from tests.platform.hub.measuring.test_routes import CORE, LISTS, REFUSED, ended, listed, lists, seed, start, stop
 from tests.platform.hub.pulls.routes.support import SHA_B, Seed
 
 __all__ = ["seed"]
@@ -118,6 +118,19 @@ def test_from_a_quarter_to_five_a_run_starts_without_its_lists(desk: Desk, seed:
     assert begun(desk, datetime(2027, 1, 14, 3, 45, tzinfo=UTC)) == 1
     [run] = listed(desk)["runs"]
     assert (run["night"], run["started_by"]) == ("2027-01-14", None)
+
+
+def test_a_refused_list_holds_the_night_back_and_ends_its_run_at_once(
+    desk: Desk, seed: Seed, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Until then a push may repair the file."""
+    seed.run(REFUSED, {})
+    with caplog.at_level("INFO", logger="agent_hub.measuring"):
+        assert begun(desk, datetime(2027, 1, 14, 3, 44, tzinfo=UTC)) == 0
+    assert f"waits: {plan.LISTS_REFUSED}" in caplog.text
+    assert listed(desk)["runs"] == []
+    assert begun(desk, datetime(2027, 1, 14, 3, 45, tzinfo=UTC)) == 1
+    assert ended(desk) == ("failed", plan.LISTS_REFUSED)
 
 
 @pytest.mark.parametrize(

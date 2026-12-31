@@ -2425,6 +2425,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Supplement of 2026-12-28:** Every merge this entry leaves to a person is possible on agent.dfx.swiss as well ([E-102](#e-102), [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
   The person merges there through their own GitHub account, without a merge grant and past every open condition they name; GitHub judges the right.
   What the hub merges by itself or for an agent keeps every condition above.
+- **Supplement of 2026-12-31:** A pull request that changes a rules document changes nothing else and needs an admin's release of exactly its head, whichever way above would merge it ([E-108](#e-108)).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -4897,6 +4898,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
   Where the built state differs stands under [Offene Abweichungen](#d-offen).
   A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+
+<a id="e-108"></a>
+
+### E-108 – Rules documents change only in a pull request of their own, which an admin releases
+
+- **Datum:** 2026-12-31
+- **Rule**, for every repository:
+  1. **What they are.**
+     The rules documents of a repository are exactly every file in its top-level directory `rules/`, `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
+     They hold requirements that must be kept, and no documentation.
+  2. **Their place.**
+     `rules/README.md` is the index with the kinds of unit and every file, and `rules/<kind>/<address>.md` holds the requirements of one unit under the address known from outside.
+     Each repository names its own kinds; the frame is the same everywhere.
+  3. **No mixed pull request.**
+     A pull request never changes rules documents together with anything else.
+  4. **One release per pull request.**
+     Every pull request that changes a rules document needs the explicit release of an admin of the repository for exactly that pull request.
+     The admin may give it through an AI agent, which passes it to the hub, and the hub accepts it and merges.
+  5. **No general release.**
+     No setting, grant or release of a task, a repository, a base or a period covers such a pull request.
+- **Decided with it:**
+  - The release names the exact head, and every later push ends it, also one that only takes the base branch in, because a merge is made for exactly the checked head and a release states what the admin saw.
+  - It is a condition of the merge alone, and no review gives it.
+  - With it the hub merges the pull request once every other condition holds, without an auto-merge class or a merge order.
+    For that pull request and head it lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: both reviews and the checks hold as for every pull request.
+  - An admin who merges exactly that pull request themselves has released it by that act.
+  - The release pull requests of the release automation are exempt, because each of their commits came through a pull request of its own.
+  - Neither the rule nor its enforcement has a feature switch.
+- **Bezug:** Narrows [E-60](#e-60): no way on which the hub merges, by itself, for a merge owner, under a merge order, a grant or a setting, replaces this release.
+  Keeps [E-102](#e-102): a person's own act on GitHub or on the platform stays as GitHub allows it.
+  Keeps [E-91](#e-91): a locally connected agent and the hosted orchestrator pass a release on alike.
+- **Umsetzung:** built – the hub enforces both parts for every repository it handles (pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
 
 <a id="regel-pull-request-records"></a>
 

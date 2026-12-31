@@ -1690,6 +1690,8 @@ SIGNAL_SHAPE = "SELECT %s::text AS signal"
         ("scheduler", "signal scheduler"),
         ("scheduler.retired", "signal scheduler"),
         ("notifications", "signal notifications"),
+        ("access-children", "signal access-children"),
+        ("access-decisions", "signal access-decisions"),
         ("device", "signal device"),
         ("modes", "signal modes"),
         ("invites", "signal invites"),
@@ -1716,9 +1718,9 @@ def test_the_work_of_each_signal_worker_has_its_owner(
             monkeypatch.setattr(scheduler_signals, "retired" if area == "scheduler.retired" else "run", work)
             (scheduler_signals.on_retired if area == "scheduler.retired" else scheduler_signals.on_device)("x", ids)
             scheduler_signals.wait()
-        elif area == "notifications":
+        elif area in notification_signals.LANES:
             monkeypatch.setitem(notification_signals._context, "hub", context)
-            notification_signals.queue(work)
+            notification_signals.queue(work, area)
             notification_signals.wait()
         elif area in ("device", "modes"):
             monkeypatch.setitem(device_signals._context, "hub", context)
