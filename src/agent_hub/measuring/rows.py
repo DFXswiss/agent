@@ -6,6 +6,8 @@ meanwhile keeps the newer line, so the commit never takes back a result of devel
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
 entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
+A line of develop that is not one readable record may be the line of any row whose name stands in it, so such a row
+gets no second one (`_names`).
 The lines are content of the repository's scripts, taken over as they are.
 """
 
@@ -21,6 +23,8 @@ from agent_hub.pulls import lists
 from agent_hub.pulls.lists import FORMS, TIMES
 
 _MAXIMUM = re.compile(r"[1-9][0-9]{0,8}")
+_APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
+"""What a name is compared without in a line nobody can read: quotes, spaces and control characters."""
 
 
 @dataclass(frozen=True)
@@ -64,28 +68,37 @@ def _never(line: str) -> bool:
 
 def _fits(change: Change, columns: int, *, new: bool) -> bool:
     """Whether the line may stand below a header of so many `columns`, as the only one of its row when it is `new`: a
-    maximum stands only below a header with it. The maximum of a new line is at most the default one, which its script
-    gives, and it has no reason: a person gives that one. Each repository's check is red for a higher maximum without a
-    reason, but the pull request of a run does not run that check, so develop would turn red only after the merge."""
+    maximum stands only below a header with it, and there a new line needs one. The maximum of a new line is at most the
+    default one, which its script gives, and it has no reason: a person gives that one. The checks of the repositories
+    are red for a row without a maximum and for a higher one without a reason, but the pull request of a run does not
+    run them, so develop would turn red only after the merge."""
     form = FORMS[change.list]
     width = len(form.header)
     found = lists.fields(change.becomes)
     if found is None or len(found) > max(columns, width):
         return False
-    return not (new and form.fixed) or _by_default(lists.written(change.becomes), width)
+    return not (new and form.fixed) or _by_default(lists.written(change.becomes), width, needed=columns > width)
 
 
-def _by_default(line: tuple[str, ...] | None, width: int) -> bool:
+def _by_default(line: tuple[str, ...] | None, width: int, *, needed: bool) -> bool:
+    """`needed`: whether the list has the column of the maximum, so that the line must have one."""
     if line is None:
         return False
     maximum, reason = (*line[width:], "", "")[:2]
-    if maximum and (_MAXIMUM.fullmatch(maximum) is None or int(maximum) > DEFAULT_MAXIMUM):
-        return False
-    return not reason
+    if reason or not maximum:
+        return not (reason or needed)
+    return _MAXIMUM.fullmatch(maximum) is not None and int(maximum) <= DEFAULT_MAXIMUM
 
 
 def _named(lines: Iterable[str], entry: str) -> bool:
-    return any(_fields(line)[:1] == (entry,) for line in lines)
+    return any(_names(line, entry) for line in lines)
+
+
+def _names(line: str, entry: str) -> bool:
+    """Whether the line is the one of the row: by its first field, and in a line that is not one readable record by the
+    name anywhere in it. That may take another row for this one, which then waits; no row ever gets a second line."""
+    found = lists.fields(line)
+    return _APART.sub("", entry) in _APART.sub("", line) if found is None else found[0] == entry
 
 
 def _order(entry: str, name: str) -> tuple[str, str]:
