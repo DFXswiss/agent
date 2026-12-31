@@ -1042,6 +1042,10 @@
   "src/agent_hub/ghmirror/ci.py": {
    "MAX_ROWS": "page"
   },
+  "src/agent_hub/ghmirror/cireports.py": {
+   "RUNS_MAX": "answer",
+   "STATUSES_MAX": "answer"
+  },
   "src/agent_hub/ghmirror/displays.py": {
    "MAX_ROWS": "page"
   },
@@ -1571,8 +1575,8 @@
    "DEFECTS_MAX": "integer"
   },
   "src/agent_hub/pulls/core_repos.py": {
-   "MAX_FILE_BYTES": "size",
-   "MAX_SUITE_CHARS": "size"
+   "MAX_BRANCH_CHARS": "size",
+   "MAX_FILE_BYTES": "size"
   },
   "src/agent_hub/pulls/covered/reader.py": {
    "DUE_MAX": "page",
@@ -3951,6 +3955,11 @@
    "/properties/check_runs/maxItems": "answer",
    "/properties/statuses/maxItems": "answer",
    "/properties/through/maximum": "integer"
+  },
+  "contracts/api/device-github-mirror-ci-reports.response.json": {
+   "/properties/check_runs/items/properties/id/maximum": "integer",
+   "/properties/check_runs/maxItems": "answer",
+   "/properties/statuses/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-comments.response.json": {
    "/properties/comments/items/properties/id/maximum": "integer",

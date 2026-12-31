@@ -10,11 +10,11 @@ import { errorOf, HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { SUBSCRIPTIONS } from '../../../src/core/subscriptions/kinds';
 import {
   accessPage,
   askedAccess,
   automaticModels,
-  CLAUDE_CODE,
   combinationBody,
   combinationKey,
   combinationOf,
@@ -267,9 +267,36 @@ describe('the pinned combination of a task', () => {
     expect(terminalTab(pinned)).toBe(full);
   });
 
-  it('takes a task without a combination as one of the first program', () => {
-    expect(programOf(row(undefined))).toBe(CLAUDE_CODE);
-    expect(terminalTab(row(undefined))).toBe(true);
+  it('reads the program the hub names for every task, also for one without a combination', () => {
+    const named = (program: unknown) => ({ agent_program: program }) as unknown as TaskRow;
+    for (const { program } of SUBSCRIPTIONS) {
+      expect(programOf(named(program))).toBe(program);
+      expect(terminalTab(named(program))).toBe(true);
+    }
+    expect(programOf(named(AGY.agent_program))).toBe(AGY.agent_program);
+    expect(terminalTab(named(AGY.agent_program))).toBe(false);
+    // the answer of the contract: a task without a combination that names its program
+    const answer = contract('fixtures/api/task-get.response/valid/agent-program.json') as { task: TaskRow };
+    expect(taskCombination(answer.task)).toBeNull();
+    expect(programOf(answer.task)).toBe(answer.task.agent_program);
+  });
+
+  it('assumes no program for a row of an older hub that names none', () => {
+    for (const unnamed of [row(undefined), { agent_program: '' }, { agent_program: 7 }, { agent_program: null }]) {
+      expect(programOf(unnamed as unknown as TaskRow)).toBeNull();
+      // no registered program is singled out: the tab every one of them has stays
+      expect(terminalTab(unnamed as unknown as TaskRow)).toBe(true);
+    }
+    // an older hub still names the program of a pinned task in its combination
+    expect(programOf(row({ ...AGY, model_id: null }))).toBe(AGY.agent_program);
+    expect(terminalTab(row({ ...AGY, model_id: null }))).toBe(false);
+  });
+
+  it('gives the shared task row of the tests the program as the hub names it', () => {
+    const t = { org: 'o', wg: 'w', me: { id: 'u' } } as unknown as Parameters<typeof taskRow>[0];
+    expect(programOf(taskRow(t) as unknown as TaskRow)).toBe(SUBSCRIPTIONS[0].program);
+    const pinned = taskRow(t, { combination: { ...CODEX, model_id: null } });
+    expect(programOf(pinned as unknown as TaskRow)).toBe(CODEX.agent_program);
   });
 
   it('asks for the access of the pin, without one for what the settings prefer', () => {

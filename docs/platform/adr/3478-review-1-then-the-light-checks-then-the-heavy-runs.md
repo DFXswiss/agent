@@ -37,7 +37,8 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
 1. The order is Review 1, light checks, heavy runs, for every pull request of every repository that works by these rules.
    Its text stands in the topic `run-order` of the session rules alone; every other text links to it.
    It is a topic of its own because every session reads it, also one that runs no tests and so does not get the topic `tests`.
-2. A heavy run is what that topic calls one: a run of the list of test runs, however it is started, `due-tests.yml`, a heavy suite and a heavy check of `.agent/ci.json`.
+2. A heavy run is what that topic calls one: a run of the list of test runs, however it is started, a heavy suite and a heavy check of `.agent/ci.json`.
+   No workflow runs one any more ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md)).
 3. A red, cancelled, missing or still running light check holds every heavy run, without an exception.
    So no light check of a pull request asks for the row of a heavy run.
    The whole chain is: Review 1, light checks fully green, heavy runs, their rows, the check of the rows.

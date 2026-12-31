@@ -380,6 +380,18 @@ def store_user(pg_dir: Path) -> Iterator[None]:
         os.close(descriptor)
 
 
+def store_used(pg_dir: Path) -> bool:
+    """Whether another process uses the cluster now or a daemon starts it (the lock alone, tried without waiting)."""
+    descriptor = _open_lock(pg_dir)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(descriptor)
+    return False
+
+
 @contextlib.contextmanager
 def store_owner(pg_dir: Path, waiting: Callable[[], object] | None = None) -> Iterator[Callable[[], None]]:
     """The daemon's hold (module docstring): the lock alone while the block restarts and starts the cluster - after the

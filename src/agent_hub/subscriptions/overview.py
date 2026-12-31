@@ -11,7 +11,8 @@ switch "Fable" off (`general` of the summary), over every provider:
   those of the tasks in the workgroups the person reads that it still holds. The deciding shares are the kept figures
   (`hub.urgency_figure`) of the person's organizations: the one of every program alike (KONZEPT E-100), and that with
   the switch "Fable" on only while such a task is held by it, for a task of an admin's private organization the figure
-  of the organization that judges it (ADR-1907, `_judge`). `lowest_free_percent` is the lowest of them. Without a
+  of the organization that judges it (ADR-1907, `_judge`). The figure of such a private organization itself decides only
+  where a subscription is released for it (`_elsewhere`). `lowest_free_percent` is the lowest of them. Without a
   fresh figure the rule holds nothing (`agent_hub.urgency.rule`, fail open), so none is below a threshold then.
   `low_runs_again_at` is when all of them are at the threshold of `low` again if nothing more is used, null while none
   is below it and when one of them does not get there within the preview;
@@ -48,7 +49,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, URGENCY_QUOT
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs, platform_state
 from agent_hub.subscriptions import hours, summary, usagedays
-from agent_hub.subscriptions.shared import admin_orgs_by, released_in, walk_kinds
+from agent_hub.subscriptions.shared import KINDS, admin_orgs_by, released_in, walk_kinds
 from agent_hub.urgency import rule, store
 
 Connection = psycopg.Connection[Any]
@@ -178,6 +179,21 @@ def _fable(connection: Connection, held: Sequence[Sequence[Any]], shared: Shared
     return found
 
 
+def _elsewhere(connection: Connection, figures: Sequence[Sequence[Any]], shared: Shared) -> set[tuple[UUID, str]]:
+    """The organizations and variants of `figures` (`FIGURES`) whose figure judges no session: those of an admin's
+    private organization without a subscription of that program released for it itself. Its sessions then run on the
+    subscriptions of the organizations it is served for and are judged by their figures
+    (`agent_hub.models.access.figure_org`, ADR-1907)."""
+    asked = {(org, str(variant)) for org, variant, _free in figures if variant != rule.FABLE}
+    private = admin_orgs_by(connection, sorted({str(org) for org, _variant in asked}), on=shared.admin)
+    own = {
+        (UUID(org), release.family() or rule.GENERAL)
+        for org in private
+        for release in released_in(connection, [org], shared.platform, kinds=KINDS)
+    }
+    return {(org, variant) for org, variant in asked if str(org) in private} - own
+
+
 def urgency(connection: Connection, user: UUID, orgs: Sequence[UUID], shared: Shared) -> Urgency:
     """The urgencies paused for the person (module docstring); none while the switch of the rule is off. The workgroups
     are read only for the organizations with an open hold, as `store.summary_holds` reads them."""
@@ -192,8 +208,11 @@ def urgency(connection: Connection, user: UUID, orgs: Sequence[UUID], shared: Sh
     fable = _fable(connection, held, shared)
     urgencies = {row[2] for row in held}
     figures = connection.execute(FIGURES, {"orgs": list(orgs), "fresh": shared.now - rule.STALE}).fetchall()
+    elsewhere = _elsewhere(connection, figures, shared)
     deciding = [
-        (org, str(variant), float(free)) for org, variant, free in figures if variant != rule.FABLE or org in fable
+        (org, str(variant), float(free))
+        for org, variant, free in figures
+        if (org in fable if variant == rule.FABLE else (org, str(variant)) not in elsewhere)
     ]
     if not deciding:
         return Urgency(tuple(name for name in rule.THRESHOLDS if name in urgencies))

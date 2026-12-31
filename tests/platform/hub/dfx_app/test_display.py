@@ -308,6 +308,37 @@ def test_the_rules_of_ready_and_the_merge_count_no_display(conclusion: str | Non
     assert not checks.only_hub_statuses_open([real], [])
 
 
+@pytest.mark.parametrize(
+    ("app", "suite", "own"),
+    [
+        (APP, None, True),
+        (APP, APP, True),
+        ({"id": 777, "slug": "dfx-agent"}, None, False),
+        ({"id": 6080269, "slug": "other-ci"}, None, False),
+        (APP, ACTIONS, False),
+        (ACTIONS, None, False),
+        ({}, None, False),
+        (None, APP, False),
+    ],
+)
+def test_only_a_heavy_run_of_the_controller_s_own_app_is_left_out(
+    app: Run | None, suite: Run | None, own: bool
+) -> None:
+    """ADR-4552, with `reports` `both` or `check_runs`: a red run of the controller for a heavy check is no check of the
+    head; the same name from another App, or from none, is, and so is the controller's other check."""
+    heavy = frozenset({"agent/coverage"})
+
+    def listed(name: str) -> Run:
+        run = {**run_(name, "failure"), "app": app, "check_suite": {"id": 5, "app": suite}}
+        return {**run, **checks.marked(run)}
+
+    red, light = listed("agent/coverage"), listed("agent/format")
+    assert checks.without_heavy_runs([red, light], heavy) == ([light] if own else [red, light])
+    assert checks.without_heavy_runs([red], frozenset()) == [red]
+    assert checks.only_hub_statuses_open([red], [], heavy) is own
+    assert not checks.only_hub_statuses_open([red, light], [], heavy)
+
+
 @pytest.mark.parametrize("conclusion", STATES)
 def test_a_display_stands_in_for_no_release_gate_and_no_required_check(conclusion: str | None) -> None:
     """Not even one called like the gate: the provider refuses such a name, and the reader does not rely on it."""

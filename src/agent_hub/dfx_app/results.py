@@ -14,12 +14,19 @@ A client that finishes what an earlier one began reads nothing (E-93): `provider
 and the pull request in the hub's own record of the pending run (`pending`), never in what its caller says, and only
 then names them here (`Seen.recovers`). It may move the branch to this commit, and change the text of this pull request
 once GitHub answered that the branch is there. Neither ID serves for anything else.
+
+That authorization (`Recovery`) serves for these two writes, once each and in this order. Every write of the client
+takes it away before anything is checked (`Seen.taken`), and it comes back only for the text and only after GitHub
+confirmed the move. So a refusal, a failure, any other write or the finished text ends it, and the provider asks the
+hub's record again before each of the two writes. A recovery also takes away what the client may write into a pull
+request it read before (`Seen.begins`), so a refused one leaves no other way to the text.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_hub.pulls.lists import specs
@@ -59,6 +66,30 @@ def _at(data: Any, *names: str) -> Any:
     return data
 
 
+@dataclass(frozen=True)
+class Recovery:
+    """The authorization to finish one pending refresh (module docstring): the move of the branch to `commit`, then,
+    once it `moved`, the text of the pull request `number`."""
+
+    commit: str
+    number: int
+    moved: bool = False
+
+    def fits(self, method: str, rest: str, body: Any) -> bool:
+        """Whether this is the one write the authorization is for now."""
+        if method != "PATCH" or not isinstance(body, dict):
+            return False
+        if self.moved:
+            return rest == f"pulls/{self.number}" and set(body) == {"title", "body"} and _text(body)
+        own = set(body) == {"sha", "force"} and _sha(body["sha"]) and body["sha"] == self.commit
+        return rest == f"git/{_REF}" and own and body["force"] is False
+
+    def after(self, status: int, data: Any) -> Recovery | None:
+        """What is left once GitHub answered that write: the text after a confirmed move, else nothing."""
+        there = not self.moved and status == 200 and _at(data, "object", "sha") == self.commit
+        return replace(self, moved=True) if there else None
+
+
 class Seen:
     """What GitHub answered one client of the operation, and the writes it may send after that."""
 
@@ -68,21 +99,29 @@ class Seen:
         self._trees: set[str] = set()
         self._commits: set[str] = set()
         self._pulls: set[int] = set()
-        self._pending: tuple[str, int] | None = None
+        self._recovery: Recovery | None = None
 
-    def recovers(self, commit: str, number: int) -> None:
-        """Take the commit and the pull request of the pending run, once the provider found them in the hub's record
-        (module docstring); nobody but `provider.ScopedClient.recover` calls it."""
-        self._pending = (commit, number)
+    def begins(self) -> None:
+        """A recovery begins, whatever becomes of it: an earlier one ends, and so does the permission to change the text
+        of a pull request the client read before."""
+        self._recovery = None
+        self._pulls.clear()
+
+    def recovers(self, recovery: Recovery | None) -> None:
+        """Take the authorization to finish a refresh, once the provider found it pending in the hub's record (module
+        docstring); nobody but `provider.ScopedClient` calls it."""
+        self._recovery = recovery
+
+    def taken(self) -> Recovery | None:
+        """The authorization to finish a refresh, which the client no longer has from here on."""
+        recovery, self._recovery = self._recovery, None
+        return recovery
 
     def took(self, method: str, rest: str, status: int, data: Any) -> None:
         """Keep the IDs of an answer (module docstring)."""
         sha, verified = _at(data, "sha"), _at(data, "verification", "verified") is True
         if (method, status) == ("GET", 200):
             self._read(rest, data)
-        elif (method, status, rest) == ("PATCH", 200, f"git/{_REF}") and self._pending is not None:
-            if _at(data, "object", "sha") == self._pending[0]:
-                self._pulls.add(self._pending[1])
         elif (method, status, rest) == ("POST", 201, "git/trees") and _sha(sha):
             self._trees.add(sha)
         elif (method, status, rest) == ("POST", 201, "git/commits") and _sha(sha) and verified:
@@ -116,8 +155,7 @@ class Seen:
         return _sha(sha) and sha in self._commits
 
     def _moved(self, body: dict[str, Any]) -> bool:
-        pending = _sha(body["sha"]) and self._pending is not None and body["sha"] == self._pending[0]
-        return (pending or self.made(body["sha"])) and body["force"] is False
+        return self.made(body["sha"]) and body["force"] is False
 
     def allowed(self, method: str, rest: str, body: Any) -> bool:
         """Whether the operation may send `body` to `rest`, a path of `WRITES` below the repository: exactly these

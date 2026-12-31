@@ -27,7 +27,10 @@ another App has no workflow, as the pull reader keeps it too. A run that does no
 (`agent_hub.dfx_app.display.unproven`: its App contradicts itself or names no ID) neither supersedes another nor is
 superseded (`derive.apart`), so its success hides no other App's failure. The hub's own statuses
 (`derive.HUB_STATUSES`) are in the list of the statuses and never count, as the pull reader leaves them out
-(`derive.counts_as_check`, ADR-2915). A check run of the hub's App that only shows a run (`agent_hub.dfx_app.display`,
+(`derive.counts_as_check`, ADR-2915). The status a heavy check of an earlier CI controller left
+(`agent_hub.pulls.leftovers`, ADR-4552) does count here: the mirror keeps heads, not the base's definition. On such a
+head its counts differ from the stored ones, so whoever compares the two asks GitHub instead, as after any difference.
+A check run of the hub's App that only shows a run (`agent_hub.dfx_app.display`,
 ADR-3794) is in the list of the runs, once per name at its newest, and never counts either: not in the state, the
 counts, the times or the reasons. A run's result is its conclusion and none before it completed, a status's its state
 and none while `pending`. The state is `success`, `failure` or `pending` only while the facts are current, and `unknown`

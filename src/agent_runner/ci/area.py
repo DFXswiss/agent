@@ -22,6 +22,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `retry` | `org`? | `retry`: the hub's schedule (`ci_retry` of the device state) or None; `org`: the named one |
 | `starts` | - | `starts`: the hub's open starts of checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended it once; `automatic` |
+| `reports` | `repo`, `sha` | what the hub holds of the controller's own check runs and statuses there (`ci.reports`) |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
   from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
@@ -185,6 +186,7 @@ from psycopg.rows import dict_row
 from agent_runner import bulkio, vm_size
 from agent_runner.admission import CI, REASONS
 from agent_runner.ci import keep as ci_keep
+from agent_runner.ci import reports as ci_reports
 from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
@@ -723,6 +725,9 @@ class Area:
     starts: Any = None
     """The hub's starts of checks (`agent_runner.ci.starts.HubStarts`); None while the device is not enrolled
     (`starts` and `start_end` are `unknown_op`)."""
+    reports: Any = None
+    """The hub's record of the controller's own reports (`agent_runner.ci.reports.HubReports`); None while the device is
+    not enrolled (`reports` is `unknown_op`)."""
     keep: runkeep.Folder | None = None
     """Where the area keeps its checks over a restart of the runner (`ci.keep`, `take_up`); None: a restart ends them
     (the areas of the central builds and the measuring runs)."""
@@ -757,6 +762,7 @@ class Area:
             "retry": self.retry,
             "starts": self.hub_starts,
             "start_end": self.start_end,
+            "reports": self.hub_reports,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -794,6 +800,18 @@ class Area:
             raise LinkRefused("request_invalid")
         state, automatic = await self.starts.end(ident, str(outcome), None if reason is None else str(reason))
         return {"state": state, "automatic": automatic}
+
+    async def hub_reports(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """What the controller reported on the commit `sha` of `repo`, as the hub holds it (`ci.reports.HubReports`), so
+        the controller never reads GitHub for it (KONZEPT E-93); `unknown_op` while the device is not enrolled,
+        `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
+        if self.reports is None:
+            raise LinkRefused("unknown_op")
+        repo, sha = repo_name(body.get("repo")), body.get("sha")
+        if repo is None or not isinstance(sha, str) or ci_reports.SHA.fullmatch(sha) is None:
+            raise LinkRefused("request_invalid")
+        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha)
+        return found
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub

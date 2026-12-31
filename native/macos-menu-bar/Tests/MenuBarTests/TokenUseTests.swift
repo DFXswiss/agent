@@ -176,8 +176,11 @@ final class TokenUseTests: XCTestCase {
         XCTAssertEqual(model(Reading(), Reading()).line, "Loading…")
         XCTAssertNil(model(Reading(), Reading()).note)
         XCTAssertEqual(model(Reading(), Reading(failed: true)).line, unknown)
+        let missing = "The token use per hour is not known right now."
+        XCTAssertEqual(model(Reading(), Reading(failed: true)).note, missing)
         let older = model(reading(at: now), Reading(value: Summary(free: 40), fetchedAt: now))
         XCTAssertEqual(older.line, unknown, "the hours alone are no reason to add them up")
+        XCTAssertEqual(older.note, missing, "a chart that is left out leaves a sentence")
         XCTAssertTrue(older.hours.isEmpty)
         XCTAssertEqual(older.dateLabels(width: 759), [])
 

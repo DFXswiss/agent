@@ -596,8 +596,13 @@ def test_a_vm_its_target_reported_stopped_is_stopped_here_too(world: World) -> N
         where = f"the work VM {ID} on the device {vm.remote_target}"
         assert vm.remote_target is not None
         assert caught.value.message == manager_module.VOLUME_UNANSWERED.format(where=where)
-        [line] = [entry for entry in world.logs if "volume_failed" in entry]
-        assert f"workvm_id={ID} placement={PLACEMENT} device={vm.remote_target} code=" in line
+        vms.volumes.opened.discard(ID)
+        with pytest.raises(CallFailed) as unread:  # its status says the same, not that the job list was not read
+            await vms.call(None, session(), "workvm_status", {})
+        assert (unread.value.error, unread.value.message) == ("unavailable", caught.value.message)
+        lines = [entry for entry in world.logs if "volume_failed" in entry]
+        assert len(lines) == 2
+        assert all(f"workvm_id={ID} placement={PLACEMENT} device={vm.remote_target} code=" in line for line in lines)
         assert (rows(world), list(vms.runs)) == ([("running", None, PLACEMENT, True)], [job])
         assert await placed.settle(vms) == []
         assert (rows(world), hub.told, placed.over) == ([KEPT], ["stop"], {})

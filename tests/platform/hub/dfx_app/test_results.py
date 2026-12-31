@@ -168,7 +168,10 @@ def test_without_the_branch_the_commit_follows_develop_alone(key: rsa.RSAPrivate
     assert github.requests() == []
 
 
-RECORDED = (TENANT, "DFXswiss/agent", ENTERED, 7)
+RECORDED = (TENANT, "dfxswiss/agent", ENTERED, 7)
+"""What a provider asks for, with the repository of its token's key."""
+MOVED = {"sha": ENTERED, "force": False}
+TEXT = {"title": "a", "body": "b"}
 
 
 def recorded(*asked: Any) -> bool:
@@ -235,10 +238,11 @@ def test_a_refresh_the_hub_did_not_record_is_refused(
 
 
 def test_the_hub_records_only_a_verified_commit_the_client_made(key: rsa.RSAPrivateKey) -> None:
-    """So what `recover` finds in the record holds the two lists alone and is signed."""
+    """So what `recover` finds in the record holds the two lists alone and is signed. The hub gets the commit from the
+    client that checked it."""
     kept: list[str] = []
     _github, client = client_of(key)
-    client.record(ENTERED, lambda: kept.append(ENTERED))
+    client.record(ENTERED, kept.append)
     _github, unverified = client_of(key, verified=False)
     for refusing, commit in (
         (client, OTHER),  # no commit of this client
@@ -248,7 +252,7 @@ def test_the_hub_records_only_a_verified_commit_the_client_made(key: rsa.RSAPriv
         (fresh(key, GitHub(), operation="pull.text"), ENTERED),
     ):
         with pytest.raises(DfxAppError) as raised:
-            refusing.record(commit, lambda: kept.append("refused"))
+            refusing.record(commit, kept.append)
         assert raised.value.code == "commit_unverified"
     assert kept == [ENTERED]
 
@@ -290,6 +294,151 @@ def test_no_text_is_sent_before_github_has_the_kept_commit_or_for_another_pull_r
     with pytest.raises(DfxAppError) as raised:
         client.request("PATCH", f"/repos/DFXswiss/agent/pulls/{number}", json={"title": "a", "body": "b"})
     assert (raised.value.code, len(github.requests())) == ("body_refused", 1)
+
+
+class Runs:
+    """The hub's record while other passes change it: the commit that is pending for pull request 7, if any."""
+
+    def __init__(self, commit: str | None = ENTERED) -> None:
+        self.commit = commit
+
+    def __call__(self, org: str, repo: str, commit: str, number: int) -> bool:
+        return (org, repo, commit, number) == (TENANT, "dfxswiss/agent", self.commit, 7)
+
+
+def writes(client: Any, rest: str, body: Any) -> str:
+    """The code of a refused write of the client, empty for one that was sent."""
+    try:
+        client.request("PATCH", f"/repos/DFXswiss/agent/{rest}", json=body)
+    except DfxAppError as error:
+        return error.code
+    return ""
+
+
+def taking(status: int = 200) -> GitHub:
+    """A GitHub that moves the branch to the recorded commit, or answers this status."""
+    return GitHub(answers={("PATCH", f"/repos/DFXswiss/agent/{REF}"): (status, {"object": {"sha": ENTERED}}, {})})
+
+
+def test_a_recovery_authorizes_each_of_its_two_writes_once(key: rsa.RSAPrivateKey) -> None:
+    """Although the record still names the refresh, as until the hub kept that its text is there."""
+    github = taking()
+    client = fresh(key, github, Runs())
+    client.recover(ENTERED, 7)
+    assert [writes(client, REF, MOVED), writes(client, "pulls/7", TEXT)] == ["", ""]
+    assert [writes(client, "pulls/7", TEXT), writes(client, REF, MOVED)] == ["body_refused"] * 2
+    client.recover(ENTERED, 7)
+    assert [writes(client, REF, MOVED), writes(client, REF, MOVED)] == ["", "body_refused"]
+    assert writes(client, "pulls/7", TEXT) == "body_refused"  # the refused write ended it
+    assert len(github.requests()) == 3
+
+
+@pytest.mark.parametrize("now", [None, OTHER])
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_refresh_that_is_not_pending_any_more_gets_no_further_write(
+    key: rsa.RSAPrivateKey, moved: bool, now: str | None
+) -> None:
+    """Finished, closed, pointed at another branch or too old by now (`None`), or superseded by a newer commit, before
+    either write; and the client that was refused sends nothing once the record names it again."""
+    github, runs = taking(), Runs()
+    client = fresh(key, github, runs)
+    client.recover(ENTERED, 7)
+    if moved:
+        assert writes(client, REF, MOVED) == ""
+    runs.commit = now
+    step, body = ("pulls/7", TEXT) if moved else (REF, MOVED)
+    assert writes(client, step, body) == "recovery_refused"
+    runs.commit = ENTERED
+    assert [writes(client, REF, MOVED), writes(client, "pulls/7", TEXT)] == ["body_refused"] * 2
+    assert len(github.requests()) == moved
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_refused_recovery_ends_the_one_before_it(key: rsa.RSAPrivateKey, moved: bool) -> None:
+    github = taking()
+    client = fresh(key, github, Runs())
+    client.recover(ENTERED, 7)
+    if moved:
+        assert writes(client, REF, MOVED) == ""
+    with pytest.raises(DfxAppError) as raised:
+        client.recover(OTHER, 7)
+    assert raised.value.code == "recovery_refused"
+    assert [writes(client, REF, MOVED), writes(client, "pulls/7", TEXT)] == ["body_refused"] * 2
+    assert len(github.requests()) == moved
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_a_recovery_ends_the_permission_a_read_of_the_pull_request_gave(key: rsa.RSAPrivateKey, pending: bool) -> None:
+    """Refused or not: the client read the open pull request 7 before, and still writes its text only as a recovery."""
+    github = taking()
+    github.answers["GET", "/repos/DFXswiss/agent/pulls"] = (200, [pull(7)], {})
+    client = fresh(key, github, Runs(ENTERED if pending else OTHER))
+    client.request("GET", "/repos/DFXswiss/agent/pulls")
+    assert writes(client, "pulls/7", TEXT) == ""
+    if pending:
+        client.recover(ENTERED, 7)
+    else:
+        with pytest.raises(DfxAppError) as raised:
+            client.recover(ENTERED, 7)
+        assert raised.value.code == "recovery_refused"
+    assert [writes(client, "pulls/7", TEXT), writes(client, "pulls/7", TEXT)] == ["body_refused"] * 2
+    assert len(github.requests()) == 2
+
+
+def test_a_write_github_refused_ends_the_recovery(key: rsa.RSAPrivateKey) -> None:
+    github = taking(502)
+    client = fresh(key, github, Runs())
+    client.recover(ENTERED, 7)
+    assert writes(client, REF, MOVED) == ""
+    assert [writes(client, "pulls/7", TEXT), writes(client, REF, MOVED)] == ["body_refused"] * 2
+    assert len(github.requests()) == 1
+
+
+def test_an_older_pass_writes_no_text_after_a_newer_one(key: rsa.RSAPrivateKey) -> None:
+    github, runs = taking(), Runs()
+    older = fresh(key, github, runs)
+    older.recover(ENTERED, 7)
+    assert writes(older, REF, MOVED) == ""
+    runs.commit = OTHER  # the newer pass kept its commit
+    github.answers["PATCH", f"/repos/DFXswiss/agent/{REF}"] = (200, {"object": {"sha": OTHER}}, {})
+    newer = fresh(key, github, runs)
+    newer.recover(OTHER, 7)
+    said = {**TEXT, "body": "newer"}
+    assert [writes(newer, REF, {**MOVED, "sha": OTHER}), writes(newer, "pulls/7", said)] == ["", ""]
+    assert writes(older, "pulls/7", TEXT) == "recovery_refused"
+    assert github.requests()[-1].body == said
+
+
+@pytest.mark.parametrize("step", ["recover", "move", "text"])
+def test_a_recovery_is_bound_to_the_repository_of_the_token(key: rsa.RSAPrivateKey, step: str) -> None:
+    """`repo` of a client can be changed after it was made; the key of its token cannot. The record here names the
+    refresh in either repository."""
+    asked: list[str] = []
+
+    def pending(_org: str, repo: str, _commit: str, _number: int) -> bool:
+        asked.append(repo)
+        return True
+
+    github = taking()
+    client = fresh(key, github, pending)
+    if step != "recover":
+        client.recover(ENTERED, 7)
+    if step == "text":
+        assert writes(client, REF, MOVED) == ""
+    sent = len(github.requests())
+    client.repo = "DFXswiss/app"
+    rest, body = (REF, MOVED) if step == "move" else ("pulls/7", TEXT)
+
+    def go() -> None:
+        if step == "recover":
+            client.recover(ENTERED, 7)
+        else:
+            client.request("PATCH", f"/repos/DFXswiss/app/{rest}", json=body)
+
+    with pytest.raises(DfxAppError) as raised:
+        go()
+    assert (raised.value.code, len(github.requests())) == ("recovery_refused", sent)
+    assert set(asked) <= {"dfxswiss/agent"}
 
 
 def test_a_new_client_knows_no_id_of_another_one(key: rsa.RSAPrivateKey) -> None:

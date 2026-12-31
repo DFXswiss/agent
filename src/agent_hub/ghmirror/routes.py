@@ -37,6 +37,11 @@ malformed owner, name or number names nothing (`404 not_found`), a missing or ma
 without `right_age` the answer is `access`. Each
 statement stands alone without a transaction (ADR-1191): the device's view, `sessionread.GATE`, the pull request and,
 for a list, its page. Every answer with `kept` false carries its `reason`, and the device reads GitHub as before.
+
+The read of a device's CI controller (ADR-4550, `agent_hub.ghmirror.cireports`), right `device:wg` as well:
+`GET /v1/device/github-mirror/{owner}/{name}/ci-reports?head_sha=<sha>` answers what the App reported on the commit, in
+two statements: the device's view and `cireports.READ`. It names no session, since the controller works for none, and
+it carries no text of GitHub. A controller without an answer waits; it never reads GitHub instead.
 """
 
 from __future__ import annotations
@@ -55,7 +60,7 @@ from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import GITHUB_OWNER_MAP
-from agent_hub.ghmirror import ci, owners, sessionchecks, sessionlist, sessionread
+from agent_hub.ghmirror import ci, cireports, owners, sessionchecks, sessionlist, sessionread
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -364,6 +369,22 @@ async def get_mirror_checks(
 ) -> dict[str, Any]:
     of = (_repo(owner, name), Query(session, operation, through, right_age))
     return await _commit_read(context, principal, of, (ref, number), runs=False)
+
+
+@router.get(MIRROR + "/ci-reports", auth="device", right="device:wg", read_resource="device.github_mirror_ci_reports")
+async def get_mirror_ci_reports(
+    context: Context, principal: ActiveDevice, owner: str, name: str, *, head_sha: str | None = None
+) -> dict[str, Any]:
+    repo, enabled = _repo(owner, name), ci.enabled_in(context.config.features)
+    if head_sha is None or cireports.SHA_RE.fullmatch(head_sha) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/head_sha"]})
+    sha = head_sha
+
+    def work(connection: Any, asking: sessionread.Asking) -> dict[str, Any]:
+        orgs = sorted({org for org, _wg in asking.view.assigned()})
+        return cireports.answer(connection, repo, sha, orgs, asking.now, enabled=enabled)
+
+    return await _behind_the_gate(context, principal, work)
 
 
 @router.get(

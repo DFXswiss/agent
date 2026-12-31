@@ -63,7 +63,7 @@ function Countdown({ item }: ChatItemProps) {
   if (task === null || session === null) return null;
   const { row } = session;
   const code = programOf(task);
-  const logo = logoOf(code);
+  const logo = code === null ? null : logoOf(code);
   const model = [
     row.model_id == null ? null : labelledModel(row.model_id, row.model_label),
     row.model_access != null && ACCESS.has(row.model_access) ? t(`notifications.access.${row.model_access}`) : null,
