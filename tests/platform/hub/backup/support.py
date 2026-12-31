@@ -1212,6 +1212,13 @@ class Estate:
                 (wg, org, writer.id, now),
             ),
             (
+                # an answered question for figures (migration 20261231080000_coordinator_figures)
+                "INSERT INTO hub.coordinator_figures (id, org_id, wg_id, question, tasks, since, until, asked_by,"
+                " asked_at, state, attempts, computed_at, figures) VALUES (%s, %s, %s, repeat('a', 64),"
+                " ARRAY[%s::uuid], %s, %s, %s, %s, 'computed', 1, %s, '{\"items_left_out\": 0}')",
+                (new_id(), org, wg, new_id(), now - timedelta(days=1), now, writer.id, now, now),
+            ),
+            (
                 # an ended merge order of a person of the workgroup, every column filled (ADR-1433, migration
                 # 20261216200512_auto_merge_orders)
                 "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at,"

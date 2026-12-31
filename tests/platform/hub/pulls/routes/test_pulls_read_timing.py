@@ -85,18 +85,18 @@ SELECT {V7}, %(org)s, r.id, md5(r.id::text || '-' || n) || substr(md5(n::text), 
   'completed', 'success', 100 + k, %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n CROSS JOIN generate_series(1, {OLD_CHECKS}) k
 WHERE r.org_id = %(org)s;
-INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
-  assessed_at, facts_built_at, source_changed_at)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, CASE WHEN p.merge_ready THEN 'merge' ELSE 'wait' END,
-  CASE WHEN p.merge_ready THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, 'mergepolicy/1',
-  %(now)s, %(now)s, %(now)s
-FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author, at,
   read_at)
 SELECT {V7}, %(org)s, p.repo_id, p.number, p.number * 100 + k, CASE WHEN k <= {REVIEWS} / 2 THEN 1 ELSE 2 END,
   p.head_sha, CASE WHEN k %% 2 = 1 THEN 'defects' ELSE 'no_defect' END, CASE WHEN k %% 2 = 1 THEN 2 ELSE 0 END,
   'reviewer-' || k, %(now)s - ({REVIEWS} - k) * interval '1 hour', %(now)s
 FROM hub.core_pull p CROSS JOIN generate_series(1, {REVIEWS}) k WHERE p.org_id = %(org)s;
+INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
+  assessed_at, facts_built_at, source_changed_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, CASE WHEN p.merge_ready THEN 'merge' ELSE 'wait' END,
+  CASE WHEN p.merge_ready THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, 'mergepolicy/1',
+  %(now)s, %(now)s, p.changed_at
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, ended_at)
 SELECT {V7}, t.id, t.org_id, t.wg_id, t.owner_id, 0,
   CASE WHEN s = {MAINS} AND t.state <> 'closed' THEN 'working' ELSE 'stopped' END,
@@ -237,6 +237,8 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     # the test hub has `pull_decision_read` and `e93_agent_db_authority` on: the one statement also reads the stored
     # decision by its key (501 is of the class `merge_ready`)
     assert (one["decision"]["verdict"], one["decision"]["on_head"]) == ("merge", True)
+    assert (one["merge_ready"], one["merge_hold"]) == (True, None)
+    assert summary["totals"]["merge_ready"] > 0  # each of them read its decision as well
     none = call(desk, *ROUTES["pulls without a task"], contract=True)
     assert not none["more"]
     assert {item["task"] is None for item in none["pulls"]} == {True}

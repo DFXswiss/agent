@@ -43,12 +43,13 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
+from agent_hub.automerge import check_details
 from agent_hub.automerge.conditions import (
     CHECKS,
     METHODS,
@@ -468,6 +469,8 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "merge_method": method_of,
 }
 """The state word of the fact behind a rule, kept with its outcome."""
+HOLD = "hold"
+"""The key beside the stored rules of a decision that holds its head: the condition that does (`held`)."""
 BY_OWNER = "by_owner"
 """The word kept with `not_admin` and `protected_path` of a pull request of a person whose pull requests the hub merges
 at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
@@ -1532,6 +1535,68 @@ def _keys(nodes: Sequence[Node]) -> list[str]:
 
 def build(source: Source) -> Tree:
     return Tree(source)
+
+
+def details_of(kept: Any) -> Details | None:
+    """The kept details of the checks (`agent_hub.automerge.check_details`); None for a build without them."""
+    if not isinstance(kept, dict):
+        return None
+    return Details(
+        not_started=tuple((str(name), waits is True) for name, waits in kept["not_started"]),
+        helpers=frozenset(kept["helpers"]),
+        time_limit=frozenset(kept["time_limit"]),
+        ignores=tuple((str(row), str(reason)) for row, reason in kept.get(check_details.HELD, ())),
+    )
+
+
+def _entries(nodes: Sequence[Node]) -> Iterator[Node]:
+    for node in nodes:
+        yield node
+        yield from _entries(node.children)
+
+
+def held(
+    rules: Mapping[str, Any],
+    blockers: Sequence[str],
+    *,
+    base: str,
+    now: datetime,
+    details: Details | None = None,
+    count: int | None = None,
+) -> dict[str, Any] | None:
+    """The condition that holds a head, kept with the decision under `HOLD` so that a page names it without judging
+    (`agent_hub.pulls.review_source.held_by`): the entry of the first of the decision's `blockers` in the tree of the
+    same `rules` (`stored`), its `kind` and what was `found`, in the words the tree itself shows. For the checks it is
+    what the hub holds the head for itself where there is such a reason (`Tree.ignores`), for the merge blockers their
+    `count` at the head. None without a blocker."""
+    if not blockers:
+        return None
+    code = blockers[0]
+    kind = PLACES.get(code, "assessor")
+    tree = build(
+        Source(
+            head_sha=str(rules["head"]),
+            base=base,
+            state="open",
+            mergeable=None,
+            now=now,
+            pull_read_at=now,
+            rules=rules,
+            decided_head=str(rules["head"]),
+            decision_blockers=tuple(blockers),
+            policy_current=True,
+            details=details,
+            frozen="frozen" in blockers,
+        )
+    )
+    if code == "merge_blockers":
+        node = tree.rule(code, "no_blockers", "blockers", values={"count": count or 0})
+    else:
+        open_entries = (node for node in _entries(tree.points()) if node.kind == kind and node.state not in DONE)
+        node = next(open_entries, Node(kind, UNKNOWN, "unread"))
+        if kind == "all_checks":
+            node = replace(node, found=next((own.found for own in tree.ignores()), node.found))
+    return {"kind": node.kind, "found": {"code": node.found, "values": dict(node.values)}}
 
 
 def answer(source: Source, format_time: Callable[[datetime], str]) -> dict[str, Any]:
