@@ -106,10 +106,22 @@ describe('readCiRuns', () => {
       page([{ ...good, events: [{ scope_seq: 'x' }] }]),
       page([{ ...good, events_next_before: 'x' }]),
       { ...page([good]), next_before: 'x' },
+      { ...page([good]), next_before: `${'A'.repeat(60)}=` },
+      { ...page([good]), next_before: 'A'.repeat(257) },
     ]) {
       t.client.on(ROUTE, () => bad);
       expect(await rejects(readCiRuns(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');
     }
+  });
+
+  it('goes on behind the cursor of the hub with the oldest run first', async () => {
+    const t = await world();
+    const next = 'A'.repeat(60);
+    t.client.on(ROUTE, () => page([listed(runId(8), [stored(runId(8), 20)])], next, 2));
+    const view = { sort: 'oldest', text: '', filters: {} } as const;
+    const answer = await readCiRuns(t.context, t.org, t.wg, TASK, null, view);
+    expect([answer.rows.map((row) => row.run), answer.nextBefore, answer.viewed]).toEqual([[runId(8)], next, true]);
+    expect(query(t.client.of(ROUTE)[0]!.target).get('sort')).toBe('oldest');
   });
 
   it('says of a run with more events than it reads that it is not whole', async () => {

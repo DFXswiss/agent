@@ -71,10 +71,10 @@ def market_prices(connection: Any, now: Any) -> dict[str, Any]:
 
 
 def _window(before: str | None, limit: str | None, asked: views.View = views.PLAIN) -> paging.Window | None:
-    """The page a request with a parameter asks for in the view `asked`, None without one. A `limit` longer than the largest one is
-    refused before its conversion, which does not convert a text of thousands of digits, and so is a cursor longer than
-    the contract allows before it is decoded: a deeply nested text would end the decoder with a RecursionError. The
-    cursor names a resource of the price list."""
+    """The page a request with a parameter asks for in the view `asked`, None without one. A `limit` longer than the
+    largest one is refused before its conversion, which does not convert a text of thousands of digits, and so is a
+    cursor longer than the contract allows before it is decoded: a deeply nested text would end the decoder with a
+    RecursionError. The cursor names a resource of the price list."""
     if before is None and limit is None and not asked.named:
         return None
     if limit is not None and len(limit) > len(str(paging.LIST_MAX)):

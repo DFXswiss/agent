@@ -13,8 +13,8 @@
 //   form and give the focus back to its opener.
 // - **The logs**: the newest `WORKLOGS_SHOWN` of the hub's list, live, voided and replaced alike, each as the hub holds
 //   it - a voided log is struck through and named so, a replaced one names its correction; nothing is ever removed.
-//   The start is the calm time label (relative, the exact time on demand), a state the calm state label. The row's menu (`RowMenu`) holds "Correct", which
-//   opens the form for a new log that replaces it, and - last, below a line, in red - "Void", which cannot be undone and
+//   The start is the calm time label (relative, the exact time on demand), a state the calm state label. The row's menu
+//   (`RowMenu`) holds "Correct", which opens the form for a new log that replaces it, and - last, below a line, in red - "Void", which cannot be undone and
 //   is asked in the shared confirmation dialog first (calm pages C13; own logs, another person's for an admin).
 //   The hub's answer to a log, a correction or a void is applied to the list in place (`useLogPages`): no list is read
 //   again, and a changed row keeps the focus. "Show all work logs" leads to the full list (`WorkLogsScreen.tsx`).
@@ -24,7 +24,6 @@ import { exactTime } from '../../../../core/calm/time';
 import { localTimeZone } from '../../../../core/i18n';
 import { OLDEST } from '../../../../core/lists/view';
 import { putFields } from '../../../../core/tasks/tickets';
-import { sendErrorCode } from '../../../../core/tasks/send';
 import { pageRefusal } from '../../../../core/work/transitions';
 import {
   type Adjust,

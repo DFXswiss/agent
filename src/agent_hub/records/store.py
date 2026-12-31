@@ -1671,11 +1671,11 @@ def records_of_pull(
     oldest: bool = False,
 ) -> Page:
     """A page of the records of a pull request of the organization, newest first or with `oldest` the other way round;
-    `before` is the `next` of the page before. A repository of another organization is an empty page, read by its key alone. `outside`: `repo` is the row
-    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`). `limit`: the
-    records of the page, `lists.PAGE` without it. `head`: only the records of the other heads (`EARLIER`). `total` of
-    the page counts the records of every page (`TOTAL`), at most `lists.RECORDS_TOTAL_MAX` + 1, which says "more than
-    `lists.RECORDS_TOTAL_MAX`"."""
+    `before` is the `next` of the page before. A repository of another organization is an empty page, read by its key
+    alone. `outside`: `repo` is the row of a pull request outside the core repositories (`hub.pull_record_pull`,
+    `RECORDS_OF_OUTSIDE`). `limit`: the records of the page, `lists.PAGE` without it. `head`: only the records of the
+    other heads (`EARLIER`). `total` of the page counts the records of every page (`TOTAL`), at most
+    `lists.RECORDS_TOTAL_MAX` + 1, which says "more than `lists.RECORDS_TOTAL_MAX`"."""
     if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return Page([])
     size = lists.PAGE if limit is None else limit
