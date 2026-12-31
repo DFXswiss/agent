@@ -1,5 +1,5 @@
-"""The trial's own logic, without a database and without the hub: the history and the conflicts of its stand-in of GitHub,
-the order of its driver, its figures and its limits (`scripts/coordinator_trial.py` runs the trial itself)."""
+"""The trial's own logic, without a database and without the hub: the history and the conflicts of its stand-in of
+GitHub, the order of its driver, its figures and its limits (`scripts/coordinator_trial.py` runs the trial itself)."""
 
 from __future__ import annotations
 

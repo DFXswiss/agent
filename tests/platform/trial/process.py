@@ -15,7 +15,9 @@ import copy
 import dataclasses
 import functools
 import importlib
+import io
 import logging
+import tarfile
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -49,7 +51,8 @@ from agent_hub.platform import fleet_store
 from agent_hub.prflow import live
 from agent_hub.pulls import queue as pull_queue
 from agent_hub.pulls import reader as pull_reader
-from agent_hub.pulls import told
+from agent_hub.pulls import ready as pull_ready
+from agent_hub.pulls import skips, told
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.stream import publish
@@ -124,6 +127,14 @@ class NoNetwork(AssertionError):
 
 def _refused(*_args: Any, **_options: Any) -> Any:
     raise NoNetwork("a request left the stand-in of GitHub")
+
+
+def _no_files() -> bytes:
+    """The archive `pulls.skips` reads: it looks for skipped tests only, and the trial has none."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz"):
+        pass
+    return data.getvalue()
 
 
 def _memory() -> dict[tuple[str, str], Any]:
@@ -228,6 +239,9 @@ class HubProcess:
         put(hubfacts, "_monotonic", self.clock.monotonic)
         put(told, "_monotonic", self.clock.monotonic)
         put(pull_queue.QUEUE, "_clock", self.clock.monotonic)
+        put(pull_ready, "GATHER_SECONDS", 0.0)  # a real pause, in which nothing arrives in virtual time
+        archive = httpx.MockTransport(lambda _request: httpx.Response(200, content=_no_files()))
+        put(skips, "SOURCE", [skips.Source(archive)])
         put(merging_jobs, "AppWriter", functools.partial(AppWriter, transport=self.github.transport()))
         build = functools.partial(
             shared.build,
@@ -272,6 +286,10 @@ class HubProcess:
         hubdecide.WAITING.clear()
         merging_jobs._Wired.done, merging_jobs._Wired.scope = False, None
         pull_reader._state["reader"] = None
+        lane = pull_ready._Lane
+        if lane.loop is not None:
+            lane.loop.close()
+        lane.app, lane.loop = None, None
         live.PACE[0] = live.Pace()
         github_echo.ECHO.switch(False)
         shared.configure(None)

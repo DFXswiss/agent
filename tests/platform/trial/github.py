@@ -571,7 +571,7 @@ class GitHub:
         token = request.headers.get("authorization", "").rpartition(" ")[2]
         if self.tokens.get(token, 0.0) <= self.clock.epoch():
             return httpx.Response(401, json={"message": "Bad credentials"})
-        body = json.loads(request.content) if request.content else None
+        body: Any = json.loads(request.content) if request.content else None
         asked = Asked(dict(request.url.params), body)
         if path == "/graphql":
             return httpx.Response(200, json=self._graphql(body), headers=self._rate("graphql"))
@@ -1200,7 +1200,7 @@ def _get_timeline(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked
 @route("GET", "/commits")
 def _get_commits(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
     sha = _ref(repo, asked.query.get("sha", DEFAULT))
-    listed = []
+    listed: list[dict[str, Any]] = []
     while sha is not None and len(listed) < 200:
         listed.append(_rest_commit(repo, repo.commits[sha]))
         sha = next(iter(repo.commits[sha].parents), None)
@@ -1277,7 +1277,8 @@ def _get_status(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) 
         return NOT_FOUND
     newest = repo.newest_statuses(sha)
     states = {status.state for status in newest}
-    state = "failure" if states & {"failure", "error"} else "pending" if "pending" in states or not states else "success"
+    state = "pending" if "pending" in states or not states else "success"
+    state = "failure" if states & {"failure", "error"} else state
     code, value = asked.listed([_rest_status(status) for status in newest], "statuses")
     return code, {**value, "sha": sha, "state": state}
 

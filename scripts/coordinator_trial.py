@@ -90,7 +90,7 @@ def _open(crew: Crew, process: HubProcess) -> dict[str, Any]:
     for work in crew.planned:
         if not work.open:
             continue
-        [state] = [s for s in crew.states(work.task) if s.number == work.number][:1] or [None]
+        state = next((one for one in crew.states(work.task) if one.number == work.number), None)
         pull = process.rows("SELECT row_to_json(p) FROM hub.core_pull p WHERE number = %s", work.number)
         facts = process.rows("SELECT row_to_json(f) FROM hub.core_pull_facts f WHERE number = %s", work.number)
         found[work.name] = {

@@ -20,11 +20,15 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
 from agent_hub.coordinator import machine
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.profiles.model import BUILTIN
 from agent_hub.pulls.queue import QUEUE, Key
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import uuid7
@@ -230,11 +234,11 @@ class Crew:
                 work = Work(f"t{index + 1}p{place + 1}", task.id, plan)
                 task.works.append(work)
                 self.planned.append(work)
-            self.driver.after(self.draw(task.id_key, (5, 60)), "publish", lambda task=task: self.publish(task, 0))
+            self.driver.after(self.draw(task.id_key, (5, 60)), "publish", partial(self.publish, task, 0))
         for place, device in enumerate(self.devices):
-            self.driver.every(self.times.heartbeat, "heartbeat", lambda device=device: self.heartbeat(device))
+            self.driver.every(self.times.heartbeat, "heartbeat", partial(self.heartbeat, device))
             first = 5 + place * self.times.poll / 2
-            self.driver.every(self.times.poll, "poll", lambda device=device: self.poll(device), first)
+            self.driver.every(self.times.poll, "poll", partial(self.poll, device), first)
         self.github.pushed(self.repo, DEFAULT)
 
     def _task_rows(self, task: Task) -> None:
@@ -353,7 +357,7 @@ class Crew:
                 if work.open:
                     self.note(work, "the hub started a main session")
             span = self.draw(f"{self.tasks[task].id_key}/start", self.times.start)
-            self.driver.after(span, "start", lambda one=session: self._up(one))
+            self.driver.after(span, "start", partial(self._up, session))
 
     def _up(self, session: Session) -> None:
         self.process.desk.walk(session.id, "prompt_delivering", "working", device=session.device)
@@ -403,7 +407,7 @@ class Crew:
             self.note(work, f"job {order.kind}{'' if order.reason is None else f' ({order.reason})'} delivered")
             session.open += 1
             span = self.draw(f"{work.name}/turn", self.times.turn)
-            self.driver.after(span, "turn", lambda work=work, order=order: self.act(session, work, order))
+            self.driver.after(span, "turn", partial(self.act, session, work, order))
 
     def _orders(self, task: str, covers: set[str]) -> list[tuple[int, machine.Order]]:
         return [
@@ -435,12 +439,28 @@ class Crew:
             work.busy["conflict"] += 1
             self.driver.after(span, "conflict", lambda: self.merged_base(session, work))
             return  # the main session merges the base itself: its turn goes on
-        elif order.kind in (machine.CLOSING, machine.ASK):
-            pull = self.repo.pulls[work.number]
-            if pull.draft and pull.state == "open":
-                self.github.set_draft(self.repo, pull, False, self.author)
-                self.note(work, "the session made it Ready")
+        elif order.kind == machine.CLOSING:
+            self.ready(work)
+        elif order.kind == machine.ASK:
+            self.decide(session, work, order)
         self.finished(session)
+
+    def decide(self, session: Session, work: Work, order: machine.Order) -> None:
+        """The hub stopped and leaves the next step to the session, which repeats what is missing."""
+        if order.reason == machine.NO_VERDICT:
+            self.review(session, work, order.run or 1, order)
+        elif order.reason == machine.NOT_MERGED:
+            self.ready(work)
+        else:
+            self.fix(session, work, f"ask ({order.reason})")
+
+    def ready(self, work: Work) -> None:
+        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298)."""
+        pull = self.repo.pulls[work.number]
+        clean = {one[1] for one in work.reviewed if one[2] == self.repo.head_of(pull) and one[3] == "clean"}
+        if pull.draft and clean == {1, 2}:
+            self.github.set_draft(self.repo, pull, False, self.author)
+            self.note(work, "the session made it Ready")
 
     def helper(self, parent: Session, profile: str) -> Session:
         """A session the main session starts for one job."""
@@ -450,9 +470,8 @@ class Crew:
             connection.execute(
                 "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth,"
                 " state, created_at, agent_profile) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1,"
-                " 'working', %s, jsonb_build_object('name', %s::text, 'operations', '[]'::jsonb, 'reads', 'all')"
-                " FROM hub.session WHERE id = %s",
-                (ident, now, profile, parent.id),
+                " 'working', %s, %s FROM hub.session WHERE id = %s",
+                (ident, now, Jsonb(BUILTIN[profile].as_json()), parent.id),
             )
         found = Session(ident, parent.task, parent.device, open=1)
         self._known(found)
@@ -490,9 +509,7 @@ class Crew:
             "findings": findings,
         }
         client = self.process.fleet.client(helper.device)
-        answer = self._timed(
-            "POST /v1/device/operations", lambda: client.post("/v1/device/operations", json=body)
-        )
+        answer = self._timed("POST /v1/device/operations", lambda: client.post("/v1/device/operations", json=body))
         if answer.status_code == 503 and tries < 5:
             self.driver.after(60, "review", lambda: self.verdict(helper, work, run, head, tries + 1))
             return
