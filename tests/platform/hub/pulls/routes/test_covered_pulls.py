@@ -518,7 +518,8 @@ def test_figures_another_settlement_held_are_settled_by_the_relay_s_next_pass(
     settle = nextstore.settle_between
     woken.clear()
     sent.clear()
-    for failing in (lambda _context, _orgs: 1 / 0, lambda _context, orgs: ([], list(orgs))):
+    failures: list[Any] = [lambda _context, _orgs: 1 / 0, lambda _context, orgs: ([], list(orgs))]
+    for failing in failures:
         monkeypatch.setattr(nextstore, "settle_between", failing)
         relay.run_job(context)
         assert (relay.BEHIND, woken, sent) == ({org: False}, [], [])
