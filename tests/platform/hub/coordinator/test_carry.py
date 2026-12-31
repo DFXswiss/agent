@@ -678,6 +678,12 @@ def test_a_carried_record_counts_for_the_machine_and_the_merge_obligation_withou
     assert (found[0].carry_on, found[0].carriable, found[0].comparing) == (False, frozenset(), frozenset())
     assert [review and review.carried_from for review in (found[0].review1, found[0].review2)] == [None, None]
     assert found[0].review1 is not None
+    assert found[0].review2 is not None
+    [columns] = ops.desk.rows(
+        "SELECT review1_result, review1_on_head, review2_result, review2_on_head FROM hub.core_pull WHERE repo_id = %s",
+        repo,
+    )
+    assert tuple(columns) == ("no_defect", True, "no_defect", True)  # what the obligation reads of the merged head
     _set(ops, repo, state="merged", merged_at=now - timedelta(minutes=1), read_at=now)
     assert _state(ops, task).carry == ()
     with ops.hub.pool.connection() as connection, connection.transaction():

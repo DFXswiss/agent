@@ -146,6 +146,7 @@ A Review 2 it carried counted for the coordinator and was missing for auto-merge
 - While `records_decide` is on, the reader's pass of this carry judges nothing (`carry.judge_due`), and the machine counts no judgement for an open head, also none kept before (`machine.Facts.carry_on` is false).
 - A review counts for a later head only by the record ADR-2930 writes, the same for the coordinator, the light checks, Ready, auto-merge and the merge.
 - A head that keeps the same own diff but does more than ADR-2930 allows, such as a rebase or a changed commit message, gets its reviews at once instead of after the 15 minutes.
+- Two more cases lose the carry, because ADR-2930 compares neither: a pull request into another branch than the repository's working branch, and a run whose other run has an open merge blocker in its newest record.
 - No head counts as reviewed that did not before: the rule only removes a way to carry.
 - The merge obligation of ADR-1153 needs no judgement for a record ADR-2930 wrote, because the hub's review state and the device's facts both read it as the review of the merged head.
 - A judgement kept before this amendment keeps counting for the merge obligation of the head it names (section 3), and the hub deletes none (E-66).

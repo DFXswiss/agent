@@ -10,9 +10,9 @@
   (`carry.candidates`), and always whether the light checks have a run on the head (ADR-1468). While the records decide
   they name the runs `agent_hub.pulls.review_carry` still compares instead (ADR-2930).
   While the switch `coordinator_review1_scope` is on and the reader reads the repository, they name whether an earlier
-  head has a clean Review 1, so the hub can scope Review 1 of the head (ADR-1476; also in a private repository). While the switch `coordinator_base_merge` is on, a conflicting head
-  also has the files both sides changed from its fresh facts (`basemerge.taken`, ADR-1469), or is pending until they
-  are built.
+  head has a clean Review 1, so the hub can scope Review 1 of the head (ADR-1476; also in a private repository). While
+  the switch `coordinator_base_merge` is on, a conflicting head also has the files both sides changed from its fresh
+  facts (`basemerge.taken`, ADR-1469), or is pending until they are built.
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` through the record's own writer
