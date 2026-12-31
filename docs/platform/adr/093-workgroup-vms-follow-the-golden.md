@@ -769,7 +769,9 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
    `get_subagent_result` answers `stopped` with the last result, and a later instruction is refused `not_found`.
    After a restart of the parent's runner between the end and its notice, the notice repeats the ID of the last turn's; the result reads the same.
 6. **The bound.**
-   The hold ends with the next device state after the hub's decision plus one pass of task `vm-pool` (60 s).
+   The hold ends with the next device state after the hub's decision (30 s) plus one pass of task `vm-pool` (60 s).
+   The clean-up removes the golden once two of its passes (10 min apart) found it unused.
+   A device that cannot reach the hub acts on the hub's last word: an instruction given meanwhile then fails `not_found` as in point 4.
 7. **Missing instances.**
    Task `vm-pool` compares its stopped workgroup VMs with one listing of Lima per pass and treats a missing one as the addendum HOT-38 does (`VmManager.missing_pass`).
    A listing that failed, or that names no instance of any VM or golden the store knows, deletes nothing.

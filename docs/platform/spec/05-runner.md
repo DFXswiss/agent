@@ -1539,7 +1539,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    **Bound:** the subagent holds of a resting task end in the pass (≤ 60 s)
    after its sessions rest, nested children included: a child rests the hub's decision `idle.session_s` (ADR-820) after its
    last turn and its parent the same time after its own (or at once when the parent is idle on this VM).
-   For a parent on another device the bound is the next device state after the hub's decision plus one pass (≤ 60 s).
+   For a parent on another device the bound is the next device state after the hub's decision (≤ 30 s, §2.1) plus one pass (≤ 60 s).
    The release reads the newest device state again, so a parent that resumed or an instruction listed since then keeps the child.
    An instruction that arrives after the child's end is refused `not_found`, never lost silently.
    The VM then
