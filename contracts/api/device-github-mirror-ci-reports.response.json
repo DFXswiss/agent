@@ -12,6 +12,18 @@
       "type": "boolean"
     },
     "check_runs": {
+      "$ref": "#/$defs/check_runs"
+    },
+    "statuses": {
+      "$ref": "#/$defs/statuses"
+    }
+  },
+  "required": [
+    "kept"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "check_runs": {
       "type": "array",
       "maxItems": 200,
       "items": {
@@ -77,9 +89,5 @@
         "additionalProperties": false
       }
     }
-  },
-  "required": [
-    "kept"
-  ],
-  "additionalProperties": false
+  }
 }

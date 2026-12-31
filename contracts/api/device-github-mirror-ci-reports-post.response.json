@@ -12,10 +12,10 @@
       "type": "boolean"
     },
     "check_runs": {
-      "$ref": "device-github-mirror-ci-reports.response.json#/properties/check_runs"
+      "$ref": "device-github-mirror-ci-reports.response.json#/$defs/check_runs"
     },
     "statuses": {
-      "$ref": "device-github-mirror-ci-reports.response.json#/properties/statuses"
+      "$ref": "device-github-mirror-ci-reports.response.json#/$defs/statuses"
     },
     "settled": {
       "type": "boolean"

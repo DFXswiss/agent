@@ -634,12 +634,18 @@ def test_answers_lost_in_a_row_get_one_creation_without_a_proof(tmp_path: Path) 
         scene.tick(after=LATE_S / 2)
         scene.start()
         scene.ticks(30)
-    assert (scene.created(), scene.record.decided[-1]) == (9, ("done", None))
-    assert [reason for decision, reason in scene.record.decided if decision == "create"] == ["unproven"] * 6
-    assert len(scene.record.rows) == 3  # one creation for each name, whatever it said
+        # `unit` starts again after the first of these restarts: "queued" is a report not granted before
+        assert scene.created() == 10
+    assert scene.record.decided[-1] == ("done", None)
+    assert [reason for decision, reason in scene.record.decided if decision == "create"] == ["unproven"] * 7
+    # one creation for each name, whatever it said, and each report granted once
+    ended = ("in_progress", "success")
+    assert sorted(tuple(row.unproven) for row in scene.record.rows.values()) == [ended, ended, (*ended, "queued")]
     scene.double.faults.clear()
     scene.record.current = True
     scene.ticks(2 * SETTLED_S)
+    scene.finish()
+    scene.tick()
     assert [scene.runs(name) for name in (UNIT, LINT)] == [[("success", "passed in 2m05s: 3 passed, 0 failed")]] * 2
     assert (scene.runs(ALL), scene.unsure()) == ([("success", "2 of 2 passed")], {False})
 
@@ -688,17 +694,23 @@ def test_nothing_is_created_beside_an_open_creation_without_the_word_of_the_hub(
     assert (row.attempts, row.unproven) == (3, ("queued", "in_progress"))
 
 
-def test_a_creation_nothing_settles_is_forgotten_with_its_commit(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("waits", "decided"), [(True, "wait"), (False, "stop")])
+def test_a_creation_nothing_settles_is_forgotten_with_its_commit(tmp_path: Path, waits: bool, decided: str) -> None:
+    """The commit has no pull request any more. With a run that waits (`waits`) that one is ended, and only the run of
+    the lost creation is looked for; without one the creation keeps its place until the hub's day is over."""
     scene = Scene(tmp_path)
     scene.record.current = False
-    scene.poll()
+    if waits:
+        scene.poll()
     scene.double.faults["check_runs"] = [(502, {})] * 100
-    scene.tick(poll=False)  # "running" is asked for and gets no answer, beside the run that waits
+    if not waits:
+        scene.poll()
+    scene.tick(poll=False)  # "running" is asked for and gets no answer
     scene.open = []
     for _ in range(4):
         scene.ticks(GIVEN_UP_S)
     created = scene.created()
-    assert set(scene.record.decided[-3:]) == {("stop", None)}
+    assert set(scene.record.decided[-3:]) == {(decided, None)}
     assert scene.app.runs.places != {}
     scene.tick(after=LATE_S)
     for _ in range(3):

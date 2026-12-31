@@ -7735,7 +7735,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
       The controller creates nothing either then, and may forget the creation once it no longer follows the commit.
 
     A granted `create` is answered again until the controller names one more attempt, so neither a lost answer nor a restart of the hub or the controller grants a second one.
-    `attempts` of the answer is the number the hub knows. A controller that names fewer has an older file: it gets `wait` and never a spent grant, and goes on with the hub's number.
+    `attempts` of the answer is the number the hub knows.
+    A controller that names fewer has an older file: it gets `wait` and never a spent grant, and goes on with the hub's number.
     `kept` false answers `creations` too: then the mirror cannot tell, and nothing is ever adopted or proven.
     A creation of another device of the same organization belongs to the device that asks from then on, as after a new enrollment over the same file.
     An ID of another organization or another creation is `409 id_conflict`, and nothing of that question is stored; a malformed body or an ID named twice `400 request_invalid`.

@@ -4008,9 +4008,9 @@
    "/properties/creations/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-ci-reports.response.json": {
-   "/properties/check_runs/items/properties/id/maximum": "integer",
-   "/properties/check_runs/maxItems": "answer",
-   "/properties/statuses/maxItems": "answer"
+   "/$defs/check_runs/items/properties/id/maximum": "integer",
+   "/$defs/check_runs/maxItems": "answer",
+   "/$defs/statuses/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-comments.response.json": {
    "/properties/comments/items/properties/id/maximum": "integer",

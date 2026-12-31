@@ -789,7 +789,8 @@ What to expect and to look for:
   It holds back that check and `agent/ci`; the other checks of the head are reported.
   When GitHub cannot deliver the lost delivery again, a new commit gets check runs of its own.
 - **`ci.check_run_undecided context=<name>`** in `agent-ci.log`, with **`runner.ci reports_refused code=<code>`** in the runner's log: the hub does not decide on check runs for this device, and the result went out as a status.
-  - `forbidden`: the device is assigned to no workgroup of the organization that lists the repository, or the hub does not coordinate the repository. Assign the device or list the repository.
+  - `forbidden`: the device is assigned to no workgroup of the organization that lists the repository, or the hub does not coordinate the repository.
+    Assign the device or list the repository.
   - `id_conflict`: the spool names a creation the hub knows from another organization or commit, as after a spool was copied.
   - The check runs come back by themselves once the hub decides again.
 - **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release).

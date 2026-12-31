@@ -86,7 +86,7 @@ AHEAD = 200
 SETTLED = timedelta(seconds=120)
 """How long GitHub's delivery of a creation is waited for before a record that does not name it proves anything
 (`missing`). For a device's controller it counts from when the hub first heard of that attempt, which is after it was
-sent; for the hub's own from the time in its row (`agent_hub.cicontrol.checkruns`)."""
+sent; for the hub's own from when its request had ended (`agent_hub.cicontrol.checkruns`)."""
 GIVEN_UP = timedelta(seconds=600)
 """After this a creation may be sent once more although nothing proves that it made no check run: a head without any
 report would wait for good."""
