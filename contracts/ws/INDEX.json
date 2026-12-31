@@ -89,6 +89,10 @@
         {
           "type": "merge_constraints",
           "data": "ws/sse/merge_constraints.json"
+        },
+        {
+          "type": "platform_ops_sources",
+          "data": "ws/sse/platform_ops_sources.json"
         }
       ],
       "from_client": []

@@ -91,3 +91,22 @@ The open points of part 1 map onto them as follows:
 - `tests/platform/hub/evaluation/test_decide_db.py`: the job with a real pool on the migrated schema - the stored rows, the verdict CHECK, the gate `merge_criteria`, a history version on a verdict change and none on a pass that changes only the times, and the end of the decision of a closed pull request.
 - `tests/platform/hub/evaluation/test_decide_timing.py`: every statement within 100 ms per call, on the partial indexes.
 - The table is registered in `storage/bounds.py`, `storage/history.py`, `backup/tables.py` and the schema tests; the switch in `features.json`, `features.py`, the config contract and the feature tests.
+
+## 7. Amendment (#4602): what the pages call ready to merge follows the stored decision
+
+- **The defect.**
+  The stored `merge_ready` of `hub.core_pull` ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 5) follows from the row alone: its reviews, its checks and GitHub's merge state.
+  The hub's merge knows more, for example that the aggregate status of the light checks judged an earlier definition of the checks (`aggregate_earlier`), so a page and the CLI called a pull request ready to merge that the hub held.
+- **The decision.**
+  A read answers `merge_ready`, and the class `merge_ready`, only while nothing of the stored decision holds the pull request; otherwise it answers `merge_hold`, the condition that holds it.
+  The one expression is `held_by` of `agent_hub.pulls.review_source`, which every read of a page takes, so lists, filters and counts follow the same rule.
+- **Nothing holds** a pull request when the decision is of exactly this head and this state of the row, lets it merge (`merge`, or `person` without a blocker) and rests on facts at most 600 seconds old.
+- **`merge_hold`** is the entry of the tree of the merge conditions that holds it: its `kind` and what was `found`, the words of the page of the pull request.
+  The job `evaluation.decide` stores it with the decision (`rules.hold`), named by the same tree from the decision's first blocker (`agent_hub.mergepolicy.tree.held`).
+  Without a decision of this head it says that the commit is not judged yet, with a changed row or older facts that the hub reads it again, and with a failed assessment that it failed.
+- **A person's merge is no hold:** a `person` without a blocker has every condition met and is still called ready to merge; a blocker only a person can take, such as a protected path, is named.
+- **A repository read only for the overview** has no decision and no merge by the hub, so its `merge_ready` stays that of the row.
+- **Why the stored decision:** a second derivation could disagree with the merge, and the assessment is too much work for a request; the decision is one row by its primary key, asked for only where the row says `merge_ready`.
+  The columns `merge_ready` and `class` of `hub.core_pull` stay the facts of the row: a hold ends with the age of facts and with other rows, so a stored copy of it would be wrong between two writes.
+- **The page "Pull Requests"** reads stored rows only ([KONZEPT E-101](../KONZEPT.md#e-101)): the job `coordinator.next_steps` stores the hold in `hub.core_pull_shown.merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`), and such a pull request is `waiting`.
+- **Not covered**, as in section 3: the conditions of one merge request, which only its own page shows.
