@@ -142,11 +142,15 @@ class Beside:
         """When the controller last ended a start: a list of starts read from before then is over."""
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ending: asyncio.Event | None = None
+        self.closing = False
+        """`close` was called. The thread reads it after it made `ending`, and `close` looks for `ending` after it set
+        this, so one of the two always sees the other, however early the thread is closed."""
         self.thread = threading.Thread(target=self._thread, name="ci-link", daemon=True)
 
     # -- in the main loop ------------------------------------------------------------------------------------------
 
     async def close(self) -> None:
+        self.closing = True
         if self.loop is not None and self.ending is not None:
             with contextlib.suppress(RuntimeError):  # the thread's loop ended by itself
                 self.loop.call_soon_threadsafe(self.ending.set)
@@ -201,6 +205,8 @@ class Beside:
 
     async def _run(self) -> None:
         self.loop, self.ending = asyncio.get_running_loop(), asyncio.Event()
+        if self.closing:  # closed before there was an `ending` to set: the socket is never opened
+            return
         async with self.own(self.on_main) as near:
             self.near = near
             server = await link.serve(

@@ -201,6 +201,44 @@ def test_a_socket_that_cannot_be_opened_is_told_to_the_task(path: Path) -> None:
     assert not [thread for thread in threading.enumerate() if thread.name == "ci-link"]
 
 
+def test_a_start_that_is_cancelled_before_the_thread_runs_ends_the_thread(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: `close` found nothing to end yet and waited for ever for a thread nobody ended."""
+    gate, begun = threading.Event(), list[beside.Beside]()
+    real = beside.Beside._run
+
+    async def late(self: beside.Beside) -> None:
+        begun.append(self)
+        gate.wait(10)
+        await real(self)
+
+    monkeypatch.setattr(beside.Beside, "_run", late)
+
+    async def main() -> bool:
+        starting = asyncio.create_task(
+            beside.serve(path, _no_handler, gid=None, failed=lambda _op, _e: None, own=_own())
+        )
+        while not begun:
+            await asyncio.sleep(0.01)
+        starting.cancel()
+        while not begun[0].closing:
+            await asyncio.sleep(0.01)
+        gate.set()
+        await asyncio.wait({starting}, timeout=5)
+        ended = starting.cancelled()
+        if not ended:  # so that the failure is no test that hangs
+            loop, ending = begun[0].loop, begun[0].ending
+            assert loop is not None
+            assert ending is not None
+            loop.call_soon_threadsafe(ending.set)
+        return ended
+
+    assert asyncio.run(main())
+    assert not begun[0].thread.is_alive()
+    assert not path.exists()
+
+
 class Hub:
     """The thread's hub client."""
 
