@@ -131,7 +131,7 @@ def pages_of_ten(
     timed: Callable[..., tuple[dict[str, Any], float]], pulls: list[str], findings: list[str]
 ) -> list[float]:
     """The milliseconds of the first pages of 10: the records of every head and of the earlier heads of `pulls`, the
-    busy one first, and the findings by class of each path of `findings`."""
+    busy one first, the newest and the oldest first, and the findings by class of each path of `findings`."""
     took: list[float] = []
     for pull in pulls:
         whole, ms = timed(f"{pull}/records", limit="10")
@@ -139,6 +139,11 @@ def pages_of_ten(
         assert (len(whole["records"]), len(earlier["records"])) == (10, 10)
         assert earlier["total"] == ((BUSY_HEADS - 1) * 4 if pull == pulls[0] else 10)
         took += [ms, earlier_ms]
+        for params in ({}, {"heads": "earlier"}):  # the oldest first, and the page after it
+            turned, turned_ms = timed(f"{pull}/records", limit="10", sort="oldest", **params)
+            took.append(turned_ms)
+            if turned["next"] is not None:
+                took.append(timed(f"{pull}/records", limit="10", sort="oldest", before=turned["next"], **params)[1])
     for path in findings:
         answer, ms = timed(path, limit="10", order="class")
         assert (len(answer["findings"]), answer["total"]) == (10, 50)

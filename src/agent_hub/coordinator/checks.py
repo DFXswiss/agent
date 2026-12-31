@@ -1,6 +1,8 @@
-"""The triage of the red checks of a coordinated head (ADR-1467): what the hub's build of auto-merge's facts adds for
-the pull request of a task in the working mode `coordinator` (`hubfacts.build` with `triage`), so the coordinator
-neither wakes the model for a failure that is no failure of the head nor before a red run was re-run once.
+"""The triage of the red checks of a head (ADR-1467): what the hub's build of auto-merge's facts adds for the pull
+request of a task in the working mode `coordinator` (`hubfacts.build` with `triage`), so the coordinator neither wakes
+the model for a failure that is no failure of the head nor before a red run was re-run once; and, while the switch
+`hub_pr_orchestration` is on, for every other pull request too, whose red runs the hub's planner re-runs only on it
+(`prflow.facts`).
 
 - **Kind of a failed run** (`kind_of`): the hub reads the annotations of every failed check run of the head, at most
   `READS` of them per build (`GET /repos/{repo}/check-runs/{id}/annotations`, a conditional read of the reader's App;
@@ -12,9 +14,9 @@ neither wakes the model for a failure that is no failure of the head nor before 
   "The branch moved after the gate's check (dispatched for <old>, the branch is at <head>)" without a title
   (DFXswiss/app: `.github/workflows/pr.yml`). Another failure of the gate's first step or of the hold of ADR-692 - the
   titles `ci after review 1` and `review 1`, or a text of `GATE_TEXT` under any title - is `gate`: it is never re-run.
-  Every other failed run is `plain`; a run whose annotations do not read, or one beyond `READS`, is `unread`, and so is
-  one that would be `plain` while its annotations fill the one page the hub reads (`full`): what it does not see may
-  say that the run is never to be re-run.
+  A run whose annotations do not read, one beyond `READS`, and one that somebody or a newer run cancelled
+  (`BY_SOMEBODY`) is `unread`, and so is one that would be `plain` while its annotations fill the one page the hub reads
+  (`full`): what it does not see may say that the run is never to be re-run. Every other failed run is `plain`.
 - **Red** (`red`): auto-merge's `red_checks` over the check runs and statuses of the head and of GitHub's merge commit,
   with the `stale` runs of the head left out.
 - **Checks** (`checks`): auto-merge's `checks` fact over the same lists without the `stale` runs; `build` sets it to
@@ -77,10 +79,11 @@ def failed(run: Mapping[str, Any]) -> bool:
 
 
 def kind_of(annotations: object, head: str) -> str:
-    """The kind of a failed run of `head` by its annotations (module docstring); `unread` for a list out of form."""
+    """The kind of a failed run of `head` by its annotations (module docstring); `unread` for a list out of form, and in
+    place of `plain` for a run somebody or a newer run cancelled (`BY_SOMEBODY`): no re-run undoes that."""
     if not isinstance(annotations, list):
         return UNREAD
-    kind = PLAIN
+    kind, otherwise = PLAIN, PLAIN
     for item in annotations:
         if not isinstance(item, dict):
             continue
@@ -91,7 +94,9 @@ def kind_of(annotations: object, head: str) -> str:
             return STALE
         if title in (GATE_TITLE, HOLD_TITLE) or GATE_TEXT.search(text) is not None:
             kind = GATE
-    return kind
+        if BY_SOMEBODY.search(text) is not None:
+            otherwise = UNREAD
+    return otherwise if kind == PLAIN else kind
 
 
 async def annotations_of(read: Any, repo: str, ident: int) -> object:

@@ -33,7 +33,11 @@
         "conflict_untold",
         "urgency_hold",
         "pulls_unfinished",
-        "model_refused"
+        "model_refused",
+        "wake_undelivered",
+        "wake_pending",
+        "wake_unknown",
+        "pulls_unheard"
       ]
     },
     {

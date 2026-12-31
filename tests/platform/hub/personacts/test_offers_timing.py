@@ -6,12 +6,16 @@ far above production's, now that a merged release stays live while a release tex
 - 2,000 release pull requests `staging` -> `main` of the release repository, one open, the others closed 30 days ago;
 - 10 workgroups of the organization with a live deploy target each;
 - one release request per release pull request and workgroup (20,000), all expired 30 days ago but those of two
-  numbers: one valid for another 5 hours (`HELD`, live), one expired 3 days ago (`GONE`, not live).
+  numbers: one valid for another 5 hours (`HELD`, live), one expired 3 days ago (`GONE`, not live);
+- a stored offer (`hub.release_own`) for every workgroup and each of the newer half of the numbers (10,000), all
+  without a refusal but those of `STUCK`, kept as `request_ordered` though every text of it expired 30 days ago (live
+  until the job works it out again, `offers._ORDERED_KEPT`); the older half has no answer yet.
 
-`LIVE` reads the open release and `HELD` in every workgroup and nothing else; `UNANSWERED` never reads `HELD`. The
-release requests are read per release by the index `release_request_number` (wg_id, number) or once as a hashed set,
-as the planner decides; the plan is printed. Each of `CALLS` calls of both stays below 100 ms (ADR-1191 section 1);
-the 99th percentile and the median are printed only as an aid."""
+`LIVE` reads the open release, `HELD` and `STUCK` in every workgroup and nothing else; `UNANSWERED` reads only releases
+without an answer, never `HELD`. The release requests are read per release by the index `release_request_number`
+(wg_id, number) or once as a hashed set, as the planner decides; the stored offers by their primary key; the plan is
+printed. The first call of both, before any plan or repeated call, and each of the `CALLS` calls after it stay below
+100 ms (ADR-1191 section 1); the 99th percentile and the median are printed only as an aid."""
 
 from __future__ import annotations
 
@@ -40,6 +44,8 @@ HELD = PULLS - 1
 """The merged release whose text in every workgroup is still valid: live, though GitHub's row is 30 days old."""
 GONE = PULLS - 2
 """The merged release whose texts expired 3 days ago: not live any more."""
+STUCK = PULLS - 3
+"""The merged release whose stored offer names `request_ordered` though its texts expired 30 days ago: live."""
 VOLUME = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)
 VALUES (%(repo)s, %(org)s, %(name)s, %(now)s, 'ok', 60);
@@ -64,7 +70,12 @@ SELECT {V7}, encode(sha256(convert_to(t.id::text || '-' || n, 'UTF8')), 'hex'), 
   CASE n WHEN %(held)s THEN %(now)s + interval '5 hours' WHEN %(gone)s THEN %(now)s - interval '3 days'
     ELSE %(now)s - interval '30 days' END,
   'void', 'stale', gen_random_uuid(), %(now)s - interval '31 days', %(now)s - interval '31 days'
-  FROM hub.deploy_target t, generate_series(1, %(pulls)s) n WHERE t.org_id = %(org)s
+  FROM hub.deploy_target t, generate_series(1, %(pulls)s) n WHERE t.org_id = %(org)s;
+INSERT INTO hub.release_own (wg_id, number, org_id, offer, changed_at)
+SELECT t.wg_id, n, %(org)s, jsonb_build_object('act', 'rollout', 'conditions', jsonb_build_array('merged_on_github'),
+  'refusals', jsonb_build_object('granted', CASE WHEN n = %(stuck)s THEN 'request_ordered' END),
+  'node_id', NULL, 'head', lpad(to_hex(n), 40, 'a')), %(now)s - interval '30 days'
+  FROM hub.deploy_target t, generate_series(%(pulls)s / 2 + 1, %(pulls)s) n WHERE t.org_id = %(org)s
 """
 
 
@@ -83,27 +94,34 @@ def test_the_releases_the_offers_job_reads_stay_below_100_ms_at_volume(
         "workgroups": WORKGROUPS,
         "held": HELD,
         "gone": GONE,
+        "stuck": STUCK,
     }
     for statement in VOLUME.split(";"):
         owner.execute(statement, seed)
-    quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.deploy_target", "hub.release_request")
+    quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.deploy_target", "hub.release_request", "hub.release_own")
     recent = NOW - offers.RECENT
     asked = {"base": BRANCH, "head": HEAD_BRANCH, "repo": REPO, "recent": recent, "limit": offers.RELEASES}
     statements = {"offers.LIVE": offers.LIVE, "offers.UNANSWERED": offers.UNANSWERED}
-    with writer.transaction(force_rollback=True):  # what each finds
+    first: dict[str, list[float]] = {}
+    with writer.transaction(force_rollback=True):  # what each finds, and the time of its first call with its fetch
+        started = time.perf_counter()
         live = writer.execute(offers.LIVE, asked).fetchall()
-        assert sorted({int(row[2]) for row in live}) == [HELD, PULLS]
-        assert len(live) == 2 * WORKGROUPS
+        first["offers.LIVE"] = [time.perf_counter() - started]
+        assert sorted({int(row[2]) for row in live}) == [STUCK, HELD, PULLS]
+        assert len(live) == 3 * WORKGROUPS
+        started = time.perf_counter()
         unanswered = writer.execute(offers.UNANSWERED, asked).fetchall()
+        first["offers.UNANSWERED"] = [time.perf_counter() - started]
         assert len(unanswered) == offers.RELEASES
-        assert HELD not in {int(row[2]) for row in unanswered}
+        assert {int(row[2]) for row in unanswered} <= set(range(1, PULLS // 2 + 1))  # only releases without an answer
+    print("ms first", {name: round(took * 1000, 1) for name, (took,) in first.items()})
     for name, sql in statements.items():
         nodes = _plan(writer, sql, asked)
         print("plan", name, sorted({str(node.get("Index Name")) for node in nodes if node.get("Index Name")}))
         print("scans", name, sorted({(node["Node Type"], str(node.get("Relation Name"))) for node in nodes}))
     measured: dict[str, list[float]] = {}
     for name, sql in statements.items():
-        durations = []
+        durations = list(first[name])  # the first call counts against the bound as every later one does
         for _ in range(CALLS):
             with writer.transaction(force_rollback=True):
                 started = time.perf_counter()

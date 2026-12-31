@@ -25,7 +25,8 @@ its close, and an idle session is woken by the close (`agent_runner.pings.wake`)
 already, which the pipeline answers as `duplicate`. A subagent may ask as well: the operation asks nobody.
 
 `ci.rerun` (ADR-889): the hub stored the start of the named checks when it accepted the registration
-(`ci_rerun.fields`); the result is that start, or the error the hub refused it with.
+(`ci_rerun.fields`); the result is that start, or the error the hub refused it with. `github.release_rules` (ADR-4767)
+answers the release of a rules pull request the same way (`rules_release.fields`).
 
 `pull.note` and `pull.note_list` (ADR-2925): the hub stored the note, or read the notes of the pull request, when it
 accepted the registration (`pull_note.fields`). The result is that answer; the list's with the text of each note, which
@@ -48,7 +49,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.operations import ci_rerun, pull_note
+from agent_runner.operations import ci_rerun, pull_note, rules_release
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.register import CAPTURE_ANSWER, MILESTONE_ANSWER, TODO_ANSWER
 from agent_runner.profiles import check as profile_check
@@ -155,6 +156,18 @@ async def rerun_answer(ctx: OperationContext) -> dict[str, Any]:
     return found
 
 
+async def released_rules(ctx: OperationContext) -> dict[str, Any]:
+    """`github.release_rules` (ADR-4767): the release as the hub stored it, or the operation fails with the answer's
+    error. The executor decides nothing (E-76)."""
+    found = (ctx.operation.checked or {}).get(rules_release.ANSWER)
+    if not isinstance(found, dict):
+        raise OperationFailed("upstream_error", message="The hub sent no answer for this release.")
+    error = found.get("error")
+    if isinstance(error, str):
+        raise OperationFailed(error, message=rules_release.MESSAGES.get(str(found.get("reason"))))
+    return found
+
+
 MILESTONE_MESSAGES = {
     "pr_not_linked": "The task has no link of this pull request: a session registers the pull requests it creates, a"
     " person links another one with `agent-platform pr link <owner>/<name>#<n> --task <task_id>`.",
@@ -249,6 +262,7 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.todo_drop": drop_todo,
     "task.capture": capture_answer,
     "ci.rerun": rerun_answer,
+    "github.release_rules": released_rules,
     "pull.note": note_answer,
     "pull.note_list": notes_answer,
 }

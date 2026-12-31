@@ -36,6 +36,7 @@ from tests.platform.hub.contexts.support import (
     waits,
 )
 from tests.platform.hub.kept import history
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -432,6 +433,17 @@ def test_the_list_pages_newest_first_and_filters_by_task(checkpoints: Checkpoint
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": second, "limit": "1"}))
     rest = scene.reader.browser.get(links(checkpoints), params={"task": second, "cursor": page["next_cursor"]})
     assert [item["tag"] for item in rest.json()["items"]] == [tags[1]]
+    # LISTS-VIEWS-TIMES: the links of a task in both orders, whose cursors belong to the task
+    found = both_orders(
+        scene.reader.browser,
+        links(checkpoints),
+        "items",
+        cursor="cursor",
+        following="next_cursor",
+        beside={"task": second},
+        task=first,
+    )
+    assert [item["tag"] for item in found] == [*sorted(same, reverse=True), tags[2], tags[0]]
 
 
 def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: Checkpoints) -> None:

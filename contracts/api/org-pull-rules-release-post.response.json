@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-rules-release-post.response.json",
+  "title": "POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release response",
+  "description": "Body of a successful response to POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release: the release the hub keeps for the pull request and the head it counts for; the same release again answers the kept one.",
+  "type": "object",
+  "properties": {
+    "release": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "head_sha": {
+          "$ref": "../common.json#/$defs/git_sha"
+        },
+        "released_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "number",
+        "head_sha",
+        "released_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "release"
+  ],
+  "additionalProperties": false
+}
