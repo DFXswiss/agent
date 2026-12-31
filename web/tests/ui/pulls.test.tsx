@@ -774,13 +774,14 @@ describe('row variants', () => {
   });
 
   it("names the hub's reader when it is not ok: the row is its last read (REVIEW.md E-88, ADR-1316)", async () => {
-    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
+    const refs = [1, 2, 3, 4, 5].map((number) => ({ repo: 'o/r', number }));
     const until = Date.parse('2026-11-24T15:30:00Z');
     await rows([
       [refs[0]!, ready(refs[0]!, { reader: { state: 'throttled', reset_at: '2026-11-24T15:30:00Z' } })],
       [refs[1]!, ready(refs[1]!, { reader: { state: 'throttled', reset_at: null } })],
       [refs[2]!, ready(refs[2]!, { reader: { state: 'not_configured' } })],
       [refs[3]!, ready(refs[3]!)],
+      [refs[4]!, ready(refs[4]!, { reader: { state: 'failing' } })],
     ]);
     const line = (ref: PullRef) => within(item(ref)).getByTestId('pulls.reader');
     expect(line(refs[0]!)).toHaveAttribute('data-reader', 'throttled');
@@ -794,6 +795,11 @@ describe('row variants', () => {
     expect(line(refs[2]!)).toHaveAttribute('data-reader', 'not_configured');
     expect(line(refs[2]!)).toHaveTextContent("The hub has no GitHub App to read with: this is the hub's last read.");
     expect(within(item(refs[3]!)).queryByTestId('pulls.reader')).toBeNull();
+    // the states route's reader of a repository outside the core ones (ADR-4518)
+    expect(line(refs[4]!)).toHaveAttribute('data-reader', 'failing');
+    expect(line(refs[4]!)).toHaveTextContent(
+      "The hub's newest read of this repository failed: this is the read before it, and the hub tries again by itself.",
+    );
     // the row's state is the hub's, never a device's
     expect(item(refs[3]!)).toHaveAttribute('data-source', 'hub');
   });
@@ -801,7 +807,7 @@ describe('row variants', () => {
   it("has German words for the hub's reader (ADR-1316)", () => {
     const german = pullsDe as Record<string, string>;
     const english = pullsEn as Record<string, string>;
-    for (const key of ['reader.throttled', 'reader.throttled_until', 'reader.not_configured']) {
+    for (const key of ['reader.throttled', 'reader.throttled_until', 'reader.not_configured', 'reader.failing']) {
       expect(german[key], key).toMatch(/Hub/);
       expect(german[key]).not.toBe(english[key]);
     }

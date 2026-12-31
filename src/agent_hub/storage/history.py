@@ -1435,7 +1435,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "covered_cursor": (
             "cursor",
-            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518)",
+            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518), and"
+            " what that job last worked out of the repositories outside the figures, derived from covered_repo and"
+            " core_repo, which keep their own history (20261231013000_covered_follow_up)",
         ),
         "core_pull_counted": (
             "3c",

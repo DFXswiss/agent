@@ -56,6 +56,11 @@ It is named with one of these reasons instead of being missing (`pending` in `re
 | `read_failing` | the newest read of it failed |
 | `budget_pause` | the rate limit of its installation holds the reader (section 6) |
 
+The job stores in every pass how many repositories are named this way and how many the hub cannot read, and the first of each by name with the reason, on the organization's row of `hub.covered_cursor` (`shown.keep_outside`).
+A request reads that one row by its key and counts and lists no repository itself, so what it says is at most one pass old.
+The lists hold as many names as the contracts allow, 500 unreadable and 1,000 pending ones, while the two numbers count all of them.
+GitHub's archive flag reaches the job with the list of what the installation reaches, from the one App of the platform and from the separate reader App alike, so an archived repository is `archived` with either and is never read.
+
 A stored delivery can name a repository by a name it no longer has.
 The hub therefore takes GitHub's ID of the repository from the delivery.
 A name is `retired` when its ID is reached, listed as a core repository, or delivered later under another name.
@@ -98,7 +103,14 @@ The job `pulls.covered_read` (`src/agent_hub/pulls/covered/reader.py`) compares 
 | quiet | 1,800 s | without an open pull request, or refused by GitHub |
 
 A repository is counted as current only after a reconciliation in which every open pull request was stored.
-The count stays current for twice its lane, at least 600 seconds.
+The count stays current for twice its lane, at least 600 seconds, counted from that complete reconciliation (`reconciled_at`).
+A later answer of GitHub does not renew it: neither a list that names pull requests still to store nor the read of one pull request says that the stored set is complete.
+A reconciliation that leaves new pull requests for a later pass stores that on the repository (`incomplete_since`), and the count is not current until a reconciliation stores every open one.
+The reader takes at most 30 new pull requests a pass, and only those of installations whose budget admits a read now, so a paused installation never takes the places of the others.
+
+A full read answers after it was asked, and a delivery can arrive in between.
+The read of a pull request is therefore stored only where it is not older than the stored row (`updated_at`); an older answer changes nothing and the pull request is read again.
+A pull request GitHub no longer finds is marked closed only when nothing arrived for it since the read was claimed.
 
 A failure stays where it happened:
 
@@ -109,6 +121,8 @@ A failure stays where it happened:
   It is read again after 300 seconds.
 - **A new pull request:** when its first full read fails, the hub stores what GitHub's list says of it, so the count lacks none.
   Where the list has no values the hub can store either, the repository is not current.
+- **A reopened pull request:** when the hub holds it as closed, GitHub's list names it open and its full read fails, the hub stores the list's state and values, unless the stored row is newer than the list.
+  It is open on the page with a merge state that is not current, and is read again after 300 seconds.
 - **A refusal:** when GitHub refuses the repository during any read, the repository is named as not readable.
 - **The chart:** a covered repository without a current read at the end of a slot is not counted in that slot.
   The slot stays complete with the others, and its coverage says how many repositories it counts.

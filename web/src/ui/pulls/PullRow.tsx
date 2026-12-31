@@ -147,7 +147,8 @@ function MigrationSummary({ status }: { readonly status: MigrationStatus }) {
 }
 
 /** The hub's reader of the repository when it is not `ok`, in one sentence on the row's second line (module comment):
- * `throttled` with the time GitHub's budget returns, `not_configured`; the row is the hub's last read. */
+ * `throttled` with the time GitHub's budget returns, `not_configured`, `failing` (the newest read of a repository
+ * outside the core repositories failed); the row is the hub's last read. */
 function ReaderLine({ reader }: { readonly reader: HubReader }) {
   const { t, locale } = useI18n();
   // read once: it only decides whether the time needs its date

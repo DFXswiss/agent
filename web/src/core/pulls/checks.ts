@@ -33,10 +33,14 @@ export type MigrationStatus = 'passed' | 'failed' | 'pending';
 
 /** The state of the hub's reader of a repository when it is not `ok` (`GET /v1/orgs/{org}/pulls/summary`; ADR-1137
  * section 6): `throttled` while GitHub's budget is used up, until `reset_at` (null when the hub names no time), or
- * `not_configured` without the hub's GitHub App. The row is then the hub's last read (REVIEW.md E-88: a state names the
+ * `not_configured` without the hub's GitHub App. `failing` is of the states route alone
+ * (`GET /v1/orgs/{org}/pulls/states`, ADR-4518): the newest read of a repository outside the core repositories failed
+ * for another reason than GitHub's budget. The row is then the hub's last read (REVIEW.md E-88: a state names the
  * cause of a read that did not happen; twin of `pullstate._reader_words`). */
 export type HubReader =
-  { readonly state: 'throttled'; readonly reset_at: string | null } | { readonly state: 'not_configured' };
+  | { readonly state: 'throttled'; readonly reset_at: string | null }
+  | { readonly state: 'not_configured' }
+  | { readonly state: 'failing' };
 
 /** The state of one pull request as the view shows it. */
 export interface PullState {

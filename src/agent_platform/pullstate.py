@@ -17,8 +17,9 @@ for the core repositories of its organization and keeps every pull request of th
   above, and one of a covered repository - any other repository of a GitHub owner whose webhook reaches the hub - from
   the hub's stored states (`GET /v1/orgs/{org}/pulls/states`, page by page), whose rows of covered repositories are
   `display_only`: they are shown, and no merge, CI or conflict path takes such a repository for a core one (those ask
-  `Hub` alone). `ShownStates.without_task` names the open pull requests no task is recorded for, and
-  `ShownStates.unread` the repositories the hub cannot read (GitHub refuses it, or the repository is archived), whose
+  `Hub` alone). `ShownStates.without_task` names the open pull requests no task is recorded for,
+  `ShownStates.with_task` those whose row names a task the caller reads (a list of links misses one the hub recorded
+  from the title alone), and `ShownStates.unread` the repositories the hub cannot read (GitHub refuses it, or the repository is archived), whose
   newest read failed (the reader `failing`) or that it has not read completely yet (`READ_ERROR_WORDS`). That route
   holds open pull requests alone, so an ended one of a covered repository is `no_row` unless its link has an
   `outcome`. `not_kept` is left for a repository that is neither; the hub names a covered one it cannot read, or not
@@ -418,6 +419,16 @@ class ShownStates:
             {"repo": pull["repo"], "number": number, **self._shown(org, pull["repo"], number)}
             for (_repo_name, number), pull in self.states(org).pulls.items()
             if pull["state"] == "open" and pull.get("task") is None and pull.get("task_hidden") is not True
+        ]
+
+    def with_task(self, org: str) -> list[dict[str, Any]]:
+        """The open pull requests of the core and covered repositories whose row names a task the caller reads, each
+        with that `task` (`{id, number}`) and its state. The hub records such a task also from the pull request's title
+        alone, without a link: the caller compares them with the links it lists (`pulls._without_task`)."""
+        return [
+            {"repo": pull["repo"], "number": number, "task": pull["task"], **self._shown(org, pull["repo"], number)}
+            for (_repo_name, number), pull in self.states(org).pulls.items()
+            if pull["state"] == "open" and isinstance(pull.get("task"), dict)
         ]
 
     def unread(self, org: str) -> list[dict[str, Any]]:

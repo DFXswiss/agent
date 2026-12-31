@@ -2827,6 +2827,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`org_id`, `full_name`) (`covered_repo_name`)
   - Notes: one row per repository of a GitHub owner with an active owner webhook that is no listed core repository (hub migration `20261230120622_covered_pulls`, as the next three tables), written by the jobs `pulls.covered_repos` and `pulls.covered_read` (`agent_hub.pulls.covered`).
     `reconciled_at` is the start of the newest complete reading of its open pull requests, `interval_seconds` and `due_at` its lane and next reading.
+    Since migration `20261231013000_covered_follow_up`: `incomplete_since` timestamptz NULL, the start of a reading whose list GitHub answered and that still lacks the first full read of a pull request the hub did not hold; null once a reading is complete.
+    While it is set the repository has no current count.
     None of the four tables references a table of the core repositories, and only a display reads them.
     Never deleted: a repository that became core, was deleted or renamed, or lost its webhook is `retired`.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
@@ -2852,6 +2854,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `covered_cursor` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Columns: `org_id` PK, `seq` bigint (>= 0); writer grants SELECT, INSERT, UPDATE
   - Notes: up to which `github_delivery_raw.seq` the job `pulls.covered_repos` took over the names of repositories (§2.10, class `cursor`); in no export, so a restored hub begins at its first delivery.
+    Since migration `20261231013000_covered_follow_up` the row also holds what that job worked out of the repositories outside the figures of the page: `unreadable_total` and `pending_total` (integer, >= 0, default 0), the numbers of all of them, and `unreadable` and `pending` (jsonb arrays of `{name, reason}`, default empty), the first ones by name, at most as many as the contracts of `open-counts` and `states` allow.
+    A request only reads these four values (ADR-1191); a restored hub works them out again with the job's next pass.
 - Table: `core_pull_overview` **(new, ADR-1516)**
   - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
   - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
