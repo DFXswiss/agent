@@ -91,7 +91,8 @@ def test_the_list_has_every_rule_with_the_most_urgent_first(watch: Watch, tmp_pa
     assert ranks == sorted(ranks)
     now = watch.now()
     [failing] = of(rows, FAILING)
-    assert rows[0] == failing == {
+    assert rows[0] == failing
+    assert failing == {
         "rule": FAILING,
         "title": "Starts keep failing on a device",
         "severity": "warning",
@@ -193,9 +194,7 @@ def test_a_pass_that_fails_stores_and_sends_nothing(
     assert frames(published) == []
 
 
-def test_one_hub_process_evaluates_at_a_time(
-    watch: Watch, tmp_path: Path, published: publish.MemoryPublisher
-) -> None:
+def test_one_hub_process_evaluates_at_a_time(watch: Watch, tmp_path: Path, published: publish.MemoryPublisher) -> None:
     figures(watch, f"{USED} 0.4")
     published.clear()
     with transaction(watch.hub.pool) as other:
@@ -239,7 +238,7 @@ def test_the_hub_measures_its_figures_itself_where_no_file_is_written(watch: Wat
 
 
 def test_the_last_measurement_is_kept_when_the_file_cannot_be_written(tmp_path: Path) -> None:
-    with pytest.raises(OSError):
+    with pytest.raises(FileNotFoundError):
         textfile.write_atomic(tmp_path / "missing", "a 1\n")
     assert textfile.LATEST == {"text": "a 1\n"}
 

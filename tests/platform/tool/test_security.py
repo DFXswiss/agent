@@ -299,8 +299,10 @@ def test_platform_alerts(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[route] = lambda body, request: (200, {"alerts": [ended, current]})
     code, shown = tool.run("platform", "alerts")
     assert (code, shown["alerts"]) == (0, [{**ended, "stale": True}, {**current, "stale": False}]), shown
+    broken: dict[str, Any] = {}
+    hub.hooks[route] = lambda body, request: (200, {"alerts": [{**current, **broken}]})
     for stale_at in (None, "soon"):
-        hub.hooks[route] = lambda body, request, end=stale_at: (200, {"alerts": [{**current, "stale_at": end}]})
+        broken["stale_at"] = stale_at
         assert tool.run("platform", "alerts")[1]["reason"] == "response_invalid", stale_at
 
 

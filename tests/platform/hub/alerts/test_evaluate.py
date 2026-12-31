@@ -33,7 +33,7 @@ def test_a_case_of_the_operators_tests_gives_the_same_alerts(case: str) -> None:
     found = replay(index, rule(name), set(minutes))
     for minute, alerts in minutes.items():
         expected = [
-            labels_of({key: value for key, value in alert["exp_labels"].items() if key not in ("severity", "component")})
+            labels_of({key: text for key, text in alert["exp_labels"].items() if key not in ("severity", "component")})
             for alert in alerts
         ]
         assert sorted(map(labels_of, found[minute])) == sorted(expected), minute
@@ -141,7 +141,7 @@ def test_a_firing_rule_whose_input_ends_is_no_data_and_waits_again() -> None:
     for minute in range(6):
         hub.measure(minute, {rules.USED: one(0.95)})
     assert hub.row.state == "firing"
-    rows = hub.evaluate(EPOCH + timedelta(minutes=6), rules.Inputs(None, {}, rules.Devices()))
+    rows = hub.judge(EPOCH + timedelta(minutes=6), rules.Inputs(None, {}, rules.Devices()))
     assert {(row.state, row.reason) for row in rows} == {("no_data", rules.FIGURES_OLD)}
     assert [row.listed for row in rows if row.labels != evaluate.RULE_ROW] == [False]
     hub.measure(7, {rules.USED: one(0.95)})
@@ -177,7 +177,8 @@ def test_a_rule_lists_its_worst_series_and_says_that_there_are_more() -> None:
     assert (hub.row.state, hub.row.listed, hub.row.reason) == ("firing", True, rules.MORE_SERIES)
     # those already listed stay, whatever becomes worse
     hub.measure(1, {rules.SILENT: {labels: 5000.0 - value for labels, value in silent.items()}})
-    assert {row.labels for row in hub.rows.values() if row.labels != evaluate.RULE_ROW} == {row.labels for row in listed}
+    kept = {row.labels for row in hub.rows.values() if row.labels != evaluate.RULE_ROW}
+    assert kept == {row.labels for row in listed}
     few = dict(list(silent.items())[:2])
     hub.measure(2, {rules.SILENT: few})
     assert len(hub.rows) == 3
@@ -200,9 +201,7 @@ def test_only_a_new_state_a_reason_or_a_place_in_the_list_is_a_change() -> None:
         before = dict(hub.rows)
         now = EPOCH + timedelta(minutes=minute)
         named = {} if value is None else {rules.FACTS_WAIT: one(value)}
-        rows = hub.evaluate(
-            now, rules.Inputs(Figures(now.timestamp(), frozenset(), named), {}, rules.Devices())
-        )
+        rows = hub.judge(now, rules.Inputs(Figures(now.timestamp(), frozenset(), named), {}, rules.Devices()))
         assert evaluate.changed(before, rows) is expected, (minute, value)
 
 
@@ -256,7 +255,8 @@ def test_the_text_of_the_figures_is_read_as_it_is_written() -> None:
     )
     found = parse(text, {"a_total"})
     assert found is not None
-    assert (found.at, found.named) == (12.5, {"a_total", "agent_hub_textfile_timestamp_seconds"})
+    assert found.at == 12.5
+    assert set(found.named) == {"a_total", "agent_hub_textfile_timestamp_seconds"}
     assert found.series == {"a_total": {labels_of({"route": "/v1/x y", "sql": 'say "a" \\ b\nc'}): 3, (): 1500}}
     assert found.of("missing") == {}
     assert parse("a_total 1\n", {"a_total"}) is None

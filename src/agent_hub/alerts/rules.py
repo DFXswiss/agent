@@ -394,7 +394,7 @@ def _short_of_memory(inputs: Inputs) -> Series:
 # --- catalogue -------------------------------------------------------------------------------------------------------
 
 
-def _runner(
+def _runner(  # noqa: PLR0917 - the columns of one line of the catalogue
     name: str,
     title: str,
     severity: Severity,
@@ -406,17 +406,19 @@ def _runner(
     return _rule(f"agent-runner-{name}", title, severity, PLATFORM, operator, threshold, wait, source)
 
 
-def _hub(
+def _hub(  # noqa: PLR0917 - the columns of one line of the catalogue
     name: str, title: str, severity: Severity, operator: Operator, threshold: float, wait: int, source: Measure
 ) -> Rule:
     return _rule(f"agent-hub-{name}", title, severity, PLATFORM, operator, threshold, wait, source)
 
 
-def _ci(name: str, title: str, severity: Severity, operator: Operator, threshold: float, wait: int) -> Rule:
+def _ci(  # noqa: PLR0917 - the columns of one line of the catalogue
+    name: str, title: str, severity: Severity, operator: Operator, threshold: float, wait: int
+) -> Rule:
     return _rule(f"ci-{name}", title, severity, CI, operator, threshold, wait, CI_CONTROLLER)
 
 
-def _rule(
+def _rule(  # noqa: PLR0917 - the columns of one line of the catalogue
     name: str,
     title: str,
     severity: Severity,

@@ -38,6 +38,7 @@ def run(context: Any) -> bool:
             inputs.measure(context, connection, now)
     with transaction(context.pool) as connection:
         free = connection.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (EVALUATE_LOCK,)).fetchone()
+        assert free is not None  # one row, always
         if not free[0]:
             return False
         before = evaluate.load(connection)

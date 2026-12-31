@@ -1,16 +1,16 @@
 """The hub's own figures as the alert rules read them: the text of `agent_hub.prom`, and the arithmetic of the rules.
 
-The rules `agent-hub-*` are written over the metrics of `agent_hub.prom` (`agent_hub.storage.textfile`), so the hub reads
-the same text and evaluates the same series (`parse`). `increase` and `quantile` are the functions `increase()` and
-`histogram_quantile()` of the rules: a counter that is lower than before started again with its process, so the new value
-itself is the growth, and the growth between the samples is extended to the window as far as the samples reach.
+The rules `agent-hub-*` are written over the metrics of `agent_hub.prom` (`agent_hub.storage.textfile`), so the hub
+reads the same text and evaluates the same series (`parse`). `increase` and `quantile` are the functions `increase()`
+and `histogram_quantile()` of the rules: a counter that is lower than before started again with its process, so the new
+value itself is the growth, and the growth between the samples is extended to the window as far as the samples reach.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 Labels = tuple[tuple[str, str], ...]
@@ -68,13 +68,15 @@ def parse(text: str, wanted: Collection[str]) -> Figures | None:
     return None if at is None else Figures(at, frozenset(named), series)
 
 
+_PICKS: Mapping[str, Callable[[Iterable[float]], float]] = {"max": max, "min": min, "sum": sum}
+
+
 def grouped(series: Series, by: Sequence[str], pick: str = "max") -> dict[Labels, float]:
     """The largest (`max`), smallest (`min`) or summed (`sum`) value per combination of the labels `by`."""
     found: dict[Labels, list[float]] = {}
     for labels, value in series.items():
         found.setdefault(tuple(item for item in labels if item[0] in by), []).append(value)
-    choose = {"max": max, "min": min, "sum": sum}[pick]
-    return {labels: choose(values) for labels, values in found.items()}
+    return {labels: _PICKS[pick](values) for labels, values in found.items()}
 
 
 def increase(samples: Samples, end: float, window: float) -> float | None:

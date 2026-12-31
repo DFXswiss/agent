@@ -4,8 +4,8 @@ alerts.evaluate` of the list of the response times, which holds it to 100 ms as 
 test judges no time (ADR-3753).
 
 The windows hold more than any hub writes: a value a minute for the whole day of the database's size and for the six
-hours of the stored deliveries, `SERIES` series of every other counter and `OVER_KEPT` over-long routes and statements in
-each minute. No production row was read."""
+hours of the stored deliveries, `SERIES` series of every other counter and `OVER_KEPT` over-long routes and statements
+in each minute. No production row was read."""
 
 from __future__ import annotations
 

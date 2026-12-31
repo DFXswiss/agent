@@ -64,7 +64,8 @@ async function world(admin = true): Promise<TaskWorld> {
 const open = (t: TaskWorld, query = '', locale: 'en' | 'de' = 'en') => mount(t, at, `/platform/alerts${query}`, locale);
 const rows = () => screen.queryAllByTestId('platform-alerts.row');
 const rules = () => rows().map((item) => item.dataset.rule);
-const states = () => screen.queryAllByTestId('platform-alerts.state').map((item) => [item.textContent, item.dataset.tone]);
+const states = () =>
+  screen.queryAllByTestId('platform-alerts.state').map((item) => [item.textContent, item.dataset.tone]);
 const told = (t: TaskWorld, changed: boolean, minute = 1) =>
   act(() => {
     applyFrame(
@@ -170,7 +171,9 @@ describe('the page of the alert rules', () => {
     open(t);
     await waitFor(() => expect(rows()).toHaveLength(5));
     held = new Promise<void>((done) => (release = done));
-    alerts = [{ ...FIRING, state: 'ok', evaluated_at: '2026-12-31T10:01:00.000Z', stale_at: '2026-12-31T10:03:30.000Z' }];
+    alerts = [
+      { ...FIRING, state: 'ok', evaluated_at: '2026-12-31T10:01:00.000Z', stale_at: '2026-12-31T10:03:30.000Z' },
+    ];
     told(t, true);
     expect(t.client.of(GET)).toHaveLength(2);
     // the new list is not there yet: what is shown ends when its own evaluation does

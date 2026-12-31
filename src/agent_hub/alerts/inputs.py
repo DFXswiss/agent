@@ -1,14 +1,14 @@
 """What a pass of the job `alerts.evaluate` measures the alert rules with (ADR-4754).
 
 - **The hub's own figures** are the text the job `storage.textfile` measured last (`agent_hub.storage.textfile.LATEST`),
-  so the operator's monitoring and the hub judge the same numbers, and the longest durations, which start again with each
-  measurement, are taken once. Where `AGENT_HUB_TEXTFILE_DIR` is not set nobody else measures them, so the pass does
-  (`measure`), into a directory it removes again. Figures older than `FRESH_SECONDS` count as none.
+  so the operator's monitoring and the hub judge the same numbers, and the longest durations, which start again with
+  each measurement, are taken once. Where `AGENT_HUB_TEXTFILE_DIR` is not set nobody else measures them, so the pass
+  does (`measure`), into a directory it removes again. Figures older than `FRESH_SECONDS` count as none.
 - **The kept values** (`hub.alert_input`): of the metrics a rule compares over time (`rules.KEPT`) every measurement is
-  kept as long as the longest window that reads it, and removed then (`KEPT_MARGIN`, at most `PRUNED` rows per metric and
-  pass). They are working values of the rules, not a history: the operator's monitoring holds that.
-- **The devices**: the connection of each active platform device (the other end of the connection its runner reports), and
-  the newest samples not older than `STALE_SECONDS` of the VMs.
+  kept as long as the longest window that reads it, and removed then (`KEPT_MARGIN`, at most `PRUNED` rows per metric
+  and pass). They are working values of the rules, not a history: the operator's monitoring holds that.
+- **The devices**: the connection of each active platform device (the other end of the connection its runner reports),
+  and the newest samples not older than `STALE_SECONDS` of the VMs.
 """
 
 from __future__ import annotations

@@ -86,9 +86,10 @@ class Hub:
         for kept in rules.KEPT:
             for labels, value in kept.pick(figures.of(kept.metric)).items():
                 self.past.setdefault(kept.metric, {}).setdefault(labels, []).append((figures.at, value))
-        self.evaluate(now, rules.Inputs(figures, self.past, devices or rules.Devices()))
+        self.judge(now, rules.Inputs(figures, self.past, devices or rules.Devices()))
 
-    def evaluate(self, now: datetime, inputs: rules.Inputs) -> list[evaluate.Row]:
+    def judge(self, now: datetime, inputs: rules.Inputs) -> list[evaluate.Row]:
+        """Evaluate the rule at `now` from `inputs`; the rows, of which the hub keeps those it would load again."""
         rows = evaluate.evaluate([self.item], inputs, self.rows, now)
         self.rows = {row.key: row for row in rows if row.listed or row.labels == evaluate.RULE_ROW}
         return rows
