@@ -24,9 +24,9 @@ waits for a push, a check or a reconciliation to let them go. Such a route still
 and the time of that hold is part of the route's: `tests/platform/hub/contexts/test_heads_lock_timing.py` measures it.
 
 One more writer writes several checks in one transaction, under the lock of their commit but without that of the heads:
-`_merge_checks` of `agent_hub.automerge.hubfacts`, those of the commit with which GitHub tries a merge. That is harmless as long as no
-pull request and no listed branch has that commit as its head: then their trigger locks no pull request, and none of
-the four writes a check of it."""
+`_merge_checks` of `agent_hub.automerge.hubfacts`, those of the commit with which GitHub tries a merge. That is harmless
+as long as no pull request and no listed branch has that commit as its head: then their trigger locks no pull request,
+and none of the four writes a check of it."""
 
 from __future__ import annotations
 
