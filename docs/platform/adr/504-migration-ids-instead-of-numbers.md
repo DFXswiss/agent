@@ -417,8 +417,10 @@ files with the same version a release shipped.
   A test or staging database that already applied an old version is recreated.
   On the hub it can be kept instead, with an entry in `RENUMBERED` of `agent_hub.db.migrate`: the old stem, the checksum the database applied and the stem of today.
   The next run then gives that row the version and the checksum of today and does not run the file again.
-  Such a file may differ from the applied one only in the stem of its first line.
-  The check of the repair above accepts other changes (the same bytes, or rewritten `-- requires:` lines), so a file with a rewritten `-- requires:` line cannot have an entry, and a rewritten first line needs a review instead of that check.
+  The check of the repair above lets a moved file through with the same bytes or, in an ID series, with rewritten `-- requires:` lines alone.
+  It refuses a rewritten first line, whatever a review says, so the moved file keeps the old stem there; such a file can have an entry.
+  A file with a rewritten `-- requires:` line cannot have one.
+  The test of the list also accepts a file whose first line names the stem of today, as that of the first entry does.
   An entry is added only when the release that moves the row has at least one other migration pending in that database: the plan does not show the moved row, so it is the pending migration that makes the release take its restore point.
   The entry stays in the list afterwards; it changes nothing in a database that holds the new version.
 

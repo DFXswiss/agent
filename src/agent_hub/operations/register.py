@@ -184,9 +184,9 @@ registration runs in one transaction:
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
    repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191).
    H4d (ADR-3800, rule E-76, `agent_hub.operations.rerun`): a `github.rerun` whose facts (`rerun_target`) name a run
-   that is not of a pull request of the task is `rejected` `rights_denied` with its reason (`rerun_target:
-   {refused}`) when it is a fork's, a release's, of a repository the hub coordinates, or not known to the hub as a
-   branch's, else it passes. An accepted
+   of a workflow that ran heavy work in the CI, or one that is not of a pull request of the task and is a fork's, a
+   release's, of a repository the hub coordinates, or not known to the hub as a branch's, is `rejected`
+   `rights_denied` with its reason (`rerun_target: {refused}`), else it passes. An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -981,7 +981,11 @@ def _replay(
     )
     body.update(dispatch.refused_field(refused))
     outcome = (str(decision[0]), decision[1])
-    body.update(rerun.replayed(connection, request.type, request.rerun_target, outcome, org=session.org_id))
+    body.update(
+        rerun.replayed(
+            connection, request.type, request.rerun_target, outcome, org=session.org_id, features=announced_now
+        )
+    )
     if decision[0] == "accepted":
         body.update(readying.answer(request.type, request.ready_target))
         # PR-2279: the page address as the facts give it now
@@ -2822,7 +2826,7 @@ def _register(
         refused=(dispatched, readied, record_outcome),
         ended=ended,
     )
-    outcome.body.update(rerun.answered(rerun_refused, (state, error_code)))
+    outcome.body.update(rerun.answered(rerun_refused, (state, error_code), features=announced_now))
     # step 5c: which of the two refusals of the code `workvm_unavailable`, only to a device whose parser takes the field
     outcome.body.update(
         mac_registration.refused_field(mac_refused, (state, error_code), announced=MAC_REFUSAL in announced_now)

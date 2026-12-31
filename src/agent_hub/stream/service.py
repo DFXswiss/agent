@@ -750,7 +750,7 @@ class StreamService:
             placement, phase, peer=None if other is None else other.run_relay
         ):
             return False
-        sent = self._send_ticket(relay, socket, (placement, phase, role))
+        sent = self._send_ticket(relay, socket, (placement, phase, role), peer=peer)
         if sent and phase == runstream.CALLS and role == "source":
             hint(peer, workstream.HINT, {"placement_id": str(placement)})
         return True
@@ -761,6 +761,7 @@ class StreamService:
         socket: DeviceSocket,
         end: tuple[UUID, str, str],
         *,
+        peer: UUID | None = None,
         renewing: UUID | None = None,
     ) -> bool:
         """Send an admitted `end` (placement, phase, role) its ticket and remember it; neither when its socket takes no
@@ -770,7 +771,7 @@ class StreamService:
             if socket.close_code is None:
                 raise runstream.FrameInvalid("refusals")
             return False
-        return socket.offer_data(relay.frame(socket.device_id, *end, renewing=renewing))
+        return socket.offer_data(relay.frame(socket.device_id, *end, peer=peer, renewing=renewing))
 
     async def _renewed(self, socket: DeviceSocket, placement: UUID, phase: str, role: str) -> None:
         """Answer `run.renew`: the open end is admitted again and gets a fresh ticket; a refusal ends its stream. The
@@ -882,6 +883,8 @@ class StreamService:
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
+            if result.returned:  # the heartbeat cleared an offline time: the device is back for what depends on it
+                await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current
