@@ -12,13 +12,16 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import check_details, hubdecide, hubfacts, ignores, selfmerge, store
 from agent_hub.automerge.rules import checks
+from agent_hub.contexts import linkstates
 from agent_hub.merging import policy
 from agent_hub.operations import readying
+from agent_hub.stream import publish
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     FACTS,
@@ -39,8 +42,10 @@ from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_
 from tests.platform.hub.automerge.test_hubdecide_again import end, handed, untold
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import Scene
 from tests.platform.hub.automerge.test_hubfacts_told import changed, draft_built
-from tests.platform.hub.automerge.test_selfmerge import pull_of, unreviewed
-from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.automerge.test_mergerules import frames
+from tests.platform.hub.automerge.test_opt_out_per_pull import other_link
+from tests.platform.hub.automerge.test_selfmerge import UNCLASSED, pull_of, switched, unreviewed
+from tests.platform.hub.contexts.support import Checkpoints, link_pass
 from tests.platform.hub.contexts.test_pr_links import TAG
 
 ROWS_OPEN: dict[str, Any] = {checks.ROWS: checks.OPEN}
@@ -50,10 +55,24 @@ ROWS_OPEN: dict[str, Any] = {checks.ROWS: checks.OPEN}
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
     before = selfmerge._BOUND[0]
+    hubdecide.WAITING.clear()
+    hubdecide._UNNAMED.clear()
+    linkstates.TELL.take()
     yield
     selfmerge._BOUND[0] = before
+    hubdecide.WAITING.clear()
+    hubdecide._UNNAMED.clear()
+    linkstates.TELL.take()
     policy.set_hand_over(False)
     policy.configure()
+
+
+@pytest.fixture
+def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The wakes of the job that stores what the lists show of the links."""
+    found: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", found.append)
+    return found
 
 
 def draft(checkpoints: Checkpoints, **changes: Any) -> None:
@@ -121,12 +140,202 @@ def test_a_draft_nothing_holds_stays_a_draft_and_is_not_marked_ready_by_the_name
 ) -> None:
     recorded: list[Any] = []
     monkeypatch.setattr(readying, "ordered", lambda *args, **_kwargs: recorded.append(args))
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     ready(checkpoints)
     core_repo(checkpoints)
     draft(checkpoints)
     assert name(checkpoints) == 1
     assert state_of(checkpoints)[:7] == ("waiting", "draft", False, False, None, None, None)
     assert recorded == []
+
+
+def reason_by(checkpoints: Checkpoints, way: str, found: dict[str, Any]) -> str:
+    """The reason the link shows once the hub's pass, the naming after a build or a device's report saw `found`."""
+    hubdecide.WAITING.clear()
+    if way == "report":
+        return str(full(checkpoints, merge_item(found))[0]["reason"])
+    if way == "pass":
+        hub_pass(checkpoints)
+    else:
+        name(checkpoints)
+    return str(state_of(checkpoints)[1])
+
+
+UNMARKED = [
+    # a person's hold no review comment ends: the condition of the merge is met, the Ready rule's is not
+    ("held", False, "draft_hold"),
+    ("no_writer", False, "ready_writer_unavailable"),
+    ("ended", False, "ready_stopped"),
+    ("ended", True, "ready_stopped"),
+    ("ended_once", True, "draft"),  # the hub tries again
+    ("last_runs", True, "draft"),  # the third try still waits for its write, or wrote
+    ("orphaned", True, "draft"),
+]
+
+
+@pytest.mark.parametrize("way", ["pass", "build", "report"])
+@pytest.mark.parametrize(("case", "marked", "reason"), UNMARKED)
+def test_a_finished_draft_the_hub_does_not_mark_ready_says_why(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: str, reason: str, way: str, *, marked: bool
+) -> None:
+    """Red before: each of them showed `draft`, whose next step says that the hub marks it ready."""
+    ended = {"ended": "failed", "ended_once": "failed", "orphaned": readying.ORPHANED}.get(case)
+    tries = readying.MAX_ATTEMPTS if case in ("ended", "last_runs") else 1
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_options: readying.NOT_NOW)
+    monkeypatch.setattr(readying, "writes_for", lambda _org: case != "no_writer")
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_options: ended)
+    monkeypatch.setattr(readying, "attempts", lambda *_args, **_options: tries)
+    ready(checkpoints)
+    core_repo(checkpoints)
+    if marked:
+        checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET readied = head_key WHERE tag = %s", TAG)
+    hold = {hubfacts.READY_HOLD: {"state": "held", "holder": 7, "else": "none", "ready": None}}
+    found = facts(draft=True, **(hold if case == "held" else {}))
+    finished(checkpoints, found)
+    assert reason_by(checkpoints, way, found) == reason
+    assert shown(checkpoints)["reason"] == reason
+    assert ("waiting", reason, None) in events(checkpoints)
+
+
+@pytest.mark.parametrize("way", ["pass", "build", "report"])
+def test_a_conflict_of_a_held_draft_is_named_before_its_checks(checkpoints: Checkpoints, way: str) -> None:
+    """No light check starts during a conflict, so the step of the checks would never come. Red before: `checks`."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    found = facts(draft=True, light_missing=True, **ROWS_OPEN)
+    finished(checkpoints, found)
+    desk = checkpoints.outbox.desk
+    now = "UPDATE hub.core_pull SET mergeable = %s, mergeable_current = true WHERE number = %s"
+    desk.execute(now, "conflict", NUMBER)
+    assert reason_by(checkpoints, way, found) == "not_mergeable"
+    assert shown(checkpoints)["reason"] == "not_mergeable"
+    desk.execute(now, "clean", NUMBER)
+    assert reason_by(checkpoints, way, found) == "checks"
+
+
+def test_a_conflict_that_ended_is_not_shown_until_the_next_build(checkpoints: Checkpoints) -> None:
+    """Without fresh facts the hold of the head stays shown, but a conflict only while the reader's row shows it."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    draft(checkpoints, **ROWS_OPEN)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.core_pull SET draft = true, mergeable = 'conflict', mergeable_current = true WHERE number = %s",
+        NUMBER,
+    )
+    assert name(checkpoints) == 1
+    desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day'")
+    selfmerge._BOUND[0] = True
+    unread = {**merge_item(None), "auto_merge": {"attempt": None}}
+    assert full(checkpoints, unread)[0]["reason"] == "not_mergeable"
+    desk.execute("UPDATE hub.core_pull SET mergeable = 'clean' WHERE number = %s", NUMBER)
+    assert full(checkpoints, unread)[0]["reason"] == "draft"
+
+
+# ---------------------------------------------------------------------------------------------------- the open pages
+
+
+def listed(checkpoints: Checkpoints) -> Any:
+    """The reason the lists show of the link: they read the row the job `contexts.link_states` stored."""
+    query = "SELECT shown -> 'auto_merge' ->> 'reason' FROM hub.pr_link_state WHERE tag = %s"
+    [(found,)] = checkpoints.outbox.desk.rows(query, TAG)
+    return found
+
+
+@pytest.mark.parametrize("way", ["pass", "build", "sweep"])
+def test_a_changed_reason_reaches_the_open_pages_once_and_an_unchanged_one_never(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str], way: str
+) -> None:
+    """Two links of one organization: the job that stores the lists' rows is woken once, and once they are stored one
+    frame goes out, so the page never reads the old row again. Red before: only a device's report did that, and it found
+    the reason stored already."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    reason = "review2" if way == "sweep" else "heavy_rows"
+    draft(checkpoints, **({"review2": "defects"} if way == "sweep" else ROWS_OPEN))
+    if way == "sweep":
+        unreviewed(checkpoints, "defects")  # no pass takes it: the sweep names what an earlier call left
+    other_link(checkpoints, task, epoch=2, value="on")
+    link_pass(checkpoints)
+    assert listed(checkpoints) == "guard"
+    hub = checkpoints.outbox.desk.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock)
+    before = frames(published)
+    woken.clear()
+
+    def look() -> None:
+        hub.clock.advance(1)
+        hubdecide.WAITING.clear()
+        if way == "pass":
+            hub_pass(checkpoints)
+        elif way == "build":
+            name(checkpoints)
+        else:
+            hubdecide._unnamed(pull_of(checkpoints))
+            hubdecide.sweep(context)
+
+    look()
+    assert checkpoints.outbox.desk.rows("SELECT reason FROM hub.auto_merge_state") == [(reason,)] * 2
+    assert woken == [linkstates.JOB]
+    assert (listed(checkpoints), frames(published)) == ("guard", before)  # nobody is told before the row is stored
+    link_pass(checkpoints)
+    assert (listed(checkpoints), frames(published)) == (reason, before + 1)
+    look()
+    link_pass(checkpoints)
+    assert (woken, frames(published)) == ([linkstates.JOB], before + 1)
+
+
+def test_a_ready_the_pass_keeps_is_pushed_when_the_link_shows_something_new(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_options: readying.RECORDED)
+    switched(checkpoints, facts(**UNCLASSED, draft=True))
+    woken.clear()
+    linkstates.TELL.take()
+    for _ in range(2):
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0
+        assert state_of(checkpoints)[:2] == ("waiting", "draft")
+    assert woken == [linkstates.JOB]
+    assert linkstates.TELL.take() == {UUID(str(checkpoints.scene.org))}
+
+
+def test_a_kept_decision_shows_something_new_only_with_another_state_or_reason() -> None:
+    answer = {"state": "waiting", "reason": "draft"}
+    assert hubdecide._shows_new(None, answer)
+    assert hubdecide._shows_new(store.State("waiting", "guard"), answer)
+    assert not hubdecide._shows_new(store.State("waiting", "draft"), answer)
+
+
+def test_an_error_keeps_the_names_for_the_next_sweep_and_tells_of_those_it_has(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    """Red before: an error other than a lock lost every pull request the sweep had taken."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    draft(checkpoints, **ROWS_OPEN)
+    other_link(checkpoints, task, epoch=2, value="on")
+    woken.clear()
+    real, seen = hubdecide._name_one, []
+
+    def fails(connection: Any, key: Any, now: Any) -> UUID | None:
+        seen.append(key)
+        if len(seen) == 2:
+            raise psycopg.errors.QueryCanceled("invented")
+        return real(connection, key, now)
+
+    monkeypatch.setattr(hubdecide, "_name_one", fails)
+    pulls = [pull_of(checkpoints), (UUID(int=1), 1)]
+    for pull in pulls:
+        hubdecide._unnamed(pull)
+    hub = checkpoints.outbox.desk.hub
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        hubdecide._name_left(hub.pool, hub.clock)
+    assert list(hubdecide._UNNAMED) == pulls
+    assert woken == [linkstates.JOB]  # the first link is named, and its page learns of it
+    assert hubdecide._name_left(hub.pool, hub.clock) == 1
+    assert hubdecide._UNNAMED == {}
 
 
 def test_a_head_and_reason_are_audited_once_whatever_comes_between(checkpoints: Checkpoints) -> None:
@@ -305,6 +514,38 @@ def test_a_report_without_facts_neither_tells_nor_audits_its_reason_again(checkp
     [again] = full(checkpoints, merge_item(None))
     assert (again["reason"], again["tell"]) == ("not_read_yet", None)
     assert events(checkpoints) == said
+
+
+def test_an_earlier_reason_without_facts_is_news_again_after_another_one(checkpoints: Checkpoints) -> None:
+    """`read_failed` told, a hold named, `read_throttled` told, `read_failed` again: each of the three is told and
+    audited. Red before: the last one was silent, since the mark of the hub's name outlived the reason in between."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    fine = "UPDATE hub.core_repo SET read_error = NULL, reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL"
+    held = (
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL,"
+        " reader_reset_at = now() + interval '1 hour'"
+    )
+    failed = "UPDATE hub.core_repo SET read_error = 'forbidden'"
+
+    def told() -> Any:
+        [answer] = full(checkpoints, merge_item(None))
+        return answer["tell"] and answer["tell"]["reason"]
+
+    desk.execute(failed)
+    assert told() == "read_failed"
+    desk.execute(fine)
+    draft(checkpoints, **ROWS_OPEN)
+    assert name(checkpoints) == 1
+    desk.execute(held)
+    assert told() == "read_throttled"
+    desk.execute(fine)
+    desk.execute(failed)
+    assert told() == "read_failed"
+    assert told() is None
+    reasons = ["guard", "read_failed", "heavy_rows", "read_throttled", "read_failed"]
+    assert events(checkpoints) == [("waiting", reason, None) for reason in reasons]
 
 
 def test_what_held_the_draft_stays_shown_until_its_facts_are_built_again(checkpoints: Checkpoints) -> None:

@@ -23,7 +23,9 @@ from agent_hub.automerge.conditions import (
     DRAFT_NAMED,
     HAND_OVER,
     METHODS,
+    NO_READY_WRITER,
     OUTCOMES,
+    READY_ENDED,
     REASONS,
     Conditions,
     Facts,
@@ -499,6 +501,7 @@ HOLDS: list[tuple[str, dict[str, Any]]] = [
     ("release_base", {"head_release": True}),
     ("base_not_allowed", {"base_listed": False}),
     ("draft_hold", {"draft_hold": "held"}),
+    ("not_mergeable", {"conflict": True, "rows_open": True}),  # never alone: such a draft is marked ready all the same
     ("review1", {"review1": "missing"}),
     ("review2", {"review2": "defects"}),
     ("checks", {"checks": "failure", "red_checks": True, "light_open": True}),
@@ -513,8 +516,9 @@ HOLDS: list[tuple[str, dict[str, Any]]] = [
 
 
 def test_every_hold_of_a_draft_names_itself() -> None:
-    """Red before: every one of them showed `draft`, whatever held it."""
-    assert {name for name, _changes in HOLDS} == DRAFT_NAMED
+    """Red before: every one of them showed `draft`, whatever held it. The two that say why the hub does not mark a
+    draft ready although nothing on its head holds it are the database's (`store._not_marked`, `test_name_wait.py`)."""
+    assert {name for name, _changes in HOLDS} | {NO_READY_WRITER, READY_ENDED} == DRAFT_NAMED
     assert draft_reason(DRAFT, NONE, NOW) == "draft"
     for name, changes in HOLDS:
         held = replace(DRAFT, **changes)
@@ -549,6 +553,11 @@ def test_of_several_holds_the_first_one_is_named() -> None:
         ({"red_checks": True}, False, "checks"),
         ({"red_checks": None}, False, "checks"),
         ({"summary_both": None}, False, "summary_missing"),
+        # during a conflict no light check starts, so it comes before every step; alone it holds no Ready
+        ({"conflict": True, "review2": "missing", "light_open": True}, False, "not_mergeable"),
+        ({"conflict": True, "review1": "defects"}, False, "not_mergeable"),
+        ({"conflict": True, "draft_hold": "held"}, False, "draft_hold"),
+        ({"conflict": True}, False, "draft"),
         # Review 2 follows the merge: a missing one holds nothing, and the checks have to pass first
         ({"review2": "missing"}, True, "checks"),
         ({"review2": "missing", "checks": "success"}, True, "draft"),
@@ -576,7 +585,7 @@ def _decisions(facts: Facts, given: Conditions) -> tuple[Any, ...]:
 def test_the_shown_reason_changes_no_decision() -> None:
     """Over every combination of what holds a draft: it shows `draft` exactly when the hub marks it ready, else one hold
     of the closed list; `first_missing` still answers `draft`, as the Ready and the start of the checks ask it; and
-    `light_open`, which only the shown reason reads, changes none of the decisions."""
+    `light_open` and `conflict`, which only the shown reason reads, change none of the decisions."""
     states: dict[str, tuple[Any, ...]] = {
         "review1": ("clean", "missing", "defects"),
         "review2": ("clean", "missing", "defects"),
@@ -599,6 +608,10 @@ def test_the_shown_reason_changes_no_decision() -> None:
             assert (shown == "draft") is ready_wanted(facts, given, NOW, first), facts
             assert shown == "draft" or shown in DRAFT_NAMED, facts
             assert _decisions(facts, given) == _decisions(replace(facts, light_open=not facts.light_open), given)
+            conflict = replace(facts, conflict=True)
+            assert _decisions(facts, given) == _decisions(conflict, given)
+            named = shown if shown in ("draft", "draft_hold") else "not_mergeable"
+            assert shown_reason(conflict, given, NOW, first) == named, facts
             seen.add(shown)
     assert seen == {
         "draft", "draft_hold", "review1", "review2", "checks", "heavy_rows", "changes_requested", "summary_missing",

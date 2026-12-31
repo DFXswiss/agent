@@ -1650,7 +1650,7 @@ with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`, for a draft what keeps the hub from marking it ready, also
-`heavy_rows` or `summary_missing`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting - checks (next: ...)`), which
+`heavy_rows`, `summary_missing`, `ready_writer_unavailable` or `ready_stopped`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting - checks (next: ...)`), which
 also says what comes next and who does it, or who can merge it when only a person can (`not_admin`, `protected_path`,
 `release_base` ...).
 Use it only when your user asks for it.

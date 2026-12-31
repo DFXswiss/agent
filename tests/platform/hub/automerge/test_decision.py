@@ -2141,6 +2141,7 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
         recorded.append((number, head_key))
         return readying.RECORDED
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
@@ -2192,6 +2193,7 @@ def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
         asked.append(number)
         return outcome
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False

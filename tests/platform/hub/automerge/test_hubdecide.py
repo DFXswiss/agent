@@ -254,6 +254,7 @@ def test_a_finished_draft_is_left_to_the_devices_report_for_its_ready(
         recorded.append("ready")
         return readying.RECORDED
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
     ready(checkpoints)
     core_repo(checkpoints)

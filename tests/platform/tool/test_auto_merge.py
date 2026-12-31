@@ -6,6 +6,7 @@ account) - against the hub double of `fakes/pulls.py`."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +186,13 @@ def test_auto_merge_line_names_what_comes_next_and_who_does_it() -> None:
     assert pulls.auto_merge_line({**MERGE, "reason": "refused", "refusals": 1}) == (
         "Auto-merge: waiting - refused (refusals: 1) (next: the hub tries again when the pull request changes)"
     )
+    assert pulls.auto_merge_line({**MERGE, "reason": "ready_writer_unavailable"}) == (
+        "Auto-merge: waiting - ready_writer_unavailable (next: a person marks it ready, or the hub once it can write"
+        " again)"
+    )
+    # one reason for a review that is missing and one that found defects: the step is true of both
+    for reason in ("review1", "review2"):
+        assert re.search(r"repairs what a \w+ review found, if there is one, and gets", pulls.AUTO_MERGE_NEXT[reason])
     assert set(pulls.AUTO_MERGE_NEXT) <= set(pulls.AUTO_MERGE_REASONS)
     assert not set(pulls.AUTO_MERGE_NEXT) & set(pulls.AUTO_MERGE_PERSON)
     for reason, step in pulls.AUTO_MERGE_NEXT.items():

@@ -16,12 +16,14 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import linkstates, same
 from agent_hub.contexts.linkstates import rows_of
 from agent_hub.crypto.ids import uuid7
+from agent_hub.stream import publish
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts import test_pr_watch
 from tests.platform.hub.contexts.support import (
@@ -56,8 +58,9 @@ from tests.platform.hub.operations.support import Ops
 
 @pytest.fixture(autouse=True)
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No link another test of this process left to the next pass."""
+    """No link and no page another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
 
 
 def remove(checkpoints: Checkpoints, link: str) -> None:
@@ -704,6 +707,36 @@ def test_a_report_asks_the_pass_for_the_ended_links_and_not_for_those_worked_out
     assert linkstates.ASKED.take() == {}
     assert report(checkpoints, item(session, "open", tag=again), item(session, "closed", tag=going))[0] == 200
     assert linkstates.ASKED.take() == {UUID(checkpoints.scene.wg): [(1, going)]}
+
+
+def test_the_pages_are_told_once_per_organization_by_the_first_pass_that_ends(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass that finds another process at work, or that fails, leaves the frame to the next one."""
+    monkeypatch.setattr(linkstates, "wake_job", lambda _job: None)
+    hub, org = checkpoints.outbox.hub, UUID(str(checkpoints.scene.org))
+
+    def told() -> int:
+        return len([item for item in published.items() if item.frame == "pulls"])
+
+    before = told()
+    linkstates.wake()
+    link_pass(checkpoints)
+    assert told() == before  # a wake without an organization tells nobody
+    for _ in range(2):
+        linkstates.wake([org])
+    with hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        assert link_pass(checkpoints) == 0
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+    with monkeypatch.context() as broken:
+        broken.setattr(linkstates, "_GONE", "SELECT 1 / 0")
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            link_pass(checkpoints)
+    assert told() == before
+    link_pass(checkpoints)
+    link_pass(checkpoints)
+    assert told() == before + 1
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])

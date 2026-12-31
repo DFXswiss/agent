@@ -271,34 +271,53 @@ describe('the auto-merge of a linked pull request', () => {
       'heavy test runs are open or red. Next: the task enters the results of the heavy test runs',
       'the text lacks a required summary. Next: the task adds the summary to the text',
       'Next: a person sets auto-merge again',
+      [
+        'Next: the task repairs what a first review found, if there is one, and gets one without a merge blocker',
+        'Next: the task resolves the conflict with the base, if GitHub reports one',
+        'still a draft: the hub cannot write for this organization right now. Next: a person marks it ready, or the hub once it can write again',
+        'in three tries. Next: a person marks it ready',
+      ],
     ],
     [
       'de',
       'schwere Testläufe sind offen oder rot. Als Nächstes: der Task trägt die Ergebnisse der schweren Testläufe ein',
       'im Text fehlt eine verlangte Zusammenfassung. Als Nächstes: der Task ergänzt die Zusammenfassung im Text',
       'Als Nächstes: eine Person stellt Auto-Merge neu ein',
+      [
+        'Als Nächstes: der Task behebt, was ein erster Review fand, falls es einen gibt, und holt einen ohne Merge-Blocker',
+        'Als Nächstes: der Task löst den Konflikt mit der Basis, falls GitHub einen meldet',
+        'der Hub kann für diese Organisation gerade nicht schreiben. Als Nächstes: eine Person nimmt ihn aus dem Entwurf, oder der Hub, sobald er wieder schreiben kann',
+        'nicht aus dem Entwurf nehmen. Als Nächstes: eine Person nimmt ihn aus dem Entwurf',
+      ],
     ],
   ] as const)(
     'names what holds a draft, and what comes next and who does it (%s)',
-    async (locale, rows, summary, again) => {
+    async (locale, rows, summary, again, steps) => {
       const t = await taskWorld();
       const links = [
         { ...MERGE, reason: 'heavy_rows' },
         { ...MERGE, reason: 'summary_missing' },
         { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 },
         { ...MERGE, reason: 'refused', refusals: 1 },
+        ...['review1', 'not_mergeable', 'ready_writer_unavailable', 'ready_stopped'].map((reason) => ({
+          ...MERGE,
+          reason,
+        })),
       ];
       const served = [];
       for (const [at, auto_merge] of links.entries()) {
         served.push({ ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 + at } })), auto_merge });
       }
       await tab(t, served, t.wg, locale);
-      const [first, second, third, fourth] = opened().getAllByTestId('pulls.auto-merge.state');
+      const [first, second, third, fourth, ...others] = opened().getAllByTestId('pulls.auto-merge.state');
       expect(first!.textContent).toContain(rows);
       expect(second!.textContent).toContain(summary);
       expect(third!.textContent).toContain(again);
       // the words of a refused attempt say themselves what the hub does next
       expect(fourth!.textContent).not.toMatch(/Next:|Als Nächstes:/);
+      // true for a review that is missing and one that found defects, and for a draft the hub does not mark ready
+      expect(others).toHaveLength(steps.length);
+      for (const [at, step] of steps.entries()) expect(others[at]!.textContent).toContain(step);
     },
   );
 

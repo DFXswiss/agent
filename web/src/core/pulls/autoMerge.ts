@@ -65,6 +65,8 @@ export const AUTO_MERGE_REASONS = [
   'quiet_time',
   'heavy_rows',
   'summary_missing',
+  'ready_writer_unavailable',
+  'ready_stopped',
   'executor_unavailable',
   'out_of_scope',
   'constraints_unjudged',
@@ -81,10 +83,13 @@ export const AUTO_MERGE_NEXT = [
   'review1',
   'review2',
   'checks',
+  'not_mergeable',
   'changes_requested',
   'pr_text',
   'heavy_rows',
   'summary_missing',
+  'ready_writer_unavailable',
+  'ready_stopped',
   'stopped',
 ] as const;
 

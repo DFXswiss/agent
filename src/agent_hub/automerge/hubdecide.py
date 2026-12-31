@@ -104,6 +104,7 @@ from collections.abc import Callable, Collection
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
@@ -1009,13 +1010,20 @@ def _dropped(key: Key, answer: dict[str, Any], events: list[str]) -> None:
         )
 
 
-def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[bool]) -> list[str] | None:
+def _shows_new(before: store.State | None, answer: dict[str, Any]) -> bool:
+    """Whether a kept decision shows another state or reason than the link had."""
+    return (answer["state"], answer["reason"]) != (None if before is None else (before.state, before.reason))
+
+
+def _decide_one(
+    connection: Connection, key: Key, now: datetime, tried: list[bool], changed: set[UUID]
+) -> list[str] | None:
     """Decide one link as a report decides it (module docstring, "The same decision"), inside the caller's
     transaction; the events of a kept order, None when the decision was rolled back. `tried`: the hand-overs this pass
     tried so far, shared by its links. Neither lock is waited for (ADR-1191: a job waits for no lock another transaction
     holds, as `capacity.rebalance` since #2058): the link's row raises `LockNotAvailable` while a writer holds it, the
     audit lock `AuditHeld` (`audit.chain.try_audit_lock`). A link removed since the candidates were read is not decided
-    (`REMOVED`)."""
+    (`REMOVED`). `changed` gets the link's organization when what the link shows changed (`_tell_pages`)."""
     if connection.execute(_KEY_SHARE, key).fetchone() is None:
         return REMOVED
     try_audit_lock(connection)
@@ -1035,8 +1043,11 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
                 raise _Undo
     except _Undo:
         # nothing of the decision is kept, but why the link waits is shown at once (`store.name_wait`)
-        store.name_wait(connection, key, before, now=now, known=prefetched)
+        if store.name_wait(connection, key, before, now=now, known=prefetched):
+            changed.add(prefetched.links[key].org_id)
         return None
+    if _shows_new(before, answer):
+        changed.add(prefetched.links[key].org_id)
     return events
 
 
@@ -1047,10 +1058,26 @@ READY_JOB = "prflow.ready"
 """The job that writes the hub's Ready (`agent_hub.prflow.ready.JOB`)."""
 
 
-def _decided(pool: Any, key: Key, now: datetime, tried: list[bool], *, patient: bool) -> list[str] | None:
+def _decided(
+    pool: Any, key: Key, now: datetime, tried: list[bool], *, patient: bool, changed: set[UUID]
+) -> list[str] | None:
     """`_decide_one` in a transaction of its own; `patient`: again after each wait of `PATIENCE` while another
-    transaction holds the audit lock or the link's row."""
-    return _patiently(pool, lambda connection: _decide_one(connection, key, now, tried), patient=patient)
+    transaction holds the audit lock or the link's row. `changed` gets the organization of a change it committed."""
+    found: set[UUID] = set()
+    events = _patiently(pool, lambda connection: _decide_one(connection, key, now, tried, found), patient=patient)
+    changed |= found
+    return events
+
+
+def _tell_pages(orgs: set[UUID]) -> None:
+    """After the commits of a pass or of `name_waits`: the open pages of the organizations `orgs`, of which a link shows
+    another reason now, learn of it as of a device's report. The lists read the rows of the job `contexts.link_states`,
+    so it begins now and sends one frame `pulls` per organization once they are stored (`linkstates.wake`). Nothing
+    without a change."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - `contexts` reaches this module through its imports
+
+    if orgs:
+        linkstates.wake(orgs)
 
 
 def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) -> T:
@@ -1073,13 +1100,15 @@ the next sweep names them (`_name_left`). Memory only, under `_WAITING_LOCK`, at
 or by a restart is named by its next changed build or a device's report."""
 
 
-def _name_one(connection: Connection, key: Key, now: datetime) -> bool:
-    """`store.name_wait` of one link with the locks of `_decide_one`, none of them waited for."""
+def _name_one(connection: Connection, key: Key, now: datetime) -> UUID | None:
+    """`store.name_wait` of one link with the locks of `_decide_one`, none of them waited for; the organization of a
+    link that changed."""
     if connection.execute(_KEY_SHARE, key).fetchone() is None:
-        return False
+        return None
     try_audit_lock(connection)
     known = store.prefetch(connection, [key], now)
-    return store.name_wait(connection, key, known.locked.get(key), now=now, known=known)
+    named = store.name_wait(connection, key, known.locked.get(key), now=now, known=known)
+    return known.links[key].org_id if named else None
 
 
 def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool = False, passed: bool = False) -> int:
@@ -1101,14 +1130,20 @@ def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool 
     with transaction(pool) as connection:
         connection.execute(NO_JIT)
         rows = connection.execute(_LINKS_OF, of).fetchall()
-    named = 0
-    for wg, epoch, tag, _turn, repo, number in rows:
-        key = (str(wg), int(epoch), str(tag))
-        try:
-            named += _patiently(pool, lambda connection, key=key: _name_one(connection, key, now), patient=patient)
-        except (AuditHeld, psycopg.errors.LockNotAvailable):
-            _unnamed((repo, int(number)))
-    return named
+    named: list[UUID] = []
+    try:
+        for wg, epoch, tag, _turn, repo, number in rows:
+            work = partial(_name_one, key=(str(wg), int(epoch), str(tag)), now=now)
+            try:
+                org = _patiently(pool, work, patient=patient)
+            except (AuditHeld, psycopg.errors.LockNotAvailable):
+                _unnamed((repo, int(number)))
+                continue
+            if org is not None:
+                named.append(org)
+    finally:
+        _tell_pages(set(named))  # also of those named before another error ends the call
+    return len(named)
 
 
 def _unnamed(pull: Pull) -> None:
@@ -1121,12 +1156,18 @@ def _unnamed(pull: Pull) -> None:
 
 def _name_left(pool: Any, clock: Any) -> int:
     """Name the links an earlier call met a lock at (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; no statement
-    without any."""
+    without any. After an error other than a lock all of them wait for the next sweep again: one named already changes
+    nothing then."""
     with _WAITING_LOCK:
         left = list(itertools.islice(_UNNAMED, SCAN_LIMIT))
         for pull in left:
             del _UNNAMED[pull]
-    return name_waits(pool, clock, left) if left else 0
+    try:
+        return name_waits(pool, clock, left) if left else 0
+    except Exception:
+        for pull in left:
+            _unnamed(pull)
+        raise
 
 
 def wake_writers(events: Collection[str]) -> None:
@@ -1246,7 +1287,11 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
     # before the snapshot: what another pass settles after it is kept (`_settle`); a build's pass voids skipped links
     mark = _mark(() if pulls is None else pulls)
     read = _read_pass(transaction, pool, now, mark, pulls)
-    went = _decide_links(pool, read, now, pulls=pulls, patient=patient)
+    changed: set[UUID] = set()
+    try:
+        went = _decide_links(pool, read, now, pulls=pulls, patient=patient, changed=changed)
+    finally:
+        _tell_pages(changed)  # also of those committed before an error ends the pass
     _settle(read, went.decided, went.ordered, now, generation, mark=mark, ended=went.ended)
     handed = went.handed + _decide_unlinked(transaction, pool, now, pulls)
     if handed:
@@ -1287,8 +1332,11 @@ def _read_pass(transaction: Opener, pool: Any, now: datetime, mark: int, pulls: 
         return _candidates(connection, now, pulls)
 
 
-def _decide_links(pool: Any, read: Read, now: datetime, *, pulls: Collection[Pull] | None, patient: bool) -> _Went:
-    """Decide the links the pass read, in their order (`decide_finished`), until a bound or a lock ends the pass."""
+def _decide_links(
+    pool: Any, read: Read, now: datetime, *, pulls: Collection[Pull] | None, patient: bool, changed: set[UUID]
+) -> _Went:
+    """Decide the links the pass read, in their order (`decide_finished`), until a bound or a lock ends the pass;
+    `changed` gets the organizations of the links that show something new (`_tell_pages`)."""
     went = _Went()
     # the first place of a sweep (`_taken`): the newest build, set aside at a lock or its share of hand-overs
     first = read.taken[0] if pulls is None and len(read.taken) > 1 else None
@@ -1303,7 +1351,7 @@ def _decide_links(pool: Any, read: Read, now: datetime, *, pulls: Collection[Pul
                 continue
             break
         try:
-            events = _decided(pool, key, now, went.tried, patient=patient)
+            events = _decided(pool, key, now, went.tried, patient=patient, changed=changed)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             # another transaction holds the audit lock or the link's row: this link's transaction is rolled back; the
             # next pass (`SWEEP_SECONDS`) decides it and the rest of this one, which stay due at their place. A lock

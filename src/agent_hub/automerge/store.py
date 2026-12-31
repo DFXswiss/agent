@@ -202,9 +202,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -216,9 +217,12 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_withi
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, owners, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
+    CONFLICT,
     DRAFT_NAMED,
     HAND_OVER,
+    NO_READY_WRITER,
     NOT_ADMIN,
+    READY_ENDED,
     Conditions,
     Facts,
     author_alone,
@@ -232,7 +236,7 @@ from agent_hub.automerge.conditions import (
     shown_reason,
 )
 from agent_hub.automerge.reads import READ_REASONS
-from agent_hub.automerge.rules import policy
+from agent_hub.automerge.rules import draft_hold, policy
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -255,6 +259,8 @@ ON, OFF, INHERIT = "on", "off", "inherit"
 WAITING, MERGING, MERGED, STOPPED = "waiting", "merging", "merged", "stopped"
 NOT_ELIGIBLE = "not_eligible"
 """The reason of a head in no class (`conditions.first_missing`, ADR-1276); `class_reason` says why."""
+DRAFT = "draft"
+"""The reason of a draft the hub marks ready itself (`conditions.shown_reason`), unless it cannot (`_not_marked`)."""
 ENDED = (MERGED, STOPPED)
 MAX_REFUSALS = 3
 LACKING_FACTS = "workflows_permission_missing" + "_" * 14 + "A"
@@ -819,6 +825,13 @@ class Decision:
     """The waiting reason of the report's head the task is to be told of now (`_told`, and not told for this head
     yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
     facts")."""
+    missing: str | None = None
+    """The first missing condition of the decision, on which everything after it is decided (`_ready_failed`): the shown
+    reason of a held draft (`State.reason`) names its hold instead of `draft`. None where the two are the same."""
+
+
+Unmarked = Callable[[Facts, State | None], str | None]
+"""Why a finished draft is not marked ready, by its facts and the state before the decision (`_not_marked`)."""
 
 
 def _locked(connection: Connection, key: Key) -> State | None:
@@ -937,7 +950,7 @@ def _noted(state: State | None, head_key: str | None) -> list[str]:
         return []
     kept = list(state.noted or ())
     if state.state == WAITING and state.reason not in (None, REFUSED, "outdated"):
-        kept = _with(kept, _wait_key(cast(str, state.reason), state.class_reason))
+        kept = _with(kept, _wait_key(state.reason, state.class_reason))
     return kept if state.head_key == head_key else [key for key in kept if key in READ_REASONS]
 
 
@@ -992,13 +1005,15 @@ def _without_facts(decision: Decision, state: State, reason: str, detail: dict[s
                 decision.events.append((WAITING_EVENT, None, reason, None))
         decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None, noted=noted)
         return
-    if same or reason not in (state.noted or ()):  # else the hub's pass named a hold in its place meanwhile
+    noted = state.noted
+    if same or reason not in (noted or ()):  # else the hub's pass named a hold in its place meanwhile
         if not (same and state.detail == detail):
             # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
             decision.events.append((WAITING_EVENT, None, reason, None))
         if not same:
             decision.waiting = reason  # the task is told once per new reason (module docstring, "Without facts")
-    decision.state = replace(state, state=WAITING, reason=reason, detail=detail, class_reason=None)
+            noted = _unmarked(noted or []) or None  # another reason was told: an earlier one is news again
+    decision.state = replace(state, state=WAITING, reason=reason, detail=detail, class_reason=None, noted=noted)
 
 
 def _facts(
@@ -1009,8 +1024,10 @@ def _facts(
     unread: tuple[str, dict[str, Any]] | None = None,
     *,
     records: bool = False,
+    unmarked: Unmarked | None = None,
 ) -> None:
-    """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
+    """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unmarked`
+    says why a finished draft is not marked ready all the same (`_not_marked`), for the shown reason alone; `unread` is
     the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch). With `records` (the
     switch `records_decide`, a pull request in its scope) no start of the CI gate is ordered: the gate reads the
     Review 1 comment and starts nothing then; the hub's flow starts the light checks on the Review 1 record
@@ -1041,7 +1058,10 @@ def _facts(
             decision.ready = facts.head_key
             decision.events.append((READIED, None, missing, None))
         # what holds a draft is stored and shown in place of `draft`; everything above and below is decided on `missing`
+        decision.missing = missing
         shown = shown_reason(facts, link.conditions, now, missing)
+        if shown == DRAFT and unmarked is not None:
+            shown = unmarked(facts, before) or shown
         if (facts.head_key, shown, why) != waited:
             # a condition the head misses that was not audited yet (a new head, another first condition, or another
             # reason it is in no class): audited on the task with the facts, so nobody waits without knowing why (#1028)
@@ -1851,10 +1871,52 @@ def _settled(
 
 
 def _holds_draft(state: State | None, read: reads.Read) -> bool:
-    """Whether the state names what holds the draft (`conditions.DRAFT_NAMED`) of exactly the head the reader shows."""
+    """Whether the state names what holds the draft (`conditions.DRAFT_NAMED`) of exactly the head the reader shows; a
+    conflict only while the reader's row still shows one."""
     if state is None or state.state != WAITING or state.reason not in DRAFT_NAMED:
         return False
+    if state.reason == CONFLICT and read.conflict is not True:
+        return False
     return state.head_sha is not None and state.head_sha == read.head_sha
+
+
+def _seen(facts: Facts, read: reads.Read | None) -> Facts:
+    """The facts with what the reader's row says of a conflict now (`Facts.conflict`, shown only): it knows of one
+    before the facts are built again."""
+    return replace(facts, conflict=read is not None and read.conflict is True)
+
+
+def _not_marked(
+    connection: Connection,
+    org: UUID,
+    kept: hubfacts.Kept,
+    facts: Facts,
+    before: State | None,
+    *,
+    now: datetime,
+    looks: readying.Looks | None,
+) -> str | None:
+    """Why the hub does not mark a finished draft ready although nothing on the head holds it
+    (`conditions.ready_wanted`), in place of the shown reason `draft`, which promises that it does: a person's hold as
+    the Ready rule reads it (`readying.HELD`, ADR-1905: no review comment ends it), no writer for the organization now
+    (`readying.writes_for`, memory only), or every try of the head ended without the write (`readying.MAX_ATTEMPTS`; the
+    last one that still runs or wrote is no end). None while the hub does mark it ready. `before` is the state the
+    decision began with. Shown only: `_readied` and `_ready_failed` decide with the same reads. One statement, the
+    attempts of the head, and for a head marked readied those of `_ready_failed` instead, which `looks` keeps."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    if draft_hold.hold_for(kept.facts.get(hubfacts.READY_HOLD)) == "held":
+        return READY_HELD
+    if not readying.writes_for(org):
+        return NO_READY_WRITER
+    pull = (kept.repo_id, kept.number, kept.head_sha)
+    if before is not None and before.readied == facts.head_key:
+        ended = readying.failed(connection, *pull, now, looks=looks)
+        if ended is None or ended == readying.ORPHANED:
+            return None
+    if readying.attempts(connection, *pull, looks=looks) >= readying.MAX_ATTEMPTS:
+        return READY_ENDED
+    return None
 
 
 def name_wait(connection: Connection, key: Key, before: State | None, *, now: datetime, known: Prefetched) -> bool:
@@ -1872,12 +1934,15 @@ def name_wait(connection: Connection, key: Key, before: State | None, *, now: da
     if not link.candidate or link.outcome_pending:
         return False
     facts = hubfacts.facts_of(kept, link.conditions, records=kept.in_scope and review_columns.records())
+    facts = _seen(facts, known.reads.get(key))
     state = replace(before or State(WAITING), classed=link.by_class)
     after = _at_head(state, facts)
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     why = None
     if missing is not None:
         reason = shown_reason(facts, link.conditions, now, missing)
+        if reason == DRAFT:
+            reason = _not_marked(connection, link.org_id, kept, facts, before, now=now, looks=known.looks) or reason
         why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None
     elif _refused_on(after, facts):
         reason = REFUSED
@@ -1930,14 +1995,19 @@ def _decided(
     records = found is not None and found.in_scope and review_columns.records()
     facts = None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
     unread = None
-    if facts is None:
+    unmarked: Unmarked | None = None
+    if found is None or facts is None:
         read = prefetched.reads.get(key, reads.NOT_TIED)
         unread = reads.reason_of(read, ordered=link.merge_order is not None)
-        if unread[0] == "draft" and _holds_draft(decision.state, read):
+        if unread[0] == DRAFT and _holds_draft(decision.state, read):
             # the reader's row knows only that it is a draft: what held this head by its last facts stays shown until
             # the facts are built again
+            decision.missing = DRAFT
             return None
-    _facts(decision, link, facts, now, unread, records=records)
+    else:
+        facts = _seen(facts, prefetched.reads.get(key))
+        unmarked = partial(_not_marked, connection, link.org_id, found, now=now, looks=prefetched.looks)
+    _facts(decision, link, facts, now, unread, records=records, unmarked=unmarked)
     if decision.ordered is not None:
         # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on
         # facts, so `found` is there
@@ -2164,7 +2234,7 @@ pull request or the hub's facts no longer allowed it, `upstream_error` for every
 READY_STOPPED = STOPPED
 """The reason of the `not_ready` tell after `readying.MAX_ATTEMPTS` hub Ready intents of one head ended without the
 write: auto-merge wants no further one for the head, a person marks it ready (`_ready_failed`)."""
-WRITER_UNAVAILABLE = "ready_writer_unavailable"
+WRITER_UNAVAILABLE = NO_READY_WRITER
 """The reason of the `not_ready` tell of a finished draft whose watching device announced `ready.hub`, or runs a runner
 below `policy.GATE_WORK_MINIMUM` (`orders_ready`), while the hub has no writer for the organization: audited once per
 head (told only to a device that announced `ready.hub`), a person marks it ready, and the hub writes it itself once it
@@ -2256,6 +2326,7 @@ def _ready_failed(
     found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now, looks=looks)
     if found is None:
         return
+    missing = decision.missing or state.reason  # never the hold a draft shows in its place
     if found == readying.ORPHANED:
         hub_ready, version = _runner(connection, device, prefetched)
         if device is None or (not hub_ready and orders_ready(version)):
@@ -2263,16 +2334,16 @@ def _ready_failed(
             # untouched, nothing is wanted again for that head (Review 2 of #1939, item 3)
             return
         decision.ready = state.head_key
-        decision.events.append((READIED, None, state.reason, None))
+        decision.events.append((READIED, None, missing, None))
         return
     attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
     exhausted = attempted >= readying.MAX_ATTEMPTS
     code = READY_CODES.get(found, "upstream_error")
     if not exhausted and (device is None or readying.never_left(found)):
-        wanted = facts is not None and ready_wanted(facts, conditions, now, state.reason)
+        wanted = facts is not None and ready_wanted(facts, conditions, now, missing)
         if wanted:
             decision.ready = state.head_key
-            decision.events.append((READIED, None, state.reason, code))
+            decision.events.append((READIED, None, missing, code))
         if wanted or device is None:
             return
     decision.state = replace(state, readied=None)

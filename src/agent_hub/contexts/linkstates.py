@@ -107,6 +107,11 @@ The keys are kept in the process
 until a pass of it took them; those of a failed pass of a workgroup are asked again. What a process that ends takes
 with it, the walk of the next one works out.
 
+**What the pages are told** (`TELL`, ADR-695, addendum of 2026-12-31): the lists show the auto-merge reason of these
+rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one without a request
+(`agent_hub.automerge.hubdecide`) wakes the pass with the organizations (`wake`), and the pass that begins after it
+sends the frame `pulls` of each once its rows are stored. A pass that fails or gets no lock leaves them to the next.
+
 **What a rename left** (`pulls.linked.LEFT`): an end the old name put on another link's watch row that another
 transaction held at that moment. A pass takes it back first (`_retake`), without waiting for a row either, works those
 links out like the asked ones and keeps the ends whose rows are still held for the next pass. A row its holder wrote is
@@ -168,6 +173,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import wake as wake_job
 from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import age
+from agent_hub.pulls import frames as pull_frames
 from agent_hub.pulls.held import MEMBERS, READER_HOLDS, TIE
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
@@ -1103,6 +1109,28 @@ class Asked:
 ASKED = Asked()
 
 
+class Tell:
+    """The organizations whose pages the next pass of this process tells to read again (module docstring, "What the
+    pages are told"), each once."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._orgs: set[UUID] = set()
+
+    def add(self, orgs: Iterable[UUID]) -> None:
+        with self._lock:
+            self._orgs.update(orgs)
+
+    def take(self) -> set[UUID]:
+        """The organizations added since the last call, which are the caller's from now on."""
+        with self._lock:
+            found, self._orgs = self._orgs, set()
+        return found
+
+
+TELL = Tell()
+
+
 def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], set[Key]], wait_ms: int) -> None:
     """`work` under `hold` in a transaction of its own, after the commit of the change of the links `keys` it stores; it
     holds no other lock while it waits, and waits for at most `wait_ms`. That change stands whatever happens here: the
@@ -1269,6 +1297,7 @@ class LinkStates:
             connection.commit()
             if not locked[0]:
                 return 0
+            tell = TELL.take()  # before the reads: a reason stored after them is the next pass's to tell
             try:
                 back = self._retake(connection)
                 walked = self._ended(connection)
@@ -1287,7 +1316,10 @@ class LinkStates:
                         LOG.exception("%s workgroup %s failed", JOB, wg)
                 if back:
                     self._taken_back(context, back, now)
+                pull_frames.send(tell)
+                tell = set()
             finally:
+                TELL.add(tell)  # those of a pass that failed
                 connection.rollback()
                 advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
         return changed
@@ -1424,6 +1456,8 @@ def fill(context: Any) -> int:
             advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=FILL_JOB)
 
 
-def wake() -> None:
-    """Begin the next pass now, after the commit of a change of a link."""
+def wake(tell: Iterable[UUID] = ()) -> None:
+    """Begin the next pass now, after the commit of a change of a link; it sends the frame `pulls` of the organizations
+    `tell` once its rows are stored (module docstring, "What the pages are told")."""
+    TELL.add(tell)
     wake_job(JOB)

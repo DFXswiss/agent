@@ -393,8 +393,17 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Shown: `summary_missing`
   - Meaning: the text of the draft lacks a summary block its repository requires
   - Remedy: the task adds it with `github.update_pull_request`
+- Shown: `not_mergeable`
+  - Meaning: GitHub reports a conflict with the base, or does not report the pull request as mergeable yet; a draft shows it only for a conflict
+  - Remedy: the task resolves the conflict; no light check starts before
+- Shown: `ready_writer_unavailable`
+  - Meaning: nothing else holds the draft, but the hub has no coordinator-role writer for the organization now
+  - Remedy: a person marks it ready, or an operator restores the writer; the hub then marks it ready itself
+- Shown: `ready_stopped`
+  - Meaning: nothing else holds the draft, but the hub's three tries to mark this head ready ended without the write (`not_ready` with `stopped`)
+  - Remedy: a person marks it ready; a new head starts anew
 - Shown: `draft`
-  - Meaning: nothing the hub knows holds the draft any more (ADR-695, addendum of 2026-12-31)
+  - Meaning: nothing the hub knows holds the draft any more, and the hub can mark it ready (ADR-695, addendum of 2026-12-31)
   - Remedy: nothing to do, the hub marks it ready; when it stays, read the log line `ready not recorded` or `ready dropped` above
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head

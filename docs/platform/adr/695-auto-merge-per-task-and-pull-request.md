@@ -1172,20 +1172,30 @@ Of several the first in this order is named, always the same:
 
 1. what no work on the head lifts: `fork`, `release_base`, `base_not_allowed`;
 2. a person's hold: `draft_hold`;
-3. the steps in the order they are done: `review1`, `review2` with a merge blocker, `checks`, `heavy_rows`, `review2` that is still missing;
-4. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`.
+3. a conflict with the base in the reader's row: `not_mergeable`, since no light check starts during a conflict;
+4. the steps in the order they are done: `review1`, `review2` with a merge blocker, `checks`, `heavy_rows`, `review2` that is still missing;
+5. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`.
 
-`heavy_rows` and `summary_missing` are new words for two holds that had none; they are no condition of a merge.
+A finished draft that none of these holds is marked ready by the hub, but not always.
+Then it names why instead of `draft` (`agent_hub.automerge.store._not_marked`):
+
+- `draft_hold`: a person's hold as the Ready rule of [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) reads it;
+- `ready_writer_unavailable`: the hub has no writer for the organization now;
+- `ready_stopped`: the three tries of the hub to mark this head ready ended without the write.
+
+`heavy_rows`, `summary_missing`, `ready_writer_unavailable` and `ready_stopped` are new words for holds that had none; they are no condition of a merge.
 What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`, `earlier_open`, `no_change_yet`) is shown as before.
 
 - Only what is stored and shown changes: Ready, the start of the light checks, the notices to the task and the merge are still decided on the first missing condition.
 - The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
   It writes nothing while the reason stays, marks no notice as told and orders nothing.
+- After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake`).
+  The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
 - Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
 - The page and the agent tool add what comes next and who does it: the hub, the task or a person.
   A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again.
 
-Data: hub migration `20261231064218_auto_merge_draft_holds` adds the two reasons and the column `noted`; no row changes.
+Data: hub migration `20261231064218_auto_merge_draft_holds` adds the four reasons and the column `noted`; no row changes.
 
 ## Consequences
 
