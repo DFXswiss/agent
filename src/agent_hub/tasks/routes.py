@@ -1017,7 +1017,7 @@ def _task(context: HubContext, user: UUID, task: UUID, tz: str | None = None) ->
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        body = read.get_task(connection, task)
+        body = read.get_task(connection, task, context.clock())
         if context.config.features.enabled(WORK_MANAGEMENT):
             body["reader"] = reader.readers(connection, user, [task], reader.reading(tz, context.clock()))[0]
         if context.config.features.enabled(URGENCY_QUOTA_PAUSE):

@@ -725,6 +725,13 @@
   "src/agent_hub/coordinator/enrol.py": {
    "LIMIT": "page"
   },
+  "src/agent_hub/coordinator/failing.py": {
+   "LIMIT": "retry",
+   "NAME_MAX": "size"
+  },
+  "src/agent_hub/coordinator/finish.py": {
+   "RING_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -1211,6 +1218,10 @@
   "src/agent_hub/jobs/runner.py": {
    "JOB_WORKERS_MAX": "rate"
   },
+  "src/agent_hub/jobs/turns.py": {
+   "AGAIN_MAX_S": "time",
+   "KEPT_MAX": "rate"
+  },
   "src/agent_hub/launcher/models.py": {
    "ADDRESS_MAX": "size",
    "BOOT_MAX": "size",
@@ -1339,6 +1350,12 @@
    "TASKS_MAX": "open",
    "limit": "page"
   },
+  "src/agent_hub/mirror/duty.py": {
+   "RECONNECT_MAX_SECONDS": "time"
+  },
+  "src/agent_hub/mirror/standin.py": {
+   "POOL_MAX": "rate"
+  },
   "src/agent_hub/models/limits.py": {
    "LIMIT_KEY": "integer"
   },
@@ -1435,6 +1452,9 @@
   },
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
+  },
+  "src/agent_hub/operations/waiting.py": {
+   "WAITING_LIMIT": "time"
   },
   "src/agent_hub/orchestration/events.py": {
    "EVENTS_MAX": "answer",
@@ -2192,6 +2212,7 @@
    "REPORT_MAX": "page"
   },
   "src/agent_runner/billing/meter.py": {
+   "MAX_ITEMS": "page",
    "MAX_ITEM_MS": "time"
   },
   "src/agent_runner/catchup/plan.py": {
@@ -3633,7 +3654,8 @@
    "str(text).lower()[:64]": "size"
   },
   "src/agent_hub/records/outside_write.py": {
-   "f'refused:revert_{refused.code}'[:64]": "size"
+   "f'refused:revert_{refused.code}'[:64]": "size",
+   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
@@ -6559,6 +6581,7 @@
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/device_feature_difference/properties/extra/maxItems": "answer",
    "/$defs/device_feature_difference/properties/missing/maxItems": "answer",
+   "/$defs/device_operations_waiting/properties/limit_seconds/maximum": "integer",
    "/$defs/device_runner_version/properties/expected/maximum": "integer",
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_start_failures/properties/threshold/maximum": "integer",
