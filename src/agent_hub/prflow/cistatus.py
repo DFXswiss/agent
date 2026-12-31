@@ -216,12 +216,13 @@ WORKING = frozenset(
         machine.CHANGE_UNREAD,
         machine.CARRY_PENDING,
         machine.NO_CHANGE_YET,
+        machine.REVIEW_WAITS_DEVICE,
     }
 )
 """The coordinator's reasons of a wait (`machine.WAITS`) that count as the author's own work: no entry."""
 WORK_STEPS = frozenset({machine.QUICK, machine.FIXING, machine.CONFLICT})
 """The coordinator's steps whose job the author's session works on: no entry."""
-ASKS = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED})
+ASKS = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.SESSION_ASKED})
 DESCRIPTION_MAX = 140
 """The most characters GitHub takes of a description."""
 SAID_MAX = 80

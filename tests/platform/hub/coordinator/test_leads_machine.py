@@ -133,7 +133,7 @@ def test_a_conflict_ends_only_a_question_a_new_head_settles(reason: str, ordered
     order = Order(id=make_id(), kind="ask", head=HEAD, at=NOW, reason=reason, delivered_at=NOW)
     found = step(led(mergeable="conflict"), replace(asked, order=order), MINUTE)
     assert (order_of(found).kind == "conflict") is ordered
-    assert found.wait_reason == (None if ordered else "person_asked")
+    assert found.wait_reason == (None if ordered else "session_asked")
 
 
 def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> None:
@@ -304,7 +304,7 @@ def test_every_review_and_closing_job_says_what_never_holds_a_step() -> None:
 
 def test_the_audit_takes_every_step_and_reason() -> None:
     properties = DETAIL_SCHEMAS["task.mode_driver"]["properties"]
-    assert set(machine.NAMED) <= set(properties["reason"][0]["enum"])
+    assert {*machine.NAMED, *machine.JOB_REASONS} <= set(properties["reason"][0]["enum"])
     assert "quick_checks" in properties["job"][0]["enum"]
 
 

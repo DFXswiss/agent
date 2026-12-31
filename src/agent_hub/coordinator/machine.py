@@ -89,7 +89,8 @@ the machine decides on (`_answered`); otherwise the job becomes `overdue` once (
 and offers again (`store.step`), and the hub starts a main session for it when the task's newest one has ended
 (`store.wake`). The device is told again without an end, 15, 30 and 60 minutes and then every 120 minutes after the time
 before (`growing`, `retold`), and a session that rests beside the job for `TAKE_WAIT` is replaced (ADR-3370,
-`agent_hub.coordinator.untaken`).
+`agent_hub.coordinator.untaken`). A job that waits for the end of the session's turn (`Order.parked`) is offered to
+nobody yet, so it is never overdue, and its times begin with that end (`Order.offered`, ADR-4700).
 
 **Silent waits** (item 6b of the second live test, 2026-12-21: the driver sat about 4 hours in `checks` with no reason
 recorded): a step that waits without a job names why (`State.wait_reason`, `_waiting`), as `start` does with
@@ -118,7 +119,10 @@ open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with t
 subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`), so a review started on
 another order is not started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
 again the same way: the review job tells the session to give its subagent the run once more (`texts.REVIEW_LOOP`), and a
-run that ends without a result is started again.
+run that ends without a result is started again. While the hub leads (ADR-4700), a review that has no device yet is
+named `review_waits_device` and holds both its first job and a second start, and `REVIEW_WAIT` counts from its first
+turn (`_run_from`); a review whose subagent a limit refused (`Facts.review_refused`) is ordered again after a growing
+time and counts as no try.
 
 **An interrupted job** (test (c) of 2026-12-23): a step's own job that was delivered to a session that is gone
 (`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
@@ -358,6 +362,18 @@ PERSON_ASKED, PERSON_WAIT, READY_PENDING = "person_asked", "person_wait", "ready
 MERGE_PENDING, CHANGE_UNREAD, CARRY_PENDING = "merge_pending", "change_unread", "carry_pending"
 REVIEW2_UNREAD, SILENT = "review2_unread", "silent"
 PERSON_MERGE, EARLIER_OPEN = "person_merge", "earlier_open"
+SESSION_ASKED, REVIEW_WAITS_DEVICE = "session_asked", "review_waits_device"
+PARKED, TURN_HUNG = "parked", "turn_hung"
+SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING = "session_busy", "session_paused", "session_updating"
+SESSION_OFFLINE, NO_DEVICE = "session_offline", "no_device"
+TAKE_HOLDS = (SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING, SESSION_OFFLINE, NO_DEVICE)
+"""What keeps a session that does not take its job from being replaced (`Order.held`, `untaken`): an operation of its
+own runs, it is paused (a model quota, the credit or the budget), its device gets a new runner, its device is offline or
+came back just now, no device can take the next session."""
+JOB_REASONS = (PARKED, TURN_HUNG, *TAKE_HOLDS)
+"""The reasons of a job no session got yet that only a hub that leads or `untaken` names, each in an audit row with the
+job (`store._rows`): `parked` - it waits for the end of the session's turn (`Order.parked`); `turn_hung` - the hub
+replaced a session whose turn showed no sign of work for `FIX_WAIT` (`store.hung`); and `TAKE_HOLDS`."""
 NAMED = (
     QUICK_RUNNING,
     WORK_RUNNING,
@@ -373,13 +389,16 @@ NAMED = (
     SILENT,
     PERSON_MERGE,
     EARLIER_OPEN,
+    SESSION_ASKED,
+    REVIEW_WAITS_DEVICE,
 )
 """The reasons of a wait only a hub that leads names (module docstring, "The hub leads"; `_named` derives them anew in
 every decision): `quick_running` - the job `quick_checks` of before ADR-3486 (only in the audit); `work_running` - a
 subagent that writes the head before its first job or, also without `leads`, work on it after a fix job's `FIX_WAIT`
 (`_unpushed`); `fix_running` - a delivered fix or conflict job whose new head has not come; and only for a `hand_back`:
-`other_job` - another pull request of the task has the task's one job (`store._one_job`); `person_asked` - the machine
-asked the person; `person_wait` - a finished head that waits for a person (`Facts.held`); `ready_pending`,
+`other_job` - another pull request of the task has the task's one job (`store._one_job`); `session_asked` - a session has
+the job `ask` (`person_asked` in states and rows of before ADR-4700, which nothing names any more);
+`review_waits_device` - the review subagent waits for a device (`Facts.review_waits`); `person_wait` - a finished head that waits for a person (`Facts.held`); `ready_pending`,
 `merge_pending` - a finished head that is still a draft, or not merged yet; `change_unread` - the reader has not counted
 the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
@@ -771,13 +790,22 @@ class Facts:
     job of it that another one replaced since (`store.Working.mixed`), read only while the hub leads: a job that writes
     the head waits for its end (`_parked`)."""
     rested: datetime | None = None
-    """Since when the task's newest main session rests, None while its turn runs or may go on (`State.taken`)."""
+    """Since when the task's newest main session rests, None while its turn runs or may go on (`State.taken`); the time
+    of the pass for one whose turn hangs (`store.hung`)."""
     testing: bool = False
     """The main session waits for a test run or the checks it started after the newest push to this pull request
     (`store.work_on`), read only while the hub leads: it finished the head."""
     reviewing_since: datetime | None = None
     """As `helper_busy_since`, but only of a review the hub ties to this pull request (`store.work_on`), read only while
     the hub leads: only such a review holds the first job of a run (`_review_running`)."""
+    review_waits: bool = False
+    """The newest review subagent of this pull request that counts as running waits for a device (`store.work_on`), read
+    only while the hub leads: `REVIEW_WAIT` has not begun, and no second one is ordered beside it."""
+    review_began: datetime | None = None
+    """When that subagent began to work, else when it was created; None without one (`store.work_on`)."""
+    review_refused: datetime | None = None
+    """When the newest request for a subagent of this pull request was refused for a limit, with no review subagent
+    created since (`store.work_on`), read only while the hub leads: such a run is no try (`_review`)."""
     gone: bool = False
     """The task's newest main session ended at least ADR-1517's `GUARD_AFTER` ago, or the task has none
     (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
@@ -930,6 +958,11 @@ class Order:
     (`_parked`); kept only while it holds."""
     waited: bool = False
     """The job was `parked` once: a session at rest got it, however its turn before ended (`store.delivered`)."""
+    offered: datetime | None = None
+    """When a job that was `parked` could first be handed over; kept only then. Its delivery counts from here."""
+    held: str | None = None
+    """What keeps the session that does not take the job from being replaced (`TAKE_HOLDS`, `untaken`); kept only while
+    something does."""
     mid: bool = False
     """The job reached a session whose turn on other work ran already (`store.delivered`): the session hands it over and
     goes on with that work, so the job does not turn it to this pull request (`store.Touch.mid`)."""
@@ -949,6 +982,8 @@ class Order:
             **({"requests": list(self.requests)} if self.requests or self.reason == CHANGES_REQUESTED else {}),
             **({"parked": True} if self.parked else {}),
             **({"waited": True} if self.waited else {}),
+            **({"offered": format_time(self.offered)} if self.offered is not None else {}),
+            **({"held": self.held} if self.held is not None else {}),
             **({"mid": True} if self.mid else {}),
             **_overlap_json(self),
             **({"reviewed": list(self.reviewed)} if self.reviewed is not None else {}),
@@ -1038,6 +1073,8 @@ class Order:
             scope=None if scope is None else Scope.of(scope),
             parked=value.get("parked") is True,  # none of these in a job written before ADR-3486
             waited=value.get("waited") is True,
+            offered=None if value.get("offered") is None else parse_time(value["offered"]),  # nor before ADR-4700
+            held=value.get("held"),
             mid=value.get("mid") is True,
             requests=tuple(int(item) for item in value.get("requests") or ()),
             refused=tuple((str(item[0]), str(item[1])) for item in value.get("refused") or ()),
@@ -1451,7 +1488,7 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     may_write = own_turn or facts.mixed
     if own_turn and _finished_in_turn(facts, state, now):
         facts = replace(facts, turn_ended=True)
-    decided = _parked(_decide(facts, state, now, make_id, why), may_write)
+    decided = _parked(_decide(facts, state, now, make_id, why), may_write, now)
     order = decided.order
     if order is not None and (earlier is None or earlier.id != order.id):
         given = decided.conflict_given or order.kind == CONFLICT
@@ -1498,17 +1535,18 @@ def _finished_in_turn(facts: Facts, state: State, now: datetime) -> bool:
     return state.step in (OBSERVE, QUICK) and (facts.testing or now - cast(datetime, state.since) > AUTHOR_WAIT)
 
 
-def _parked(state: State, may_write: bool) -> State:
+def _parked(state: State, may_write: bool, now: datetime) -> State:
     """The state with whether its undelivered job waits for the end of the session's turn (`Order.parked`): while that
     turn is or may be on this pull request (`may_write`: `Facts.turn_ended`, `Facts.mixed`), every job but a review,
-    since two would write the head at once."""
+    since two would write the head at once. Once the turn ended the job is offered (`Order.offered`)."""
     order = state.order
     if order is None or order.delivered_at is not None:
         return state
     parked = may_write and order.kind not in (REVIEW_1, REVIEW_2)
     if order.parked == parked:
         return state
-    return replace(state, order=replace(order, parked=parked, waited=order.waited or parked))
+    offered = None if parked else now
+    return replace(state, order=replace(order, parked=parked, waited=order.waited or parked, offered=offered))
 
 
 def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, why: Why) -> State:
@@ -1766,11 +1804,11 @@ def again_at(began: datetime, rested: int, ends: Iterable[datetime | None], held
     return min(idle if held is None else max(idle, held), began + CHECKS_WAIT)
 
 
-def review_again_at(began: datetime, quiet: datetime | None) -> datetime:
+def review_again_at(began: datetime, quiet: datetime | None, rested: int = 0) -> datetime:
     """Until when a delivered review job nobody works on is left alone, before it is ordered again (`_run_ended`):
     `REVIEW_IDLE` after the later of its delivery `began` and the newest end `quiet` of the task's work, at the latest
-    `REVIEW_WAIT` after the delivery."""
-    return min(max(began, quiet or began) + REVIEW_IDLE, began + REVIEW_WAIT)
+    `REVIEW_WAIT` after the delivery. The wait grows with every time a limit refused its subagent (`rested`)."""
+    return min(max(began, quiet or began) + growing(rested), began + REVIEW_WAIT)
 
 
 def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
@@ -1814,7 +1852,7 @@ _BY_STEP = {
     FIXING: FIX_RUNNING,
     CONFLICT: FIX_RUNNING,
     RERUN: RERUN_PENDING,
-    ASKED: PERSON_ASKED,
+    ASKED: SESSION_ASKED,
     CLOSING: READY_PENDING,
 }
 """The reason of a step whose delivered job is what the machine waits for (`_named`)."""
@@ -1888,13 +1926,14 @@ def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
     """A job the device has not confirmed as delivered (module docstring, "An unconfirmed job"): within
     `DELIVERY_BOUND` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
     time, so its step's wait and the freshness of an invalid record count from there; the job is not overdue), else
-    the job is `overdue` and told again (`retold`)."""
+    the job is `overdue` and told again (`retold`). A job that waits for the end of the session's turn (`Order.parked`)
+    is offered to nobody yet, so it is not overdue, and its bound begins with that end (`Order.offered`)."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     if now - order.at <= DELIVERY_BOUND:
         return state
     if _answered(facts, order):
         return replace(state, order=replace(order, delivered_at=order.at))
-    return replace(state, order=retold(order, now))
+    return state if order.parked else replace(state, order=retold(order, now))
 
 
 def growing(times: int) -> timedelta:
@@ -1907,7 +1946,7 @@ def retold(order: Order, now: datetime) -> Order:
     """The undelivered job as its device is told of it by `now` (module docstring, "An unconfirmed job"): `overdue`
     after the first wait of `growing`, one more `told` after each later one. Waits the hub missed count, so a hub that
     was down tells the device once and not once for each of them."""
-    due, at = 0, order.at + growing(0)
+    due, at = 0, (order.offered or order.at) + growing(0)
     while now > at:
         due, at = due + 1, at + growing(due + 1)
     return replace(order, overdue=order.overdue or due > 0, told=max(order.told, due - 1))
@@ -1963,6 +2002,8 @@ def repeated(order: Order, now: datetime, make_id: MakeId) -> Order:
         overdue=False,
         parked=False,
         waited=False,  # the turn the job before waited for says nothing of the one this job reaches
+        offered=None,
+        held=None,
         mid=False,
         told=0,
         starts=0,
@@ -2121,7 +2162,8 @@ def _job_ends(facts: Facts, state: State, run: int, now: datetime) -> list[datet
     began = _began(state) if given else state.running_since if state.running == run else None
     if began is None:
         return _held_until(facts, state, run, now)
-    return [_run_until(facts, began), *(_merge_until(facts, state) if state.tries < REVIEW_TRIES else [])]
+    until = _run_until(facts, began, _refusals(state))
+    return [until, *(_merge_until(facts, state) if state.tries < REVIEW_TRIES else [])]
 
 
 def _merge_until(facts: Facts, state: State) -> list[datetime]:
@@ -2145,7 +2187,7 @@ def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[dat
         return ends
     since = cast(datetime, state.since)
     if _review_running(facts, state, now):
-        ends.append(since + REVIEW_WAIT)
+        ends.append(_run_from(facts, since) + REVIEW_WAIT)
     if run == 1 and _authored(facts, state, now):
         ends.append(since + AUTHOR_WAIT)
     return ends
@@ -2305,19 +2347,40 @@ def _review(
         return _first_review(facts, state, run, now, make_id, reviews=reviews)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
-    if not fresh_invalid and now - began <= REVIEW_WAIT and not _run_ended(facts, began, now):
+    if not fresh_invalid and facts.review_waits:
+        return _waiting(state, (REVIEW_WAITS_DEVICE, None, ()))  # its `REVIEW_WAIT` begins with its first turn
+    started, refusals = _run_from(facts, began), _refusals(state)
+    if not fresh_invalid and now - started <= REVIEW_WAIT and not _run_ended(facts, began, now, refusals):
         # the machine waits for the review's result, whose job is the reason: a re-run that has shown is no reason now
-        return _waiting(state, NO_WHY)
-    if state.tries >= REVIEW_TRIES:
+        return _waiting(state, NO_WHY, started + REVIEW_WAIT if started > began else None)
+    # a limit refused the subagent, so no review ran: no try, and the job comes again after a growing wait
+    refused = not fresh_invalid and facts.review_refused is not None and facts.review_refused >= began
+    if state.tries >= REVIEW_TRIES and not refused:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
     unknown = _merge_unknown(facts, state, now, make_id)  # point 4a, also before the run's second start
     if unknown is not None:
         return unknown
-    again = _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
+    named = _review_facts(facts, state, run, reviews)
+    if refused:
+        again = _order(state, now, make_id, kind, tries=state.tries, rested=refusals + 1, **named)
+    else:
+        again = _order(state, now, make_id, kind, tries=state.tries + 1, **named)
     return _labelled(facts, again, now, make_id)
 
 
-def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
+def _refusals(state: State) -> int:
+    """How often in a row a limit refused the subagent of the step's review job (`Order.rested` of a review job)."""
+    order = state.order
+    return order.rested if order is not None and order.kind in (REVIEW_1, REVIEW_2) else 0
+
+
+def _run_from(facts: Facts, began: datetime) -> datetime:
+    """From when `REVIEW_WAIT` counts: the step's start or delivery `began`, or the later time the review subagent that
+    runs began to work (`Facts.review_began`), which may have waited for a device before."""
+    return max(began, facts.review_began or began)
+
+
+def _run_ended(facts: Facts, began: datetime, now: datetime, refusals: int) -> bool:
     """The review run of a delivered job ended without a result (module docstring, "A review that runs or ended"): the
     hub read the task's subagents, none of them runs, and `REVIEW_IDLE` passed since the job's delivery and since the
     newest state change of the task's main session or of a subagent - a subagent whose turn ended without an answer
@@ -2326,14 +2389,14 @@ def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
     platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
     if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
         return False
-    return now > review_again_at(began, facts.helper_quiet_since)
+    return now > review_again_at(began, facts.helper_quiet_since, refusals)
 
 
-def _run_until(facts: Facts, began: datetime) -> datetime:
+def _run_until(facts: Facts, began: datetime, refusals: int) -> datetime:
     """Until when `_review` waits for the run of a job delivered at `began` while the facts stay as they are."""
     if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
-        return began + REVIEW_WAIT
-    return review_again_at(began, facts.helper_quiet_since)
+        return _run_from(facts, began) + REVIEW_WAIT
+    return review_again_at(began, facts.helper_quiet_since, refusals)
 
 
 def _review_running(facts: Facts, state: State, now: datetime) -> bool:
@@ -2341,10 +2404,12 @@ def _review_running(facts: Facts, state: State, now: datetime) -> bool:
     created since the step began still runs, within `REVIEW_WAIT` of the step's start - so the first job of a run does
     not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
     ran on another order). While the hub leads only a review it ties to this pull request holds the job
-    (`Facts.reviewing_since`)."""
+    (`Facts.reviewing_since`), and one that waits for a device holds it without that bound (`Facts.review_waits`)."""
     busy = facts.reviewing_since if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
-    return facts.helpers_read and busy is not None and busy >= since and now - since <= REVIEW_WAIT
+    if not facts.helpers_read or busy is None or busy < since:
+        return False
+    return facts.review_waits or now - _run_from(facts, since) <= REVIEW_WAIT
 
 
 def _first_review(
@@ -2357,7 +2422,10 @@ def _first_review(
     if unknown is not None:
         return unknown
     if _review_running(facts, state, now):
-        return replace(_waiting(state, (REVIEW_RUNNING, None, ())), held_run=run)
+        reason = REVIEW_WAITS_DEVICE if facts.review_waits else REVIEW_RUNNING
+        started = _run_from(facts, cast(datetime, state.since))
+        late = started + REVIEW_WAIT if started > cast(datetime, state.since) and not facts.review_waits else None
+        return replace(_waiting(state, (reason, None, ()), late), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)
     first = _review_facts(facts, state, run, reviews)

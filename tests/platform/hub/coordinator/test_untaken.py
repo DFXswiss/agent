@@ -140,8 +140,8 @@ def test_a_hub_that_was_down_tells_the_device_once() -> None:
     assert machine.retold(late, now + timedelta(hours=8, minutes=1)) == late
     assert machine.Order.of(late.json()) == late
     # a job without them keeps its stored form
-    assert not {"told", "starts", "able_since", "able_seen"} & set(order.json())
-    able = replace(order, able_since=now, able_seen=now + timedelta(minutes=5))
+    assert not {"told", "starts", "able_since", "able_seen", "offered", "held"} & set(order.json())
+    able = replace(order, able_since=now, able_seen=now + timedelta(minutes=5), offered=now, held=machine.NO_DEVICE)
     assert machine.Order.of(able.json()) == able
 
 
@@ -504,7 +504,7 @@ def test_a_pass_at_the_end_of_a_long_outage_starts_the_time_again(ops: Ops) -> N
 
 
 def _held(ops: Ops, patch: pytest.MonkeyPatch, session: str, case: str, at: datetime) -> str | None:
-    """The hold `case` of the session begins at `at`; returns the ID of its operation or subagent."""
+    """The hold `case` of the session begins at `at`; returns the ID of its operation."""
     if case == "operation":
         operation = str(uuid7())
         ops.desk.execute(
@@ -514,8 +514,6 @@ def _held(ops: Ops, patch: pytest.MonkeyPatch, session: str, case: str, at: date
             *(operation, at, session),
         )
         return operation
-    if case == "subagent":
-        return _helper(ops, session, at)
     if case == "quota":
         ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", at + timedelta(hours=3), session)
     elif case == "credit":
@@ -531,7 +529,7 @@ def _held(ops: Ops, patch: pytest.MonkeyPatch, session: str, case: str, at: date
     return None
 
 
-@pytest.mark.parametrize("case", ["operation", "subagent", "quota", "credit", "budget", "update"])
+@pytest.mark.parametrize("case", ["operation", "quota", "credit", "budget", "update"])
 def test_a_hold_during_a_resume_gives_the_session_its_time_again(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -553,8 +551,6 @@ def test_a_hold_during_a_resume_gives_the_session_its_time_again(
     over = start + timedelta(minutes=20, seconds=10)
     if case == "operation":
         ops.desk.execute("UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", over, held)
-    elif held is not None:
-        _ended(ops, held, "idle", over)
     elif case == "quota":
         ops.desk.execute("UPDATE hub.session SET wait_until = NULL WHERE id = %s", session)
     elif case == "update":
@@ -747,11 +743,22 @@ def test_a_job_done_but_never_reported_goes_to_a_new_session_while_the_device_st
 
 
 @pytest.mark.parametrize(
-    "case", ["operation", "subagent", "quota", "credit", "budget", "held", "no_device", "delivered"]
+    ("case", "hold"),
+    [
+        ("operation", machine.SESSION_BUSY),
+        ("quota", machine.SESSION_PAUSED),
+        ("credit", machine.SESSION_PAUSED),
+        ("budget", machine.SESSION_PAUSED),
+        ("held", None),
+        ("no_device", machine.NO_DEVICE),
+        ("delivered", None),
+    ],
 )
-def test_a_session_with_a_reason_to_rest_stays(ops: Ops, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
-    """Work below it, a deliberate pause, a session another writer holds and a workgroup without a free device keep the
-    session; its job stays ordered."""
+def test_a_session_with_a_reason_to_rest_stays(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, case: str, hold: str | None
+) -> None:
+    """An operation of its own, a deliberate pause, a session another writer holds and a workgroup without a free device
+    keep the session; its job stays ordered. The job names what keeps it, and the audit has one row of it (ADR-4700)."""
     task, session, now = _ordered(ops)
     later = now + HOUR
     if case == "operation":
@@ -761,8 +768,6 @@ def test_a_session_with_a_reason_to_rest_stays(ops: Ops, monkeypatch: pytest.Mon
             " FROM hub.session WHERE id = %s",
             *(str(uuid7()), now, session),
         )
-    elif case == "subagent":
-        _helper(ops, session, now)
     elif case == "quota":
         ops.desk.execute("UPDATE hub.session SET state = 'suspended', wait_until = %s WHERE id = %s", later, session)
     elif case == "credit":
@@ -794,20 +799,34 @@ def test_a_session_with_a_reason_to_rest_stays(ops: Ops, monkeypatch: pytest.Mon
         _sweep(ops, later)
     assert [row[0] for row in _main_sessions(ops, task)] == [session]
     assert _main_sessions(ops, task)[0][1] in store.TURN_ENDED
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.held == hold
+    _sweep(ops, later + timedelta(seconds=30))
+    named = [row[3]["reason"] for row in audit_rows(ops.desk, "task.mode_driver") if "reason" in row[3]]
+    assert [reason for reason in named if reason in machine.TAKE_HOLDS] == ([] if hold is None else [hold])
 
 
-def test_the_end_of_a_subagent_gives_the_session_its_time_again(ops: Ops) -> None:
-    """The subagent ends after the hour: its result wakes the session, which is replaced only 15 minutes later."""
+def test_a_subagent_that_runs_holds_no_replacement(ops: Ops) -> None:
+    """ADR-4700. Red on the old state: a session that never took its job stayed as long as any subagent of the task ran,
+    and its 15 minutes began again after each of them."""
     task, session, now = _ordered(ops)
-    helper = _helper(ops, session, now)
-    ended = now + timedelta(minutes=90)
-    for minutes, sessions in ((-1, 1), (0, 1), (14, 1), (16, 2)):
-        at = ended + timedelta(minutes=minutes)
-        if minutes == 0:
-            _ended(ops, helper, "idle", at)
-        _online(ops, at)
-        _sweep(ops, at)
-        assert len(_main_sessions(ops, task)) == sessions
+    _helper(ops, session, now, profile="development")
+    _able(ops, now)
+    _online(ops, now + HOUR)
+    _sweep(ops, now + HOUR)
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_an_operation_that_never_ends_holds_the_replacement_for_a_bounded_time(ops: Ops) -> None:
+    """ADR-4700. Red on the old state: it held the replacement without an end."""
+    task, session, now = _ordered(ops)
+    _held(ops, pytest.MonkeyPatch(), session, "operation", now)
+    over = now + machine.CHECKS_WAIT
+    for minutes, sessions in ((-1, 1), (1, 1), (14, 1), (17, 2)):
+        _online(ops, over + timedelta(minutes=minutes))
+        _sweep(ops, over + timedelta(minutes=minutes))
+        assert len(_main_sessions(ops, task)) == sessions, minutes
 
 
 def test_a_session_whose_quota_wait_just_ended_takes_the_job_in_place(ops: Ops) -> None:

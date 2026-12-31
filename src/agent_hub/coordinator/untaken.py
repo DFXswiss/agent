@@ -8,14 +8,18 @@ ADR-3370 the hub told its device once more and then waited without an end, becau
 
 No session is replaced that
 
-- does something, or whose task has a running session or a pending operation: its result wakes the session;
+- does something, or has a pending operation of its own, whose end wakes it - for at most `machine.CHECKS_WAIT` after the
+  order (ADR-4700). The work of its subagents does not count: with several pull requests one of them nearly always
+  runs, and the session was never replaced. Those on its device end with it, as with every ended session. A session whose
+  turn hangs (`store.hung`) counts as resting and is replaced at once: it takes no job in place;
 - has been resting for less than the bound, counted from the end of its newest turn (`_RESTED`), so a resume that fails
   again and again does not restart it: a device that is away only briefly keeps its session, and one that is away
   for longer loses it to `agent_hub.failover.sweep` first, where another device can take it;
 - could not take the job for `DELIVERY_BOUND` without a break (`Order.able_since`, `able`). The time starts again after
   everything that kept the job from it: a model-quota wait, a credit or budget stop (`_holds`), a runner below the
   minimum version for less than `outdated.GRACE`, which is listed no job (ADR-1299 section 3), an outage of
-  `DELIVERY_BOUND` or longer, work of the task. It also starts again when the newest contact of the device a pass saw
+  `DELIVERY_BOUND` or longer, an operation of its own. The job names what keeps the session (`Order.held`), which the
+  audit and the next step show. It also starts again when the newest contact of the device a pass saw
   (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, none saw the outage, or stale facts hid the job that
   long (`machine.hidden`), so the hub cannot tell whether the session could take the job. A hold that began and ended
   between two passes that judge the session, or while the job was hidden, is not seen: a short one starts nothing again.
@@ -48,6 +52,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.coordinator import machine
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.supervision.rules import DELIVERY_BOUND
@@ -68,6 +73,12 @@ _CONTACT = (
     " p.connected_at FROM hub.device_presence p WHERE p.device_id = %s"
 )
 """Whether the device is online, its last contact and when it connected."""
+_OWN_WORK = (
+    "SELECT EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = %s AND o.session_id = %s"
+    " AND o.state IN ('accepted', 'executing'))"
+)
+"""An operation of the session has not ended (`openpulls.store.PENDING_OPERATIONS`), through the partial index
+`operation_task_running`."""
 SEEN_STEP = timedelta(minutes=5)
 """How far `Order.able_seen` may lag behind a device that stays online: every change of the job is a write of the mode's
 row, which the hub keeps in its history."""
@@ -155,11 +166,10 @@ def able(
     have taken it without a break, at most `DELIVERY_BOUND` before the end of `bound`; None while something keeps the
     job from it. While the session resumes, a time that runs is judged as in rest: what keeps the job from the session
     ends it, and the device's contact goes on being recorded (`_watched`), so a resume of any length alone keeps it. A
-    time that does not run yet starts only in rest, and only there it is asked whether the session is due (`_due`)."""
-    from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
-
+    time that does not run yet starts only in rest, and only there it is asked whether the session is due (`_due`).
+    `Order.held` names what keeps the job from a session that is due."""
     session, state, device, _changed = main
-    unable = replace(order, able_since=None, able_seen=None)
+    unable = replace(order, able_since=None, able_seen=None, held=None)
     if state == "resuming":
         if order.able_since is None:
             return order
@@ -167,14 +177,32 @@ def able(
         due = _due(connection, main, order.at, bound)
         if due is None or now <= due - DELIVERY_BOUND:
             return unable
-    if (
-        store.operating(connection, task.id)
-        or store.helpers_of(connection, task.id)[0] is not None
-        or _holds(connection, task, session, now)
-        or _updating(connection, device, now, online_seconds)
-    ):
-        return unable
-    return _watched(connection, order, device, now, online_seconds)
+    held = _held(connection, task, session, device, order, now, online_seconds)
+    if held is not None:
+        return replace(unable, held=held)
+    watched = _watched(connection, order, device, now, online_seconds)
+    return replace(watched, held=machine.SESSION_OFFLINE if watched.able_since is None else None)
+
+
+def _held(
+    connection: Connection,
+    task: TaskRow,
+    session: UUID,
+    device: UUID,
+    order: Order,
+    now: datetime,
+    online_seconds: int,
+) -> str | None:
+    """What keeps the job from the session besides its device's connection (one of `machine.TAKE_HOLDS`); None when
+    nothing does. An operation of its own does so for at most `machine.CHECKS_WAIT` after the order: one that never ends
+    holds no pull request without an end."""
+    if now - (order.offered or order.at) <= machine.CHECKS_WAIT:
+        [works] = cast(tuple[bool], connection.execute(_OWN_WORK, (task.id, session)).fetchone())
+        if works:
+            return machine.SESSION_BUSY
+    if _holds(connection, task, session, now):
+        return machine.SESSION_PAUSED
+    return machine.SESSION_UPDATING if _updating(connection, device, now, online_seconds) else None
 
 
 def _steady(connection: Connection, device: UUID, since: datetime, now: datetime, online_seconds: int) -> bool:
@@ -226,25 +254,27 @@ def replaced(
     bound: timedelta,
     online_seconds: int,
     effects: Effects,
-) -> UUID | None:
+    hung: bool = False,
+) -> UUID | str | None:
     """The main session started in place of the resting one `main` (`store.Newest`) that did not take the job `order`
-    within `bound`, though it could for `DELIVERY_BOUND` (`order.able_since`, this pass's); None while it stays (module
-    docstring)."""
-    from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
+    within `bound`, though it could for `DELIVERY_BOUND` (`order.able_since`, this pass's), or at once in place of one
+    whose turn hangs (`hung`, read under the caller's locks); what keeps the hub from the start of one that is due
+    (`machine.NO_DEVICE`), None while it stays (module docstring)."""
     from agent_hub.failover import sweep  # noqa: PLC0415 - the failover area imports the scheduler and the sessions
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - it imports the coordinator
     from agent_hub.scheduler.core import Placement  # noqa: PLC0415 - as above
     from agent_hub.sessions import prompts, recovery  # noqa: PLC0415 - as above
 
-    session, _state, device, _changed = main
-    since, due = order.able_since, _due(connection, main, order.at, bound)
-    if since is None or due is None or now <= due or now < since + DELIVERY_BOUND:
-        return None
-    if not _steady(connection, device, since, now, online_seconds):
-        return None
+    session, state, device, _changed = main
+    if not hung:
+        since, due = order.able_since, _due(connection, main, order.at, bound)
+        if since is None or due is None or now <= due or now < since + DELIVERY_BOUND:
+            return None
+        if not _steady(connection, device, since, now, online_seconds):
+            return None
     live = sweep._live(connection, task.id)  # locked; None while another writer holds one of them
-    if live is None or any(item.state not in store.QUIET for item in live):
-        return None
+    if live is None or (session, state) not in [(item.id, item.state) for item in live]:
+        return None  # the session changed since `main` was read
     kind, owner = cast(
         tuple[str, UUID | None],
         connection.execute("SELECT kind, owner_org FROM hub.device WHERE id = %s", (device,)).fetchone(),
@@ -253,7 +283,7 @@ def replaced(
     decision: Decision | None = sweep.target(connection, task, source, now, online_seconds)
     decision = decision or _in_place(connection, task, device, now, online_seconds)
     if not isinstance(decision, Placement):
-        return None
+        return machine.NO_DEVICE
     there = [item for item in live if item.device_id == str(device)]
     for item in there:
         sweep.end(connection, task, item, now, effects, reason=recovery.STALLED)

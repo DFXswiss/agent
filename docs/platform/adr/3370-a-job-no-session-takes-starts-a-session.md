@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest; point 3 made exact on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607, DFXswiss/agent#3613).
 Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: no session is started or replaced for a job that stale facts hide (point 8).
+Amended on 2026-12-31 by [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md): a subagent no longer keeps the session (point 3), an operation of its own does for at most six hours, and a session whose turn hangs is replaced too.
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): its addendum "No silent stall" (the delivery wait and the wake) and the delivery of the job `hand_back`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)

@@ -1,0 +1,64 @@
+# ADR-4700: A turn that hangs, a job nobody takes and a review without a device
+
+Status: Accepted (2026-12-31).
+Amends [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) (point 3: what keeps a session from being replaced), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (the reasons of the waits) and [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) (the steps shown).
+
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
+- Deviates from DESIGN.md: no
+- Summary: While the hub leads the pull requests of a workgroup, a session's turn without any sign of work for two hours counts as ended, and the session is replaced for the job that waits.
+  A review without a device, a refused review and a job that waits for the end of a turn are named as what they are, and none of them costs a try or an alarm.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+An investigation of the working mode `coordinator` found five ways in which a pull request rests although the hub leads it, or in which the hub names something that is not so.
+
+- Once the head had a Review 1, nothing bounded the session's own open turn: every wait and every repeat was judged only after its end, and a job that writes the head waited for it (`Order.parked`).
+- A session that did not take its job stayed as long as any subagent of the task ran, and its 15 minutes began again after each one.
+- A review subagent that only waited for a device counted as a running review; after four hours a second one was ordered beside it.
+- A review whose subagent a limit refused counted as a try, and finished review subagents that nobody stopped helped to fill that limit.
+- A job that waited for the end of a turn was audited as `undelivered`, and a stop a session worked on was called `person_asked`.
+
+## Decision
+
+All points hold only while the hub leads the workgroup (`hub.wg_hub_leads`); without it every step is as before.
+There is no feature switch.
+
+1. **A turn that hangs counts as ended** (`store.hung`).
+   The main session is `working`, and for two hours (`FIX_WAIT`) it made no model request, no session of the task changed its state, and no operation and no push of the task began or ended.
+   It never counts while an operation of the task has not ended (a test run among them), while a subagent runs or waits for a device, while the session waits for a quota, or while its device is away or came back less than 15 minutes ago.
+   The hub then decides as after the end of the turn.
+   A job that waits replaces the session at once, by the replacement of ADR-3370 (`untaken.replaced`), audited `turn_hung`.
+   Without a job nothing is replaced: there is nothing to hand over.
+2. **Only the session's own work keeps it** (`untaken.able`).
+   An operation of the session itself does, for at most six hours (`CHECKS_WAIT`) after the job was offered.
+   A subagent does not; one on the same device ends with the session, as with every session that ends.
+   What keeps the hub from the replacement stands on the job (`Order.held`): `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
+   The audit has one row for each new one, and the next step of the pull request shows it.
+3. **A review that waits for a device is named `review_waits_device`.**
+   No second one is ordered while it waits, and its four hours (`REVIEW_WAIT`) begin with its first turn.
+4. **A review a limit refused is no try.**
+   The job comes again after 15, 30, 60 and then every 120 minutes, and the number of tries stays.
+5. **The hub ends a finished review subagent** (`agent_hub.coordinator.given`).
+   It gave its verdict in its newest turn, rests for 15 minutes, and has no operation and no subagent that goes on.
+   Its answer and its record stay; only its place among the live sessions of the task becomes free.
+6. **A job that waits for the end of a turn is `parked`.**
+   It is never `undelivered` meanwhile, and the time of its delivery begins when the turn ended (`Order.offered`).
+7. **A stop a session works on is `session_asked`.**
+   Since ADR-3398 the job `ask` goes to a session, not to a person.
+   States and audit rows that hold `person_asked` are still read.
+
+## Consequences
+
+- The JSON of `hub.task_mode.driver_state` gets two optional fields of a job, `offered` and `held`, written only when they are set; no table, column or route changes.
+- The audit action `task.mode_driver` and the steps of the list of open pull requests get new words (contracts/changes/ADR-4700.md).
+- A pass reads for a working session two rows by their keys; the signs of the whole task are read only when the session itself has shown none for two hours.
+- A turn that computes locally for two hours without a single model request, operation or subagent is taken for one that hangs; its last checkpoint is kept and the next session goes on from there.
+- The end of a finished review subagent is a change of the task's sessions, so the quiet time of a job nobody works on may begin once more, by at most 15 minutes.
+
+## Alternatives considered
+
+- **End the session in the watchdog of the failover**: it would also end sessions of tasks the hub does not lead, and there would be two ways to replace a main session.
+- **Order a second review beside one that waits**: both would run once devices are free, and both would be paid.
+- **Raise the limit of live sessions**: finished reviews would fill the new one as well.

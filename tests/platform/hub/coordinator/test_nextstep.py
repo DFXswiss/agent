@@ -100,6 +100,7 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
         (Next("owner", "merge", "owner"), {"ready": True}, "person"),
         (Next("idle", "person_wait"), {"ready": True}, "person"),
         (Next("idle", "person_asked"), {}, "person"),
+        (Next("idle", "session_asked"), {}, "session"),
         (Next("idle", "not_led"), {"ready": True}, "merge"),
         (Next("waiting", "merge_pending", "hub"), {}, "merge"),
         (Next("running", "fix_review", "session", SUB), {}, "session"),
@@ -462,9 +463,35 @@ def test_a_job_that_waits_for_the_end_of_a_turn_says_so() -> None:
     at = ago(hours=1)
     kept = state("conflict", at, order=order("conflict", at, parked=True))
     waits = derive(Pull(HEAD), kept, None, NOW, main=session(state="working"))
-    assert shown(waits) == ("waiting", "other_job", "session", *times(at, None))
+    assert shown(waits) == ("waiting", "parked", "session", *times(at, None))
     for main in (None, session()):
         assert shown(derive(Pull(HEAD), kept, None, NOW, main=main))[:2] == ("idle", "conflict")
+
+
+@pytest.mark.parametrize("held", machine.TAKE_HOLDS)
+def test_a_job_its_session_does_not_take_says_what_keeps_the_hub_from_replacing_it(held: str) -> None:
+    """ADR-4700: also while that session is in a turn, which hangs; other work on the pull request still shows."""
+    at = ago(hours=2)
+    kept = state("review_1", at, order=order("review_1", at, held=held))
+    waits = ("waiting", held, "hub", *times(at, None))
+    assert shown(derive(Pull(HEAD), kept, None, NOW, main=session())) == waits
+    main = session(state="working")
+    hangs = Live("session", main.id, at)
+    assert shown(derive(Pull(HEAD), kept, hangs, NOW, main=main)) == waits
+    assert derive(Pull(HEAD), kept, Live("test_run", OP, at), NOW, main=main).kind == "running"
+
+
+def test_a_review_without_a_device_waits_for_one() -> None:
+    """ADR-4700: it was shown as a review that runs."""
+    at, live = ago(hours=6), Live("review", REVIEW, ago(hours=6))
+    for kept in (
+        state("review_1", at, wait_reason="review_waits_device", held_run=1),
+        job("review_1", at, wait_reason="review_waits_device"),
+    ):
+        assert shown(derive(Pull(HEAD), kept, live, NOW)) == (
+            *("waiting", "review_waits_device", "review"),
+            *times(at, None),
+        )
 
 
 def test_an_order_nobody_took_in_time_is_idle() -> None:
@@ -589,6 +616,12 @@ def test_a_session_busy_with_another_pull_request_is_what_it_waits_for() -> None
         (state("review_1", ago(minutes=5), wait_reason="checks_held"), "checks_held", ago(minutes=5), None),
         (state("checks", ago(minutes=5), wait_reason="fork_head"), "fork_head", ago(minutes=5), None),
         (
+            job("ask", ago(minutes=10), wait_reason="session_asked"),
+            "ask",
+            ago(minutes=10),
+            ago(minutes=10) + machine.REVIEW_IDLE,
+        ),
+        (  # a state of before ADR-4700
             job("ask", ago(minutes=10), wait_reason="person_asked"),
             "ask",
             ago(minutes=10),

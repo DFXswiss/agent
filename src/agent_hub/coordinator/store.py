@@ -27,7 +27,11 @@
   Every new job is audited with its kind and head (`job`, `head`), also when it keeps the step (a new head that
   restarts `review_1`), and a job that stays unconfirmed for `supervision.rules.DELIVERY_BOUND` gets one row
   `undelivered` and is told to the device again (second live test of the mode, 2026-12-21), then at growing intervals
-  without a further row (`machine.retold`, ADR-3370).
+  without a further row (`machine.retold`, ADR-3370). One that waits for the end of the session's turn has one row
+  `parked` instead, and its time begins with that end (ADR-4700).
+- `hung`: while the hub leads, a turn without a sign of work for `machine.FIX_WAIT` counts as ended, and the wake
+  replaces its session for the job that waits (`turn_hung`, ADR-4700); a pass also ends the review subagents that gave
+  their verdict (`agent_hub.coordinator.given`).
 - `wake`: a job no session takes - not delivered, while the task's newest main session ended at least ADR-1517's
   `GUARD_AFTER` ago or it has none (`gone`, read under the task's locks; never for a closed task), or rests beside the
   job for `machine.TAKE_WAIT` (`untaken.replaced`) - starts a main session with ADR-1517's start
@@ -111,7 +115,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, hubleads, light, light_begun, machine, texts, untaken
+from . import basemerge, given, hubleads, light, light_begun, machine, texts, untaken
 
 LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
@@ -496,6 +500,57 @@ def gone(newest: Newest, now: datetime) -> bool:
     return newest[1] in openpulls.ENDED and (newest[3] is None or newest[3] <= now - openpulls.GUARD_AFTER)
 
 
+_OWN_SIGN = (
+    "SELECT greatest(s.active_at, (SELECT u.updated_at FROM hub.usage_counter u WHERE u.session_id = s.id)) <= %s"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""The session changed its state and made a model request last before a time (`hung`): two rows by their keys."""
+_NO_SIGN = (
+    "SELECT NOT {interrupted} AND NOT {holds}"
+    " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL"
+    " AND p.last_heartbeat_at > %s AND p.connected_at <= %s)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id"
+    " AND o.state IN ('accepted', 'executing'))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = s.task_id AND c.depth > 0"
+    " AND (c.state <> ALL(%s) OR c.active_at > %s))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id"
+    " AND (o.created_at > %s OR o.finished_at > %s))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_task l WHERE l.task_id = s.task_id AND l.at > %s)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""Nothing of the session's task shows work since a time (`hung`), through the indexes `operation_task_running`,
+`session_task`, `operation_task` and `core_pull_task_task`; read only for a session without a sign of its own."""
+
+
+def hung(connection: Connection, newest: Newest, now: datetime) -> bool:
+    """The turn of the main session `newest` shows no sign of work for `machine.FIX_WAIT` (ADR-4700): the session is
+    `working`, and since then neither it nor a subagent changed its state, it made no model request, and no operation
+    and no push of the task began or ended. A turn that waits never counts: for an operation that has not ended, a test
+    run among them, for a subagent that runs or waits for a device, or for a quota (`watchdog.HOLDS_SQL`). Nor does one
+    whose device has not been connected for `DELIVERY_BOUND`: what it did may not have reached the hub yet, and the
+    failover moves the session of a lost device."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler and the sessions
+    from agent_hub.sessions.derive import INTERRUPTED_SQL  # noqa: PLC0415 - as above
+
+    if newest is None or newest[1] != WORKING or newest[2] is None:
+        return False
+    since, session = now - machine.FIX_WAIT, newest[0]
+    own = connection.execute(_OWN_SIGN, (since, session)).fetchone()
+    if own is None or not own[0]:
+        return False
+    steady = now - DELIVERY_BOUND
+    row = connection.execute(
+        _NO_SIGN.format(interrupted=INTERRUPTED_SQL, holds=watchdog.HOLDS_SQL),
+        ([], steady, steady, list(QUIET), since, since, since, since, session),
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
+def _at_rest(newest: Newest) -> Newest:
+    """The main session whose turn hangs (`hung`) as one that rests since its newest change, as the machine reads it."""
+    return None if newest is None else (newest[0], TURN_ENDED[0], *newest[2:])
+
+
 QUIET = ("idle", "suspended", "stopped", "failed")
 """The states of a subagent session that runs nothing now (`helpers_of`): its turn ended, or the session did."""
 _HELPERS = (
@@ -612,11 +667,19 @@ _WORK = (
 """The operations of the task that have not ended (NULL) or ended since `since`, through the index `operation_task`."""
 _SUBAGENTS = (
     "SELECT s.id, s.created_at, s.state <> ALL(%s), COALESCE(s.agent_profile->>'name' = 'review', false),"
-    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id)"
+    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
+    " s.state = 'requested' AND s.device_id IS NULL, s.first_working_at"
     " FROM hub.session s WHERE s.task_id = %s AND s.depth > 0"
 )
-"""The subagents of the task, whether each runs, whether its profile is `review` and its newest state change, through
-`session_task`."""
+"""The subagents of the task, whether each runs, whether its profile is `review`, its newest state change, whether it
+waits for a device and when it began to work, through `session_task`."""
+_REFUSED = (
+    "SELECT o.session_id, o.created_at FROM hub.operation o WHERE o.task_id = %s AND o.created_at >= %s"
+    " AND o.type = 'subagent.request' AND o.state = 'denied' AND o.error_code = 'limit_exceeded'"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 20"
+)
+"""The newest requests for a subagent a limit refused (`operations.register.TASK_LIVE_REFUSAL`), through the index
+`operation_task`."""
 HEAD_WRITES = ("github.push", "github.rebase", "github.create_pull_request")
 """The operations that write a head and leave no link before they end."""
 ELSEWHERE = ""
@@ -671,6 +734,12 @@ class Work:
     push to the pull request has not ended (`CHECK_WAITS`). The wait of another session says nothing of its own work."""
     reviewing_since: datetime | None = None
     """As `busy_since`, without a review the hub ties to no pull request."""
+    review_waits: bool = False
+    """The review of `reviewing_since`, else of `busy_since`, waits for a device (`machine.Facts.review_waits`)."""
+    review_began: datetime | None = None
+    """When it began to work, else when it was created."""
+    review_refused: datetime | None = None
+    """When a limit refused the newest request for a subagent of the pull request, unless a review was created since."""
     may_work: bool = False
     """Other work of the task may be for the pull request's delivered job (`_may_work`)."""
     may_until: datetime | None = None
@@ -683,13 +752,15 @@ CHECK_WAITS = ("test.run", "github.get_checks")
 
 @dataclass(frozen=True)
 class Subagent:
-    """A subagent session of the task: when it was created, whether it runs, whether its profile is `review` and its
-    newest state change."""
+    """A subagent session of the task: when it was created, whether it runs, whether its profile is `review`, its newest
+    state change, whether it waits for a device and when it began to work."""
 
     at: datetime
     runs: bool
     reviews: bool
     moved: datetime | None = None
+    waits: bool = False
+    worked: datetime | None = None
 
 
 class Touches:
@@ -850,6 +921,8 @@ class Working:
     touches: Touches
     now: datetime
     taken: Mapping[str, tuple[UUID, datetime]] = field(default_factory=dict)
+    refused: Sequence[tuple[UUID, datetime]] = ()
+    """The requests for a subagent a limit refused within `machine.REVIEW_WAIT`, the newest first: who asked, when."""
 
     def mixed(self, session: UUID, pull: str) -> bool:
         """Whether the running turn of `session` may be on `pull` although `Touches.on` does not say so: it began with
@@ -863,7 +936,7 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
     subagents = {
-        cast(UUID, row[0]): Subagent(row[1], row[2], row[3], row[4])
+        cast(UUID, row[0]): Subagent(*row[1:])
         for row in connection.execute(_SUBAGENTS, (list(QUIET), task_id)).fetchall()
     }
     pending = list(openpulls.PENDING_OPERATIONS)
@@ -877,7 +950,9 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     links: list[tuple[Any, ...]] = []
     if any(subagent.reviews for subagent in subagents.values()):
         links = connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall()
-    return attributed(subagents, operations, written, links, None if driver is None else driver[0], now=now)
+    refused = connection.execute(_REFUSED, (task_id, now - machine.REVIEW_WAIT)).fetchall()
+    found = attributed(subagents, operations, written, links, None if driver is None else driver[0], now=now)
+    return replace(found, refused=[(row[0], row[1]) for row in refused])
 
 
 def attributed(
@@ -940,7 +1015,19 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         if on in (None, pull):
             moved.append(main[3])
     may_work, may_until = _may_work(working, pull, main)
+    tied = [cast(Subagent, item.subagent) for item in running if item.reviews]
+    review = max(
+        tied or [helper for helper, reviews in helpers if reviews and helper.runs],
+        key=lambda helper: helper.at,
+        default=None,
+    )
+    refused = next((at for session, at in working.refused if working.touches.on(session, at) in (None, pull)), None)
+    if refused is not None and any(reviews and helper.at > refused for helper, reviews in helpers):
+        refused = None  # a later request started a review
     return Work(
+        review_waits=review is not None and review.waits,
+        review_began=None if review is None else review.worked or review.at,
+        review_refused=refused,
         writing=any(not item.reviews and item.session not in waiting for item in running),
         testing=main is not None and main[0] in waiting,
         reviewing_since=max((cast(Subagent, item.subagent).at for item in running if item.reviews), default=None),
@@ -1192,6 +1279,10 @@ def _facts_of(
     if records and state == "open" and pull[19] == "ok":  # ADR-2930, every open one
         comparing = review_carry.pending(connection, repo_id, number, head) - reviews.keys()
     newest = newest_main(connection, task_id)
+    # a turn that hangs counts as ended (ADR-4700); a job the machine then orders has `wake` replace its session
+    hangs = leads and hung(connection, newest, now)
+    if hangs:
+        newest = _at_rest(newest)
     session, device = (None, None) if newest is None else (newest[1], newest[2])
     busy_since, quiet_since = helpers_of(connection, task_id)
     if newest is not None and newest[3] is not None:
@@ -1203,6 +1294,8 @@ def _facts_of(
     turn_ended = (session in TURN_ENDED and not continuing(connection, newest, switches, now)) or ended
     work, mixed = None, False
     rested = newest[3] if newest is not None and turn_ended else None
+    if hangs:
+        rested = now  # its newest change is the start of the turn: the job that began it is over now (`State.taken`)
     if leads:
         working = working_of(connection, task_id, now) if working is None else working
         work = work_on(working, key_of(repo, number), newest)
@@ -1243,6 +1336,9 @@ def _facts_of(
         rested=rested,
         testing=work is not None and work.testing,
         reviewing_since=None if work is None else work.reviewing_since,
+        review_waits=work is not None and work.review_waits,
+        review_began=None if work is None else work.review_began,
+        review_refused=None if work is None else work.review_refused,
         operating=operating(connection, task_id) if work is None else work.operating,
         **checking(connection, repo_id, head),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
@@ -1791,8 +1887,9 @@ def wake(
 ) -> machine.State:
     """Start a main session for a job no session takes (module docstring, `wake`): the job is not delivered, and the
     task's main session is `gone`, read under the task's prompt lock and row - one the hub started for a job of the task
-    for at least `wait` (`_one_wake`) - or it rests beside the job for `machine.TAKE_WAIT` and is replaced
-    (`untaken.replaced`, ADR-3370). A task
+    for at least `wait` (`_one_wake`) - or it rests beside the job for `machine.TAKE_WAIT`, or its turn hangs (`hung`),
+    and is replaced (`untaken.replaced`, ADR-3370, ADR-4700); what keeps the hub from that is on the job
+    (`Order.held`). A task
     closed in the meantime gets no start (a closed task is a person's decision, which ADR-1517's start would reopen and
     the sweep never takes). The start is ADR-1517's
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
@@ -1815,20 +1912,22 @@ def wake(
     main = newest_main(connection, task.id)
     if main is not None and main[3] is not None and order.at > in_ms(main[3]):
         wait = machine.start_wait(order)  # ordered after that session ended or came to rest: its end says nothing of it
-    session: UUID | None = None
+    session: UUID | str | None = None
     if main is None or gone(main, now):
         if main is None or main[3] is None or main[3] <= now - wait:
             session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     else:
         bound = max(machine.TAKE_WAIT, wait)
-        able = untaken.able(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
-        if able != order:
-            order, state = able, replace(state, order=able)
+        stuck = order.leads and hung(connection, main, now)
+        if not stuck:
+            order = untaken.able(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
         session = untaken.replaced(
-            connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects
+            connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects, hung=stuck
         )
+        if isinstance(session, str):
+            order, session = replace(order, held=session), None
     if session is None:
-        return state
+        return state if order == state.order else replace(state, order=order)
     return replace(state, order=_started_for(order, session))
 
 
@@ -1881,6 +1980,8 @@ def step(
     read = facts(connection, task_id, switches, now, cast(UUID, row[2]), leads=(leads := bool(row[7])))
     task = TaskRow(*row[1:7])
     main = newest_main(connection, task_id)
+    hangs = leads and hung(connection, main, now)  # its turn counts as ended for the hand-backs too
+    main = _at_rest(main) if hangs else main
     stored_keys = set(stored_others)
     before, swapped = _swapped(before, None if read is None else read[0], kept, now)
     # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
@@ -1928,13 +2029,17 @@ def step(
     ]
     ended += held
     _log_silent(task_id, decisions)
+    finished = given.finished(connection, task.id, now) if leads and effects is not None else []
     decisions = _one_wake(connection, task, decisions, now, wakes)
+    if effects is not None:
+        given.end(connection, task.id, finished, now, effects)
     after = decisions[0].after
     rows: list[dict[str, Any]] = []
     told = False
     others_after: dict[str, Any] = {}
     for item in [*decisions, *(found for found in ended if found is not None)]:
-        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started)
+        cause = machine.TURN_HUNG if hangs else SESSION_ENDED
+        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started, cause=cause)
         rows, told = rows + more, told or new
         if item.key is not None:
             unchanged = item.key in stored_others and item.after == item.before
@@ -2195,7 +2300,7 @@ def _shared(item: Decision, session: UUID) -> Decision:
 def _started_for(order: machine.Order, session: UUID) -> machine.Order:
     """The undelivered job with the main session the hub started for it (`Order.woken`, `Order.starts`)."""
     starts = order.starts + (order.woken is not None)
-    return replace(order, woken=session, starts=starts, able_since=None, able_seen=None)
+    return replace(order, woken=session, starts=starts, able_since=None, able_seen=None, held=None)
 
 
 _ONE = _PULLS.format(open=" AND r.full_name = %s AND p.number = %s")
@@ -2267,12 +2372,13 @@ def _woken(
 
 
 def _rows(
-    before: machine.State, after: machine.State, *, extra: dict[str, int], started: bool
+    before: machine.State, after: machine.State, *, extra: dict[str, int], started: bool, cause: str = SESSION_ENDED
 ) -> tuple[list[dict[str, Any]], bool]:
     """The details of the audit rows of one pull request's decision, in their order (`extra`: the number of a pull
     request besides the task's newest, the addendum "Every open pull request"; `started`: the pass started a session
-    for its job, `Decision.started`), which `step` writes last; and whether
-    its device is to be told (a new job, one overdue, or one told again, which writes no row)."""
+    for its job, `Decision.started`, because of `cause`), which `step` writes last; and whether
+    its device is to be told (a new job, one that waits for the session's turn no longer, one overdue, or one told
+    again, which writes no row)."""
     rows: list[dict[str, Any]] = []
     if after == before:
         return rows, False
@@ -2300,6 +2406,10 @@ def _rows(
     if new_step or new_job:
         job = _job(cast(machine.Order, order)) if new_job else {}
         rows.append({"mode": MODE, "step": after.step, **job, **extra})
+    for waits, waited in zip(_job_waits(order), _job_waits(old if same else None), strict=True):
+        if waits is not None and waits != waited:
+            job = _job(cast(machine.Order, order))
+            rows.append({"mode": MODE, "step": after.step, **job, "reason": waits, **extra})
     if named[0] is not None and (named[:2] != earlier or new_step):
         reason: dict[str, str | int] = {"mode": MODE, "step": after.step, "reason": named[0]}
         if named[1] is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
@@ -2311,10 +2421,17 @@ def _rows(
             {"mode": MODE, "step": after.step, "reason": _LATE.get(cast(str, after.late), REVIEW_LATE), **extra}
         )
     if started:
-        rows.append(
-            {"mode": MODE, "step": after.step, **_job(cast(machine.Order, order)), "reason": SESSION_ENDED, **extra}
-        )
-    return rows, new_job or overdue or again
+        rows.append({"mode": MODE, "step": after.step, **_job(cast(machine.Order, order)), "reason": cause, **extra})
+    offered = same and cast(machine.Order, old).parked and not cast(machine.Order, order).parked
+    return rows, new_job or overdue or again or offered
+
+
+def _job_waits(order: machine.Order | None) -> tuple[str | None, str | None]:
+    """Why a job no session got yet waits (`machine.JOB_REASONS`): for the end of the session's turn, and for what keeps
+    the session that does not take it from being replaced; each is audited once when it begins."""
+    if order is None or order.delivered_at is not None:
+        return None, None
+    return machine.PARKED if order.parked else None, order.held
 
 
 def delivered(
@@ -2369,7 +2486,7 @@ def delivered(
         # the device's clock as the rest it is compared with (`Facts.rested`): the hub may receive both late, together
         began = now if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else min(now, turn[3])
         taken = {} if mid else {"taken": [str(session_id), format_time(in_ms(began))]}
-        job = replace(order, delivered_at=in_ms(now), session_id=session_id, mid=mid)
+        job = replace(order, delivered_at=in_ms(now), session_id=session_id, mid=mid, held=None)
         return {**value, **taken, "order": job.json()}
 
     own = handed(stored)

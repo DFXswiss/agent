@@ -202,7 +202,7 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
             else:
                 assert held is not True, (at, reason, own, kind)
     named = {"no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
-    named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "person_asked", "checks_pending"}
+    named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "session_asked", "checks_pending"}
     named |= {"light_missing", "rerun_pending", *UNSEEN}
     assert seen >= named
 
@@ -298,7 +298,8 @@ def test_only_a_hub_that_leads_names_a_reason_that_proves_it() -> None:
         for reason in (state.wait_reason, *sorted(parity_led.PROOFS)):
             unled |= _reasons(replace(state, wait_reason=reason), shows, later, leads=False)
     assert not unled & parity_led.PROOFS
-    assert named >= parity_led.PROOFS - {machine.SILENT}  # an error of the machine itself
+    # an error of the machine itself, the word of the rows before ADR-4700, and a wait none of these facts has
+    assert named >= parity_led.PROOFS - {machine.SILENT, machine.PERSON_ASKED, machine.REVIEW_WAITS_DEVICE}
 
 
 def _unled(drive: Drive, led: parity_waits.Led = ()) -> Drive:

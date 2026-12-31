@@ -112,6 +112,15 @@ STEPS = (
     "silent",
     "person_merge",
     "earlier_open",
+    "session_asked",
+    "review_waits_device",
+    # why a job no session got yet waits (`machine.JOB_REASONS`)
+    "parked",
+    "session_busy",
+    "session_paused",
+    "session_updating",
+    "session_offline",
+    "no_device",
     # the reader's reasons (`reads.READ_REASONS`)
     "read_throttled",
     "read_failed",
@@ -142,7 +151,9 @@ READING = frozenset({"not_read_yet", "read_failed", "read_throttled"})
 RESTS = frozenset({machine.NO_CHANGE_YET, machine.CHECKS_HELD, machine.TURN_OPEN, machine.SILENT})
 """The reasons nobody works behind: a draft without a change, checks that turn green by nothing, a turn that ended since
 the machine's last pass, and no reason at all."""
-_JOB_REASONS = frozenset({None, *machine._BY_STEP.values(), machine.WORK_RUNNING}) - {
+_JOB_REASONS = frozenset(
+    {None, *machine._BY_STEP.values(), machine.WORK_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.PERSON_ASKED}
+) - {
     machine.READY_PENDING,
     machine.RERUN_PENDING,
 }
@@ -329,7 +340,7 @@ class Kept:
         """A review that runs already holds the first job of its run (`machine._review_running`), also the one of Review
         2 in the step of Review 1, whose job is still kept (`machine.State.held_run`); any other review step with a job
         waits for the result of that job, with the same reason while the hub leads (`machine._BY_STEP`)."""
-        if self.reason != machine.REVIEW_RUNNING:
+        if self.reason not in (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE):
             return False
         return self.value.get("held_run") is not None or self.step not in REVIEWS or self.order is None
 
@@ -362,6 +373,12 @@ class Kept:
     @property
     def delivered(self) -> datetime | None:
         return None if self.order is None else _at(self.order.get("delivered_at"))
+
+    @property
+    def untaken(self) -> str | None:
+        """Why the hub cannot replace the session that does not take the job yet (`machine.Order.held`)."""
+        found = None if self.order is None or self.delivered is not None else self.order.get("held")
+        return None if found is None else str(found)
 
     @property
     def rests(self) -> bool:
@@ -421,6 +438,8 @@ def _working(live: Live, kept: Kept | None) -> Next:
     works."""
     if kept is None or kept.step in (machine.START, machine.CLOSED):
         return Next(RUNNING, WORK, live.by, live.id, live.since)
+    if kept.reason == machine.REVIEW_WAITS_DEVICE and live.by == REVIEW:
+        return Next(WAITING, kept.reason, live.by, live.id, live.since)
     rerun = _rerun(kept).until if kept.reason == machine.RERUN_PENDING else None
     if kept.job is not None:
         until = rerun if kept.reason == machine.RERUN_PENDING else _bound(kept)
@@ -459,7 +478,8 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
 def _ordered(kept: Kept, session: Session | None, main: Session | None, now: datetime) -> Next | None:
     """The job of the kept state while it is on its way (module docstring, 4); None without one, or once its session
     began its turn, ended or had `DELIVERY_BOUND` to begin it (`store._running`). A job that waits for the end of the
-    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session. A kept job beside a
+    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and one the session
+    does not take while the hub cannot replace it yet a wait for what holds it (`Kept.untaken`). A kept job beside a
     first review job that is held (`Kept.held`) is done. A job stale facts hide (`machine.State.hidden_since`) is not on
     its way: the machine waits for the reader and names that reason (`_wait`)."""
     order = kept.order
@@ -468,7 +488,9 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:
         if order.get("parked") is True and main is not None and main.runs:
-            return Next(WAITING, machine.OTHER_JOB, SESSION, main.id, at)
+            return Next(WAITING, machine.PARKED, SESSION, main.id, at)
+        if kept.untaken is not None:
+            return Next(WAITING, kept.untaken, HUB, None, at)
         return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
     if session is None or session.state in ("stopped", "failed") or now - delivered >= DELIVERY_BOUND:
         return None
@@ -550,7 +572,7 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
         if kept.until is None and kept.reviews and began is not None:
-            until = machine.review_again_at(began, around.quiet)
+            until = machine.review_again_at(began, around.quiet, kept.rested)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
     return Next(IDLE, step, since=kept.since, until=_bound(kept))
@@ -679,6 +701,9 @@ def derive(
     kept = None if state is None else Kept(state, pull.hub)
     current = kept is not None and kept.value.get("head") == pull.head
     merging = _merging(pull)
+    if kept is not None and current and kept.untaken is not None and live is not None and main is not None:
+        # the session that does not take the job, for example in a turn that hangs, is no work on it
+        live = None if live.id == main.id else live
     if merging is None and live is not None:
         works = _working(live, kept if current else None)
         return replace(works, until=None) if current and kept is not None and kept.endless else works
@@ -701,7 +726,7 @@ def derive(
 
 
 BY_PERSON = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.PERSON_MERGE})
-"""The steps only a person ends."""
+"""The steps only a person ends; `person_asked` stands in states of before ADR-4700 only (`machine.SESSION_ASKED`)."""
 MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_PENDING})
 """The steps of the merge itself, and the Ready before it."""
 

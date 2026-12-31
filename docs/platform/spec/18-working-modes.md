@@ -122,6 +122,11 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The wait of a pull request for a person (`agent_hub.personwaits`) holds only Ready and the merge: every job before them comes as without it, and the finished head waits with `person_wait` (ADR-3398).
   While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
+  While the hub leads, `review_waits_device` names a review whose subagent has no device yet, and `session_asked` a stop a session has the job `ask` for (ADR-4700; `person_asked` stands only in rows before it).
+  A job that waits for the end of the session's turn has one row `parked` and is not `undelivered` meanwhile.
+  A session whose turn showed no sign of work for two hours is replaced for the job that waits, with the row `turn_hung`.
+  What keeps the hub from replacing a session that does not take its job has one row each: `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
+  A review subagent that gave its verdict and has rested for 15 minutes is ended by the hub.
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
