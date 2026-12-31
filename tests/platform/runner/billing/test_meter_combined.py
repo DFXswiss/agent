@@ -200,21 +200,101 @@ def test_a_crash_between_or_within_ticks_loses_and_doubles_nothing(rig: Rig, mon
     run(rig, body)
 
 
-def test_an_item_ends_with_what_it_measures_and_not_with_its_neighbour(rig: Rig, monkeypatch: Any) -> None:
+def test_an_item_ends_with_what_it_measures_and_how_many_share_it(rig: Rig, monkeypatch: Any) -> None:
     async def body(env: Any) -> None:
         device = Device(env, monkeypatch)
         device.vms = [vm("vm-1", ("a", "alice"))]
         assert [await device.tick(T0 + step * TICK) for step in range(3)] == [0, 0, 0]
-        device.vms = [vm("vm-1", ("a", "alice"), ("b", "bob"))]  # another session joins: a's item goes on
-        assert [await device.tick(T0 + step * TICK) for step in (3, 4)] == [0, 0]
-        device.vms = [vm("vm-1", ("a", "bob"), ("b", "bob"))]  # another person: a's item is written at that tick
+        device.vms = [vm("vm-1", ("a", "alice"), ("b", "bob"))]  # another session joins: a has half of the time now
+        assert [await device.tick(T0 + step * TICK) for step in (3, 4)] == [1, 0]
+        device.vms = [vm("vm-1", ("a", "bob"), ("b", "bob"))]  # another person: a's item is written, b's goes on
         assert await device.tick(T0 + 5 * TICK) == 1
         device.vms = [vm("vm-1", ("b", "bob"))]  # a lets go of the VM
-        assert await device.tick(T0 + 6 * TICK) == 1
+        assert await device.tick(T0 + 6 * TICK) == 2
         device.vms = []  # the VM stops
         assert await device.tick(T0 + 7 * TICK) == 1
         found = [(i["session_id"], i["triggered_by"], i["runtime_ms"]) for i in device.sent.items]
-        assert found == [("a", "alice", 15_000), ("a", "bob", 2500), ("b", "bob", 12_500)]
+        assert found[:2] == [("a", "alice", 10_000), ("a", "alice", 5000)]
+        assert sorted(found[2:4]) == [("a", "bob", 2500), ("b", "bob", 7500)]
+        assert found[4:] == [("b", "bob", 5000)]
+
+    run(rig, body)
+
+
+def mac(name: str, *sessions: str) -> meter.MeteredVm:
+    return meter.MeteredVm(name, "mac", "mac", sessions, ("alice",) * len(sessions), (10, 32768, 1024))
+
+
+def test_the_time_of_an_item_is_spread_evenly_while_sessions_come_and_go(rig: Rig, monkeypatch: Any) -> None:
+    """The hub splits a Mac's item at the end of its minimum period, and every item where a price begins, in proportion
+    to time (`agent_hub.billing`). So wherever such a moment lies, the parts must be those of an item per tick."""
+
+    def after(items: list[dict[str, Any]], moment_: datetime) -> Counter[str]:
+        """The milliseconds per session after `moment_`, split in proportion as the hub does."""
+        sums: Counter[str] = Counter()
+        for item in items:
+            begin, end = moment(item["from"]), moment(item["to"])
+            sums[item["session_id"]] += round(item["runtime_ms"] * max(min((end - moment_) / (end - begin), 1), 0))
+        return sums
+
+    async def body(env: Any) -> None:
+        device = Device(env, monkeypatch)
+        holders = [("a",), ("a", "b"), ("a", "b", "c"), ("a", "b"), ("a",)]
+        for step in range(50):
+            device.vms = [mac("mac-1", *holders[step // 5 % 5])]
+            await device.tick(T0 + step * TICK)
+        await device.stop(T0 + 50 * TICK)
+        for step in range(1, 49):
+            border = T0 + step * TICK
+            sent, before = after(device.sent.items, border), after(device.before, border)
+            assert all(abs(sent[name] - before[name]) <= 5 for name in "abc"), step  # one tick is split to whole ms
+
+    run(rig, body)
+
+
+def test_the_first_interval_of_a_mac_never_waits_behind_other_items(rig: Rig, monkeypatch: Any) -> None:
+    async def body(env: Any) -> None:
+        device = Device(env, monkeypatch)
+        device.vms = [vm(f"vm-{n}", ("s", "alice")) for n in range(12)]
+        for step in range(3):
+            await device.tick(T0 + step * TICK)
+        device.vms = [mac(f"mac-{n:02}", f"s-{n:02}") for n in range(12)]  # twelve VMs stop, twelve Macs begin
+        assert await device.tick(T0 + 3 * TICK) == meter.MAX_ITEMS  # a Mac is seen for the first time, measured next
+        device.sent.items.clear()
+        assert await device.tick(T0 + 4 * TICK) == 12
+        assert sorted(item["vm_id"] for item in device.sent.items) == [f"mac-{n:02}" for n in range(12)]
+        device.sent.items.clear()
+        assert await device.tick(T0 + 5 * TICK) == 2  # the two VMs that waited
+        assert {item["vm_kind"] for item in device.sent.items} == {"session"}
+
+    run(rig, body)
+
+
+def test_a_mac_metered_before_the_update_is_written_at_once_and_only_once(rig: Rig, monkeypatch: Any) -> None:
+    """Its meter row has no `began`, so the runner cannot know whether its booking has begun."""
+
+    async def body(env: Any) -> None:
+        device = Device(env, monkeypatch)
+        device.vms = [mac("mac-1", "a")]
+        await device.tick(T0)
+        async with env.pool.connection() as conn, conn.transaction():
+            await conn.execute("UPDATE runner.billing_meter SET began = NULL")
+        assert [await device.tick(T0 + step * TICK) for step in range(1, 5)] == [1, 0, 0, 0]
+
+    run(rig, body)
+
+
+def test_an_item_kept_since_before_the_sharers_is_written_as_it_is(rig: Rig, monkeypatch: Any) -> None:
+    async def body(env: Any) -> None:
+        device = Device(env, monkeypatch)
+        device.vms = [vm("vm-1", ("a", "alice"))]
+        for step in range(3):
+            await device.tick(T0 + step * TICK)
+        async with env.pool.connection() as conn, conn.transaction():
+            await conn.execute("UPDATE runner.billing_item SET sharers = DEFAULT")
+        assert [await device.tick(T0 + step * TICK) for step in (3, 4)] == [1, 0]
+        await device.stop(T0 + 5 * TICK)
+        assert [item["runtime_ms"] for item in device.sent.items] == [10_000, 10_000]
 
     run(rig, body)
 
