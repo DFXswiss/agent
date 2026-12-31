@@ -462,7 +462,7 @@ def test_a_finished_head_gets_its_closing_record_without_a_job(ops: Ops) -> None
 
 
 def _closing_records(ops: Ops) -> list[tuple[Any, ...]]:
-    return ops.desk.rows("SELECT head_sha, codes, task_id::text FROM hub.pull_record WHERE kind = 'closing'")
+    return list(ops.desk.rows("SELECT head_sha, codes, task_id::text FROM hub.pull_record WHERE kind = 'closing'"))
 
 
 def test_a_head_is_closed_without_a_job_only_with_its_record(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

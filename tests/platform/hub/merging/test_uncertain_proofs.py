@@ -1121,11 +1121,13 @@ def test_a_request_an_approval_ends_wakes_the_step_after_its_commit(
         ident = _stopped(release)
         if way != "stopped":
             ident, _device = _refused_order(release, release.key.approve(release.text))
+    envelope: Any = None
     if way == "proven":
         release.merged_on_github()
-        over, envelope = ["merged_on_github"], None
+        over = ["merged_on_github"]
     else:
-        over, envelope = list(release.own()["conditions"]), release.sealed()
+        over = list(release.own()["conditions"])
+        envelope = release.sealed()
     signature = release.key.approve(release.text)
     woken = _woken(release, monkeypatch)
     status, body = release.approve(*over, rollout=way == "proven", sealed=envelope, signature=signature)
