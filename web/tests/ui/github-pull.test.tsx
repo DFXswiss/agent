@@ -26,6 +26,7 @@ import {
 } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { routes } from '../../src/ui/screens/github-pull/routes';
 import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
+import { NEW_MS } from '../../src/ui/release/ReleaseReviews';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { limited, releaseOverview } from '../core/deploy/targets-hub';
 import { idOf, TS } from '../core/log/world';
@@ -460,7 +461,7 @@ describe('the reviews of a release', () => {
     const route = `GET /v1/orgs/${t.org}/release-reviews`;
     t.client.on(route, () => reviews(t));
     mount(t, SCREEN, PATH);
-    return () => t.client.of(route);
+    return Object.assign(() => t.client.of(route), { t });
   }
   const kept = (t: TaskWorld) => answer(t.wg, { number: EXAMPLE.number });
   const fails = (code: string, status: number) => () => {
@@ -599,20 +600,24 @@ describe('the reviews of a release', () => {
     expect(unbounded).toEqual([]);
   });
 
-  it('bring at most ten workgroups to the page and every one to its list, the granted ones first', async () => {
+  it('bring at most ten workgroups to the page and every one to its list, never one that only links it', async () => {
     const t = await taskWorld();
     profile(t);
-    const granted = await workgroups(t, 10);
-    base(t, [t.wg, ...granted]);
+    const others = await workgroups(t, 11);
+    // the eleventh workgroup is the one of the person's own act, without a grant
+    const granted = others.slice(0, 10);
+    const own = others[10]!;
+    base(t, [t.wg, ...others]);
     putEvents(t.store, t.org, [
       {
         ...titled(t, t.org, TASK, 'Acme', 1),
-        header: { id: 'profile-1', kind: 'wg.profile', author: t.me.id, ts: '2026-12-01T10:00:00.000Z', wg: t.wg },
-        body: { name: 'Linked team' },
+        header: { id: 'profile-1', kind: 'wg.profile', author: t.me.id, ts: '2026-12-01T10:00:00.000Z', wg: own },
+        body: { name: 'Release team' },
       } as EventEntry,
     ]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
-    // the eleventh workgroup links the pull request, and the person holds no grant there
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: own }));
+    // a further one links the pull request, and the person holds no grant there
     oneRead(t, [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]]);
     t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => pullAnswer({ number: EXAMPLE.number, ...RELEASE }));
     // the answer that names the grants comes last
@@ -625,13 +630,14 @@ describe('the reviews of a release', () => {
       return answer(t.wg, { number: EXAMPLE.number, start_in: granted });
     });
     const grants = (wg: string) => `GET /v1/workgroups/${wg}/merge-grants`;
-    for (const wg of [t.wg, ...granted]) t.client.on(grants(wg), () => ({ grants: [], cut: false, can_manage: false }));
+    for (const wg of [t.wg, ...others]) t.client.on(grants(wg), () => ({ grants: [], cut: false, can_manage: false }));
     const { router } = mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
     await screen.findByTestId('deeplink.hit');
+    await waitFor(() => expect(t.client.of(`GET ${actsRoute(t)}`)).not.toHaveLength(0));
     await act(async () => undefined);
-    // the linked workgroup takes no place and asks for no grant before that answer
+    // no workgroup takes a place or asks for a grant before that answer
     expect(screen.queryByTestId('release.places')).toBeNull();
-    const asked = () => [t.wg, ...granted].filter((wg) => t.client.of(grants(wg)).length > 0);
+    const asked = () => [t.wg, ...others].filter((wg) => t.client.of(grants(wg)).length > 0);
     const before = asked();
     await act(async () => release());
     await waitFor(() => expect(screen.getAllByTestId('release.places.item')).toHaveLength(10));
@@ -639,23 +645,24 @@ describe('the reviews of a release', () => {
     expect(all).toHaveAttribute('href', `${PATH}/all?list=release`);
     // the hub names no total of them, so the link names none
     expect(all).toHaveTextContent(/^Show all$/);
-    await waitFor(() => expect(asked()).toEqual(expect.arrayContaining(granted)));
+    const last = granted[9]!;
+    await waitFor(() => expect(asked()).toEqual(expect.arrayContaining([own, ...granted.slice(0, 9)])));
     expect(before).toEqual([]);
     expect(asked()).toHaveLength(10);
-    const linkedReads = t.client.of(grants(t.wg)).length;
     fireEvent.click(all);
     const page = await screen.findByTestId('release.all');
     expect(page).toHaveAttribute('data-calm-page', 'full-list');
     const shown = () => within(page).getAllByTestId('release.all.place');
     await waitFor(() => expect(shown()).toHaveLength(11));
-    expect(shown().map((row) => row.dataset.wg)).toEqual([...granted, t.wg]);
-    // the list page shows no other list, and asks for the grant of the last one too
+    expect(shown().map((row) => row.dataset.wg)).toEqual([own, ...granted]);
+    // the list page shows no other list, and asks for the grant of the last one too, never of the one that only links it
     expect(screen.queryByTestId('release.reviews')).toBeNull();
-    await waitFor(() => expect(t.client.of(grants(t.wg)).length).toBeGreaterThan(linkedReads));
+    await waitFor(() => expect(t.client.of(grants(last))).not.toHaveLength(0));
+    expect(t.client.of(grants(t.wg))).toEqual([]);
     fireEvent.change(screen.getByTestId('release.all.sort'), { target: { value: 'name' } });
     expect(router.state.location.search).toBe('?list=release&sort=name');
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'linked team' } });
-    await waitFor(() => expect(shown().map((row) => row.dataset.wg)).toEqual([t.wg]));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'release team' } });
+    await waitFor(() => expect(shown().map((row) => row.dataset.wg)).toEqual([own]));
     // a reload of the address keeps the list
     expect(router.state.location.search).toBe('?list=release&sort=name');
     fireEvent.click(screen.getByTestId('release.all.back'));
@@ -673,12 +680,44 @@ describe('the reviews of a release', () => {
     expect(screen.queryByTestId('release.all.failed')).toBeNull();
   });
 
+  it('say on the list that there is none only when the own workgroup is read as well, whatever becomes of the links', async () => {
+    const t = await taskWorld();
+    base(t, [t.wg]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    t.client.on('GET /v1/me/pr-involvement', fails('unavailable', 503));
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () =>
+      answer(t.wg, { number: EXAMPLE.number, start_in: [] }),
+    );
+    const acts = `GET ${actsRoute(t)}`;
+    t.client.on(acts, fails('unavailable', 503));
+    mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
+    await act(async () => undefined);
+    // the page does not know the organizations of the person yet
+    expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'loading');
+    profile(t);
+    expect(await screen.findByTestId('release.all.failed')).toHaveTextContent('One organization');
+    expect(screen.queryByTestId('release.all.empty')).toBeNull();
+    const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
+    again();
+    expect(await screen.findByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
+    // a failed read keeps the workgroup of the last answer
+    t.client.on(acts, fails('unavailable', 503));
+    again();
+    expect(await screen.findByTestId('release.all.failed')).toBeVisible();
+    expect(screen.getByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
+    t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: null }));
+    again();
+    await waitFor(() => expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'ready'));
+    // the links name no workgroup of the action: the page does not ask for them
+    expect(t.client.of('GET /v1/me/pr-involvement')).toEqual([]);
+  });
+
   it('say on the list that there is none only once the grants are read', async () => {
     const t = await taskWorld();
     profile(t);
     base(t, [t.wg]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
-    oneRead(t, []);
     let settle: (fails: boolean) => void = () => undefined;
     const gate = new Promise<boolean>((resolve) => {
       settle = resolve;
@@ -689,9 +728,9 @@ describe('the reviews of a release', () => {
     };
     t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => reads());
     mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
-    await waitFor(() => expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1));
+    await waitFor(() => expect(t.client.of(`GET ${actsRoute(t)}`)).toHaveLength(1));
     await act(async () => undefined);
-    // the links are read, the grants not yet
+    // the workgroup of the own act is read, the grants not yet
     expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'loading');
     await act(async () => settle(true));
     expect(await screen.findByTestId('release.all.failed')).toHaveTextContent(
@@ -705,14 +744,41 @@ describe('the reviews of a release', () => {
     expect(screen.queryByTestId('release.all.failed')).toBeNull();
   });
 
-  it('show nothing on every other pull request, which is asked for once', async () => {
+  it('show nothing on every other pull request, which is asked for no more once the page is open for a while', async () => {
+    const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
     for (const options of [{}, UNLINKED]) {
       const calls = await page({ base: 'develop', head: 'fix-typo' }, fails('not_found', 404), options);
       await waitFor(() => expect(calls()).toHaveLength(1));
-      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      calls.t.clock.now += NEW_MS;
+      again();
+      await waitFor(() => expect(calls()).toHaveLength(2));
       await act(async () => undefined);
-      expect(calls()).toHaveLength(1);
+      again();
+      await act(async () => undefined);
+      expect(calls()).toHaveLength(2);
       expect(screen.queryByTestId('release.reviews')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('leave no trace of the release action on every other pull request, however many workgroups link it', async () => {
+    for (const count of [1, 11]) {
+      const t = await taskWorld();
+      profile(t);
+      const linked = [t.wg, ...(count > 1 ? await workgroups(t, count - 1) : [])];
+      base(t, linked);
+      act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+      oneRead(t, await Promise.all(linked.map(async (wg) => [wg, await linkIn(t, wg, TASK, EXAMPLE)] as const)));
+      const row = { ...pullAnswer({ number: EXAMPLE.number }), base: 'develop', head: 'fix-typo', state: 'open' };
+      t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
+      const reviews = `GET /v1/orgs/${t.org}/release-reviews`;
+      t.client.on(reviews, fails('not_found', 404));
+      mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
+      await screen.findAllByTestId('deeplink.hit');
+      await waitFor(() => expect(t.client.of(reviews)).not.toHaveLength(0));
+      await act(async () => undefined);
+      expect(screen.queryByTestId('release.places')).toBeNull();
+      expect(screen.queryByTestId('release.places.overview.show-all')).toBeNull();
       cleanup();
     }
   });

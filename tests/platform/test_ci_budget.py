@@ -197,6 +197,8 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (OPEN, "create-release-pr"): (10, "51635180184"),
         # the release pull request into staging that the push updates
         (SOURCE, "source"): (29, "51637569614"),
+        # the gate the automation dispatches where this push has it open the release pull request into main (`started`)
+        (GATE, "gate"): (40, "52480487882"),
     },
     # staging and main hold the step scripts/due_tests.py check only after the next release: a push run there measures
     # it then and replaces its figure
@@ -225,7 +227,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the heavy test runs
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 530, "develop": 467, "staging": 455, "main": 277}
+SUMS = {"pull_request": 530, "develop": 507, "staging": 455, "main": 277}
 """The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
 request update but its job `begin`, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
@@ -777,7 +779,9 @@ def _update_starts(doc: dict[str, Any], base: str) -> bool:
 def started(files: dict[str, Any], event: str) -> set[str]:
     """The workflows an event starts by itself: a push to its branch, a new commit of the pull request it updates (a
     feature pull request into develop, the release pull request a push to develop or staging updates), the Review 1
-    comment and the gate's dispatch of a feature pull request, and every follow-up of these runs (workflow_run)."""
+    comment and the gate's dispatch of a feature pull request, and every follow-up of these runs (workflow_run). A push
+    to develop also starts the release gate: the automation it starts may open the release pull request into main and
+    then dispatches the gate for it (ADR-1821 section 15)."""
     live = {
         name: doc
         for name, doc in files.items()
@@ -794,6 +798,8 @@ def started(files: dict[str, Any], event: str) -> set[str]:
             for name, doc in live.items()
             if _push_starts(doc, event) or (updated is not None and _update_starts(doc, updated))
         }
+        if event == "develop" and OPEN in found:
+            found.add(GATE)
     names = {str(live[name].get("name")): name for name in found}
     for name, doc in live.items():
         followed = (ci_workflows.events_of(doc).get("workflow_run") or {}).get("workflows") or []
@@ -860,7 +866,7 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
 
 def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[str, Any]) -> None:
     """The limit is 600 s less the margin; the other work is 13 s for a dispatch and the merge queue (the gate's
-    dispatch) and 79 s for a push (10 + 29 + 40 on staging); static counts its figure where its run cannot be read, 2 s
+    dispatch) and 79 s for a push (10 + 29 + 40, on develop and staging); static counts its figure where its run cannot be read, 2 s
     measured for a dispatch, the same figure applied to the merge queue, which is off and so has no measurement of its
     own, and its estimate of 5 s for a push. A new measurement moves them, each event kind on its own line."""
     dispatch = (other_work(("pull_request",)), static_work(("pull_request",)))

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
-import { type GrantPlace, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
+import { type GrantPlace, NEW_MS, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../src/ui/release/ReleaseReviewsAll';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
@@ -316,6 +316,7 @@ describe('the reviews of a release', () => {
   it('keeps asking an organization whose older read answers late that it keeps no release', async () => {
     const { t, given } = await section((w) => answer(w.wg));
     const [row] = await rows();
+    t.clock.now += NEW_MS; // a `404` counts now
     let late: (error: HubError) => void = () => undefined;
     given.now = () => new Promise((_, reject) => (late = reject));
     again();
@@ -339,11 +340,35 @@ describe('the reviews of a release', () => {
     expect(none.t.client.calls).toEqual([]);
     const { t } = await section((w) => answer(w.wg), { orgs: () => [OTHER_ORG] });
     await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(1));
-    // an organization that keeps no such release is not asked again
+    // an organization that still keeps no such release `NEW_MS` after the page opened is not asked again
+    t.clock.now += NEW_MS;
+    again();
+    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(2));
+    await act(async () => undefined);
     again();
     await act(async () => undefined);
-    expect(t.client.of(route(OTHER_ORG))).toHaveLength(1);
+    expect(t.client.of(route(OTHER_ORG))).toHaveLength(2);
     expect(screen.queryByTestId('release.reviews')).toBeNull();
+  });
+
+  it('shows a release the hub did not know yet when the page opened, without opening it anew', async () => {
+    const told: (readonly GrantPlace[])[] = [];
+    const { t, given } = await section(
+      () => {
+        throw new HubError('not_found', 404);
+      },
+      { onPlaces: (places) => void told.push(places) },
+    );
+    await waitFor(() => expect(told).toEqual([[]]));
+    t.clock.now += NEW_MS - 1;
+    again();
+    await settled(t, 2);
+    await act(async () => undefined);
+    expect(screen.queryByTestId('release.reviews')).toBeNull();
+    given.now = () => answer(t.wg);
+    again();
+    expect(await rows()).toHaveLength(2);
+    expect(told).toEqual([[], [{ org: t.org, wg: t.wg }]]);
   });
 
   it('tells several organizations apart by their name, in their order', async () => {

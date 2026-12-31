@@ -42,7 +42,7 @@ from tests.platform.hub.merging.support import (
 )
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.release.support import BASE, HEAD, NUMBER, release_pull
+from tests.platform.hub.release.support import BASE, HEAD, NUMBER, Device, release_pull
 from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -905,27 +905,46 @@ def test_only_a_live_release_grant_starts_a_review(checkpoints: Checkpoints) -> 
     page.start()
 
 
+def granted_in(page: Page, place: int, *, access: str = "write", archived: bool = False) -> str:
+    """Another workgroup in which the writer has a live release grant; by its ID it comes before the scene's one."""
+    desk, person, wg = page.desk, page.writer.id, f"00000000-0000-7000-8000-{place:012d}"
+    desk.execute(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq, archived_seq) VALUES (%s, %s, false, 1, %s)",
+        *(wg, desk.org, 1 if archived else None),
+    )
+    desk.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, %s, 1)",
+        *(wg, person, access),
+    )
+    desk.execute(
+        "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 'main', true, %s, now())",
+        *(new_id(), desk.org, wg, person, desk.scene.admin.id),
+    )
+    return wg
+
+
 def test_a_grant_where_the_person_may_not_write_hides_no_workgroup(page: Page) -> None:
     """More workgroups than the answer names, all before the scene's one: the person has a grant in each, but only
     reads them, or they are archived."""
-    desk, person = page.desk, page.writer.id
     for place in range(review_page.START_IN_MAX + 2):
-        wg = f"00000000-0000-7000-8000-{place:012d}"
         archived = place % 2 == 1
-        desk.execute(
-            "INSERT INTO hub.wg (id, org_id, is_default, created_seq, archived_seq) VALUES (%s, %s, false, 1, %s)",
-            *(wg, desk.org, 1 if archived else None),
-        )
-        desk.execute(
-            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, %s, 1)",
-            *(wg, person, "write" if archived else "read"),
-        )
-        desk.execute(
-            "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)"
-            " VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 'main', true, %s, now())",
-            *(new_id(), desk.org, wg, person, desk.scene.admin.id),
-        )
-    assert page.read()["start_in"] == [desk.wg]
+        granted_in(page, place, access="write" if archived else "read", archived=archived)
+    assert page.read()["start_in"] == [page.desk.wg]
+
+
+def test_grants_that_release_nothing_hide_no_workgroup_with_a_deploy_target(page: Page) -> None:
+    """More workgroups with a grant than the answer names, all writable and before the scene's one: only the scene's
+    has a live deploy target and comes first. Red on the state before: the first ten by ID left it out. A retired
+    target gives no place."""
+    others = [granted_in(page, place) for place in range(review_page.START_IN_MAX + 2)]
+    most = review_page.START_IN_MAX
+    assert page.read()["start_in"] == others[:most]
+    Device(page.desk, UUID(others[-1])).retire()
+    target = Device(page.desk, UUID(page.desk.wg))
+    assert page.read()["start_in"] == [page.desk.wg, *others[: most - 1]]
+    target.retire()
+    assert page.read()["start_in"] == others[:most]
 
 
 @pytest.mark.parametrize("client", [session_client, local_client, hosted_client])
