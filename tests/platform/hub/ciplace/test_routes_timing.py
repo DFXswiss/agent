@@ -25,7 +25,7 @@ contract check and is printed only):
 - `cancel, by ticket`, `cancel, unknown ticket`: a source settles a request whose answer was lost (`store.withdraw`);
 - `poll, lost targets`: `POLL_MAX` placements of one device that went offline an hour ago (`_lost`), read only.
 
-The job, each step on its own (`jobs.step`, one transaction: the row lock, the placement lock tried, the candidates,
+The job, each step on its own (`jobs.step`, one transaction: the placement lock, the row lock, the candidates,
 their occupancy and the open placements) and each round's read of the due rows (`store.due`): `job place` (the
 `TRIES` new requests), `job refused` (the refused ones placed anew) and `job lost targets` (one round over the lost
 device's placements: the running ones `vm_lost`, the placed ones placed anew), and the end path without the
@@ -302,7 +302,7 @@ def _job(hub: Any, figures: dict[str, list[float]], name: str, *, place: bool = 
         until = time.monotonic() + jobs.STEP_RETRY_SECONDS
         told = jobs.step(hub.pool, item.id, hub.clock, online, until, place=place)
         figures[name].append(time.perf_counter() - started)
-        assert told is not None, "no other transaction holds the audit lock here"
+        assert isinstance(told, list), "a check of a device's controller never waits for room in the queue"
     return len(due)
 
 
