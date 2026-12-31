@@ -281,7 +281,8 @@ export function OrchestratorScreen() {
   const { program } = useCombinationText();
   const task = start.ready?.taskId ?? target;
   const shownRow = useStore((state) => (task === null ? null : (state.tasks.tasks[task] ?? null)), app.store);
-  const agent = shownRow === null ? null : program(programOf(shownRow));
+  const code = shownRow === null ? null : programOf(shownRow);
+  const agent = code === null ? null : program(code);
   const shown = held?.held ?? start.status;
   const unnamed = shownRow === null && shown?.step === AGENT_STARTING ? task : null;
   useEffect(() => {

@@ -2889,6 +2889,7 @@ The tab exists for every agent program that runs in a terminal, so for the first
 `core/tasks/combination.ts`), and bears the name of the program the task runs; so do its header, its start line and the
 link of the orchestrator's page.
 Only a task of the third program has no such tab and opens the chat.
+The client reads the program from the task row (`agent_program`, which the hub sends for every task, 03-api.md §4.6.8; `programOf`) and assumes none: for a row of an older hub without it the program of the task's `combination` counts, and a task with neither has the tab under the neutral name "Agent program" and no program's logo.
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text").
