@@ -137,7 +137,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import mergerules, owners, release_hold, selfmerge
+from agent_hub.automerge import asked, mergerules, owners, release_hold, selfmerge
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
@@ -607,18 +607,21 @@ def _follow_gone(connection: Connection, row: tuple[Any, ...], follows: bool | N
 
 
 def _rests_gone(
-    connection: Connection, row: tuple[Any, ...], assessment: Assessment | None, now: datetime
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment | None, now: datetime, marked: list[UUID]
 ) -> str | None:
     """Why what the request's assessment rests on holds no more, None while it holds: a merge owner's exemption
     (`_owner_gone`) and the word that lets Review 2 follow the merge (`_follow_gone`); without the assessment in hand as
-    the request keeps it of its write."""
+    the request keeps it of its write. `marked` as in `owners.holds`: the caller asks after its commit
+    (`asked.after_commit`)."""
     owned, follows = (None, None) if assessment is None else (assessment.owned, assessment.follows)
-    if _owner_gone(connection, row, owned, now):
+    if _owner_gone(connection, row, owned, now, marked):
         return OWNER_CHANGED
     return REVIEW_CHANGED if _follow_gone(connection, row, follows) else None
 
 
-def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None, now: datetime) -> bool:
+def _owner_gone(
+    connection: Connection, row: tuple[Any, ...], owned: bool | None, now: datetime, marked: list[UUID]
+) -> bool:
     """Whether the request used a merge owner's exemption - `owned` from the assessment in hand, else (None) the
     request's `owner_exempt` of its write - and that person's authority no longer holds its pull request now
     (`owners.holds`: an ended merge owner, a person who is no admin any more, a head without the hub's record of the
@@ -632,7 +635,7 @@ def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None
         return False
     outside = row[ORIGIN] == requests.OUTSIDE
     keys = {"org": row[ORG], "repo": str(row[REPO]), "number": int(row[NUMBER])}
-    return not owners.holds(connection, **keys, now=now, outside=outside)
+    return not owners.holds(connection, **keys, now=now, marked=marked, outside=outside)
 
 
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
@@ -1122,17 +1125,21 @@ def _facts_gone(connection: Connection, row: tuple[Any, ...], now: datetime) -> 
     return _conclude(connection, row, "refused", FAILED, now, reasons=(policy.FACTS_PENDING,))
 
 
-def _since_assessed(connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime) -> str | None:
+def _since_assessed(
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime, marked: list[UUID]
+) -> str | None:
     """What changed since a request passed its assessment and stops its write (`_cleared`), None when nothing did: a
     merge blocker recorded meanwhile (`FAILED`), else what the write rests on (`_moved_since`)."""
-    return FAILED if _blocked(connection, row) else _moved_since(connection, row, assessment, now)
+    return FAILED if _blocked(connection, row) else _moved_since(connection, row, assessment, now, marked)
 
 
-def _moved_since(connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime) -> str | None:
+def _moved_since(
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime, marked: list[UUID]
+) -> str | None:
     """Which part of what the write rests on holds no more since its assessment, None while all of it holds: an
     exemption that is no longer the person's or the word that let Review 2 follow the merge (`_rests_gone`: assessed
     again) and last the kept facts it was assessed on (`policy.FACTS_PENDING`, `_facts_moved`)."""
-    gone = _rests_gone(connection, row, assessment, now)
+    gone = _rests_gone(connection, row, assessment, now, marked)
     if gone is not None:
         return gone
     return policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None
@@ -1159,7 +1166,7 @@ def _cleared(
     recorded since the assessment refuses the request like the assessment's own rule `merge_blockers`. Last of all the
     kept facts must still be the ones assessed and still decide (`_facts_moved`): else nothing of the head failed, and
     the request waits for the next build of them (`_facts_gone`)."""
-    with pool.connection() as connection, connection.transaction():
+    with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
         if fresh is None or (assessment is not None and fresh[LEASE] <= now):
@@ -1190,7 +1197,7 @@ def _cleared(
             reason = held if named else _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
         elif reason is None and assessment is not None:
-            reason = _since_assessed(connection, fresh, assessment, now)
+            reason = _since_assessed(connection, fresh, assessment, now, marked)
             reasons = (BLOCKED,) if reason == FAILED else ()
         if reason is not None:
             return _settle(connection, fresh, reason, now, reasons)
@@ -1255,7 +1262,7 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
         return _unlooked(pool, clock, row, error)
     reason = None
     if sha is None:
-        with pool.connection() as connection, connection.transaction():
+        with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
             found = connection.execute(
                 f"SELECT {C} FROM hub.merge_request WHERE id = %s AND state = 'queued' FOR UPDATE", (row[ID],)
             ).fetchone()
@@ -1266,7 +1273,7 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
             if reason is None and _blocked(connection, found):
                 reason = FAILED
             elif reason is None:  # one that ended: taken out of the merge queue and assessed again (`_out_of_queue`)
-                reason = _rests_gone(connection, found, None, now)
+                reason = _rests_gone(connection, found, None, now, marked)
         if reason is None and writer.queued(request):
             return ENQUEUED
     taken = _take(pool, clock, row)
@@ -1471,8 +1478,8 @@ def _proof(
     more. A change after the send leaves the merge as it is."""
 
     def check() -> None:
-        with pool.connection() as connection, connection.transaction():
-            lost = _moved_since(connection, row, assessment, clock())
+        with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
+            lost = _moved_since(connection, row, assessment, clock(), marked)
         if lost is not None:
             raise ProofLost(lost)
 

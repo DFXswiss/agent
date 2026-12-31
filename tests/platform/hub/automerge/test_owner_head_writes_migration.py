@@ -178,7 +178,7 @@ def test_a_claimed_request_of_the_merge_queue_keeps_the_owner_check(
         assert (claimed[executor.STATE], claimed[executor.REASON]) == ("queued", "enqueued")
         assert claimed[executor.ENQUEUED_AT] is not None
         # its look asks the owner's authority, which holds no pull request the hub does not keep: out of the queue
-        assert executor._owner_gone(owner, claimed, None, LEASE) is True
+        assert executor._owner_gone(owner, claimed, None, LEASE, []) is True
         # a request its own assessment enqueued without the exemption is never asked
-        assert executor._owner_gone(owner, recovered[rows["claimed, enqueued after"]], None, LEASE) is False
+        assert executor._owner_gone(owner, recovered[rows["claimed, enqueued after"]], None, LEASE, []) is False
         assert set(recovered) == {rows[name] for name, state, *_rest in LIVE_CASES if state == "running"}

@@ -42,11 +42,13 @@ _TASK: LiteralString = (
 _ONE: dict[object, LiteralString] = {
     asked.PULL: "SELECT id, number FROM hub.core_pull WHERE repo_id = %s AND number = %s",
     asked.LINKED: "SELECT p.id, p.number FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
-    " WHERE r.full_name = %s AND r.unlisted_at IS NULL AND p.number = %s",
+    " WHERE r.full_name = %s AND r.unlisted_at IS NULL AND r.coordinated AND p.number = %s",
     asked.MIRRORED: "SELECT p.id, p.number FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
-    " WHERE r.github_id = %s AND r.unlisted_at IS NULL AND p.number = %s",
+    " WHERE r.github_id = %s AND r.unlisted_at IS NULL AND r.coordinated AND p.number = %s",
 }
-"""One pull request: the few core repositories, then its unique key."""
+"""One pull request: the few core repositories, then its unique key. By a name or an ID of GitHub only one of a
+coordinated repository, since no other takes a release (`mergereleases`); a repository that stops being one is asked for
+as a whole (`asked.org`)."""
 
 
 def _page(context: Any, statement: LiteralString, values: Any) -> tuple[list[Any], set[UUID]]:

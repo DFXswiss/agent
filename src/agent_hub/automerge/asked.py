@@ -16,9 +16,9 @@ its commit (`agent_hub.automerge.mergestore`). Every input and who asks for it:
   account: `personacts.routes` (`every`). The author GitHub names: `ghmirror.projector` (`mirrored`, after a rebuild
   `every`). The recorded pushes and the reads of the default branch: `heads.decide_again`, `pulls.reader`. The signs
   against them: `pulls.handoff.enqueue` for a delivery, `deliveryledger.ledger` for one GitHub lists and the hub misses,
-  and `pulls.reader`, every second, and `automerge.hubdecide` where the newest read got too old (`repos`, `every`).
-  That age is no event but time that passed: where the merge executor or the Ready finds it within that second, inside
-  its own transaction (`owners.holds`, `prflow.ready`), the safety net below stores the answer.
+  and whoever finds that the newest read got too old (`heads.expire`): `pulls.reader`, every second,
+  `automerge.hubdecide`, the merge executor (`merging.executor`, through `owners.holds`) and the hub's Ready
+  (`prflow.ready`), the last two with `after_commit` (`repos`, `every`).
 
 What is a release pull request and which bases are refused are constants of the code, and so is the switch
 `hub_self_merge` of a process: they change with a deployment. The job `coordinator.next_steps` works every open pull
@@ -36,7 +36,8 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from agent_hub.jobs import wake
@@ -128,6 +129,16 @@ def org(org_id: UUID | str, *, tell: bool = False) -> None:
 def repos(ids: Iterable[UUID]) -> None:
     """After the commit of what concerns the open pull requests of the core repositories `ids`."""
     ask([(REPO, ident) for ident in ids])
+
+
+@contextmanager
+def after_commit() -> Iterator[list[UUID]]:
+    """Around a transaction whose statements may mark core repositories (`heads.expire`): they go into the list it
+    gives, and once the transaction inside it committed their pull requests are asked for (`repos`). One that is rolled
+    back asks for nothing."""
+    marked: list[UUID] = []
+    yield marked
+    repos(marked)
 
 
 def task(task_id: UUID, org_id: UUID) -> None:

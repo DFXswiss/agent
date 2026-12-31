@@ -735,11 +735,12 @@ class Estate:
                 (outside_record, org, wg, outside_pull, "d" * 40, self.session, self.task, now),
             ),
             (
-                # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
+                # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5), with the time it proves
+                # (20261231132600_core_pull_facts_proven_at)
                 "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-                " merge_sha, built_at, source_read_at) VALUES (%s, 7, %s, %s, 'develop', '{\"open\": true}', true, %s,"
-                " %s, %s)",
-                (core_repo, org, "b" * 40, "c" * 40, now, now),
+                " merge_sha, built_at, source_read_at, proven_at) VALUES (%s, 7, %s, %s, 'develop',"
+                " '{\"open\": true}', true, %s, %s, %s, %s)",
+                (core_repo, org, "b" * 40, "c" * 40, now, now, now),
             ),
             (
                 # the hub's stored decision of that pull request (E-93, ADR-1869 part 1), computed on the first
@@ -1209,6 +1210,13 @@ class Estate:
                 # the workgroup whose pull requests the hub leads (ADR-1417, migration 20261228084800_wg_hub_leads)
                 "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
                 (wg, org, writer.id, now),
+            ),
+            (
+                # an answered question for figures (migration 20261231080000_coordinator_figures)
+                "INSERT INTO hub.coordinator_figures (id, org_id, wg_id, question, tasks, since, until, asked_by,"
+                " asked_at, state, attempts, computed_at, figures) VALUES (%s, %s, %s, repeat('a', 64),"
+                " ARRAY[%s::uuid], %s, %s, %s, %s, 'computed', 1, %s, '{\"items_left_out\": 0}')",
+                (new_id(), org, wg, new_id(), now - timedelta(days=1), now, writer.id, now, now),
             ),
             (
                 # an ended merge order of a person of the workgroup, every column filled (ADR-1433, migration

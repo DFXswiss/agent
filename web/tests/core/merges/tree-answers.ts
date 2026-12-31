@@ -38,8 +38,7 @@ export function group(kind: string, children: readonly RawEntry[], changes: Part
     : ['open', 'running', 'unknown'].find((one) => states.includes(one))!;
   const done = states.filter((one) => DONE.includes(one)).length;
   const found = { code: 'part', values: { done, total: children.length } };
-  const refreshing = children.some((child) => child.refreshing);
-  return leaf(kind, state, 'part', { found, read_at: null, refreshing, children, ...changes });
+  return leaf(kind, state, 'part', { found, read_at: null, children, ...changes });
 }
 
 /** A check of the head. */

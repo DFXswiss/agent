@@ -79,7 +79,7 @@ INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft,
   fact_digest, seq, as_of, written_at, source)
 SELECT r.github_id * 10000 + p.number, 'dfxswiss', r.github_id, p.number, 'open', false, false,
   7001 + p.number %% {owners.OWNERS_MAX}, 'owner-' || p.number %% {owners.OWNERS_MAX}, 'feature', p.head_sha,
-  'develop', repeat('c', 40), '{{}}', '{{}}', %(now)s, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
+  'develop', repeat('c', 40), '{{}}', '{{}}', p.created_at, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
   decode(repeat('00', 32), 'hex'), 1, %(now)s, %(now)s, 'delivery'
 FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
@@ -316,8 +316,9 @@ def heads_of(
     head in a transaction that is rolled back."""
     [(name,)] = owner.execute("SELECT full_name FROM hub.core_repo WHERE id = %s", (one[0],)).fetchall()
     keys: dict[str, Any] = {"org": org, "repo": str(name), "number": int(one[1])}
-    assert isinstance(owners.holds(connection, **keys, now=now), bool)
-    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **keys, now=now))
+    asks: dict[str, Any] = {**keys, "now": now, "marked": []}
+    assert isinstance(owners.holds(connection, **asks), bool)
+    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **asks))
     wg = UUID(str(scene_.wg))
     measured["requests.owner_hold"] = every_call(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
     [(task,)] = owner.execute("SELECT task_id FROM hub.core_head_write WHERE org_id = %s LIMIT 1", (org,)).fetchall()
@@ -644,7 +645,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
             lambda c=connection: reads.rows(c, keys)
         )
         row = (None, one[0], one[1])
-        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now))
+        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now, []))
         org_id = UUID(org)
         assert len(owners.answer(connection, org_id)["owners"]) == owners.OWNERS_MAX
         measured["owners.answer, 100 persons"] = every_call(lambda c=connection: owners.answer(c, org_id))
@@ -815,7 +816,10 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
     quiet(migrated_db, "hub.core_repo", "hub.core_default_answer")
     case = "of pushes" if number == "NULL" else "of open pull requests"
     with hub.pool.connection() as connection:
+        # the first call is measured too, before anything else warms the path (follow-up of #4589)
+        started = time.perf_counter()
         ask = heads.wanted(connection, UUID(str(repo)), now=now)
+        first = time.perf_counter() - started
         assert len(ask.bases) == heads.BASES_PER_READ
         opened = {"repo": UUID(str(repo)), "void": None, "now": now, "n": heads.BASES_PER_READ + 1}
         with connection.transaction(force_rollback=True):
@@ -828,9 +832,10 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
         print("turns", case, "_OPEN ms", plan[0]["Execution Time"])
         report(
             {
-                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": every_call(
-                    lambda: heads.wanted(connection, UUID(str(repo)), now=now)
-                )
+                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": [
+                    first,
+                    *every_call(lambda: heads.wanted(connection, UUID(str(repo)), now=now)),
+                ]
             }
         )
 

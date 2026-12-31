@@ -43,17 +43,18 @@ save itself writes no list and waits for no lock of it (ADR-1191 V51).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from agent_hub.automerge import asked
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import core_repos, overview
+from agent_hub.dfx_app import display
+from agent_hub.pulls import core_repos, derive, leftovers, overview
 from agent_hub.pulls.core_repos import CoreRepo
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -80,6 +81,157 @@ class SyncResult:
 def new_id(now: datetime) -> str:
     """A UUIDv7 of the hub clock's time."""
     return uuid7(int(now.timestamp() * 1000))
+
+
+def lock_head(connection: Any, repo_id: UUID, head_sha: str) -> None:
+    """Take the transaction-level advisory lock of the checks of a commit, before any row of its pull requests,
+    branches or checks. A delivery writes a check and then the pull requests of its head (`handoff.write_check`); the
+    reader locks the pull request and then writes the checks (`store.write_pull`, `store.write_branch`). Without this
+    lock each could wait for a row the other one holds. The build of the merge facts takes it for the checks of GitHub's
+    merge commit (`agent_hub.automerge.hubfacts`)."""
+    connection.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock("
+        "pg_catalog.hashtextextended('core_check_head:' || %s::uuid || ':' || %s::text, 0))",
+        (repo_id, head_sha),
+    )
+
+
+def head_rows(connection: Any, repo_id: UUID, head_sha: str) -> list[derive.CheckRow]:
+    """The rows of `hub.core_check` the CI rollup of a head reads."""
+    found = connection.execute(
+        "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
+        " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
+        (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
+    ).fetchall()
+    return [derive.CheckRow(*row) for row in found]
+
+
+def rollup(
+    rows: Sequence[derive.CheckRow], heavy: frozenset[str] = frozenset(), answer: Sequence[derive.CheckRow] = ()
+) -> tuple[str, dict[str, int]]:
+    """The CI rollup of `rows` and the checks of GitHub's `answer`, only the newest run of a name counted
+    (`derive.counted_results`), the hub's own statuses and those of the contexts `heavy` left out
+    (`derive.counts_as_check`)."""
+    counted, named = (
+        [row for row in found if derive.counts_as_check(row.kind, row.name, heavy)] for found in (rows, answer)
+    )
+    return derive.rollup(derive.counted_results(counted, named))
+
+
+def pull_ci(
+    connection: Any, repo_id: UUID, head_sha: str, rows: Sequence[derive.CheckRow]
+) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its `rows`: what a heavy check left there does not count
+    (`leftovers.of_head`)."""
+    asked = leftovers.possible((row.kind, row.name) for row in rows)
+    return rollup(rows, leftovers.of_head(connection, repo_id, head_sha) if asked else frozenset())
+
+
+def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its rows of `hub.core_check` (`pull_ci`)."""
+    return pull_ci(connection, repo_id, head_sha, head_rows(connection, repo_id, head_sha))
+
+
+def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of a listed branch at `head_sha`: a branch has no base that names a heavy check, so every status counts,
+    also at a commit that is the head of a pull request, as the reader's reconciliation counts it
+    (`agent_hub.pulls.store.write_branch`)."""
+    return rollup(head_rows(connection, repo_id, head_sha))
+
+
+END_APART = (
+    "UPDATE hub.core_check k SET status = g.status, conclusion = g.conclusion, completed_at = g.as_of,"
+    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s)"
+    " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id"
+    " AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s AND k.repo_id = r.id"
+    " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
+    " AND k.status <> 'completed' AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
+    " AND k.github_id <> ALL(%(besides)s::bigint[]) AND (k.updated_at <= g.as_of OR"
+    " ((k.updated_at IS NULL OR k.updated_at = k.started_at) AND g.written_at > k.read_at))"
+    " RETURNING k.id, g.app_id, g.app_slug, k.name, g.suite_id"
+)
+"""End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
+`besides`. An end from before GitHub opened the run again ends nothing: the row's time then lies after it (`Ended`).
+Where the row has no time but the start's, an end that came after the row was written counts, whatever its time."""
+TICK = timedelta(microseconds=1)
+"""How far the time of a run GitHub opened again lies after its last end: every later end is newer, that one is not."""
+ENDED = (
+    "SELECT g.id, g.app_id, g.app_slug, g.name, g.as_of, g.written_at FROM hub.core_repo r"
+    " JOIN hub.gh_check_run g ON g.repository_id = r.github_id AND g.owner = split_part(r.full_name, '/', 1)"
+    " WHERE r.id = %(repo)s AND g.head_sha = %(sha)s AND g.id = ANY(%(runs)s::bigint[]) AND g.status = 'completed'"
+)
+"""The runs of a commit the mirror holds as ended, by the index `gh_check_run_head`."""
+DISPLAYS = (
+    "SELECT d.check_run_id FROM hub.core_run_check d WHERE d.repo_id = %(repo)s AND d.head_sha = %(sha)s"
+    " AND d.check_run_id = ANY(%(runs)s::bigint[]) UNION ALL SELECT l.check_run_id FROM hub.core_head_light l"
+    " WHERE l.repo_id = %(repo)s AND l.head_sha = %(sha)s AND l.check_run_id = ANY(%(runs)s::bigint[])"
+)
+"""The runs of a commit the hub posted itself as displays."""
+
+
+class Ended(NamedTuple):
+    """What the mirror says of a run that GitHub's answer names unfinished: `again`, the time just after its end where
+    that end came before GitHub was asked, so GitHub has opened the run again; and whether it is a display."""
+
+    again: datetime | None
+    shown: bool
+
+
+def ended_runs(connection: Any, repo_id: UUID, head_sha: str, runs: Collection[int], now: datetime) -> dict[int, Ended]:
+    """`Ended` of each of the `runs` GitHub's answer names unfinished, asked for at `now`, that the mirror holds as
+    ended."""
+    if not runs:
+        return {}
+    found = connection.execute(ENDED, {"repo": repo_id, "sha": head_sha, "runs": list(runs)}).fetchall()
+    return {
+        run: Ended(at + TICK if at is not None and written <= now else None, display.shown(app_id, slug, name))
+        for run, app_id, slug, name, at, written in found
+    }
+
+
+def own_displays(connection: Any, repo_id: UUID, head_sha: str, runs: Collection[int]) -> set[int]:
+    """Which of the `runs` of a commit the hub posted itself as displays."""
+    if not runs:
+        return set()
+    found = connection.execute(DISPLAYS, {"repo": repo_id, "sha": head_sha, "runs": list(runs)}).fetchall()
+    return {run for (run,) in found}
+
+
+PROVE = (
+    "INSERT INTO hub.core_check AS c (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+    " github_id, started_at, completed_at, updated_at, read_at)"
+    " SELECT %(id)s, k.org_id, k.repo_id, k.head_sha, k.kind, COALESCE((SELECT s.workflow FROM hub.core_check s"
+    " WHERE s.repo_id = k.repo_id AND s.head_sha = k.head_sha AND s.kind = 'check_suite' AND s.github_id = %(suite)s"
+    " ORDER BY s.id LIMIT 1), ''), k.name, k.status, k.conclusion, k.github_id, k.started_at, k.completed_at,"
+    " k.updated_at, k.read_at FROM hub.core_check k WHERE k.id = %(row)s"
+    " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
+    " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
+    " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at"
+    " WHERE c.github_id IS NULL OR c.github_id <= EXCLUDED.github_id"
+)
+"""Copy the row of a run that stands apart to where a proven run stands: the workflow of its suite's row, else '', and
+not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one)."""
+
+
+def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]) -> bool:
+    """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
+    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; True where a row changed. GitHub's
+    lists may leave such a run out, and its start may be handed over after its end, so no answer and no delivery would
+    end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run again, which then
+    ends by a later end alone (`END_APART`). The end decides what the run is: one that proves its App moves to the row
+    of a proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row."""
+    asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
+    ended = connection.execute(END_APART, asked).fetchall()
+    gone = []
+    for row_id, app_id, slug, name, suite in ended:
+        if display.unproven(app_id, slug):
+            continue
+        if not display.shown(app_id, slug, name):
+            connection.execute(PROVE, {"id": new_id(now), "row": row_id, "suite": suite})
+        gone.append(row_id)
+    if gone:
+        connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
+    return bool(ended)
 
 
 def _row_key(pair: Pair) -> str:

@@ -660,6 +660,8 @@ ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number hea
   unserved_by:uuid by_admin:flag waiting:code by_hub:flag
 ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
+coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
+  asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
@@ -696,7 +698,7 @@ core_pull_decision: corepulls | repo_id:uuid number:number org_id:uuid head_sha:
   blockers:clear rule_version:code assessed_at:time facts_built_at:time source_changed_at:time freeze_revision:number
   repo_revision:number rules:clear ready_sha:code blockers_total:number shown_rules:clear shown_facts_built_at:time
 core_pull_facts: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code base_ref:clear facts:clear
-  checks_read:flag merge_sha:code failure:code built_at:time source_read_at:time
+  checks_read:flag merge_sha:code failure:code built_at:time source_read_at:time proven_at:time
 core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid created_at:time removed_at:time
   removed_by:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
@@ -707,7 +709,7 @@ core_pull_merge_after: corepulls | pull_id:uuid org_id:uuid level:code releasabl
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code rank:number
   blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid created_at:time
-  changed_at:time wgs:uuids work:json outside:json stored_at:time
+  changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
@@ -729,7 +731,7 @@ core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
 core_pull_task: corepulls | id:uuid org_id:uuid repo_id:uuid number:number task_id:uuid session_id:uuid
-  operation_id:uuid role:code source:code at:time
+  operation_id:uuid role:code source:code at:time pull_id:number
 covered_cursor: coveredpulls | org_id:uuid seq:number unreadable_total:number pending_total:number unreadable:json
   pending:json
 covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag
@@ -740,7 +742,7 @@ covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number titl
   platform:flag
 covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
   rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
-  created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time
+  created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time
@@ -927,7 +929,7 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
   enter_job_id:uuid was:clear becomes:clear milliseconds:number
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
-  beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear
+  beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear text_again_at:time
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
   device_cores:number total_vms:number total_cores:number
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear

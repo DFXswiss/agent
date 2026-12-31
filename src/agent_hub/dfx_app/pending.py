@@ -6,7 +6,8 @@ there. It never takes them from its caller either: `provider.ScopedClient` asks 
 organization, repository, commit and number, when a recovery begins and again before each of its two writes, and refuses
 every pair the hub did not record. The record is one only while
 
-- the run is done, ended less than `SERVES` ago (`SERVING`), and its commit still waits for its text (`OPEN`),
+- the run is done, ended less than `SERVES` ago (`SERVING`), and its commit still waits for its text, or the time has
+  come to send that text once more (`OPEN`, `measuring.store.told`),
 - its pull request, as the central synchronizer read it last, is open, goes from `BRANCH` into `BASE` and has the commit
   or the one before it as its head (`OWN`), so one somebody pointed at another branch is none, and
 - no newer run was written into the same pull request (`NEWEST`).
@@ -32,7 +33,11 @@ SERVES = timedelta(hours=72)
 """How long the results of a run serve a release: an older pull request gets neither a new commit nor a text."""
 SERVING = "m.ended_at > %s"
 """The run ended after the time given, which is `SERVES` ago."""
-OPEN = "(m.text_base IS NOT NULL AND m.text_sha = m.commit_sha)"
+OPEN = (
+    "(m.text_sha = m.commit_sha"
+    " AND CASE WHEN m.text_again_at IS NULL THEN m.text_base IS NOT NULL ELSE m.text_again_at <= %s END)"
+)
+"""The text of the run's commit is to be sent at the time given."""
 OWN = (
     f"(p.state = 'open' AND p.base = '{BASE}' AND p.head = '{BRANCH}' AND p.head_sha IN (m.commit_sha, m.follows_sha))"
 )
@@ -58,7 +63,8 @@ def pending_of(pool: Any, *, clock: Callable[[], datetime] = _now) -> Pending:
 
     def pending(org_id: str, repo: str, commit: str, number: int) -> bool:
         with transaction(pool) as connection:
-            asked = (org_id, repo, commit, number, clock() - SERVES)
+            now = clock()
+            asked = (org_id, repo, commit, number, now - SERVES, now)
             return connection.execute(PENDING, asked).fetchone() is not None
 
     return pending

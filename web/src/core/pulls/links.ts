@@ -59,7 +59,8 @@
 // - A row carries what the hub holds of its pull request (`state` with `state_reason`) and when GitHub opened it
 //   (`opened_at`; `opened_known` says whether that is GitHub's time), and the figures count the links of an unknown
 //   state apart (contracts/changes/PULLS-LINK-STATES.md). Where the hub stores no figure with exactly the filters of the
-//   list the answer has no `total`.
+//   list the answer has no `total`. An open pull request whose branch is in a fork carries `fork: true`
+//   (contracts/changes/PR-LINK-FORK.md): the hub starts none of its checks, which its row says.
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -153,6 +154,8 @@ interface LinkRow {
   readonly opened_at?: string | null;
   /** `opened_at` is GitHub's time, not the one of the link. */
   readonly opened_known?: boolean;
+  /** The branch of the open pull request is in a fork (PR-LINK-FORK); absent for every other link. */
+  readonly fork?: true;
 }
 
 /** The reasons each state may carry (`state_reason`). */
@@ -223,7 +226,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     parseObligation(value.obligation) !== undefined &&
     isStateField(value.state, value.state_reason) &&
     (value.opened_at === undefined || value.opened_at === null || typeof value.opened_at === 'string') &&
-    (value.opened_known === undefined || typeof value.opened_known === 'boolean')
+    (value.opened_known === undefined || typeof value.opened_known === 'boolean') &&
+    (value.fork === undefined || value.fork === true)
   );
 }
 
@@ -324,6 +328,7 @@ export async function openLink(
     ...(row.state !== undefined && { state: row.state, stateReason: row.state_reason ?? null }),
     ...(row.opened_at !== undefined && { openedAt: row.opened_at }),
     ...(row.opened_known !== undefined && { openedKnown: row.opened_known }),
+    ...(row.fork === true && { fork: true as const }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };

@@ -420,6 +420,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - `/o/:org/pulls/open` (ADR-1516 sections 10 and 15, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenScreen.tsx`): the hub's list of every open pull request of the counted repositories, with or without a task (`GET /v1/orgs/{org}/pulls/open-all`)
     - each row has the four columns of ADR-1516 section 15: the pull request (repository and number as the link to GitHub, title, author, responsible task and person or "No task"), "State and what blocks it", "What happens next" and "Opened"
     - the state, the blockers, the next actor and the next step are the hub's stored `state`, `blockers`, `next` and `work`; a blocker the state already names is not repeated
+    - a pull request the hub's merge decision holds is no ready one: its row, here and on the page of one repository, names the condition of the hub's answer (`merge_hold`, `pulls.every.hold`, `repos.pull.hold`)
     - what happens next (the hub's field `work`, ADR-3368): running, ordered, waiting for an event, the owner's merge or "Nothing is running", with the step, who has it, since when and until when; a time the hub does not know is not shown, and for a pull request the hub has not worked out yet the row says so
     - filters repository, state, age, "No task" (while no person is chosen), "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `sort`)
     - the filter repository offers every repository the hub counts (`GET /v1/orgs/{org}/pulls/open-counts` without a limit), above ten choices as a searched field
@@ -1116,10 +1117,12 @@ It shows, in this order, and nothing else:
 The one period of the page (`home.filters`, `PeriodFilter.tsx`) stands in the header directly after the organization switcher ([ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md), §12.3a), on both forms of the start page and on no other page.
 It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Time range", and the choice is in the address as `?range=`, 24 hours without it.
 Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges in one row with 8 px at their sides and from 27rem with 12 px.
-A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of the balance, and a large one in German leaves less (ADR-4707 decision 4).
+A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of its words, and a large balance in English and already a small one in German leave less (ADR-4707 decision 4).
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
+The end of the loading of the page leaves an open menu and the focus in it alone.
+A width that changes the form closes the menu and moves a focus in the control to the form then shown: to the chosen range, or to the button.
 It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
 On other pages the charts keep a range switch of their own.
@@ -2870,6 +2873,7 @@ While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance
 
 A card shows the identity of the pull request as its row on the tab "Pull requests" renders it (`PullName`: `owner/name#n` as the link to GitHub, and its title).
 Beside it the card shows the state of the pull request (draft, open, merged, closed), below it its author and branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether it merges without a conflict and whether the hub counts it ready to merge.
+Where the hub's stored decision holds a pull request that is clean otherwise, the card says "Not ready to merge" with the condition and what the hub found instead (`merge_hold`, `ui/merges/MergeHoldLine.tsx`, `glance.pull.hold`).
 A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
 A reverted pull request names the pull request that took it back.
 The cards stand on their own page, so the rows of the tab keep their state word and conflict state; the tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
@@ -4009,6 +4013,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   A failed read of the route fails these pull requests alone.
   The platform starts no action on a pull request the route marks `display_only`: its state names no head repository, so
   the row offers no "Fix conflicts" and says why (`pulls.fork`).
+  A row the hub answers with `fork: true` says that the hub starts no checks for a branch in a fork and what to do (`pulls.fork-checks`, contracts/changes/PR-LINK-FORK.md), in every list of rows, the task's tab included.
+  An open page gets it with the live frame `pr_watch` (`fork: true`); a frame without it leaves the row's hint as it is.
   A pull request of a repository neither read names fails with `not_kept`, one of a repository the hub cannot read with
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
@@ -4239,7 +4245,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
   (`data-at`: the hub's time of an outcome),
   `pulls.conflict`, `pulls.github`, `pulls.task`, `pulls.fix`, `pulls.fix.sent`, `pulls.recheck`, `pulls.fixed`,
-  `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
+  `pulls.fork`, `pulls.fork-checks`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
   `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; calm pages WP-6:
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
@@ -5038,6 +5044,7 @@ all still shown, in these places:
   An older hub without `capacity_reasons` reads "Little room left for new VMs".
   Failed starts are no reason of the state and set no "needs attention" (08-monitoring.md §1.2, contracts/changes/FLEET-STATE-STARTS.md); the code `start_failures` of an older hub reads "Another reason".
   The hub's `start_failures` is a detail of the scheduling, apart from the state: while the hub counted any in its window, the i symbol "Starts that did not come up" / "Nicht zustande gekommene Starts" beside the row's active work, and on the page of one device a value of that name beside the active work, say their count, the window and what they mean for new work.
+  While the hub counts operations that wait for their start (`operations_waiting`, 03-api.md §4.5), the page of one device and the device card of the organization show the badge "Operations waiting" / "Operationen warten" with their number and the age of the oldest; it is no reason of the state either.
   For example "4 starts did not come up in the last 30 minutes – new sessions go to another device while one can take them" ("4 Starts kamen in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann").
   Below the threshold "… – it keeps getting new sessions below 3" ("… – unter 3 bekommt es weiter neue Sessions"), and on the device's page without any "None in the last 30 minutes".
   The words are neutral, never "its VMs fail to start": the hub also counts starts without a model access because of the device (`agent_hub.scheduler.health`).
@@ -7633,6 +7640,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   At every width the head is exactly as high as without the magnifier, stays inside the inset of the page, and its tools wrap where they wrap without it (`filter-head` of `src/index.css`).
   This is the one exception to the spacing steps: below `md`, where heading, magnifier and tools share a line that is up to 28 px too short for all of them, the horizontal padding of the last tool gives way, from 16 px down to 2 px, and the tools stand up to 28 px further right.
   Below `md` the magnifier stands beside the tools without the gap of 16 px, its ground drawn 4 px inside its target; at every other width the tools have their full padding and their place.
+  The (i) of the heading keeps its own target of 44 × 44 px beside the magnifier, and the two never overlap: below `md` its target reaches 12 px towards the heading instead of towards the magnifier, over the last 8 px of the heading's text, and its focus ring stands around the icon.
   Opened by the button the search field takes the focus; the button or Escape closes the card, gives the button the focus back and clears no filter.
   Escape closes the card from each of its fields, the select of the workgroup among them; open choices of a select take their own Escape first.
   A filter never works unseen: the card is open when the page opens with one of its filters in the address, and while it is closed the button shows the number of filters set, as a mark and in its accessible name.
@@ -7686,6 +7694,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   Where the bar is too narrow for it, its parts give up width in this order: from `lg` the search, from 256 px down to 160 px; then the page's control, which takes its smaller form;
   then the name in the switch and, from `sm` and below `lg`, the words of the credit, each down to 44 px.
   The bar never wraps, and its parts never overlap.
+  The place lies above the page and the bottom bar, over which its menu opens, and below every dialog.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
   Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
   The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).

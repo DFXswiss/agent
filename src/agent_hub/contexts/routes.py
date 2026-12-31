@@ -271,7 +271,7 @@ class PullRef(BaseModel):
     """GitHub's ID of the pull request a creation or adoption created or took over (`result.id` of
     `github.create_pull_request`), for `created` and `adopted` only (another role is refused at `/pull/id`): kept with
     the task link of a core repository, so a later incarnation of the repository under the same name does not inherit
-    the creation by that ID, apart from the gap the addendum names (`agent_hub.automerge.admins.creation_counts`,
+    the creation by that ID, apart from the gaps the addendum names (`agent_hub.automerge.admins.creation_counts`,
     ADR-695 addendum of 2026-12-31); absent from an older device."""
 
 

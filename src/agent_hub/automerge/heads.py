@@ -374,9 +374,10 @@ _EXPIRE = (
 the sign `WINDOW_S` seconds less a microsecond before that read began, by the reader's own clock, so that read counts no
 more and any later read that confirms the chain gives the answers back, whatever the clock of the process that expires
 it; written once per kept read, over the listed core repositories of the hub (a few dozen rows). The rows are locked in
-the order of their id (`due`), as the hand-off's signs take them (`agent_hub.pulls.handoff.listed_repos`, `doubted`),
-so an expiry in the claim of the hub's Ready, the reader's pass or the decision's pass never waits for the relay in a
-circle (follow-up of #4558)."""
+the order of their id (`due`), the order in which the signs of one delivery take the repositories it names
+(`agent_hub.pulls.handoff.listed_repos`, `doubted`), so this statement and those signs never lock two repositories in
+opposite orders (follow-up of #4558). It orders only these rows: locks the caller's transaction or the relay's holds
+besides them are not ordered by it."""
 
 
 def before(written: Any) -> tuple[str | None, bool]:
@@ -595,10 +596,11 @@ def doubted(
 
 
 def expire(connection: Connection, now: datetime) -> list[UUID]:
-    """The reader's pass (`agent_hub.pulls.reader`, every second, also while GitHub or the guard holds the reads) and
-    every pass of the hub's decision (`hubdecide.decide_finished`, before it reads), each at its own clock: a sign on
+    """The reader's pass (`agent_hub.pulls.reader`, every second, also while GitHub or the guard holds the reads),
+    every pass of the hub's decision (`hubdecide.decide_finished`, before it reads), the merge executor
+    (`owners.holds`) and the hub's Ready (`prflow.ready`), each at its own clock: a sign on
     every repository whose newest kept read began more than `MAX_AGE_S` seconds before `now` (`_EXPIRE`); the
-    repositories it marked, whose stored answers these two passes ask for after their commit
+    repositories it marked, whose stored answers every caller asks for after its commit
     (`agent_hub.automerge.asked`)."""
     rows = connection.execute(_EXPIRE, {"now": now, "window": WINDOW_S, "age": MAX_AGE_S}).fetchall()
     return [row[0] for row in rows]

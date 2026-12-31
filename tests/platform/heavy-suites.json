@@ -308,6 +308,13 @@
       ]
     },
     {
+      "name": "hub volume/task rows",
+      "kind": "volume",
+      "paths": [
+        "tests/platform/hub/volume/test_task_rows*"
+      ]
+    },
+    {
       "name": "hub volume/tasks and topics",
       "kind": "volume",
       "paths": [
@@ -2821,7 +2828,8 @@
       "tests/platform/hub/test_github_calls.py",
       "tests/platform/hub/automerge/test_buildhours.py",
       "tests/platform/hub/deliveryledger/test_listing.py",
-      "tests/platform/hub/monitoring/test_github_breakdown.py"
+      "tests/platform/hub/monitoring/test_github_breakdown.py",
+      "tests/platform/trial/test_trial.py"
     ],
     "src/agent_platform/alone.py": [
       "tests/platform/tool/test_alone.py"

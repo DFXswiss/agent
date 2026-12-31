@@ -330,6 +330,30 @@ def test_a_sign_against_the_proof_and_its_new_confirmation_show_at_once(
     assert page.told[-1] == (None, True)
 
 
+def test_a_transaction_asks_for_what_it_marked_after_its_commit_alone() -> None:
+    """`asked.after_commit`, as the merge executor and the hub's Ready use it."""
+    repo = uuid4()
+    seen: list[bool] = []
+
+    class Transaction:
+        def __enter__(self) -> None: ...
+
+        def __exit__(self, *_error: object) -> None:
+            seen.append(asked.ASKED.idle())
+
+    def run(error: Exception | None) -> None:
+        with asked.after_commit() as marked, Transaction():
+            marked.append(repo)
+            if error is not None:
+                raise error
+
+    run(None)
+    assert (seen, taken()) == ([True], [(asked.REPO, repo)])
+    with pytest.raises(psycopg.OperationalError):
+        run(psycopg.OperationalError("rolled back"))
+    assert taken() == []
+
+
 def test_an_append_to_the_organizations_log_asks_for_its_pull_requests(checkpoints: Checkpoints) -> None:
     """A member who came, went or changed the role: the scene was built by such appends
     (`orgs.routes.publish_append`)."""

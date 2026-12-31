@@ -595,8 +595,7 @@
    "limit": "external"
   },
   "src/agent_hub/cicontrol/texts.py": {
-   "DESCRIPTION_MAX": "external",
-   "DEVICES_MAX": "external"
+   "DESCRIPTION_MAX": "external"
   },
   "src/agent_hub/ciplace/store.py": {
    "DUE_MAX": "page",
@@ -735,6 +734,9 @@
   "src/agent_hub/coordinator/failing.py": {
    "LIMIT": "retry",
    "NAME_MAX": "size"
+  },
+  "src/agent_hub/coordinator/finish.py": {
+   "RING_MAX": "page"
   },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
@@ -1457,6 +1459,9 @@
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
   },
+  "src/agent_hub/operations/waiting.py": {
+   "WAITING_LIMIT": "time"
+  },
   "src/agent_hub/orchestration/events.py": {
    "EVENTS_MAX": "answer",
    "SCAN_MAX": "page"
@@ -1707,6 +1712,9 @@
    "MAX_STEPS": "rate",
    "MAX_TEXT_BYTES": "size",
    "OUTSIDE_MAX": "page"
+  },
+  "src/agent_hub/pulls/review_source.py": {
+   "FACTS_MAX_AGE_S": "time"
   },
   "src/agent_hub/pulls/routes.py": {
    "NUMBER_MAX": "integer"
@@ -6049,6 +6057,9 @@
    "/properties/starts/maxItems": "page",
    "/properties/total/maximum": "integer"
   },
+  "contracts/api/workgroup-coordinator-figures.request.json": {
+   "/properties/tasks/maxItems": "answer"
+  },
   "contracts/api/workgroup-device-candidates.response.json": {
    "/properties/candidates/maxItems": "answer",
    "/properties/total/maximum": "integer"
@@ -6586,6 +6597,7 @@
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/device_feature_difference/properties/extra/maxItems": "answer",
    "/$defs/device_feature_difference/properties/missing/maxItems": "answer",
+   "/$defs/device_operations_waiting/properties/limit_seconds/maximum": "integer",
    "/$defs/device_runner_version/properties/expected/maximum": "integer",
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_start_failures/properties/threshold/maximum": "integer",
@@ -7291,7 +7303,7 @@
    "/properties/tags/maxItems": "answer"
   },
   "contracts/ws/device/objects.json": {
-   "/$defs/heartbeat/properties/sessions/maxItems": "answer",
+   "/$defs/heartbeat/properties/sessions/anyOf/0/maxItems": "answer",
    "/$defs/heartbeat/properties/vms/maxItems": "answer",
    "/$defs/run_credit/properties/n/maximum": "answer",
    "/$defs/run_ended/properties/bytes/maximum": "integer",
