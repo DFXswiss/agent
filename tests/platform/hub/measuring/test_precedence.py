@@ -224,8 +224,8 @@ def test_the_vm_of_another_organization_leaves_an_awaited_device_free_as_well(sc
     assert placed(scene) == 2
     found = listed(scene, device)
     assert None not in [start(scene, device, job) for job in found]
-    of_another(scene)
     requested(scene)
+    of_another(scene)
     assert [end(scene, device, job) for job in found] == [True, True]
     assert placed(scene) == 0
     assert after(scene, place.FREED) == 1
