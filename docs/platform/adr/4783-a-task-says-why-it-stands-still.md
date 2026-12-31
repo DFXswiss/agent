@@ -26,8 +26,8 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 | Value | When | Meaning |
 | --- | --- | --- |
-| `person` | the record is of the category `needs_decision` (except `quota_choice`), or of `blocked` and neither a time nor the scheduler moves it on | a person has the next step |
-| `continues` | nothing of the task works, and a time is known, or the state word is `paused` or `starting`, or the scheduler still places the task; also `quota_choice` | the task goes on by itself |
+| `person` | the record is of the category `needs_decision`, or of `blocked` and nothing moves the task on | a person has the next step |
+| `continues` | nothing of the task works, and a known time, a pause, a start or the scheduler moves it on | the task goes on by itself |
 | `works` | the category is `working`, and it is no wait or a turn runs meanwhile | nothing stands still |
 | `merges` | every open pull request only waits for the hub's merge | the hub merges it |
 | `watches_pull` | the task rests and has an open pull request of its own | the hub keeps reading it and derives the record again when it changes |
@@ -35,6 +35,8 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 | `unknown` | an open record written before this change, or a state nobody knows | not derived yet, or not known |
 
 - A closed task has none.
+- `needs_decision/quota_choice` says `continues`: its owner may choose DFX access, and without a choice the task goes on when the quota is back.
+- A pause or a start is a record whose state word is `paused` or `starting`.
 - A stuck task (`blocked`) with an open pull request says `person`, not `watches_pull`: the open pull request must not hide that somebody has to act.
 - A pull request the hub knows as merged or closed is not open, also while its link is not ended yet.
 - `watches_pull` promises no wake: whether the guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) wakes the task depends on the repository and its rules.
