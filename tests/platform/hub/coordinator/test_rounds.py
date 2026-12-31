@@ -83,8 +83,9 @@ def _first(ops: Ops) -> tuple[str, str, str]:
 def _shown(ops: Ops, repo: str) -> dict[str, Any]:
     """What the list of the open pull requests answers of this one (`nextstep`)."""
     [(ident,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s AND number = %s", repo, NUMBER)
+    now = _now(ops)
     with ops.hub.pool.connection() as connection:
-        found = nextstep.read(connection, shown.facts(connection, [ident], records=True), _now(ops))
+        found = nextstep.read(connection, shown.facts(connection, [ident], records=True, now=now), now)
     return found[ident].work
 
 
