@@ -9041,6 +9041,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/states",
+      "name": "pulls-states",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-states.request.json",
+      "response": "api/pulls-states.response.json",
+      "read_resource": "org.pull_states",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/pull-overview",
       "name": "org-pull-overview",
       "section": "4.20",

@@ -1043,9 +1043,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "again once they are switched on."
     ),
     ("hub_refused", "ci_start_action_off"): (
-        "Starting heavy checks as a platform action is switched off on this hub, or the hub does not have it yet; "
+        "Starting light checks as a platform action is switched off on this hub, or the hub does not have it yet; "
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
-        "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
+        "write access starts them with the comment `/agent-ci run <head sha> <check> ...` on the pull request, and "
         "run the command again once it is switched on."
     ),
     ("invalid_argument", "run_unknown"): (

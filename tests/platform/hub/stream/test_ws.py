@@ -240,6 +240,25 @@ def test_missing_heartbeats_close_the_socket(hub: HubHarness, emitted: Emitted) 
         assert wait_for(lambda: ("device.presence", {"device_id": device, "online": 0}) in emitted)
 
 
+def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) -> None:
+    """ADR-371, addendum of 2026-12-31: the session list of the frame reaches the presence row, for the watchdog."""
+    key, session = hub.keys.device(), new_id()
+    client = live.device(key)
+    assert client.hint() == HELLO
+
+    def named() -> Any:
+        with hub.pool.connection() as connection:
+            row = connection.execute(
+                "SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (key.principal.principal_id,)
+            ).fetchone()
+        return row and row[0]
+
+    client.heartbeat(sessions=[{"session_id": session, "state": "working"}])
+    assert wait_for(lambda: named() == {session: "working"})
+    client.heartbeat()
+    assert wait_for(lambda: named() == {})
+
+
 def test_hint_overflow_leaves_one_reconcile(hub: HubHarness, live: LiveHub) -> None:
     live.service.hint_buffer = 2
     key = hub.keys.device()

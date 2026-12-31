@@ -1,6 +1,7 @@
 # ADR-3370: A job no session takes is told again and then starts a session
 
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest; point 3 made exact on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607, DFXswiss/agent#3613).
+Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: no session is started or replaced for a job that stale facts hide (point 8).
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): its addendum "No silent stall" (the delivery wait and the wake) and the delivery of the job `hand_back`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
@@ -45,6 +46,8 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
      They also start again when the newest contact of the device a pass of the hub saw (`able_seen`) is more than 15 minutes old, because no pass ran or none saw the outage.
      While the device stays online, the contact the job keeps may be up to five minutes older than the newest one a pass saw (`SEEN_STEP`), so a gap from about ten minutes on can already start them again.
      The hub then cannot tell whether the session could take the job, and only breaks it saw count against a connection.
+     The same holds after a job was hidden by stale facts for so long (point 8), because no pass judges the session meanwhile.
+     A case above that began and ended between two judging passes, such as a short stop, is not seen and starts nothing again.
      The length of the outage decides, not the distance of two passes: a device that came back less than 15 minutes after that contact, and at most 15 minutes ago, keeps the minutes, also when it was lost again since.
      A resume alone keeps the minutes too (`resuming`), however long it takes, so one that fails again and again does not restart them.
      The passes go on judging the session during a resume: each of the cases above, a gap or an outage in it counts as in rest.
@@ -67,6 +70,10 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    With several jobs of the task the longest of their waits holds for all of them, but a job ordered after that end waits only its own ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
    The first start keeps ADR-1517's 10 minutes after the end of the session (`GUARD_AFTER`).
 7. The job `hand_back` follows the same rules.
+8. **A hidden job starts and replaces no session.**
+   While stale facts hide a job for the rows of the heavy runs from the device ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9), no session could take it.
+   The hour of point 2 and the waits of points 1 and 6 go on, and the device is still told.
+   The session is judged again by the first pass with fresh facts.
 
 Each start writes its audit row with the reason `session_ended`.
 Only the first telling writes one, with the reason `undelivered`.

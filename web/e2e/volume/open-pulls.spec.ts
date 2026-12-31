@@ -7,8 +7,8 @@
 // than one page), the former addresses that lead there and the setting page with the long list, beside the org's
 // membership, workgroups and devices at volume.
 // The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the overview of ADR-1516 section 15
-// (the feature `pulls_one_page`): figures that lead to the lists, no pull request itself. Every repository of the
-// setting stands at `/o/:org/pulls/repos` (`list:open-pulls.all`) and every open pull request of them at
+// (the feature `pulls_one_page`): figures that lead to the lists, no pull request itself. Every repository the hub
+// counts stands at `/o/:org/pulls/repos` (`list:open-pulls.all`) and every open pull request of them at
 // `/o/:org/pulls/open` (`list:open-pulls.every`, `list:open-pulls.every.release`).
 // The tests run in this order in the project's one worker.
 import { expect } from '@playwright/test';
@@ -70,6 +70,10 @@ test('route:/o/:org/pulls/open', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('pulls.every.row').first(),
     also: ['list:open-pulls.every'],
   });
+  // the filter "Repository" offers every repository the hub counts, so many that it is a searched field; the bar shows
+  // its first filters, the others stand behind "More filters"
+  await volume.page.getByTestId('calm.filter.more').click();
+  await expect(volume.page.locator('input[data-key="orepo"]')).toHaveCount(1);
 });
 
 // the release pull requests are the same page with `?kind=release`: the seed's two

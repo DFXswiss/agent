@@ -35,6 +35,13 @@ compares a time.
   task, workgroup or review, so the read widens neither the access to a workgroup nor to coordination. While its count
   is null the read answers `open` null and no row, never a row that looks current and is not.
 
+The repositories of both reads are more than the setting's (`shown.setting`): after its own, in its order, the core
+repositories it does not name and then every other repository of a GitHub owner with an active webhook into the hub.
+`MAX_REPOS` bounds the setting an admin saves, not the answers. Those the hub cannot count at all - archived,
+or closed to its App - are in no total: `unreadable_total` says how many they are and `unreadable` names each
+with its reason, to an admin of the organization only (ADR-3765); every other member gets null there. The same holds
+for `pending_total` and `pending`, the covered ones the hub has not read completely yet (`shown.outside`).
+
 The scope (`scope`, `shown.Scope`): both reads, the full list and the history take an optional `wg` and `person`. A pull
 request belongs to the workgroup of its responsible task (ADR-1137 section 6) and to that task's responsible person -
 the task's person, else its owner, an agent read as its user (`shown.PERSON`). A figure exists for the whole setting,
@@ -221,10 +228,11 @@ def counts(
     older: str | None = None,
     *,
     limit: int | None = None,
+    names: bool = False,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) for the pull requests of `scope`, with
-    `older` (one of `age.AGES`) only those older than it; with `limit` only the first repositories of the setting beside
-    `repos_total`, the figures still over all of them."""
+    `older` (one of `age.AGES`) only those older than it; with `limit` only the first repositories of the page beside
+    `repos_total`, the figures still over all of them; with `names` also the names of the repositories outside them."""
     counted = shown.counted(connection, org_id)
     figures = shown.read_figures(connection, org_id, scope, older or shown.ALL) if counted.known else {}
     repos = [
@@ -242,19 +250,24 @@ def counts(
         "uncounted": counted.uncounted,
         "figures": split,
         "counted_at": time_of(counted.counted_at),
+        **shown.outside(connection, org_id, names),
     }
 
 
-def _open_list(scope: shown.Scope) -> LiteralString:
-    """One page of the counted rows of a repository, newest number first, with GitHub's facts of each."""
+def _open_list(scope: shown.Scope, source: shown.Source) -> LiteralString:
+    """One page of the counted rows of a repository of `source`, newest number first, with GitHub's facts of each. Only
+    a pull request of a core repository can be ignored (`agent_hub.pulls.ignores`)."""
     return (
         "SELECT s.number, p.title, p.author, s.state, p.base, s.release, s.created_at, p.updated_at, "
-        + IGNORED
-        + " FROM (SELECT s.pull_id, s.number, s.state, s.release, s.created_at FROM hub.core_pull_shown s"
-        " WHERE s.org_id = %(org)s AND s.counted AND s.repo_id = %(repo)s AND s.age_hours >= %(hours)s"
+        + (IGNORED if source is shown.CORE else "false")
+        + " FROM (SELECT s.pull_id, s.number, s.state, s.release, s.created_at FROM "
+        + source.shown
+        + " s WHERE s.org_id = %(org)s AND s.counted AND s.repo_id = %(repo)s AND s.age_hours >= %(hours)s"
         " AND s.number < %(after)s"
         + scope.rows("s")
-        + " ORDER BY s.number DESC LIMIT %(limit)s) s JOIN hub.core_pull p ON p.id = s.pull_id ORDER BY s.number DESC"
+        + " ORDER BY s.number DESC LIMIT %(limit)s) s JOIN "
+        + source.pull
+        + " p ON p.id = s.pull_id ORDER BY s.number DESC"
     )
 
 
@@ -281,7 +294,7 @@ def open_list(
         return found
     connection.execute(NO_JIT)
     rows = connection.execute(
-        _open_list(scope),
+        _open_list(scope, shown.source_of(repo)),
         {
             "org": org_id,
             "user": user,

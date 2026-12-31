@@ -1,4 +1,4 @@
-"""Fixtures of the starts of heavy checks (`agent_hub.cistart`): those of the contexts suites (devices with real keys,
+"""Fixtures of the starts of checks (`agent_hub.cistart`): those of the contexts suites (devices with real keys,
 the tasks desk, the watch of linked pull requests), as the merge request suites take them."""
 
 from __future__ import annotations

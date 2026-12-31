@@ -24,12 +24,18 @@ GitHub itself, from the noted `pull_request` deliveries, every `page_link.INTERV
 
 `pulls.skips` looks every 30 seconds for a core repository whose head moved since the hub counted the tests its
 code skips, and reads one (ADR-3234, `agent_hub.pulls.skips`).
+
+`pulls.covered_repos` keeps every minute which repositories of the owners of active webhooks are covered beside the core
+repositories, and `pulls.covered_read` reads their open pull requests, one pass every five seconds, in lanes and within
+the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
 from agent_hub.pulls import history, linked, page_link, ready, skips
+from agent_hub.pulls.covered import reader as covered_reader
+from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
 from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
@@ -60,4 +66,11 @@ JOBS = (
     Job("pulls.linked", linked.PASS_SECONDS, linked.run_job, initial_delay_seconds=linked.PASS_SECONDS),
     Job("pulls.page_link", page_link.INTERVAL_SECONDS, page_link.run_job),
     skips.JOB,
+    Job("pulls.covered_repos", covered_repos.PASS_SECONDS, covered_repos.run_job),
+    Job(
+        "pulls.covered_read",
+        covered_reader.PASS_SECONDS,
+        covered_reader.run_job,
+        initial_delay_seconds=covered_reader.PASS_SECONDS,
+    ),
 )
