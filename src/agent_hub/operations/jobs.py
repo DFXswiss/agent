@@ -28,9 +28,9 @@ voids the booking of a request the runner ends, in the same outbox item).
 Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581, ADR-4759), of the
 tasks that work, wait or are unknown and of those with a running operation. The states follow a device or the place of
 a test by the signal of that change (`agent_hub.sessions.signals`), at once; the comparison stands beside that path,
-settles the waits whose known end passed, logs every other task it still finds as a defect of that path and derives it
-again. It reads without a lock, `PAGE` tasks per statement, and takes the audit lock with a try only when it found one,
-once per `BATCH` tasks.
+settles the waits whose known end passed, derives again what else it still finds and logs each such task it corrected
+as a defect of that path, once and after its commit. It reads without a lock, `PAGE` tasks per statement, and takes the
+audit lock with a try only when it found a task, once per `BATCH` tasks; a held lock leaves the rest to the next pass.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start, and takes the global audit lock only when it found one
@@ -216,30 +216,33 @@ def settle_lagging(context: Any) -> int:
     """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
     follows their parts. A wait whose known end passed (a quota that came back while the runner was away) has no event
     and is settled here. Every other change has its writer or its signal (`agent_hub.sessions.signals`), so another
-    task found here is one that path lost - a hub process that ended before the work ran, or a state stored before
+    task corrected here is one that path lost - a hub process that ended before the work ran, or a state stored before
     ADR-4759 - and it is logged as a defect of that path (`LAGGING_METRIC`). Found without a lock and settled `BATCH`
     tasks per transaction under the audit lock, which is only tried: while another transaction holds it, the pass
-    leaves the rest to the next one. How many it settled."""
+    leaves the rest to the next one and logs nothing of it. How many it corrected.
+
+    Only a task this pass corrected is logged, once, after its commit and so outside the audit lock: `settle_all`
+    reads each task again under the lock of its row, so a task the subscriber settled between the search and the lock
+    is no finding, and a corrected task is not found again."""
     lagging = _lagging(context, context.clock())
-    lost = [task for task, ended in lagging.items() if not ended]
-    if lost:
-        LOG.warning(
-            "metric %s count=%d tasks=%s: the stored state did not follow its parts, the event path lost it",
-            LAGGING_METRIC,
-            len(lost),
-            ",".join(str(task) for task in lost[:BATCH]),
-        )
     tasks, settled = list(lagging), 0
     for start in range(0, len(tasks), BATCH):
-        batch, effects = tasks[start : start + BATCH], Effects()
+        effects = Effects()
         try:
             with context.pool.connection() as connection, connection.transaction():
                 try_audit_lock(connection)
-                settle_all(connection, batch, context.clock(), HUB, effects)
+                corrected = settle_all(connection, tasks[start : start + BATCH], context.clock(), HUB, effects)
         except AuditHeld:
             break
         effects.flush()
-        settled += len(batch)
+        settled += len(corrected)
+        lost = [task for task in corrected if not lagging[task]]
+        if lost:
+            LOG.warning(
+                "metric %s tasks=%s: the stored state did not follow its parts, the event path lost it",
+                LAGGING_METRIC,
+                ",".join(str(task) for task in lost),
+            )
     return settled
 
 

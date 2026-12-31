@@ -1,8 +1,0 @@
-a34fc2e7,2026-12-28T19:43:43.984Z,2.7,,GET /v1/deploy-targets/{id}
-a34fc2e7,2026-12-28T19:43:23.222Z,3.2,,GET /v1/deploy-targets/{id}/entries
-a34fc2e7,2026-12-28T19:40:00.180Z,19.5,,GET /v1/workgroups/{wg}/pr-links
-a34fc2e7,2026-12-28T19:42:07.605Z,12.4,,POST /v1/deploy-targets/{id}/proposals
-a34fc2e7,2026-12-28T19:40:56.338Z,5.7,,POST /v1/deploy-targets/{id}/retire
-a34fc2e7,2026-12-28T19:42:45.289Z,6.2,,POST /v1/deploy-targets/{id}/signatures
-a34fc2e7,2026-12-28T19:41:49.979Z,5.7,,PUT /v1/deploy-targets/{id}/ask
-a34fc2e7,2026-12-28T19:42:14.702Z,8.8,,PUT /v1/deploy-targets/{id}/status

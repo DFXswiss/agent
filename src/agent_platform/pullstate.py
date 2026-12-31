@@ -23,13 +23,15 @@ for the core repositories of its organization and keeps every pull request of th
   repository is archived), whose newest read failed (the reader `failing`) or that it has not read completely yet
   (`READ_ERROR_WORDS`). That route holds open pull requests alone, so an ended one of a covered repository is
   `no_row` unless its link has an `outcome`.
-  `not_kept` is left for a repository that is neither; the hub names a covered one it cannot read, or not
-  yet, to an admin of the organization only, so for anybody else it is `not_kept` too, and `ShownStates.totals` says
-  how many there are.
+  An open pull request the platform created is among those rows in every repository, whether or not its owner has a
+  webhook and the hub can read it (ADR-4675): then with the state the hub last knew and the repository's reason.
+  `not_kept` is left for any other pull request of a repository that is neither; the hub names a covered one it cannot
+  read, or not yet, to an admin of the organization only, so for anybody else it is `not_kept` too, and
+  `ShownStates.totals` says how many there are.
 - A read the hub cannot answer fully is loud, never an opaque error: `status_error` names it and `state_line` its reason
-  - `not_kept` (the hub keeps no row behind `merge_state` for such a repository: `Hub` reads only the core
-  repositories; of a closed task's link of any other repository its installation reaches it reads only whether the pull
-  request ended, the first part of decision D-2 of ADR-1316, shown as the link's `watch`; no device reads it
+  - `not_kept` (the hub keeps no row behind `merge_state`: `Hub` reads only the core repositories, `ShownStates` also
+  the ones above; of a closed task's link of any other repository its installation reaches the hub reads only whether
+  the pull request ended, the first part of decision D-2 of ADR-1316, shown as the link's `watch`; no device reads it
   instead), `no_row` (the hub keeps the
   repository, but no row of that number: none, or not read yet), the repository's `read_error`, and with a row the
   reader's `throttled` (until `reset_at`) or `not_configured`: the row is shown as the hub last read it.
@@ -105,7 +107,7 @@ READ_ERROR_WORDS = {
 NOT_COVERED_LINE = (
     "state_source: hub, the hub keeps no state row of {name}: it is neither a core repository of this organization nor"
     " one the hub reads through the webhook of its GitHub owner (one it cannot read, or not yet, is named to an admin"
-    " only)"
+    " only), and the hub knows no open pull request there that the platform created"
 )
 """The `state_line` of `not_kept` where covered repositories are shown too (`ShownStates`)."""
 Repo = dict[str, Any]
@@ -225,8 +227,9 @@ def state_line(name: str, number: int, repo: Repo | None, pull: dict[str, Any] |
     """The one line that names where the state comes from and what the hub could not read (module docstring)."""
     if repo is None:
         return (
-            f"state_source: hub, the hub keeps no state row of {name}: that row exists only for the core repositories"
-            " of this organization; of a closed task's link of another repository it reads only whether it ended"
+            f"state_source: hub, the hub keeps no state row of {name} this command reads: it reads the core"
+            " repositories of this organization alone; `agent-platform pr show` shows what the hub keeps of any other"
+            " pull request"
         )
     words = f"state_source: hub, {_reader_words(repo)}"
     if repo["read_error"] is not None:

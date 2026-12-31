@@ -13,13 +13,26 @@
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks of a device by partial indexes; they are
 settled `BATCH` per transaction under the global audit lock, taken before the task rows as every writer of an
-operation's state takes it. The job of the operations compares the stored states beside this path and logs what it
-still finds (`agent_hub.operations.jobs.settle_lagging`).
+operation's state takes it. A batch that fails is logged and leaves the batches after it their turn: the job of the
+operations compares the stored states beside this path, logs what it still had to correct and derives it again
+(`agent_hub.operations.jobs.settle_lagging`).
+
+The worker's queue is bounded by the devices and tasks it names, not by how often they are named (as the entries of
+`agent_hub.scheduler.signals`): a signal adds its device or task to `_pending` under `_lock`, and only one that was not
+pending queues a piece of work. The work takes it off before it reads, so a signal that comes while it runs is pending
+again and gives one more pass, which reads the rows as they are then. A device that flaps while the worker waits for
+the audit lock therefore costs one pass, not one per signal. A signal without a bound context queues nothing and leaves
+nothing pending. Work the worker drops because the pool of its context is closed leaves its entry pending: that process
+ends, and the comparison of the job finds its tasks in the process that follows. The wait for the audit lock itself is
+the one of every audited writer of the hub (`agent_hub.audit.chain.wait_audit_lock`), on the worker's thread and
+outside every request.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import logging
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -29,28 +42,43 @@ from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
 
+LOG = logging.getLogger("agent_hub.sessions")
 BATCH = 10
 """Tasks per transaction: every audited writer waits while their states follow under the audit lock."""
 DEVICE_TASKS = (
-    "SELECT s.task_id FROM hub.session s WHERE s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed')"
-    " AND s.state NOT IN ('idle', 'suspended', 'stopping')"
-    " UNION SELECT o.task_id FROM hub.operation o JOIN hub.session r ON r.id = o.session_id"
-    " WHERE o.state IN ('accepted', 'executing') AND r.device_id = %(device)s"
+    "WITH running AS MATERIALIZED (SELECT DISTINCT o.task_id, o.session_id FROM hub.operation o"
+    " WHERE o.state IN ('accepted', 'executing'))"
+    " SELECT running.task_id FROM running JOIN hub.session r ON r.id = running.session_id"
+    " WHERE r.device_id = %(device)s"
+    " UNION SELECT s.task_id FROM hub.session s WHERE s.device_id = %(device)s"
+    " AND s.state NOT IN ('stopped', 'failed') AND s.state NOT IN ('idle', 'suspended', 'stopping')"
     " UNION SELECT p.task_id FROM hub.run_placement p WHERE p.target = %(device)s"
     " AND p.state IN ('placed', 'accepted', 'running') ORDER BY 1"
 )
-"""The tasks with a part on the device: a session that is not at rest (`session_device_open`), a running operation of
-one of its sessions (`operation_task_running`), and a test placed on it (`run_placement_target`). The literal states are
-those of the partial indexes."""
+"""The tasks with a part on the device: a running operation of one of its sessions, a session that is not at rest
+(`session_device_open`), and a test placed on it (`run_placement_target`). The literal states are those of the partial
+indexes. The running operations are read once by `operation_task_running` and reach each of their sessions by its
+primary key: the materialized part keeps the planner from starting at every session that was ever placed on the device
+(`session_device`), which grows with the device's history
+(`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
+_lock = threading.Lock()
+_pending: set[UUID] = set()
+"""The devices and tasks whose states a queued piece of work has yet to read (module docstring)."""
 
 
-def follow_tasks(context: Any, tasks: Sequence[UUID]) -> None:
-    """Derive the tasks again, `BATCH` per transaction."""
+def follow_tasks(context: Any, tasks: Sequence[UUID], failed: str) -> None:
+    """Derive the tasks again, `BATCH` per transaction. A batch that fails is logged with its tasks as `failed` and
+    does not end the batches after it (module docstring)."""
     for start in range(0, len(tasks), BATCH):
+        batch = tasks[start : start + BATCH]
         effects = Effects()
-        with context.pool.connection() as connection, connection.transaction():
-            wait_audit_lock(connection)
-            settle_all(connection, tasks[start : start + BATCH], context.clock(), HUB, effects)
+        try:
+            with context.pool.connection() as connection, connection.transaction():
+                wait_audit_lock(connection)
+                settle_all(connection, batch, context.clock(), HUB, effects)
+        except Exception:
+            LOG.error("sessions.%s tasks=%s", failed, ",".join(str(task) for task in batch), exc_info=True)
+            continue
         effects.flush()
 
 
@@ -58,28 +86,38 @@ def follow_device(context: Any, device_id: UUID) -> int:
     """Derive again the tasks with a part on the device; how many tasks it looked at."""
     with context.pool.connection() as connection:
         tasks = [row[0] for row in connection.execute(DEVICE_TASKS, {"device": device_id}).fetchall()]
-    follow_tasks(context, tasks)
+    follow_tasks(context, tasks, f"follow_device_failed device={device_id}")
     return len(tasks)
 
 
-def on_device(_name: str, ids: Mapping[str, Any]) -> None:
-    """`device.presence` and `device.retired`: the task states that depend on the device follow."""
-    device = UUID(str(ids["device_id"]))
+def _queue(key: UUID, follow: Callable[[Any], object]) -> None:
+    """Queue `follow` as the one pending piece of work of the device or task `key` (module docstring)."""
 
     def work(context: Any) -> None:
-        follow_device(context, device)
+        with _lock:
+            _pending.discard(key)
+        follow(context)
 
-    worker.queue(work)
+    with _lock:
+        if key in _pending:
+            return
+        _pending.add(key)
+    if not worker.queue(work):
+        with _lock:  # no context is bound: nothing was queued, and the next signal must queue again
+            _pending.discard(key)
+
+
+def on_device(_name: str, ids: Mapping[str, Any]) -> None:
+    """`device.presence` and `device.retired`: the task states that depend on the device follow, one pending piece of
+    work per device (module docstring)."""
+    device = UUID(str(ids["device_id"]))
+    _queue(device, lambda context: follow_device(context, device))
 
 
 def on_placement(_name: str, ids: Mapping[str, Any]) -> None:
-    """`run.placement`: the state of the test's task follows."""
+    """`run.placement`: the state of the test's task follows, one pending piece of work per task."""
     task = UUID(str(ids["task_id"]))
-
-    def work(context: Any) -> None:
-        follow_tasks(context, [task])
-
-    worker.queue(work)
+    _queue(task, lambda context: follow_tasks(context, [task], "follow_placement_failed"))
 
 
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {

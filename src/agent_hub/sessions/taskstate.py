@@ -482,9 +482,13 @@ def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Ac
     settle_all(connection, [UUID(str(task_id))], now, actor, effects)
 
 
-def settle_all(connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects) -> None:
+def settle_all(
+    connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects
+) -> list[UUID]:
     """After something a task's state is derived from changed - an operation of each task began or ended, a test took
-    or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759).
+    or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759). The tasks
+    whose stored state, beginning or waits disagreed and were derived again, in the order of their IDs: what a caller
+    that compares names as corrected (`agent_hub.operations.jobs.settle_lagging`), read under the lock of the rows.
 
     The caller holds the global audit lock (a registration, a reported step and the expiry job, which tried it), so
     the task rows are taken without asking for it again, in the order of their IDs and after the operation rows, as a
@@ -493,16 +497,19 @@ def settle_all(connection: Connection, task_ids: Sequence[UUID], now: datetime, 
     which refreshes its attention record), the records of the others are refreshed together as before."""
     tasks = sorted(set(task_ids))
     if not tasks:
-        return
-    rest = []
+        return []
+    rest: list[UUID] = []
+    corrected: list[UUID] = []
     for row in connection.execute(_SETTLE, (tasks,)).fetchall():
         task, derived = _outdated(connection, row, now)
         if derived is not None:
             refresh_task(connection, task, now, actor, effects, derived=derived)
+            corrected.append(task.id)
         else:
             rest.append(task.id)
     if rest:
         attention.refresh_all(connection, rest, now, effects)
+    return corrected
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:
