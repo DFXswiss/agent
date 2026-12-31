@@ -31,6 +31,12 @@ DISPLAY = "display"
 """The key of a run that is a check run of the hub's App and only shows a run or the state of the light checks on the
 page of the pull request (`agent_hub.dfx_app.display`, ADR-3794): no check of the head and never a verdict, so it is
 left out wherever the checks of a head are judged (`judged`)."""
+OWN = "own"
+"""The key of a run that is a verdict of the platform's own App (`display.is_verdict`), such as the check runs of the CI
+controller (ADR-871 section 10): a check of the head like any other, but the only one whose name is trusted."""
+APART = "apart"
+"""The key of a run that does not prove who posted it (`agent_hub.dfx_app.display.apart`): a check like every other, but
+where only the newest run of a name counts it neither replaces another one nor is replaced."""
 HEAVY_ROWS = "heavy test rows"
 """The check that says whether every heavy test run the change touches has a renewed row that passed or is ignored
 (`scripts/list_checks.py --rows`, ADR-3478). It holds Ready and every merge like any other check, but it is no light
@@ -56,8 +62,26 @@ Run = Mapping[str, Any]
 
 
 def marked(run: Run) -> dict[str, Any]:
-    """`DISPLAY` for a check run of GitHub's REST API that is a display; nothing for a check of the head."""
-    return {DISPLAY: True} if display.is_display(run) else {}
+    """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App, `APART`
+    for one that does not prove who posted it, which is never a verdict; nothing for every other check of the head."""
+    if display.is_display(run):
+        return {DISPLAY: True}
+    if display.is_verdict(run):
+        return {OWN: True}
+    return {APART: True} if display.apart(run) else {}
+
+
+def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`statuses` with the App's newest own check run `name` (`OWN`, by GitHub's ID) read as a status of that context;
+    where a status of it stands as well, the worse of the two, so neither hides a red or unfinished other one. The
+    caller leaves out an unfinished run a newer status outlived (`hubfacts._migration_statuses`)."""
+    own = [run for run in runs if run["name"] == name and run.get(OWN)]
+    if not own:
+        return statuses
+    newest = max(own, key=lambda run: run.get("id") or 0)
+    states = [run_state(newest), *(status_state(status) for status in statuses if status["context"] == name)]
+    rest = [status for status in statuses if status["context"] != name]
+    return [*rest, {"context": name, "state": worst(states), "id": newest.get("id")}]
 
 
 ACTIONS_SLUG = "github-actions"
@@ -393,14 +417,31 @@ def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> 
     return "pending" if waiting else "success"
 
 
-def only_hub_statuses_open(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> bool:
-    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays alone (ADR-2915, ADR-3794;
-    no copy): the head carries one, and every other check run and status passed or there is none. GitHub counts each
-    status and check run that is not green, so a waiting or red entry of the light checks and a shown run that goes or
-    failed make the word `unstable`, whatever the checks say. One that is green by now counts too: GitHub gave its word
-    before the lists were read."""
-    own = any(status["context"] in HUB_STATUSES for status in statuses) or len(judged(runs)) < len(runs)
-    return own and checks_state(runs, statuses) in ("none", "success")
+def without_heavy(statuses: list[dict[str, Any]], heavy: frozenset[str]) -> list[dict[str, Any]]:
+    """The statuses but those of the contexts `heavy`, the heavy checks of the base's definition: none runs in the CI,
+    so what an earlier controller left there neither passes nor fails a head (ADR-4552)."""
+    return [status for status in statuses if status["context"] not in heavy]
+
+
+def without_heavy_runs(runs: list[dict[str, Any]], heavy: frozenset[str]) -> list[dict[str, Any]]:
+    """The check runs but the platform App's own ones (`OWN`) of the contexts `heavy`, for the reason `without_heavy`
+    names: the controller may report the last word of such a check as a check run (ADR-4550). One of another App stays
+    a check of the head."""
+    return [run for run in runs if not (run.get(OWN) and run["name"] in heavy)]
+
+
+def only_hub_statuses_open(
+    runs: list[dict[str, Any]], statuses: list[dict[str, Any]], heavy: frozenset[str] = frozenset()
+) -> bool:
+    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays, or a report of a check that
+    never runs (`heavy`, `without_heavy`, `without_heavy_runs`), alone (ADR-2915, ADR-3794; no copy): the head carries
+    one, and every other check run and status passed or there is none. GitHub counts each status and check run that is
+    not green, so a waiting or red entry of the light checks and a shown run that goes or failed make the word
+    `unstable`, whatever the checks say. One that is green by now counts too: GitHub gave its word before the lists were
+    read."""
+    counted = without_heavy_runs(judged(runs), heavy)
+    own = any(status["context"] in HUB_STATUSES | heavy for status in statuses) or len(counted) < len(runs)
+    return own and checks_state(counted, without_heavy(statuses, heavy)) in ("none", "success")
 
 
 def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:

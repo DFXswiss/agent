@@ -59,7 +59,7 @@ def test_the_open_starts_are_read_and_checked() -> None:
 
 def test_the_hub_s_own_starts_are_relayed_apart_and_without_names() -> None:
     """ADR-3419: a start the hub ordered itself orders the light checks, which only the controller knows. It never is
-    among the members' starts, where an empty list of names means every heavy check; names it carries are dropped."""
+    among the members' starts, which name their checks (ADR-4552); names it carries are dropped."""
     hub, clock = FakeHub(), [0.0]
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
@@ -384,9 +384,9 @@ def test_the_reruns_are_relayed_apart_with_their_workgroup() -> None:
 
 
 def test_the_starts_past_the_review_rule_are_relayed_apart() -> None:
-    """ADR-4463: an admin's start stands with its workgroup in a list of its own, also without names (every heavy
-    check), after the others and within the same bound of `STARTS_MAX`; one without a workgroup is dropped, and a hub
-    from before the list sends none."""
+    """ADR-4463: an admin's start stands with its workgroup in a list of its own, also without names (stored before
+    ADR-4552; the controller ends it), after the others and within the same bound of `STARTS_MAX`; one without a
+    workgroup is dropped, and a hub from before the list sends none."""
     hub, clock = FakeHub(), [0.0]
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]

@@ -304,6 +304,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        covered_repo = new_id()
         measuring_run, measuring_job = new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
         outside_pull, outside_record = new_id(), new_id()
@@ -626,6 +627,18 @@ class Estate:
                 " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
                 " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
                 (core_pull, org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                # a covered repository beside the core ones with its open pull request (ADR-4518)
+                "INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, default_branch, state,"
+                " due_at, first_seen_at) VALUES (%s, %s, 'example-org/covered', 77, true, 'main', 'covered', %s, %s)",
+                (covered_repo, org, now, now),
+            ),
+            (
+                "INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
+                " head, head_sha, created_at, updated_at, changed_at) VALUES (%s, %s, %s, 9, 'Add a page', 'someone',"
+                " false, '{bug}', 'open', 'main', 'add-page', %s, %s, %s, %s)",
+                (new_id(), org, covered_repo, "c" * 40, now, now, now),
             ),
             (
                 # the wait of that pull request for a person (`agent_hub.personwaits`)
@@ -1066,6 +1079,15 @@ class Estate:
                 " 600, 1, 1, false, 'passed', %s, '{}', 0, 1000, 'success [0123456789ab] passed in 0m01s', %s, %s, %s"
                 " FROM hub.ci_head h WHERE h.session_id = %s",
                 (new_id(), now, now, now, now, self.session),
+            ),
+            (
+                # the check run that reported it and that GitHub ended before the hub did, every column filled
+                # (migration 20261230184500_hub_ci_report)
+                "INSERT INTO hub.ci_report (id, head_id, org_id, name, n, check_run_id, phase, said, asked_at,"
+                " ended_at, failure) SELECT %s, h.id, h.org_id, 'agent/light', 1, 4711, 'completed',"
+                " 'success [0123456789ab] passed in 0m01s', %s, %s, 'refused:http_422' FROM hub.ci_head h"
+                " WHERE h.session_id = %s",
+                (new_id(), now, now, self.session),
             ),
             (
                 # the work VM of that start placed on the device and ended when the device deleted it, kept as its

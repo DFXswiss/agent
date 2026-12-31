@@ -45,6 +45,7 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
 import { AgeFilter } from '../open-pulls/age';
 import { useAgeChoice, useNamedChoices, usePersonChoice } from '../open-pulls/filters';
+import { FormerLists } from '../open-pulls/FormerLists';
 import { useLinkFilters } from '../open-pulls/LinkedPulls';
 import { onePageAddress, type Section } from '../open-pulls/onePage';
 import { usePersonFilter, withPerson } from '../open-pulls/OpenPullsScreen';
@@ -104,6 +105,7 @@ function Intro({
     <>
       <Levels scope={useListScope(scope)} all={page} />
       <AgeFilter />
+      <FormerLists />
       {children}
       {total !== undefined && (
         <p className="text-sm text-gray-700" data-testid={`pulls.${page}.total`} data-total={total}>

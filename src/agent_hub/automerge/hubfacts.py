@@ -99,7 +99,13 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`_newest_own`); and that list only where its newest status of the context is the one the head's combined status,
   or the mirror in its place, shows (`_agrees`). Where they disagree nothing counts better than the worst of them and
   the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
-  is built again at the waits of `told.AGAIN_S`.
+  is built again at the waits of `told.AGAIN_S`. The controller may report the aggregate as a check run of the
+  platform's App instead of a status, or as both (ADR-871 section 10): its newest check run of that name counts under
+  the same rules, with the digest in its `external_id`, and where both stand `_deciding` says which one counts. Of the
+  check of the migrations a green status counts beside an unfinished check run only where it is clearly the newer one
+  (`_migration_statuses`). The statuses and the App's own check runs of the checks the base's definition names `heavy`
+  are left out, also for GitHub's word `unstable`: no heavy check runs in the CI, so what stands there is a leftover
+  (`_heavy`, ADR-4552).
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
@@ -253,12 +259,13 @@ from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.deliveryledger import ledger
+from agent_hub.dfx_app import ci_checks, display
 from agent_hub.features import FINDING_CLASSES
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
-from agent_hub.pulls import core_repos
+from agent_hub.pulls import core_repos, derive
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
@@ -1461,7 +1468,8 @@ def _rows_beside(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]
 async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
     """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them,
     with the hub's own rows beside them after a loss (`_rows_beside`); None when they read only in part or not at all
-    (`automerge._lists`)."""
+    (`automerge._lists`). Of the check runs a CI controller of the platform reports the newest of each name alone
+    (`_newest_reported`)."""
     path = f"/repos/{repo}/commits/{sha}"
     try:
         runs = _runs_in(await read.items(f"{path}/check-runs", key="check_runs", max_pages=CHECK_PAGES))
@@ -1475,10 +1483,46 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(statuses)
     if len(runs) > CHECK_PAGES * PAGE or len(statuses) > CHECK_PAGES * PAGE or unseen:
         return None
-    return (
-        [*runs, *(run for run in own[0] if run not in runs)],
-        [*statuses, *(status for status in own[1] if status not in statuses)],
-    )
+    runs = [*runs, *(run for run in own[0] if run not in runs)]
+    if platform_light.platform_runs(repo):
+        runs = await _newest_reported(read, repo, sha, runs)
+    return runs, [*statuses, *(status for status in own[1] if status not in statuses)]
+
+
+def _reported(name: object) -> bool:
+    """Whether a CI controller of the platform reports a check under `name`: `agent/<check>` or the aggregate."""
+    return ci_checks.reports(name) and name != "agent/approval"
+
+
+async def _newest_reported(read: Any, repo: str, sha: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`runs` with the newest check run by GitHub's ID alone of each `agent/<check>` the platform's App wrote. The
+    controller creates the check run of a new phase first and then ends the one before as `cancelled` (ADR-4550). When
+    GitHub takes that end late, after the newer one completed, the older one ended last, and GitHub's list of the latest
+    runs goes by the time of the end. So where the newest one listed is `cancelled`, GitHub's full list of that name
+    says whether a newer one stands (`_own_runs`, one request for such a name, none for another). A list that does not
+    read leaves the `cancelled` one, which passes no head, and notes `UNREAD`. The aggregate is judged by itself
+    (`_aggregate`)."""
+    newest: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        name = run["name"]
+        if run.get(checks.OWN) and name != platform_light.STATUS and _reported(name):
+            newest[name] = max(newest.get(name, run), run, key=lambda one: one["id"] or 0)
+    if not newest:
+        return runs
+    rest = [run for run in runs if not (run.get(checks.OWN) and run["name"] in newest)]
+    for name, run in newest.items():
+        if run["conclusion"] != "cancelled":
+            continue
+        try:
+            own = await _own_runs(read, repo, sha, name)
+            listed = [] if own is None else _runs_in(own.values())
+        except GitHubAppError as error:
+            _swallow(error)
+            own, listed = None, []
+        if own is None:
+            _fault(UNREAD)
+        newest[name] = max([run, *listed], key=lambda one: one["id"] or 0)
+    return [*rest, *newest.values()]
 
 
 async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dict[str, Any]]:
@@ -1533,13 +1577,20 @@ def _without_hub_status(
     return checks.judged(lists[0]), [status for status in lists[1] if status.get("context") not in checks.HUB_STATUSES]
 
 
-def _mergeable(pull: Mapping[str, Any], lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None) -> bool:
+def _mergeable(
+    pull: Mapping[str, Any],
+    lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+    heavy: frozenset[str] = frozenset(),
+) -> bool:
     """GitHub merges the head: `clean`, or `unstable` through nothing but the hub's own statuses and displays, which are
-    no checks (ADR-2915, ADR-3794); `lists` are the head's check runs and statuses, None unread."""
+    no checks (ADR-2915, ADR-3794), and the statuses and the App's own check runs of the `heavy` checks, which never run
+    (`_heavy`); `lists` are the head's check runs and statuses, None unread."""
     if pull.get("mergeable") is not True:
         return False
     state = pull.get("mergeable_state")
-    return state == "clean" or (state == "unstable" and lists is not None and checks.only_hub_statuses_open(*lists))
+    if state != "unstable" or lists is None:
+        return bool(state == "clean")
+    return checks.only_hub_statuses_open(*lists, heavy)
 
 
 def _required(
@@ -1612,12 +1663,21 @@ class Aggregate:
     the base's current definition, None for none that counts, with the reason of one that stands there but does not
     count (`check_details.HUB_REASONS`), None where nothing stands there; `ident` is GitHub's ID of the counted one.
     `shown`: where two reads disagree (`DISAGREED`), the failed entry of that context one of them named, which stays
-    among the statuses, so the head is never better off than the worst of them; None where none of them failed."""
+    among the statuses, so the head is never better off than the worst of them; None where none of them failed. The
+    controller reports the aggregate as a status, as a check run of its App, or as both (`_aggregate`): `at` is when
+    the counted one was posted, `runs` are the IDs of its check runs of that name, which the aggregate stands for."""
 
     state: str | None
     reason: str | None = None
     ident: int | None = None
     shown: dict[str, Any] | None = None
+    at: datetime | None = None
+    runs: frozenset[int] = frozenset()
+
+    def others(self, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The head's check runs without those the aggregate was judged from (`runs`); a run of that name of another
+        App stays a check of the head like any other."""
+        return [run for run in runs if run["name"] != platform_light.STATUS or run.get("id") not in self.runs]
 
     def statuses(self, combined: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The head's combined statuses with the aggregate the controller posted in place of whatever GitHub shows for
@@ -1645,9 +1705,9 @@ async def _tip(read: Any, repo: str, base_ref: str) -> str | None:
     return sha if isinstance(sha, str) and _SHA_IN.fullmatch(sha) is not None else None
 
 
-async def _definition(read: Any, repo: str, sha: object) -> str | None:
-    """The digest of the base's `.agent/ci.json` (`gate.version_of`, as the controller stamps it) at the commit `sha`,
-    the tip of the base branch (`_tip`), None where `sha` is no SHA or the file does not read.
+async def _definition_file(read: Any, repo: str, sha: object) -> bytes | None:
+    """The base's `.agent/ci.json` at the commit `sha`, empty where the base has none, None where `sha` is no
+    SHA or the file does not read.
     Read at that SHA, never by the base's name: an answer about a branch's files is shared by the builds of a pass for
     up to `MEMO_S`, so after a push to the base a build could judge the previous definition (finding 2 of Review 2 of
     #3884). A file at a SHA never changes, so the read is kept in `SETTLED` and costs one request per base SHA."""
@@ -1658,7 +1718,24 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
     except GitHubAppError as error:
         _swallow(error)
         return None
-    return gate.version_of(None if text is None else text.encode("utf-8"))
+    return (text or "").encode("utf-8")
+
+
+async def _definition(read: Any, repo: str, sha: object) -> str | None:
+    """The digest of the base's `.agent/ci.json` (`gate.version_of`, as the controller stamps it) at the commit `sha`,
+    the tip of the base branch (`_tip`), None where it does not read (`_definition_file`)."""
+    raw = await _definition_file(read, repo, sha)
+    return None if raw is None else gate.version_of(raw)
+
+
+async def _heavy(read: Any, repo: str, pull: Mapping[str, Any]) -> frozenset[str]:
+    """The contexts of the heavy checks the base of `pull` defines, where the platform runs the repository's light
+    checks: none of them runs in the CI (ADR-4552), so a status or a check run of the App left there, green, red,
+    pending or stopped, is no check of the head. Empty where the definition does not read: then every one counts."""
+    if not platform_light.platform_runs(repo):
+        return frozenset()
+    raw = await _definition_file(read, repo, _obj(pull.get("base")).get("sha"))
+    return frozenset() if raw is None else gate.required_checks_of(raw)[1]
 
 
 async def _at_tip(read: Any, repo: str, base_ref: str) -> tuple[str | None, str | None]:
@@ -1675,9 +1752,10 @@ Newest = tuple[dict[str, Any] | None, dict[str, Any] | None]
 """The newest status of the aggregate's context of any account and the newest of the controller (`_newest_own`)."""
 
 
-async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | None:
-    """The newest status of the aggregate's context of any account and the newest one of `login`, from GitHub's list of
-    the head's statuses (`GET …/commits/{sha}/statuses`), read page by page and only until the latter is found: a head
+async def _newest_own(read: Any, repo: str, head: str, login: str, name: str = platform_light.STATUS) -> Newest | None:
+    """The newest status of the context `name` (the aggregate's, or that of the migrations for `_migration_statuses`)
+    of any account and the newest one of `login`, from GitHub's list of the head's statuses
+    (`GET …/commits/{sha}/statuses`), read page by page and only until the latter is found: a head
     with more statuses than `CHECK_PAGES` pages hold is not held for that while the controller's newest one stands on
     an early page (finding 4 of Review 2 of #3884). GitHub returns the list "in reverse chronological order. The first
     status in the list will be the latest one" (REST API, "List commit statuses for a reference"), and its IDs grow
@@ -1710,7 +1788,7 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
                 return None  # not newest first: nothing of the order is proven
             below = ident
             status = gate.status_of(item)
-            if status.context != platform_light.STATUS:
+            if status.context != name:
                 continue
             creator = status.creator
             if not isinstance(creator, str) or reviews.LOGIN_RE.fullmatch(creator) is None:
@@ -1744,10 +1822,170 @@ def _failed_of(*found: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return None
 
 
+APART_S = 60.0
+"""How far the times of the controller's status and check run of the aggregate must lie apart for the newer one to
+decide alone (`_deciding`): it posts both of one change within seconds, and either write may be the later one."""
+
+
+async def _own_runs(
+    read: Any, repo: str, head: str, name: str = platform_light.STATUS
+) -> dict[int, dict[str, Any]] | None:
+    """The check runs `name` (the aggregate's, that of the migrations for `_migration_statuses`, or that of a check for
+    `_newest_reported`) the platform's App wrote on the head, every one of them (`filter=all`), by GitHub's ID, from
+    GitHub's list, which alone names the digest in `external_id`: the hub's mirror keeps none, and the query with a page
+    keeps it from answering (`heldchecks.Head.answer`). None where an entry of that name has no ID or names no App, so
+    its owner is unproven, or the list goes on beyond `CHECK_PAGES` pages."""
+    path = f"/repos/{repo}/commits/{head}/check-runs"
+    own: dict[int, dict[str, Any]] = {}
+    for number in range(1, CHECK_PAGES + 1):
+        query = {"check_name": name, "filter": "all", "per_page": PAGE, "page": number}
+        found = _obj(await read.get(path, query)).get("check_runs")
+        if not isinstance(found, list):
+            raise GitHubAppError("invalid_answer")
+        for item in map(_obj, found):
+            if item.get("name") != name:
+                continue
+            ident, app = _github_id(item.get("id")), item.get("app")
+            if ident is None or not isinstance(app, Mapping) or type(app.get("id")) is not int:
+                return None
+            if display.is_verdict(item):
+                own[ident] = item
+        if len(found) < PAGE:
+            return own
+    return None
+
+
+def _runs_agree(own: Mapping[int, Mapping[str, Any]], listed: list[dict[str, Any]]) -> bool:
+    """Whether the newest of the App's own runs of the aggregate's name among the head's check runs (`check_lists`,
+    never empty here) stands in GitHub's full list of them (`_own_runs`) with the same result. Whether an unfinished one
+    is queued or runs says nothing here: GitHub sends no delivery when a run starts, so the mirror may still show it
+    queued. The full list may name a newer run: `check_lists` holds only the latest by the time of their end."""
+    if any(run["id"] is None for run in listed):
+        return False
+    newest = max(listed, key=lambda run: int(run["id"]))
+    found = own.get(newest["id"])
+    if found is None:
+        return False
+    ended = found.get("status") == "completed"
+    return bool(ended == (newest["status"] == "completed") and found.get("conclusion") == newest["conclusion"])
+
+
+def _entry(aggregate: Aggregate) -> dict[str, Any] | None:
+    """A counted aggregate as `_failed_of` takes it; None for one that does not count."""
+    return None if aggregate.state is None else {"state": aggregate.state, "id": aggregate.ident}
+
+
+def _rank(aggregate: Aggregate) -> int:
+    """How far an aggregate is from passing: passed, waiting, of an earlier definition, failed."""
+    if aggregate.state is None:
+        return 2
+    return {"success": 0, "pending": 1}.get(aggregate.state, 3)
+
+
+def _deciding(status: Aggregate, run: Aggregate) -> Aggregate:
+    """Which of the controller's status and check run of the aggregate counts where both stand on the head: the newer
+    one where their times lie further apart than `APART_S`, as on a head whose repository changed its form of report;
+    else, or where a time does not read, the one further from passing (`_rank`), so two reports of one change never
+    make a green one of a red or unfinished one."""
+    if status.at is not None and run.at is not None and abs((status.at - run.at).total_seconds()) > APART_S:
+        return status if status.at > run.at else run
+    return status if _rank(status) > _rank(run) else run
+
+
+async def _outlived(read: Any, repo: str, head: str, run: Mapping[str, Any]) -> bool:
+    """Whether the App's own unfinished check run `run` of the migrations was left behind: GitHub's lists name it as the
+    App's newest one of that name, still unfinished, and as the newest status of that context a `success` of the
+    controller's account posted more than `APART_S` after the run began. Whatever does not read, or whose account or
+    time is unknown, proves nothing."""
+    login = platform_light.controller()
+    if login is None:
+        return False
+    try:
+        own = await _own_runs(read, repo, head, MIGRATIONS)
+        listed = await _newest_own(read, repo, head, login, MIGRATIONS)
+    except GitHubAppError as error:
+        _swallow(error)
+        return False
+    if not own or listed is None:
+        return False
+    newest, (status, posted) = own[max(own)], listed
+    if status is None or posted is not status or _word(status.get("state")) != "success":
+        return False
+    began, at = _time(newest.get("started_at")), _time(status.get("created_at"))
+    same = _github_id(newest.get("id")) == run.get("id") and newest.get("status") != "completed"
+    return same and began is not None and at is not None and (at - began).total_seconds() > APART_S
+
+
+async def _migration_statuses(
+    read: Any, repo: str, head: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """`statuses` with the App's own check run of the migrations as one of them (`checks.with_own_run`): the worse one
+    where both stand, but for an unfinished run a clearly newer `success` of the App outlived (`_outlived`), as a
+    controller leaves it that stopped before another one took over. A run that ended is never lifted, whatever came
+    after it. The two lists are asked of GitHub only for that pair, so no other head costs a request."""
+    own = [run for run in runs if run["name"] == MIGRATIONS and run.get(checks.OWN)]
+    green = [status for status in statuses if status["context"] == MIGRATIONS and status["state"] == "success"]
+    if own and green:
+        newest = max(own, key=lambda run: run.get("id") or 0)
+        if newest["status"] != "completed" and await _outlived(read, repo, head, newest):
+            return statuses
+    return checks.with_own_run(MIGRATIONS, runs, statuses)
+
+
 async def _aggregate(
+    read: Any,
+    repo: str,
+    head: str,
+    definition: str | None,
+    combined: list[dict[str, Any]],
+    *,
+    runs: Sequence[dict[str, Any]] = (),
+) -> Aggregate:
+    """The aggregate of the head (`Aggregate`) from whichever form the controller reported it in (ADR-871 section 10,
+    the setting `reports`): its status (`_status_aggregate`), its check run, or the deciding one of both (`_deciding`).
+    `runs` are the head's check runs (`check_lists`). Only a run the platform's own App wrote counts (`checks.OWN`,
+    `display.is_verdict`), as only a status of its account does; one of another App is named `AGGREGATE_FOREIGN` where
+    nothing else stands there. Where one of its own is listed, GitHub's full list of that name is read (`_own_runs`,
+    one request more; none on a head with statuses only): its newest run by ID decides, by the digest in its
+    `external_id` (`gate.app_run_of`), and one that has not completed, queued or running, is `pending`. A list that
+    does not read counts none and notes `UNREAD`; one that does not name the listed run in the same state notes
+    `DISAGREED` (`_runs_agree`). In both cases the runs stay among the checks of the head and a failed entry stays
+    (`_failed_of`)."""
+    status = await _status_aggregate(read, repo, head, definition, combined)
+    named = [run for run in runs if run["name"] == platform_light.STATUS]
+    listed = [run for run in named if run.get(checks.OWN)]
+    if status.reason == check_details.AGGREGATE_UNREAD:
+        return status
+    if not listed:
+        nothing = status.state is None and status.reason is None
+        return replace(status, reason=check_details.AGGREGATE_FOREIGN) if named and nothing else status
+    try:
+        own = await _own_runs(read, repo, head)
+    except GitHubAppError as error:
+        _swallow(error)
+        own = None
+    if own is None:
+        _fault(UNREAD)
+        return Aggregate(None, check_details.AGGREGATE_UNREAD, shown=_failed_of(_entry(status)))
+    newest = own[max(own)] if own else {}
+    found = gate.app_run_of(newest)
+    if not _runs_agree(own, listed):
+        _disagreed()
+        entry = {"state": found.state, "id": newest["id"]} if own else None
+        return Aggregate(None, check_details.AGGREGATE_UNREAD, shown=_failed_of(_entry(status), entry))
+    at = _time(newest.get("completed_at")) or _time(newest.get("started_at"))
+    if gate.version_in(found.description) == definition:
+        run = Aggregate(found.state, None, _github_id(newest["id"]), at=at)
+    else:
+        run = Aggregate(None, check_details.AGGREGATE_EARLIER, at=at)
+    stands = status.state is not None or status.reason == check_details.AGGREGATE_EARLIER
+    return replace(_deciding(status, run) if stands else run, runs=frozenset(own))
+
+
+async def _status_aggregate(
     read: Any, repo: str, head: str, definition: str | None, combined: list[dict[str, Any]]
 ) -> Aggregate:
-    """The aggregate of the head (`Aggregate`), judged on one consistent state: the controller's account
+    """The aggregate by the statuses of the head alone, judged on one consistent state: the controller's account
     (`light.controller`), the digest of the base's `.agent/ci.json` at the tip of the base branch
     (`definition`, `_tip`, `_definition`; None: it did not read), and GitHub's list of the head's statuses newest first
     up to the controller's newest one (`_newest_own`; the hub's rows of a head keep no description, so the query keeps
@@ -1776,10 +2014,10 @@ async def _aggregate(
         return Aggregate(None, check_details.AGGREGATE_UNREAD, shown=_failed_of(shown, newest, own))
     if own is None:
         return Aggregate(None, check_details.AGGREGATE_FOREIGN if shown is not None else None)
-    status = gate.status_of(own)
+    status, at = gate.status_of(own), _time(own.get("created_at"))
     if gate.version_in(status.description) != definition:
-        return Aggregate(None, check_details.AGGREGATE_EARLIER)
-    return Aggregate(_word(status.state), None, _github_id(own.get("id")))
+        return Aggregate(None, check_details.AGGREGATE_EARLIER, at=at)
+    return Aggregate(_word(status.state), None, _github_id(own.get("id")), at=at)
 
 
 def _with_platform(
@@ -1806,14 +2044,19 @@ async def _platform_lists(
     head: str,
     definition: str | None,
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+    *,
+    heavy: frozenset[str],
 ) -> tuple[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, Aggregate | None]:
     """The head's `lists` with only the CI controller's own aggregate under the base's current definition among its
-    statuses (`_aggregate`, `definition` its digest at the base's tip), and that aggregate, where the platform runs the
-    repository's light checks; else unchanged and none (module docstring)."""
+    statuses (`_aggregate`, `definition` its digest at the base's tip), without the check runs that aggregate was
+    judged from (`Aggregate.others`) and without the statuses and the App's own check runs of the `heavy` checks
+    (`_heavy`), and that aggregate, where the platform runs the repository's light checks; else unchanged and none
+    (module docstring)."""
     if lists is None or not platform_light.platform_runs(repo):
         return lists, None
-    aggregate = await _aggregate(read, repo, head, definition, lists[1])
-    return (lists[0], aggregate.statuses(lists[1])), aggregate
+    aggregate = await _aggregate(read, repo, head, definition, lists[1], runs=lists[0])
+    runs = checks.without_heavy_runs(aggregate.others(lists[0]), heavy)
+    return (runs, checks.without_heavy(aggregate.statuses(lists[1]), heavy)), aggregate
 
 
 def _aggregate_missing(facts: dict[str, Any], reason: str | None) -> None:
@@ -1887,7 +2130,9 @@ async def _check_facts(
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     listed = await check_lists(read, repo, head)
-    head_lists, aggregate = await _platform_lists(read, repo, head, definition, _without_hub_status(listed))
+    heavy = await _heavy(read, repo, pull)
+    own_lists = _without_hub_status(listed)
+    head_lists, aggregate = await _platform_lists(read, repo, head, definition, own_lists, heavy=heavy)
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
     both = (
         None
@@ -1896,7 +2141,11 @@ async def _check_facts(
     )
     try:
         migrations: str | None = (
-            None if head_lists is None else await rules["migrations"].state(read, repo, base_ref, head_lists[1], files)
+            None
+            if head_lists is None
+            else await rules["migrations"].state(
+                read, repo, base_ref, await _migration_statuses(read, repo, head, *head_lists), files
+            )
         )
     except GitHubAppError as error:
         _swallow(error)
@@ -1951,7 +2200,7 @@ async def _check_facts(
         check_details.KEY: details,
         "checks": checks_fact,
         "light_missing": light_missing,
-        "mergeable": _mergeable(pull, listed),
+        "mergeable": _mergeable(pull, listed, heavy),
         "red_checks": both is None or rows == "failure" or checks.red_checks(*both, verdicts),
         checks.ROWS: rows,
         "migrations": migrations or "failure",
@@ -3203,31 +3452,33 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
     """The check runs and statuses of GitHub's merge commit as `hub.core_check` rows of its SHA (E-67: kept once, where
-    the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name. A row nothing
-    changed on stays as it is, so its `read_at` says since when the check stands so: the tree of the merge conditions
-    asks whether one changed after the decision (`agent_hub.merging.conditions`)."""
+    the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name, and one of its own
+    for each run that does not prove who posted it (`derive.apart`). A row nothing changed on stays as it is, so its
+    `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
+    decision (`agent_hub.merging.conditions`)."""
     sha, runs, statuses = merged
-    rows: dict[tuple[str, str], tuple[str, str | None, int]] = {}
+    rows: dict[tuple[str, str, str], tuple[str, str | None, int]] = {}
     for run in sorted(runs, key=lambda item: item.get("id") or 0):
         if run.get("id") is not None:
-            rows[("check_run", run["name"])] = (run["status"], run["conclusion"], run["id"])
+            workflow = derive.apart(run["id"]) if run.get(checks.APART) else ""
+            rows[("check_run", workflow, run["name"])] = (run["status"], run["conclusion"], run["id"])
     for status in statuses:
-        if status.get("id") is not None and ("status", status["context"]) not in rows:
+        if status.get("id") is not None and ("status", "", status["context"]) not in rows:
             state = status["state"]
-            rows[("status", status["context"])] = (
+            rows[("status", "", status["context"])] = (
                 "pending" if state == "pending" else "completed",
                 None if state == "pending" else state,
                 status["id"],
             )
-    for (kind, name), (state, conclusion, ident) in rows.items():
+    for (kind, workflow, name), (state, conclusion, ident) in rows.items():
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, read_at) VALUES (%s, %s, %s, %s, %s, '', %s, %s, %s, %s, %s)"
+            " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
             " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at"
             " WHERE (k.status, k.conclusion, k.github_id)"
             " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
-            (new_id(now), org_id, pull.repo_id, sha, kind, name, state, conclusion, ident, now),
+            (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident, now),
         )
 
 
@@ -3736,6 +3987,16 @@ STATUS_PAGES = frozenset((("page", str(number)), ("per_page", str(PAGE))) for nu
 """The queries of the pages of the head's statuses the aggregate reads (`_newest_own`)."""
 
 
+def _run_page(query: heldchecks.Query) -> str | None:
+    """The name whose check runs `query` asks a page of as `_own_runs` does for a check or the aggregate, None for
+    another query."""
+    asked = dict(query)
+    name = asked.pop("check_name", None)
+    if asked.pop("filter", None) != "all" or not _reported(name):
+        return None
+    return name if tuple(sorted(asked.items())) in STATUS_PAGES else None
+
+
 def _stamped(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> bool:
     """Whether a read is a page of the aggregate's list of the head's statuses (`_newest_own`) and the mirror proves
     every status of the head with its creator (`heldchecks.Head.flows`): then GitHub's answer the build read stays the
@@ -3747,14 +4008,20 @@ def _stamped(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> boo
     combined status from the mirror (else that read is covered by nothing and the build is not remembered), and it
     counted the list only where its newest status of the context is the one the mirror shows (`_agrees`); where they
     disagree the build noted `DISAGREED` and is never remembered (finding 1 of Review 2 of #3884). The base's
-    definition stands on the base's proven tip (`_defined`)."""
-    head = held.head
+    definition stands on the base's proven tip (`_defined`).
+
+    The same holds for a page of the list of the check runs of the aggregate's name, or of a check's (`_own_runs`),
+    where the mirror names the App of every run of that name: a new run, and one that starts or ends, changes the
+    digest. The controller names the digest of the definition anew only on a run that has not ended, which passes no
+    head."""
+    head, commit = held.head, f"/repos/{held.repo}/commits/{held.sha}"
+    if head is None or not head.flows or head.sha != held.sha:
+        return False
+    if path == f"{commit}/check-runs" and (name := _run_page(query)) is not None:
+        return all(run.app_id is not None for run in head.checks.runs if run.name == name)
     return (
-        path == f"/repos/{held.repo}/commits/{held.sha}/statuses"
+        path == f"{commit}/statuses"
         and query in STATUS_PAGES
-        and head is not None
-        and head.flows
-        and head.sha == held.sha
         and all(item.creator_login is not None for item in head.checks.statuses)
     )
 
@@ -3912,7 +4179,7 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
         return None
     unstable = pull.get("mergeable_state") == "unstable"
     lists = await check_lists(read, repo, str(_obj(pull.get("head")).get("sha"))) if unstable else None
-    return _mergeable(pull, lists), merge
+    return _mergeable(pull, lists, await _heavy(read, repo, pull) if unstable else frozenset()), merge
 
 
 def _doubtful(connection: Connection, job: _Job, drafted: readied.Drafted) -> bool:

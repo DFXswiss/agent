@@ -639,6 +639,7 @@ CORE_RECORDS = {
         "absent",
         "stale",
         "age_since",
+        "coverage",
     ),
 }
 """The `hub.core_*` tables that are no pull request table either: an organization's records of counts and runs, each
@@ -716,8 +717,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
     outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
     and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. ADR-3819
     names one more table, `person_pull`: a pull request of any repository a person named for an act of their own, with
-    the facts of one read. Beside these there is no other pull request table, and the other link tables hold no
-    plaintext pull request data."""
+    the facts of one read. ADR-4518 names two more, `covered_pull` and `covered_pull_shown`: the display state of the
+    pull requests of every other repository of an owner whose webhook posts to the hub. Beside these there is no
+    other pull request table, and the other link tables hold no plaintext pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -787,6 +789,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # migration `20261228191500_person_acts_any_repository`): repository and number in the clear with the facts
         # of one read, each row one person's own and of one organization
         ("person_pull",),
+        # the pull requests of every repository of a GitHub owner with an active webhook, beside the core repositories
+        # (ADR-4518, migration `20261230120622_covered_pulls`): the state a list shows, in the clear, each of one
+        # organization and by its row of `hub.covered_repo`, and what the list shows of it
+        ("covered_pull",),
+        ("covered_pull_shown",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])

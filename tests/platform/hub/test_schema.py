@@ -130,6 +130,10 @@ NOT_PULL_REQUEST_PREFIXES = (
     # a pull request a person named for an act of their own outside the kept repositories, `person_pull` and its index
     # (ADR-3819, migration 20261228191500_person_acts_any_repository): only the facts the act pins, for that person
     "person_pull",
+    # the pull requests of the other repositories of a GitHub owner with an active webhook, `covered_pull` and
+    # `covered_pull_shown` with their indexes, for display only and in the clear like those of the core repositories
+    # (ADR-4518, migration 20261230120622_covered_pulls)
+    "covered_pull",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",

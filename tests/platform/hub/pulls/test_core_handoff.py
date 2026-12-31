@@ -528,6 +528,23 @@ def test_a_rerun_takes_the_row_of_its_name_and_an_older_run_does_not(writer: Con
     assert checks(writer) == [(HEAD, "check_run", "", "test", "completed", "success", 9)]
 
 
+def test_a_newer_run_keeps_the_row_when_an_older_one_ends_after_it_began(writer: Connection) -> None:
+    """Two check runs of one name on one head, as when the CI controller starts a check anew: the one with the higher ID
+    decides. Red on the old state: the later time won, so the end of the older run hid the newer one that runs, and a
+    newer run whose start GitHub names earlier was dropped."""
+    listed(writer)
+    opened(writer)
+    newer = CheckRun(9, "agent/ci", HEAD, "in_progress", None)
+    hand(writer, "check_run", gh.check_run(double(), newer, "created", 1100), 2)
+    older = CheckRun(5, "agent/ci", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), older, "completed", 1200), 3)
+    assert checks(writer) == [(HEAD, "check_run", "", "agent/ci", "in_progress", None, 9)]
+    assert row(writer)["ci"] == "pending"
+    newest = CheckRun(12, "agent/ci", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), newest, "completed", 1050), 4)
+    assert checks(writer) == [(HEAD, "check_run", "", "agent/ci", "completed", "failure", 12)]
+
+
 def test_a_run_the_reader_named_a_workflow_for_keeps_its_row(writer: Connection) -> None:
     listed(writer)
     opened(writer)
@@ -568,6 +585,29 @@ def test_the_rollup_counts_only_the_newest_run_of_a_name(writer: Connection) -> 
     stored_check(writer, repo, ("Nightly", "build", "failure", 6))
     stored_check(writer, repo, ("CI", "build", "success", 7))
     assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
+
+
+@pytest.mark.parametrize("last_first", [False, True], ids=["in order", "the newer one first"])
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_run_whose_app_contradicts_itself_takes_no_other_app_s_row(
+    writer: Connection, doubted: int, last_first: bool
+) -> None:
+    """Review 2 of #4535, from the delivery to the CI of the pull request: run 40 failed, 41 of its name passed, one of
+    them of an App and the other with the hub's ID beside another slug. Red before: they shared one row, so the pass
+    alone was left."""
+    listed(writer)
+    opened(writer)
+    apps = {40: {"id": 777, "slug": "vendor"}, 41: {"id": 777, "slug": "vendor"}}
+    apps[doubted] = {"id": 6080269, "slug": "other-ci"}
+    for seq, ident in enumerate(sorted(apps, reverse=last_first), start=2):
+        ended = CheckRun(ident, "build", HEAD, "completed", "failure" if ident == 40 else "success")
+        payload = gh.check_run(double(), ended, "completed", 1100 + ident, [12])
+        payload["check_run"]["app"] = apps[ident]
+        payload["check_run"]["check_suite"] = {"id": 500 + ident, "app": apps[ident]}
+        hand(writer, "check_run", payload, seq)
+    assert [(item[5], item[6]) for item in checks(writer)] == [("failure", 40), ("success", 41)]
+    found = row(writer)
+    assert (found["ci"], found["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(

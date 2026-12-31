@@ -6,26 +6,36 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import definition, jobs, lead, statuses
+from agent_hub.cicontrol import checkruns, definition, jobs, lead, statuses, texts
 from agent_hub.ciplace import jobs as places
+from agent_hub.dfx_app import ci_checks, display
+from agent_hub.dfx_app.identity import CI_CHECKS
+from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
+from agent_hub.prflow import checkrun, live
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_open
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 
 BACKEND = "dfxswiss/backend"
 NUMBER = 7
 BASE = "e" * 40
+APPROVAL = frozenset({"agent/approval"})
 LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/x"
+ORIGIN = "https://hub.invented.example"
+"""The hub's address in the links of the controller. A check run links only to a page under `https`
+(`display.form_holds`), and the address of the test hub is `http`."""
 CHECKS = [
     {"name": "checks", "kind": "light", "command": "make checks", "cpus": 1, "timeout_seconds": 600},
     {"name": "format", "kind": "light", "command": "make format", "cpus": 1, "timeout_seconds": 600},
@@ -48,14 +58,39 @@ def document(checks: list[dict[str, Any]] | None = None) -> bytes:
     return json.dumps({"version": 1, "checks": CHECKS if checks is None else checks}).encode()
 
 
+@dataclass
+class CheckRun:
+    """A check run as GitHub shows it."""
+
+    id: int
+    sha: str
+    name: str
+    status: str
+    conclusion: str | None
+    title: str
+    text: str
+    digest: str | None
+
+    @property
+    def shown(self) -> tuple[str, str]:
+        """In the words of a commit status."""
+        state = {None: "pending", "cancelled": "error"}.get(self.conclusion, str(self.conclusion))
+        return state, self.text
+
+
 class GitHub:
-    """What the controller reads and writes at GitHub."""
+    """What the controller reads and writes at GitHub. `answer` stands in for GitHub's to the next writes of a check
+    run: `held:…` and `refused:…` for one that wrote nothing, `unclear:…` for one GitHub carried out all the same
+    while `arrives` is true."""
 
     def __init__(self) -> None:
         self.raw: bytes | None = document()
+        self.runs: dict[int, CheckRun] = {}
+        self.sent: list[tuple[str, str, str, str | None]] = []
         self.posted: list[tuple[str, str, str]] = []
         self.links = 0
         self.fault: Exception | None = None
+        self.answer, self.arrives = checkrun.DONE, True
         self.linked = True
 
     def available(self) -> bool:
@@ -78,9 +113,85 @@ class GitHub:
         assert "?tab=ci&run=" in url
         self.posted.append((entry.context, entry.state, entry.description.split("] ", 1)[1]))
 
-    def last(self, context: str = "agent/ci") -> tuple[str, str] | None:
-        """What GitHub shows of the status."""
-        return next(((state, text) for name, state, text in reversed(self.posted) if name == context), None)
+    def send(self, _org: str, repo: str, ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
+        """A write of a check run; one the App's operation refuses, or GitHub could not carry out, fails the test."""
+        method = "POST" if ident is None else "PATCH"
+        assert repo == BACKEND
+        assert ci_checks.refusal(method, body, APPROVAL) is None, body
+        self.sent.append((method, body["name"], body["status"], body.get("conclusion")))
+        if self.answer != checkrun.DONE and not (self.answer.startswith(checkrun.UNCLEAR) and self.arrives):
+            return self.answer, ident
+        if ident is None:
+            made = max(self.runs, default=1000) + 1
+            self.runs[made] = CheckRun(made, body["head_sha"], body["name"], "", None, "", "", None)
+        else:
+            made = ident
+            if made not in self.runs or self.runs[made].status == "completed":
+                return "refused:http_422", ident
+        run = self.runs[made]
+        assert run.name == body["name"]
+        run.status, run.conclusion = body["status"], body.get("conclusion")
+        run.title, run.text = body["output"]["title"], texts.STAMP.sub("", body["output"]["summary"], count=1)
+        run.digest = body.get("external_id", run.digest)
+        return self.answer, ident if self.answer != checkrun.DONE else made
+
+    def named(self, context: str = "agent/ci", sha: str | None = None) -> list[CheckRun]:
+        """The check runs of the name, oldest first."""
+        return [run for _, run in sorted(self.runs.items()) if run.name == context and sha in (None, run.sha)]
+
+    def last(self, context: str = "agent/ci", sha: str | None = None) -> tuple[str, str] | None:
+        """What the newest check run of the name says."""
+        found = self.named(context, sha)
+        return found[-1].shown if found else None
+
+    def unfinished(self) -> list[tuple[str, str]]:
+        return [(run.name, run.sha) for _, run in sorted(self.runs.items()) if run.status != "completed"]
+
+
+class App:
+    """The provider behind the hub's real writer (`Wire`): it answers each request about a check run as GitHub does with
+    what `GitHub.send` makes of it, and keeps every request as it left the writer."""
+
+    def __init__(self, github: GitHub) -> None:
+        self.github = github
+        self.requests: list[tuple[str, str, dict[str, Any]]] = []
+
+    def ready(self) -> bool:
+        return True
+
+    def role(self, role: str) -> App:
+        assert role == "coordinator"
+        return self
+
+    def client(self, operation: str, repo: str, *, tenant: str) -> Any:
+        assert operation == CI_CHECKS
+
+        def request(method: str, path: str, *, json: dict[str, Any]) -> Any:
+            self.requests.append((method, path, json))
+            whole, _, ident = path.partition("/check-runs/")
+            assert (method, whole) == (("PATCH", f"/repos/{repo}") if ident else ("POST", f"/repos/{repo}/check-runs"))
+            outcome, made = self.github.send(tenant, repo, int(ident) if ident else None, json)
+            kind, _, code = outcome.partition(":")
+            if code.startswith("http_"):
+                return SimpleNamespace(status=int(code.removeprefix("http_")), data=None)
+            if outcome != checkrun.DONE:
+                raise DfxAppError(code or outcome, unsent=kind == "held")
+            return SimpleNamespace(status=200 if ident else 201, data={"id": made})
+
+        return SimpleNamespace(request=request)
+
+
+class Wire(statuses.ReportWriter):
+    """The hub's real writer of the check runs over `App`; only a commit status goes straight to the double."""
+
+    def __init__(self, github: GitHub) -> None:
+        self.app = App(github)
+        scope: Any = SimpleNamespace(known=True, permits=lambda _org, repo: repo == BACKEND)
+        source: Any = lambda: self.app  # noqa: E731 - stands for the shared provider (`shared.current`)
+        super().__init__(source, lambda: scope)
+
+    def post(self, head: Any, entry: statuses.Entry, url: str) -> None:
+        self.app.github.post(head, entry, url)
 
 
 class Scene:
@@ -89,7 +200,8 @@ class Scene:
     def __init__(self, checkpoints: Checkpoints, github: GitHub) -> None:
         self.checkpoints, self.github = checkpoints, github
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
-        self.context = SimpleNamespace(pool=self.hub.pool, clock=self.hub.clock, config=self.hub.config)
+        config = replace(self.hub.config, public=replace(self.hub.config.public, origin=ORIGIN))
+        self.context = SimpleNamespace(pool=self.hub.pool, clock=self.hub.clock, config=config)
         self.task = pull(checkpoints, NUMBER, name=BACKEND)
         self.repo = repo_id(checkpoints, name=BACKEND)
         self.set(responsible_task=self.task)
@@ -161,7 +273,7 @@ class Scene:
         return str(
             self.desk.rows(
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state,"
-                " created_at, rerun, past_review) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, 'open', %s,"
+                f" created_at, rerun, past_review) VALUES ({V7}, %s, %s, %s, %s, %s, %s, %s, 'open', %s,"
                 " %s, %s) RETURNING id",
                 str(scene.org),
                 str(scene.wg),
@@ -212,6 +324,46 @@ class Scene:
             self.report(order, "ended", **result)
         return [str(order["check"]["name"]) for order in found]
 
+    def write(self, seconds: int = 0) -> int:
+        """One pass of the reports `seconds` later; the writes GitHub took."""
+        self.hub.clock.advance(seconds)
+        return jobs.write_statuses(self.context)
+
+    def mirror(self, *runs: CheckRun, ago: int = 0) -> None:
+        """GitHub's deliveries of the check runs (every one by default) reached the hub `ago` seconds ago."""
+        owner = BACKEND.split("/", maxsplit=1)[0]
+        if not self.desk.rows("SELECT 1 FROM hub.gh_repo WHERE full_name = %s", BACKEND):
+            self.desk.execute(
+                "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
+                " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (7, %s, 70, %s, %s, false, false,"
+                " false, 'develop', sha256('r'), 1, now(), now(), 'delivery')",
+                owner,
+                owner,
+                BACKEND,
+            )
+        for run in runs or tuple(self.github.runs.values()):
+            self.desk.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, status,"
+                " conclusion, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, %s, 3, %s, %s,"
+                " %s, sha256('f'), 1, %s, now(), 'delivery', %s) ON CONFLICT (id, owner) DO UPDATE SET"
+                " status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, as_of = EXCLUDED.as_of",
+                run.id,
+                run.sha,
+                run.name,
+                display.app()[0],
+                run.status,
+                run.conclusion,
+                self.hub.clock() - timedelta(seconds=ago),
+                owner,
+            )
+
+    def left(self, name: str, *, ident: int, status: str = "in_progress", sha: str = HEAD, ago: int = 0) -> CheckRun:
+        """A check run a device's controller made, as GitHub and the mirror show it."""
+        run = CheckRun(ident, sha, name, status, None, f"{name}: running", "running", "0123456789ab")
+        self.github.runs[ident] = run
+        self.mirror(run, ago=ago)
+        return run
+
     def checks(self) -> dict[str, tuple[Any, ...]]:
         """The newest run of each check of the newest head: its state, reason and number."""
         rows = self.desk.rows(
@@ -225,7 +377,9 @@ class Scene:
 def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
     found = GitHub()
     monkeypatch.setattr(definition, "READER", [found])
-    monkeypatch.setattr(statuses, "WRITER", [found])
+    monkeypatch.setattr(statuses, "WRITER", [Wire(found)])
+    monkeypatch.setattr(live, "PACE", [live.Pace(burst=200)])  # `test_checkruns.py` tests the real one
+    monkeypatch.setattr(checkruns, "_TRIED", {})
     monkeypatch.setattr(sources, "SOURCE", [found])
     return found
 

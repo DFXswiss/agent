@@ -96,4 +96,25 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
     expect(pullStatus(pulls, row.wg_id, pullKey({ repo: REPO, number: 23 }))).toMatchObject({ status: 'failed' });
     expect(screen.getByTestId('attention.pulls.more')).toHaveAttribute('data-count', String(row.pr_links));
   });
+
+  it('shows the state the hub stored of a link whose address does not open', async () => {
+    const t = await taskWorld();
+    const bare = { ...shared.items[2]!, sealed: null };
+    const items = [
+      { ...bare, tag: 'lost', state: 'unknown', state_reason: 'not_core' },
+      { ...bare, tag: 'open', state: 'open', state_reason: null },
+      { ...bare, tag: 'done', state: 'ended', state_reason: 'merged' },
+    ];
+    t.client.on(`GET /v1/workgroups/${row.wg_id}/pr-links`, () => ({ items, next_cursor: null }));
+    line(t, { ...row, org_id: t.org });
+    await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(3));
+    expect(screen.getAllByTestId('attention.pull').map((entry) => entry.dataset.state)).toEqual([
+      'unknown',
+      'open',
+      'merged',
+    ]);
+    expect(screen.getAllByTestId('attention.pull.state').map((word) => word.textContent)).toEqual(
+      ['unknown', 'open', 'merged'].map((state) => EN.t(`pulls.state.${state}`)),
+    );
+  });
 });

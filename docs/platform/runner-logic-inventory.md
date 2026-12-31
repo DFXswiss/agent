@@ -123,6 +123,7 @@ On 2026-12-30 #4487 added the module line of `src/agent_runner/operations/child_
 On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1070 module lines, of which 550 name no item.
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
 On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
+On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py` (ADR-4550), which names no item: 605 items, 1077 module lines, of which 557 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -561,10 +562,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, fallback
-  - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
-  - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
-  - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
-  - ADR-2559: the entry of `DFXswiss/agent` never names that release rule, so it acts only for other repositories.
+  - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `Controller._accept`, `Controller._end_heavy`, `Controller._grow` (1711), `Controller._grow_runs` (1734)
+  - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself, that a heavy check never runs and an earlier controller's ends (ADR-4552), and that a check with a run is not queued again.
   - Package: WP-20
 - ID: EE-03
   - Risk: high
@@ -578,8 +577,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check
-  - Where: `src/agent_runner/github/merge.py` `ran_of` (383), `failed_earlier` (513), `_decide` (318-322)
-  - Decides: that the merge gate requires a heavy check only when the app posted a status of it for the head under the current digest, or when its newest result under an earlier digest is `failure`.
+  - Where: `src/agent_runner/github/merge.py` `_decide` (318-322)
+  - Decides: that the merge gate neither requires nor counts a heavy check of the base's definition (ADR-4552).
   - Package: WP-29
 - ID: RG-01
   - Risk: high
@@ -5345,6 +5344,8 @@ covers that.
   - Items: none - carries out a central image build the hub placed on this device and reports it (ADR-538 section 4c point 3); what, when and where come from the hub
 - Module: `src/agent_runner/ci/build.py`
   - Items: none - the one fixed build command of ADR-865 section 3 (format)
+- Module: `src/agent_runner/ci/check_runs.py`
+  - Items: none - the file in which the controller keeps which check runs at GitHub are its own over a restart (ADR-4550, format)
 - Module: `src/agent_runner/ci/controller.py`
   - Items: DW-01, EE-01, EE-02, EE-03, EE-04, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18
 - Module: `src/agent_runner/ci/definition.py`
