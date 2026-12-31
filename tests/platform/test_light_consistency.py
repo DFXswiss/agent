@@ -185,6 +185,8 @@ LISTED = {
         "tests/platform/test_without_person.py",
         "tests/platform/test_workflow_run_catalog.py",
         "tests/platform/tool/test_modes.py",
+        "tests/platform/tool/test_refusal_sources.py",
+        "tests/platform/tool/test_refusals.py",
         "tests/platform/tool/test_task_glance.py",
         "tests/platform/tool/test_telegram_body.py",
         "tests/platform/tool/test_vmsize.py",
