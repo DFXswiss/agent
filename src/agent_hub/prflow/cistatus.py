@@ -31,7 +31,8 @@ whose light checks the platform runs itself (`light.platform_runs`).
   `FOLLOW` of that end still takes its place.
 
 **Before a clean Review 1, and with a conflict** (`_awaited`; the owner's decision of 2026-12-27) a head gets an entry
-only when it waits for something other than its own author's work: Review 1 ordered or running (`ORDERED`, `RUNNING`), a
+only when it waits for something other than its own author's work: Review 1 ordered or running (`ORDERED`, `RUNNING`) or
+waiting for a device or its next order (`REVIEW_WAITS`), a
 person, no task that leads it or a task whose coordinator is off. The last three are the platform's own matter and no
 word about the code, so the entry says only that the checks did not start and links the page on agent.dfx.swiss that
 shows who waits for whom (`ON_PLATFORM`, #3317). It reads
@@ -199,6 +200,12 @@ ORDERED = "Review 1 ordered at"
 """With the time of the order, until its job reached the session."""
 RUNNING = "Review 1 runs"
 """With "since HH:MM UTC" where the hub knows when its job reached the session."""
+REVIEW_WAITS: Mapping[str | None, str] = {
+    machine.REVIEW_WAITS_DEVICE: "Review 1 waits for a free device",
+    machine.REVIEW_REFUSED: "Review 1 was refused by a limit and comes again",
+}
+"""For a Review 1 whose job reached the session but which does not run, by the coordinator's reason: the page of the
+pull request on agent.dfx.swiss names the same (ADR-4700)."""
 ON_PLATFORM = "not started: the reason is on agent.dfx.swiss"
 """For a wait for a person, a draft a person holds, no task and a coordinator that is off: GitHub is told nothing about
 persons and tasks."""
@@ -217,9 +224,11 @@ WORKING = frozenset(
         machine.CARRY_PENDING,
         machine.NO_CHANGE_YET,
         machine.REVIEW_WAITS_DEVICE,
+        machine.REVIEW_REFUSED,
     }
 )
-"""The coordinator's reasons of a wait (`machine.WAITS`) that count as the author's own work: no entry."""
+"""The coordinator's reasons of a wait (`machine.WAITS`) that count as the author's own work: no entry. The two of a
+review are those of Review 2 here: of Review 1 they have their own words (`REVIEW_WAITS`)."""
 WORK_STEPS = frozenset({machine.QUICK, machine.FIXING, machine.CONFLICT})
 """The coordinator's steps whose job the author's session works on: no entry."""
 ASKS = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.SESSION_ASKED})
@@ -760,9 +769,11 @@ def _silent(head: Head) -> str:
 
 
 def _reviewing(head: Head, lead: Lead) -> str | None:
-    """Review 1 of the head is ordered or runs, None for neither."""
+    """Review 1 of the head is ordered, waits (`REVIEW_WAITS`) or runs, None for none of them."""
     if lead.head != head.sha or head.review1 in ("clean", "defects"):
         return None
+    if lead.wait in REVIEW_WAITS:
+        return REVIEW_WAITS[lead.wait]
     if lead.step == machine.REVIEW_1 == lead.job:
         if lead.delivered_at is not None:
             return f"{RUNNING} since {lead.delivered_at:%H:%M} UTC"

@@ -215,7 +215,8 @@ def test_a_review_that_waits_for_a_device_is_no_running_one(ops: Ops) -> None:
 
 
 def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
-    """Red on the old state: after two refusals the run counted as lost, though no review ever ran."""
+    """Red on the old state: after two refusals the run counted as lost, though no review ever ran; and the wait for the
+    next order was named `review_running`."""
     task, session, now = _reviewing(ops)
     at = now
     for refusals in (1, 2, 3):
@@ -224,7 +225,14 @@ def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
         at = max(at, job.delivered_at) + timedelta(seconds=30)
         _operation(ops, session, "subagent.request", "denied", at=at, error="limit_exceeded")
         # the wait grows with each refusal: 15, 30, 60 minutes
-        later = at + timedelta(minutes=15 * 2 ** (refusals - 1)) + MINUTE
+        grown = timedelta(minutes=15 * 2 ** (refusals - 1))
+        later = at + grown + MINUTE
+        _sweep(ops, at + MINUTE)
+        waits = _state(ops, task)
+        assert (waits.wait_reason, _order(ops, task).id) == (machine.REVIEW_REFUSED, job.id)
+        assert waits.wait_until is not None
+        assert job.delivered_at + grown <= waits.wait_until < later
+        assert _reasons(ops).count(machine.REVIEW_REFUSED) == refusals
         _sweep(ops, later)
         order = _order(ops, task)
         assert (order.kind, order.id != job.id, order.rested) == ("review_1", True, refusals)

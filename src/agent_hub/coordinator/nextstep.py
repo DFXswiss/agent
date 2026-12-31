@@ -117,6 +117,7 @@ STEPS = (
     "rounds_pause",
     "session_asked",
     "review_waits_device",
+    "review_refused",
     # why a job no session got yet waits (`machine.JOB_REASONS`)
     "parked",
     "session_busy",
@@ -623,7 +624,9 @@ def _event(kept: Kept, reason: str | None) -> Next:
         machine.EARLIER_OPEN: (HUB, kept.since, None),
         machine.HEAVY_QUEUE: (HUB, _at(kept.value.get("queued_since")) or kept.since, None),
         machine.BASE_RED: (HUB, _at(kept.value.get("base_since")) or kept.since, machine.CHECKS_WAIT),
-        machine.ROUNDS_PAUSE: (HUB, kept.since, machine.FIX_WAIT),  # the machine names the end itself (`Kept.until`)
+        # the machine names the end of these two itself (`Kept.until`)
+        machine.ROUNDS_PAUSE: (HUB, _at(kept.value.get("arrived")) or kept.since, machine.FIX_WAIT),
+        machine.REVIEW_REFUSED: (HUB, began, machine.FIX_WAIT),
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:

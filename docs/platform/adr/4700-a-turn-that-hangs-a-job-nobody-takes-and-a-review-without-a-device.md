@@ -44,6 +44,8 @@ There is no feature switch.
    No second one is ordered while it waits, and its four hours (`REVIEW_WAIT`) begin with its first turn.
 4. **A review a limit refused is no try.**
    The job comes again after 15, 30, 60 and then every 120 minutes, and the number of tries stays.
+   Until then the wait is named `review_refused`, never as a review that runs.
+   The entry on GitHub (ADR-2915) names this wait and the one of point 3 for Review 1 as the page does.
 5. **The hub ends a finished review subagent** (`agent_hub.coordinator.given`).
    It gave its verdict in its newest turn, rests for 15 minutes, and has no operation and no subagent that goes on.
    Its answer and its record stay; only its place among the live sessions of the task becomes free.
@@ -63,7 +65,7 @@ There is no feature switch.
    It needs no bound of its own: one counted from each new operation or subagent would begin again and again in a task where something always runs.
 9. **The waits of [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) (amendment of 2026-12-31) and the pause of [ADR-4718](4718-every-round-of-a-pull-request-counts.md) cost no round and hold only what they name.**
    - A head that waits for its turn for the heavy runs, or for a base that is red itself, counts no round, and no time of a job runs for it.
-   - The pause after many rounds holds the first Review 1 of a head alone, never a conflict or the job for migrations that do not fit the base.
+   - The pause after many rounds holds the first Review 1 of a head and the job for migrations that comes in its place, never a conflict.
    - A job for the heavy runs in a turn that hangs is judged as after the end of that turn (point 1), so it keeps the queue no longer than any job nobody works on.
    - A job that is parked (point 6) keeps its turn in the queue for 15 minutes, then the next pull request goes first.
    - The job for migrations does not overtake a review that waits for a device (point 3): the four hours of that review begin with its first turn here too.

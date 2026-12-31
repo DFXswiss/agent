@@ -494,6 +494,23 @@ def test_a_review_without_a_device_waits_for_one() -> None:
         )
 
 
+def test_a_review_a_limit_refused_waits_for_its_next_order() -> None:
+    """ADR-4700: it was shown as a review job nobody works on. Once its time passed it rests, as every wait does."""
+    at, until = ago(minutes=20), NOW + timedelta(minutes=10)
+    kept = job("review_1", at, wait_reason="review_refused", wait_until=format_time(until))
+    waits = derive(Pull(HEAD), kept, None, NOW)
+    assert shown(waits) == ("waiting", "review_refused", "hub", *times(at, until))
+    assert waits.json(until + timedelta(minutes=1))["kind"] == "idle"
+
+
+def test_the_pause_after_many_rounds_begins_when_the_head_came() -> None:
+    came, until = ago(minutes=20), NOW + timedelta(minutes=10)
+    kept = state("observe", ago(minutes=1), wait_reason="rounds_pause", wait_until=format_time(until))
+    paused = derive(Pull(HEAD), {**kept, "arrived": format_time(came)}, None, NOW)
+    assert shown(paused) == ("waiting", "rounds_pause", "hub", *times(came, until))
+    assert derive(Pull(HEAD), kept, None, NOW).since == ago(minutes=1)  # a state stored before that time
+
+
 def test_an_order_nobody_took_in_time_is_idle() -> None:
     at = ago(minutes=20)
     answer = derive(Pull(HEAD), state("review_1", at, order=order("review_1", at)), None, NOW).json(NOW)

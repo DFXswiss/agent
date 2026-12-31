@@ -59,6 +59,7 @@ PROOFS = frozenset(
         machine.ROUNDS_PAUSE,
         machine.SESSION_ASKED,
         machine.REVIEW_WAITS_DEVICE,
+        machine.REVIEW_REFUSED,
     }
 )
 """The reasons only `machine.decide` of a hub that leads names (`machine._named`). Not among them: `work_running` and
