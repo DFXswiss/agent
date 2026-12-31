@@ -47,7 +47,8 @@ pass at a time. A pass:
    changes first, `hubfacts.CONCURRENT` at once; the ones a merge waits for are built by the job `pulls.ready` beside
    the pass, at once by their event, `agent_hub.pulls.ready`), then the carry-over
    of reviews of the tasks in the working mode `coordinator` (`agent_hub.coordinator.carry.judge_due`, ADR-1468) and
-   the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476);
+   the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476), both only while the review
+   comments decide;
 5. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
    changed.
 

@@ -160,6 +160,7 @@ REASON_TEXTS: dict[str, str] = {
         " place."
     ),
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
+    "unclear": "GitHub gave no clear answer to the merge; one request waits and tries again at most three times.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",
     "act_no_access": "GitHub gives the person's account no right to merge here.",
     "act_refused": "GitHub refused the merge of the person's account.",
@@ -171,6 +172,10 @@ REASON_TEXTS: dict[str, str] = {
 }
 """One sentence for a person per reason of the executor and of the workgroup's criteria (ADR-1660 section 4); the rules
 of the assessment take theirs from `agent_hub.mergepolicy.assess.SOURCES`."""
+PASSING_ENDS = frozenset({"unclear", "read_failed"})
+"""The ends `failed` of an executor's request that say only that GitHub did not answer (`executor.UNCLEAR`,
+`executor.READ_FAILED`): they say nothing about the head, so auto-merge counts neither against it
+(`agent_hub.automerge.store._executed`)."""
 BLOCKER_TEXTS: dict[str, str] = {
     **{code: source[2] for code, source in merge_assess.SOURCES.items()},
     **REASON_TEXTS,
@@ -847,16 +852,27 @@ OPT_OUT = (
 )
 """The person's opt-outs `for_task` honours, in one statement: any link of the pull request set `off` (`PULL_OFF`), or
 the link the registration names (`epoch`, `tag`) set `off`; and the workgroup's switch, by its primary key."""
+HEAD_MOVED = (
+    "EXISTS (SELECT 1 FROM hub.core_pull hp WHERE hp.repo_id = {repo} AND hp.number = {number}"
+    " AND hp.head_sha <> {state}.head_sha)"
+)
+"""Whether the pull request (`{repo}`, `{number}`) has another head than the one the `hub.auto_merge_state` row aliased
+`{state}` was decided on: one probe of the unique key of `hub.core_pull`. The hub stops auto-merge of a link for the
+refusals of one head, so a `stopped` of an older head holds no new one (`agent_hub.automerge.store.Link.done`). A row
+without a head is of no older one."""
 OPEN_LINK = (
     "hub.core_pull_task ct JOIN hub.pr_involvement i ON i.id = ct.id"
     " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
     " JOIN hub.task t ON t.id = l.task_id"
     " WHERE ct.repo_id = {repo} AND ct.number = {number} AND t.state <> 'closed' AND l.outcome IS NULL"
     " AND NOT EXISTS (SELECT 1 FROM hub.auto_merge_state e WHERE e.wg_id = l.wg_id AND e.epoch = l.epoch"
-    " AND e.tag = l.tag AND e.state IN ('merged', 'stopped'))"
+    " AND e.tag = l.tag AND (e.state = 'merged' OR (e.state = 'stopped' AND NOT "
+    + HEAD_MOVED.replace("{state}", "e")
+    + ")))"
 )
 """The links of a pull request (`{repo}`, `{number}`) auto-merge would still take, as `FROM` and `WHERE`: the task that
-owns the link is open, the link has no outcome and auto-merge of it has not ended (`agent_hub.automerge.store.Link`:
+owns the link is open, the link has no outcome and auto-merge of it has not ended - a `stopped` of an older head ends
+nothing (`HEAD_MOVED`) - (`agent_hub.automerge.store.Link`:
 `task_open`, `ended`, `done`; the joins of `agent_hub.automerge.hubfacts._CANDIDATE`). A task that only read the pull
 request or commented on it has an involvement of the link and does not own it, so it lends no order to merge."""
 COORDINATOR_HOLD = (

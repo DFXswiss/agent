@@ -2381,7 +2381,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the lists, figures and chart of that page, which reads the stored values
 - Data: By which level Review 2 follows the merge of a pull request of a core repository (ADR-1153, `hub.core_pull_merge_after`): the level, the ID of the admin whose release holds and its time, and the IDs of the released task and its workgroup
   - Purpose: the page of the pull request, which reads the stored value and names the task only to a reader of its workgroup
-- Data: The other repositories of a GitHub owner with an active webhook, also private ones, and their pull requests (ADR-4518, `hub.covered_repo`, `hub.covered_pull`, `hub.covered_pull_shown`, `hub.covered_cursor`):
+- Data: The other repositories of a GitHub owner with an active webhook, also private ones, and their pull requests, and in every further repository the pull requests the platform created (ADR-4518, ADR-4675, `hub.covered_repo`, `hub.covered_pull`, `hub.covered_pull_shown`, `hub.covered_cursor`):
   per repository its name, GitHub ID, visibility, default branch, why it cannot be read and the times of its reads, and per organization the last delivery taken over;
   per pull request its number, title, author, labels, state, branches, head commit, merge state, the result of its checks and reviews, the times, the ID of its responsible task, and what the page shows of it as in the row above; never the text of a comment or a review, and no code
   - Purpose: the same lists, figures and chart for every repository of these owners; every member of the organization reads the names and titles, as those of the core repositories

@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -185,9 +186,35 @@ def test_a_receiver_that_reads_nothing_stops_only_its_own_sender() -> None:
     run(body)
 
 
-def test_a_second_end_of_a_role_is_refused_and_the_first_one_stays() -> None:
+def test_two_ends_that_register_at_once_hear_of_their_pairing_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither end is served before both are registered."""
+    serving = server.Relay._serve
+
     async def body() -> None:
+        both, waiting = asyncio.Event(), []
+
+        async def together(self: server.Relay, *given: Any, **named: Any) -> None:
+            waiting.append(given)
+            if len(waiting) == 2:
+                both.set()
+            await both.wait()
+            await serving(self, *given, **named)
+
+        monkeypatch.setattr(server.Relay, "_serve", together)
         async with scene() as here:
+            source, target = await here.pair()
+            for end, peer in ((source, target), (target, source)):
+                await end.send(b"first")
+                assert await peer.recv() == b"first"
+
+    run(body)
+
+
+def test_a_second_end_of_a_role_is_refused_and_the_first_one_stays() -> None:
+    fixed = time.time()  # both tickets of the same moment: a later one would take the end over
+
+    async def body() -> None:
+        async with scene(lambda: fixed) as here:
             source = await here.end("source")
             assert await closed(await here.end("source")) == (server.ENDED, "role_taken")
             target = await here.end("target")
@@ -467,7 +494,7 @@ def test_an_answer_to_an_end_that_left_does_not_hold_back_what_it_sent() -> None
 def test_a_fault_of_the_relay_itself_closes_the_end_and_is_logged(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    async def fails(*_args: object) -> None:
+    async def fails(*_args: object, **_named: object) -> None:
         raise RuntimeError("a fault")
 
     async def body() -> None:
@@ -491,7 +518,7 @@ def test_a_peer_that_is_gone_when_both_are_told_ends_the_pair() -> None:
         pair.ends = {"source": Gone(), "target": Gone()}  # type: ignore[dict-item]
         text = Scene(relay, 0).ticket("target")
         found = ticket.check(text, key=PRIVATE.public_key(), relay=ORIGIN, now=relay.clock())
-        await relay._pump(pair.ends["target"], found, pair)
+        await relay._pump(pair.ends["target"], found, pair, second=True)
         assert (pair.reason, pair.paired.is_set()) == ("source_left", False)
 
     run(body)

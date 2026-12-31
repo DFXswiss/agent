@@ -48,27 +48,75 @@ def test_an_end_sent_to_the_device_sockets_keeps_its_peer_there_until_it_joined_
     assert way.relayed(PLACEMENT, "workspace", peer=True)
 
 
-def _open(way: paths.Paths, role: str) -> bool:
-    return way.frame(SOURCE if role == "source" else TARGET, PLACEMENT, "calls", role)[1]
+def _open(way: paths.Paths, role: str) -> None:
+    way.frame(SOURCE if role == "source" else TARGET, PLACEMENT, "calls", role)
+
+
+def _began(way: paths.Paths, device: UUID = SOURCE) -> bool:
+    return way.began(device, PLACEMENT, "calls")
+
+
+def _ended(way: paths.Paths, device: UUID = SOURCE) -> paths.Ended | None:
+    return way.ended(device, PLACEMENT, "calls")
 
 
 @pytest.mark.parametrize("first", ["source", "target"])
-def test_a_stream_that_opens_again_is_told_as_a_new_one_and_the_late_end_of_the_first_too(first: str) -> None:
+def test_a_stream_begins_only_when_its_source_says_so_and_once(first: str) -> None:
     way, _ = made()
-    second = "target" if first == "source" else "source"
-    assert [_open(way, "source"), _open(way, "target")] == [False, True]
-    assert not _open(way, first)
-    assert way.ended(SOURCE, PLACEMENT, "calls")  # the report of the first stream came late
-    assert not way.ended(SOURCE, PLACEMENT, "calls")
-    assert _open(way, second)
-    assert way.ended(SOURCE, PLACEMENT, "calls")
+    _open(way, first)
+    _open(way, "target" if first == "source" else "source")
+    assert not _began(way, TARGET)
+    assert [_began(way), _began(way)] == [True, False]
+    assert _ended(way) == paths.Ended(unrecorded=False)
+    assert (_ended(way), _began(way)) == (None, False)
+
+
+def test_an_end_tells_of_a_beginning_the_hub_never_heard_of() -> None:
+    way, _ = made()
+    _open(way, "source")
+    _open(way, "target")
+    assert _ended(way) == paths.Ended(unrecorded=True)
+
+
+@pytest.mark.parametrize("heard", [True, False])
+def test_the_reports_of_a_stream_mean_it_also_when_its_target_opened_the_next_one(heard: bool) -> None:
+    way, _ = made()
+    _open(way, "source")
+    _open(way, "target")
+    assert not heard or _began(way)
+    _open(way, "target")  # the next stream
+    assert heard or _began(way)  # late, of the first stream
+    assert _ended(way) == paths.Ended(unrecorded=False)
+    assert (_began(way), _ended(way)) == (False, None)  # the next one has no source yet
+    assert way.relayed(PLACEMENT, "calls", peer=None)  # its way stays chosen
+    _open(way, "source")
+    assert _began(way)
+    assert _ended(way) == paths.Ended(unrecorded=False)
+
+
+@pytest.mark.parametrize("heard", [True, False])
+def test_a_source_that_opens_again_meets_the_target_that_still_waits_at_the_relay(heard: bool) -> None:
+    way, _ = made()
+    _open(way, "source")
+    _open(way, "target")
+    _open(way, "source")  # its connection to the relay failed; the target waits there and opens nothing
+    assert not heard or _began(way)
+    assert _ended(way) == paths.Ended(unrecorded=not heard)
+
+
+def test_a_target_alone_makes_no_stream() -> None:
+    way, _ = made()
+    _open(way, "target")
+    assert (_began(way), _ended(way)) == (False, None)
+    assert (_began(way, TARGET), _ended(way, TARGET)) == (False, None)
 
 
 def test_a_renewal_opens_nothing_and_is_all_a_restarted_hub_needs_for_the_end() -> None:
     way, _ = made()
-    assert not way.frame(SOURCE, PLACEMENT, "calls", "source", opening=False)[1]
-    assert not way.frame(TARGET, PLACEMENT, "calls", "target", opening=False)[1]
-    assert way.ended(SOURCE, PLACEMENT, "calls")
+    way.frame(SOURCE, PLACEMENT, "calls", "source", renewing=TARGET)
+    way.frame(TARGET, PLACEMENT, "calls", "target", renewing=SOURCE)
+    assert not _began(way)
+    assert _ended(way) == paths.Ended(unrecorded=False)  # the hub recorded its beginning before it restarted
 
 
 def test_the_streams_of_a_device_name_the_other_end() -> None:
@@ -82,6 +130,37 @@ def test_the_streams_of_a_device_name_the_other_end() -> None:
     assert way.peers(TARGET) == [(SOURCE, PLACEMENT, "calls", "source")]
 
 
+@pytest.mark.parametrize("role", ["source", "target"])
+def test_after_a_restart_the_first_renewal_names_both_ends(role: str) -> None:
+    way, _ = made()
+    device, peer = (SOURCE, TARGET) if role == "source" else (TARGET, SOURCE)
+    way.frame(device, PLACEMENT, "calls", role, renewing=peer)
+    assert way.peers(peer) == [(device, PLACEMENT, "calls", role)]
+    assert way.peers(device) == [(peer, PLACEMENT, "calls", "target" if role == "source" else "source")]
+
+
+def test_after_a_restart_a_renewal_of_the_target_alone_is_enough_for_the_report_of_the_source() -> None:
+    way, _ = made()
+    way.frame(TARGET, PLACEMENT, "calls", "target", renewing=SOURCE)
+    assert _ended(way) == paths.Ended(unrecorded=False)
+    assert _ended(way) is None
+
+
+def test_after_a_restart_a_source_that_opens_meets_the_target_that_still_waits() -> None:
+    way, _ = made()
+    _open(way, "source")  # all the new hub sees: the target opened before the restart
+    assert _began(way)
+    assert _ended(way) == paths.Ended(unrecorded=False)
+
+
+def test_after_a_restart_a_source_that_opens_before_it_renewed_begins_a_new_stream() -> None:
+    way, _ = made()
+    way.frame(TARGET, PLACEMENT, "calls", "target", renewing=SOURCE)
+    _open(way, "source")
+    assert _began(way)
+    assert _ended(way) == paths.Ended(unrecorded=False)
+
+
 def test_a_choice_holds_while_the_other_device_is_away_and_until_it_ends() -> None:
     way, clock = made()
     way.frame(SOURCE, PLACEMENT, "calls", "source")
@@ -91,11 +170,10 @@ def test_a_choice_holds_while_the_other_device_is_away_and_until_it_ends() -> No
     assert not way.relayed(PLACEMENT, "calls", peer=None)
     clock.now += paths.DIRECT_SECONDS
     way.frame(SOURCE, PLACEMENT, "calls", "source")
-    assert not way.ended(SOURCE, PLACEMENT, "calls")  # one end alone is no stream
     way.frame(TARGET, PLACEMENT, "calls", "target")
-    assert not way.ended(TARGET, PLACEMENT, "calls")  # only the source of the stream says so
-    assert way.ended(SOURCE, PLACEMENT, "calls")
-    assert not way.ended(SOURCE, PLACEMENT, "calls")
+    assert _ended(way, TARGET) is None  # only the source of the stream says so
+    assert _ended(way) is not None
+    assert _ended(way) is None
     assert not way.relayed(PLACEMENT, "calls", peer=None)
 
 
@@ -106,10 +184,9 @@ def test_a_device_that_came_back_with_an_older_runner_ends_the_choice() -> None:
     assert not way.relayed(PLACEMENT, "calls", peer=None)
 
 
-def test_the_frame_holds_the_ticket_of_exactly_this_end_and_the_pair_is_told_once() -> None:
+def test_the_frame_holds_the_ticket_of_exactly_this_end() -> None:
     way, clock = made()
-    text, joined = way.frame(SOURCE, PLACEMENT, "calls", "source")
-    frame = json.loads(text)
+    frame = json.loads(way.frame(SOURCE, PLACEMENT, "calls", "source"))
     found = ticket.check(frame.pop("ticket"), key=PRIVATE.public_key(), relay=ORIGIN, now=clock.now)
     assert (found.device, found.placement, found.phase, found.role) == (str(SOURCE), str(PLACEMENT), "calls", "source")
     assert frame == {
@@ -119,10 +196,6 @@ def test_the_frame_holds_the_ticket_of_exactly_this_end_and_the_pair_is_told_onc
         "role": "source",
         "url": f"{ORIGIN}/v1/relay",
     }
-    again = way.frame(SOURCE, PLACEMENT, "calls", "source")[1]
-    second = way.frame(TARGET, PLACEMENT, "calls", "target")[1]
-    renewed = way.frame(TARGET, PLACEMENT, "calls", "target", opening=False)[1]
-    assert (joined, again, second, renewed) == (False, False, True, False)
 
 
 GOOD = {"phase": "calls", "reason": "expired", "seconds": 3, "bytes": 4}

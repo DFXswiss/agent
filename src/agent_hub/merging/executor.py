@@ -68,7 +68,9 @@
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
-  without a write. After `MAX_ATTEMPTS` the request ends `failed` (`attempts_exhausted`), and only after that read too.
+  without a write. After an unclear answer or a failed read it waits longer with every attempt (`_LONGER`: 1, 2 and 4
+  minutes). After `MAX_ATTEMPTS` the request ends `failed` (`unclear` where the last write got no clear answer, else
+  `attempts_exhausted`), and only after that read too.
   A refusal reads nothing at GitHub (KONZEPT E-93 points 3 and 8, Review 2 of #4187 at 515e2272): no read where no
   write was sent, and none after the write. A refusal that cannot hide a merge - the first attempt, and an answer that
   is GitHub's definite refusal of the write just sent or a refusal before any write - is recorded at once. One that may
@@ -195,6 +197,10 @@ RECHECK_SECONDS = 60
 """How long an enqueued request waits between two looks at GitHub's merge queue, unless a cancel was asked."""
 READ_FAILED = "read_failed"
 """The reason of a retried request whose read of GitHub keeps failing (`_unread`)."""
+UNCLEAR = "unclear"
+"""The reason of a request whose write got no clear answer (a server error, a timeout, a rate limit, a moved base;
+`_back`), and of its end once its attempts ran out on such an answer (`_exhausted`)."""
+assert frozenset({UNCLEAR, READ_FAILED}) == requests.PASSING_ENDS  # auto-merge counts neither against the head
 BLOCKER = re.compile(r"[a-z][a-z0-9_]{0,39}")
 """The form of one code of `blockers` (migration `20261219171500_merge_request_blockers`)."""
 UNWRITTEN = "writer_unavailable"
@@ -277,14 +283,23 @@ _WAITING_DUE = f"{WAITING} AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s
 """A waiting request (`WAITING`) a pass may take: not one looked at within `RECHECK_SECONDS` (`%(recheck)s`). A look
 whose facts settle nothing yet sets `looked_at` `RECHECK_SECONDS - FACTS_RECHECK_SECONDS` in the past (`_claim`,
 `_wait_unconfirmed`), so the request is due again `FACTS_RECHECK_SECONDS` after that look."""
+_LONGER = (
+    f"CASE WHEN q.reason IN ('{UNCLEAR}', '{READ_FAILED}')"
+    f" THEN interval '{RECHECK_SECONDS} seconds' * (power(2, least(greatest(q.attempts, 1), {MAX_ATTEMPTS}) - 1) - 1)"
+    " ELSE interval '0' END"
+)
+"""How much longer than `RECHECK_SECONDS` a request waits after a write without a clear answer (`UNCLEAR`) or a failed
+read (`READ_FAILED`): the wait doubles with every attempt, so with `MAX_ATTEMPTS` it is 1, 2 and 4 minutes, and a GitHub
+that fails for some minutes does not use up the attempts of a request within seconds."""
 _DUE = (
-    "q.state = 'queued' AND q.person_act IS NULL AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
+    f"q.state = 'queued' AND q.person_act IS NULL AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s - {_LONGER}"
     f" OR (q.cancel_requested AND q.looked_at < q.updated_at AND coalesce(q.reason, '') NOT IN ({_WAITING_REASONS})))"
     " AND (q.enqueued_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f"
     " WHERE f.org_id = q.org_id AND f.frozen))"
 )
 """A queued request a pass may take: not one looked at within `RECHECK_SECONDS` - one waiting in the merge queue, or
-one whose writer could not begin (`UNWRITTEN`) - unless a cancel came after that look (not one waiting for the hub's
+one whose writer could not begin (`UNWRITTEN`) -, nor one within its longer wait after a write without a clear answer or
+a failed read (`_LONGER`), unless a cancel came after that look (not one waiting for the hub's
 facts, which a cancel does not settle: its look would find it due again at once and hold its base's other requests
 back, `_claim`), and none of a frozen organization but those in the merge queue, which the pass takes out of it
 (module docstring, "In the merge queue"); those that wait for the hub's facts (`WAITING`), which no write reaches,
@@ -1189,11 +1204,13 @@ def _cleared(
 
 
 def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
-    """End a request whose attempts ran out `failed` (`attempts_exhausted`); the caller read before that GitHub did not
-    merge it at the pinned head."""
+    """End a request whose attempts ran out `failed`; the caller read before that GitHub did not merge it at the pinned
+    head. The reason is `UNCLEAR` where GitHub gave the last write no clear answer (the claim keeps the reason the
+    request waited with), else `attempts_exhausted`: a merge queue that dropped it, or workers that stopped."""
+    reason = UNCLEAR if row[REASON] == UNCLEAR else "attempts_exhausted"
     with pool.connection() as connection, connection.transaction():
-        ended = _end(connection, row, "failed", "attempts_exhausted", clock())
-    return "attempts_exhausted" if ended else "lost"
+        ended = _end(connection, row, "failed", reason, clock())
+    return reason if ended else "lost"
 
 
 def _wait_in_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
@@ -1363,9 +1380,9 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
     those facts as every request a cancel stopped after an attempt (`_unsettled_end`: `merged` with them, `cancelled`
     after `CONFIRM_SECONDS`), since its earlier write may have merged - before, the cancel ended it `cancelled` at once
     without looking at the facts the hub had (follow-up of #4452, point 2); after `MAX_ATTEMPTS` it ends `failed`
-    (`read_failed`), else it waits `RECHECK_SECONDS`. The cancel is read from the request as it stands now (`_fresh`),
-    not from the claim: one that came while the read ran is honoured as well, never put back with `read_failed` and
-    its mark, where it waited for a writer for ever."""
+    (`read_failed`), else it waits, longer with every attempt (`_LONGER`). The cancel is read from the request as it
+    stands now (`_fresh`), not from the claim: one that came while the read ran is honoured as well, never put back
+    with `read_failed` and its mark, where it waited for a writer for ever."""
     with pool.connection() as connection:
         merged, sha = _merge_known(connection, row)
     if merged and sha is not None:
@@ -1690,8 +1707,10 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
     if fresh[CANCEL]:  # a cancel marked it while it ran, and the write just sent may have merged: it waits for facts
         stopped = _update(connection, fresh, "attempts = least(attempts + 1, 10)", ())
         return _unsettled_end(connection, cast(tuple[Any, ...], stopped), now, MERGE_UNCONFIRMED, told=said(written))
-    _requeue(connection, fresh, "unclear", now, attempt=True, told=said(written))  # e.g. GitHub's moved base
-    return "unclear"
+    # e.g. a server error or GitHub's moved base: due again only after its wait (`_LONGER`), counted from this look
+    looked = cast(tuple[Any, ...], _update(connection, fresh, "looked_at = %s", (now,)))
+    _requeue(connection, looked, UNCLEAR, now, attempt=True, told=said(written))
+    return UNCLEAR
 
 
 def _expire(pool: Pool, clock: Callable[[], datetime]) -> int:

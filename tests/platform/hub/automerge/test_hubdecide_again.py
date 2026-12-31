@@ -33,6 +33,7 @@ from agent_hub.automerge import heads, hubdecide, hubfacts, store, unlinked
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
+from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import handoff, told
 from agent_hub.pulls.queue import DirtyQueue, Key
 from tests.platform.hub.automerge.support import NUMBER, creation
@@ -689,6 +690,54 @@ def test_a_stop_the_hub_takes_reaches_the_session_once_and_orders_nothing(checkp
         assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 1
     assert state_of(checkpoints)[:2] == ("stopped", "stopped")
+
+
+def stopped_by_the_hub(checkpoints: Checkpoints) -> None:
+    """The third refusal of one head stopped the link."""
+    ident = handed(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET refusals = 2 WHERE tag = %s", TAG)
+    end(checkpoints, ident, "refused", "github_refused")
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:2] == ("stopped", "stopped")
+    hubdecide.WAITING.clear()
+
+
+def test_a_new_head_starts_a_link_the_hub_stopped_again(checkpoints: Checkpoints) -> None:
+    """The hub stopped the link for the refusals of one head: the same head stays stopped, also with new facts, and a
+    new finished head is decided anew in the hub's own pass and handed over (red before: it stayed stopped for ever).
+    Each hold of the core's other merge paths sees the link open again as well (`merging.requests.OPEN_LINK`)."""
+    stopped_by_the_hub(checkpoints)
+    finished(checkpoints, facts(facts_key=OTHER_FACTS))
+    assert hub_pass(checkpoints) == 0
+    assert (requests(checkpoints), assignment(checkpoints) is not None) == (1, True)  # assigned for its notice alone
+    assert open_links(checkpoints) == 0
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    assert open_links(checkpoints) == 1
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 1
+    assert requests(checkpoints) == 2
+    assert state_of(checkpoints)[:4] == ("merging", None, True, True)
+    assert refusals_of(checkpoints) == ("merging", 0)
+
+
+def test_a_new_head_never_lifts_a_persons_off(checkpoints: Checkpoints) -> None:
+    """A person's `off` is a setting, no end of the hub: the new head of a stopped link that was set off is neither
+    decided nor handed over."""
+    stopped_by_the_hub(checkpoints)
+    assert setting(checkpoints, "off")[0] == 200
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 1
+
+
+def open_links(checkpoints: Checkpoints) -> int:
+    """The links of the pull request auto-merge would still take (`merging.requests.OPEN_LINK`)."""
+    statement = merge_requests.OPEN_LINK.format(repo="p.repo_id", number="p.number")
+    [(count,)] = checkpoints.outbox.desk.rows(
+        f"SELECT (SELECT count(*) FROM {statement}) FROM hub.core_pull p WHERE p.number = %s", NUMBER
+    )
+    return int(count)
 
 
 def test_a_merge_the_hub_takes_reaches_the_session_once(checkpoints: Checkpoints) -> None:
