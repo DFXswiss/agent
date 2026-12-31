@@ -175,6 +175,37 @@ def test_figures_that_are_too_old_are_no_figures(watch: Watch, tmp_path: Path) -
     assert of(read(reader), VOLUME)[0]["reason"] == rules.FIGURES_OLD
 
 
+def test_every_ended_firing_period_is_kept(watch: Watch, tmp_path: Path) -> None:
+    """E-66: when a rule fired and for how long outlives its next state (`20261231235900_alert_state_history`)."""
+    device = watch.shared.id
+    begin = watch.now()
+
+    def periods() -> list[tuple[Any, ...]]:
+        return watch.desk.rows(
+            "SELECT row_key, old_values ->> 'state', (old_values ->> 'since')::timestamptz,"
+            " (old_values ->> 'evaluated_at')::timestamptz, sel_kind FROM hub.row_history"
+            " WHERE table_name = 'alert_state' ORDER BY changed_at, row_key ->> 'labels'"
+        )
+
+    # the volume is pending for these minutes and never fires, so its end is no period
+    for failures, used in ((3, 0.95), (4, 0.95), (0, 0.4)):
+        assert periods() == []
+        figures(
+            watch,
+            f"{USED} {used}",
+            "# TYPE agent_hub_device_start_failures gauge",
+            f'agent_hub_device_start_failures{{device="{device}"}} {failures}',
+        )
+        evaluate(watch, tmp_path)
+        last = watch.now()
+        watch.hub.clock.advance(60)
+    ended = ("firing", begin, last - timedelta(seconds=60), "hub")
+    # one of the series and one of the rule itself, which carries the worst state of its series
+    assert sorted(periods(), key=str) == sorted(
+        [({"rule": FAILING, "labels": labels}, *ended) for labels in ({}, {"device": device})], key=str
+    )
+
+
 def test_a_pass_that_fails_stores_and_sends_nothing(
     watch: Watch, tmp_path: Path, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:

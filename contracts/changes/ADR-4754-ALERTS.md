@@ -21,3 +21,4 @@ New action `read.platform.alerts` with an empty detail.
 ## Data
 
 Two tables the job `alerts.evaluate` writes: `hub.alert_state` (the state of each rule and of each series that was not in order) and `hub.alert_input` (the past values the rules compare with, removed once no rule reads them).
+When a rule or a series stops firing, a trigger keeps the period in `hub.row_history` (rule, labels, begin, last evaluation it fired in, end).

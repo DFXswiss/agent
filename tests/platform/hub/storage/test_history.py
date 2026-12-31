@@ -129,9 +129,10 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
             assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
     # `hub` only where a table names it: the hub-wide tables (the community, ADR-069; the images of the VMs, ML-05; who
-    # leads the CI controller, ADR-1316 P11a)
+    # leads the CI controller, ADR-1316 P11a; the platform's alert rules, ADR-4754)
     hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
     assert hub_wide == {
+        "alert_state",
         "ci_controller",
         "community_member",
         "community_moderator",
@@ -1110,6 +1111,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert bumped.columns() == {"device_id", "announced_at", "seen_at"}
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
         "dfx_issuer",
+        # ADR-4754: an evaluation that finds an alert still firing (20261231235900_alert_state_history)
+        "alert_state",
         # ADR-1316 P11: the time a device's controller asked or the hub looked, the claim of a pass over a head, and the
         # link of a check (20261230133000_hub_ci_controller)
         "ci_controller",

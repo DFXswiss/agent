@@ -550,6 +550,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_host",
             ),
         ),
+        # every ended firing period of an alert rule or of one series of it (ADR-4754, 20261231235900_alert_state_history):
+        # `since` is its begin, `evaluated_at` the last evaluation it fired in, `changed_at` of the kept row its end; an
+        # evaluation that finds it still firing keeps nothing; hub-wide like the platform's rules; the hub deletes no row
+        "alert_state": (
+            Kept(
+                HUB,
+                ("rule", "labels"),
+                watched=("state", "since", "evaluated_at"),
+                bumped=("evaluated_at",),
+                events="UPDATE",
+                when="OLD.state = 'firing'",
+            ),
+        ),
         # the CI controller of the hub (20261230133000_hub_ci_controller): the time a device's controller last asked,
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
@@ -1401,11 +1414,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
-        ),
-        "alert_state": (
-            "3c",
-            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
-            " devices' samples (ADR-4754)",
         ),
         "alert_input": (
             "3c",

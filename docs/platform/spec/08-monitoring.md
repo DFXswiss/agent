@@ -1525,6 +1525,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `firing`: it has held that long.
 - `no_data`: the hub does not hold the input of the rule, or not a current one; the row names the reason.
 - `ok`: the input is current and the condition does not hold.
+- When a rule or a series stops firing, `hub.row_history` keeps the period with its begin, the last evaluation it fired in and its end (E-66, `02-data-model.md`); the period that still lasts stands in `hub.alert_state`.
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
   A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
 

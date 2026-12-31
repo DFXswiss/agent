@@ -36,7 +36,9 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 6. **One row per rule and one per series that is not in order.**
    The states are written by the job alone and served as stored, in the stored order.
    A rule lists at most 20 series and says when there are more.
-   A series that is in order again keeps its row outside the list (E-66).
+   A series that is in order again keeps its row outside the list.
+   When a rule or a series stops firing, the trigger of `hub.row_history` keeps the period: the rule, the labels, its begin, the last evaluation it fired in and its end (E-66).
+   No page shows these periods yet.
    The kept past values are working values, not a history, and end with their longest window.
 7. **A frame after every evaluation.**
    `platform_alerts` names the times of the evaluation and whether the list changed.
@@ -53,6 +55,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 - A change of a rule in `deploy/monitoring/alerting/` needs the same change in the catalogue and its name in the texts of the page, or the test is red.
 - A rule of a runner gets a state as soon as the hub is told its value; that needs a change of the runner's samples.
 - Both tables are derived: no export carries them, and the job fills them again.
+  The ended firing periods in `hub.row_history` are exported with it.
 
 ## Alternatives considered
 
