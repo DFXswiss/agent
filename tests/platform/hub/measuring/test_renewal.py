@@ -98,7 +98,7 @@ def finish(desk: Desk, now: datetime, number: int | None = 7) -> UUID:
                 changes = [store.Change(one[0], one[1], *measured((one[0], one[1]), now)) for one in entered]
                 assert bool(changes) is enters
                 assert store.finished(connection, placed, reports, now, changes)
-            assert store.settle(connection, now) == 1
+            assert store.settle(connection, now) == [found[0]]
         if number is not None:
             assert store.published(connection, found[0], "a" * 40, number, now, text="a text", again=now + HOUR)
     return UUID(str(found[0]))
@@ -306,6 +306,9 @@ def test_the_night_takes_over_from_a_renewal_without_costing_a_try(
 ) -> None:
     told: list[tuple[UUID, str]] = []
     monkeypatch.setattr(night, "hint", lambda device, kind: told.append((device, kind)))
+    moved: list[tuple[str, UUID]] = []
+    emitted = SimpleNamespace(emit=lambda name, run_id: moved.append((name, run_id)))
+    monkeypatch.setattr(night, "signals", emitted)
     seed.run(AGED, {"at": RUN + 2 * HOUR, "row": ROW})
     before = RED - HOUR
     assert renewed(desk, before) == 1
@@ -326,6 +329,7 @@ def test_the_night_takes_over_from_a_renewal_without_costing_a_try(
         (LATE.date(), "measuring", None, None),
     ]
     assert told == [(DEVICE, "reconcile")]
+    assert moved == [(rules.MOVED, runs(desk)[0][0])]  # an open page reads the run again if it stood still
     ends = "SELECT state, reason, left_devices FROM hub.measuring_job WHERE ended_at IS NOT NULL"
     assert [tuple(one) for one in desk.fleet.rows(ends)] == [("unfinished", rules.NIGHT_BEGAN, [DEVICE])]
     assert (TESTS, ROW) in rows_of(desk)

@@ -30,8 +30,9 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from agent_hub import signals
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import nights, observed, plan, settings, store
+from agent_hub.measuring import nights, observed, plan, rules, settings, store
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -59,10 +60,16 @@ def over(now: datetime) -> date:
 
 
 def _start(
-    connection: store.Connection, org_id: UUID, repo_id: UUID, day: date, now: datetime, *, freed: list[UUID]
+    connection: store.Connection,
+    org_id: UUID,
+    repo_id: UUID,
+    day: date,
+    now: datetime,
+    *,
+    freed: dict[UUID, list[UUID]],
 ) -> tuple[bool, str | None]:
     """Start and plan the night's run of a repository: whether it began, and why it cannot start yet; no reason either
-    when the night had its run. `freed` takes the devices that hold a VM of a run it took over from."""
+    when the night had its run. `freed` takes the run it took over from with the devices that hold a VM of it."""
     repo = next((repo for repo in plan.repositories(connection, org_id) if repo.id == repo_id), None)
     had = connection.execute("SELECT 1 FROM hub.measuring_run WHERE repo_id = %s AND night = %s", (repo_id, day))
     if repo is None or had.fetchone() is not None:
@@ -72,7 +79,7 @@ def _start(
         devices = store.overtaken(connection, repo_id, repo.running, now)
         if devices is not None:
             LOG.info("measuring: the night of repository %s takes over from run %s", repo_id, repo.running)
-            freed.extend(devices)
+            freed[repo.running] = devices
             repo = replace(repo, running=None)
     if repo.running is not None:
         reason: str | None = nights.RUN_UNDER_WAY
@@ -103,13 +110,15 @@ def _starts(
     waits: list[tuple[UUID, str]] = []
     for org_id, repo_id in measured:
         reason: str | None
-        freed: list[UUID] = []
+        freed: dict[UUID, list[UUID]] = {}
         try:
             with transaction(context.pool) as connection:
                 begun, reason = _start(connection, org_id, repo_id, day, now, freed=freed)
             count += begun
-            for device in freed:
-                hint(device, "reconcile")
+            for run, devices in freed.items():
+                for device in devices:
+                    hint(device, "reconcile")
+                signals.emit(rules.MOVED, run_id=run)
         except Exception:  # the other repositories have their night all the same
             LOG.exception("measuring: the night's run of repository %s did not start", repo_id)
             reason = nights.START_FAILED
