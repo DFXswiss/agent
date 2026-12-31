@@ -100,13 +100,14 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   or the mirror in its place, shows (`_agrees`). Where they disagree nothing counts better than the worst of them and
   the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
   is built again at the waits of `told.AGAIN_S`. A definition GitHub does not find at the tip counts as none only once
-  it said so twice, `DEFINITION_SETTLES_S` apart (`AppRead._defines`, #4601). The controller may report the aggregate as a check run of the
-  platform's App instead of a status, or as both (ADR-871 section 10): its newest check run of that name counts under
-  the same rules, with the digest in its `external_id`, and where both stand `_deciding` says which one counts. Of the
-  check of the migrations a green status counts beside an unfinished check run only where it is clearly the newer one
-  (`_migration_statuses`). The statuses and the App's own check runs of the checks the base's definition names `heavy`,
-  or named so at GitHub's `base.sha` and has removed since, are left out, also for GitHub's word `unstable`: no heavy
-  check runs in the CI, so what stands there is a leftover (`_heavy`, ADR-4552).
+  it said so twice, `DEFINITION_SETTLES_S` apart (`AppRead._defines`, #4601). The controller may report
+  the aggregate as a check run of the platform's App instead of a status, or as both (ADR-871 section 10): its newest
+  check run of that name counts under the same rules, with the digest in its `external_id`, and where both stand
+  `_deciding` says which one counts. Of the check of the migrations a green status counts beside an unfinished check
+  run only where it is clearly the newer one (`_migration_statuses`). The statuses and the App's own check
+  runs of the checks the base's definition names `heavy`, or named so at GitHub's `base.sha` and has removed since, are
+  left out, also for GitHub's word `unstable`: no heavy check runs in the CI, so what stands there is a leftover
+  (`_heavy`, ADR-4552).
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
