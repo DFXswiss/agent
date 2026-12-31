@@ -934,29 +934,38 @@ class Looks:
     the first look of each kind reads them all with one statement per kind (`NEWEST`, `SHOWN`, `COUNTS`,
     `READIED_BEFORE`, `REVERT_RECORDED`) instead of up to four per link. A look the report did not register, or whose
     pull request the report wrote an intent of since (`forget`), is read on its own; `revert`'s record is never made
-    ahead of its link's own look."""
+    ahead of its link's own look. The drafts no link marks readied are `drafts`: the first look at the attempts of one
+    reads those of all of them, and the heads whose tries are used up are read by the next `failed` together."""
 
     heads: list[Head] = field(default_factory=list)
     marks: list[Mark] = field(default_factory=list)
+    drafts: list[Head] = field(default_factory=list)
     _failed: dict[Head, str | None] | None = None
     _counts: dict[Head, int] = field(default_factory=dict)
     _reverts: dict[Mark, str | None] | None = None
+    _spent: list[Head] = field(default_factory=list)
 
     def failed(self, connection: Connection, head: Head, now: datetime) -> str | None:
-        """`failed` of `head`; the first call reads every registered head, and the attempts of those that failed."""
+        """`failed` of `head`; the first call reads every registered head, and the attempts of those that failed. One
+        that reads the head of a draft reads every one with its tries used up (`_spent`)."""
         if self._failed is None:
-            self._failed = failed_many(connection, [*self.heads, head], now)
+            self._failed = failed_many(connection, [*self.heads, *self._spent, head], now)
             ended = [found for found, why in self._failed.items() if why not in (None, ORPHANED)]
-            if ended:
-                self._counts.update(attempts_many(connection, ended))
+            unknown = [found for found in ended if found not in self._counts]
+            if unknown:
+                self._counts.update(attempts_many(connection, unknown))
         if head not in self._failed:
-            self._failed.update(failed_many(connection, [head], now))
+            left = [found for found in self._spent if found not in self._failed]
+            self._failed.update(failed_many(connection, [*left, head], now))
         return self._failed[head]
 
     def attempts(self, connection: Connection, head: Head) -> int:
-        """`attempts` of `head`, read with the report's failed heads (`failed`) or on its own."""
+        """`attempts` of `head`, read with the report's failed heads (`failed`), with its drafts or on its own."""
         if head not in self._counts:
-            self._counts.update(attempts_many(connection, [head]))
+            left = [draft for draft in self.drafts if draft not in self._counts]
+            found = attempts_many(connection, [head, *left])
+            self._counts.update(found)
+            self._spent.extend(each for each, count in found.items() if count >= MAX_ATTEMPTS)
         return self._counts[head]
 
     def revert(self, connection: Connection, mark: Mark, now: datetime) -> str:
