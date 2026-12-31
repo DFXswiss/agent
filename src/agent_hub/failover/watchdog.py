@@ -355,6 +355,7 @@ def judged(
     device_id: UUID,
     state: str,
     since: datetime,
+    *,
     now: datetime,
     lags: dict[UUID, timedelta] | None = None,
 ) -> Judged:
@@ -385,7 +386,7 @@ def _evidence(
     if row is None or row[0] is None:
         return None
     device, state, since = cast(UUID, row[0]), cast(str, row[1]), cast(datetime, row[2])
-    return (device, state, since), judged(connection, session_id, device, state, since, now)
+    return (device, state, since), judged(connection, session_id, device, state, since, now=now)
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
@@ -630,7 +631,7 @@ def run(context: Any) -> int:
             # before any lock: a session its device names at work or that requested an operation works, and a device
             # whose reports run behind is judged only as far as they reach
             with transaction(context.pool) as connection:
-                judgment = judged(connection, session_id, device_id, state, since, now, lags)
+                judgment = judged(connection, session_id, device_id, state, since, now=now, lags=lags)
             waited = waits.get(session_id)
             if judgment.works:
                 due = False
