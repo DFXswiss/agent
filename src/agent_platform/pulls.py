@@ -207,11 +207,16 @@ AUTO_MERGE_NEXT = {
     "not_mergeable": "the task resolves the conflict with the base, if GitHub reports one",
     "changes_requested": "the task makes the requested changes",
     "pr_text": "the task corrects the title or the text",
+    "merge_method": (
+        "a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again"
+    ),
     "heavy_rows": "the task enters the results of the heavy test runs",
     "summary_missing": "the task adds the summary to the text",
     "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
     "ready_stopped": "a person marks it ready",
-    "ready_unread": "the hub reads the draft hold and the approval rules again, or a person marks it ready",
+    "ready_unread": (
+        "the hub reads the draft hold, the approval rules and the heavy test runs again, or a person marks it ready"
+    ),
     "refused": "the hub tries again when the pull request changes",
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }
