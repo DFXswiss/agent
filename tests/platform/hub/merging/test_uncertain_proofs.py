@@ -1043,11 +1043,12 @@ def _until(release: Release, text: Any) -> Any:
     return until
 
 
-def _held_until_the_exact_expiry(release: Release, valid: str, asking: Any, write: str, record: str) -> None:
-    """The write `write` of the open text `asking` (valid longer than `valid`) to the merge request `record`: the trigger
-    `release_request_one_rollout` refuses it one microsecond before the text `valid` expires and passes it at exactly
-    that instant, since a text is valid while `not_after` lies after the write (`not_after > updated_at`); a bound taken
-    as `>=` would refuse it still (follow-up of #4614 and #4730, point 4)."""
+def _held_until_the_exact_expiry(release: Release, valid: Any, asking: Any, write: str, record: str) -> None:
+    """The write `write` of the open text `asking` (valid longer than `valid`) to the merge request `record`: the
+    trigger `release_request_one_rollout` refuses it one microsecond before the text `valid` expires and passes it at
+    exactly that instant, since a text is valid while `not_after` lies after the write (`not_after > updated_at`); a
+    bound taken as `>=` would refuse it still (follow-up of #4614 and #4730, point 4)."""
+    assert valid is not None
     until = _until(release, valid)
     assert _until(release, asking) > until  # the asking text itself is still valid at that instant
     with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
