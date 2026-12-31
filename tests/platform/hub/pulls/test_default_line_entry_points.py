@@ -482,6 +482,53 @@ def test_point_5_github_takes_no_commit_as_head_ref_while_the_tip_moves_before_e
     assert scene.github.rest[-4] == f"/repos/{NAME}/compare/{line[-1]}...{line[-2]}", "the kept tip is asked first"
 
 
+def test_review_2_of_4558_rest_only_reads_of_a_moving_tip_answer_three_bases_each(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Review 2 of #4558 (ADR-695, the progress of REST-only reads): where GitHub takes no commit as `headRef` and the
+    default branch moves before every read, the kept tip takes one of the `heads.REST_MAX` compares of a read, so a
+    read answers `heads.REST_MAX - 1` bases, not `heads.REST_MAX`; every base gets its answer all the same, within the
+    bound the ADR states, and keeps it while the tip moves on."""
+    ASKED.clear()
+    bases = [format(0xBA5E0000 + number, "040x") for number in range(12)]
+    scene = Scene(writer, pool, key, github(B, A, *bases))
+    scene.github.repos[NAME].commit_heads = False
+    repo = scene.repo().id
+    with writer.transaction():
+        for number, base in enumerate(bases):  # the oldest push first, as `heads.pushed` keeps a base
+            writer.execute(
+                "INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at)"
+                " SELECT org_id, id, %s, %s FROM hub.core_repo WHERE id = %s",
+                (base, scene.clock() - timedelta(seconds=600 - number), repo),
+            )
+
+    def proved(round_: int) -> list[int]:
+        """The numbers of the bases a proof measured against counts now."""
+        owned = (format(0xD100000 + round_ * 100 + number, "040x") for number in range(12))
+        pairs = enumerate(zip(bases, owned, strict=True))
+        return [number for number, (base, head) in pairs if proof(scene, base, head)]
+
+    per_read = heads.REST_MAX - 1
+    line = [A, B]
+    reads, before = 0, 0
+    while (found := proved(reads)) != list(range(12)):
+        assert reads < -(-12 // per_read) + 3, f"after {reads} reads of a moving tip only {found} were answered"
+        if reads >= 3:  # the reads before named the default branch, kept its tip and switched to REST
+            gained = len(found) - before
+            assert gained >= min(per_read, 12 - before), f"read {reads}: {gained} answered"
+        before = len(found)
+        line.append(format(0x7100 + reads, "040x"))
+        at(scene, line[-1], *bases, *line[:-1])
+        scene.github.rest.clear()
+        read(scene)
+        reads += 1
+        assert len(scene.github.rest) <= heads.REST_MAX, "more REST compares than the bound of a read"
+        if scene.reader.compare_rest and reads >= 2:
+            assert scene.github.rest[0] == f"/repos/{NAME}/compare/{line[-1]}...{line[-2]}", "the kept tip first"
+            asked = [path for path in scene.github.rest[1:] if path.rsplit("...", 1)[1] in bases]
+            assert len(asked) <= per_read, "a read of a moving tip asked as many bases as one of a tip that stays"
+
+
 def test_review_2_point_1_a_rate_limit_of_the_rest_compare_keeps_what_the_page_proved(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
