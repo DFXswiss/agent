@@ -337,7 +337,8 @@ def test_a_frame_that_fails_after_its_socket_ended_leaves_no_time_to_the_next_on
 
 
 @pytest.mark.parametrize(
-    ("kind", "phase", "older"), [("closed", "result", True), ("closed", "calls", False), ("relay", "calls", False)]
+    ("kind", "phase", "older"),
+    [("closed", "result", True), ("closed", "workspace", True), ("closed", "calls", False), ("relay", "calls", False)],
 )
 def test_only_a_word_about_a_relayed_stream_counts_the_refusals_anew(kind: str, phase: str, older: bool) -> None:
     async def body(hub: Hub) -> None:
@@ -350,6 +351,8 @@ def test_only_a_word_about_a_relayed_stream_counts_the_refusals_anew(kind: str, 
 
         async with hub.pair("calls"):
             refused()
+            # an open stream on the device sockets; `result` has no open end at all
+            channel.ends[PLACEMENT, "workspace", "source"] = stream.End(channel, PLACEMENT, "workspace", "source")
             channel.deliver({"type": f"run.{kind}", "placement": PLACEMENT, "phase": phase, "role": "source"})
             refused()
             assert channel._older_hub is older

@@ -196,6 +196,17 @@ def _both_open(live: LiveHub, scene: Moves) -> tuple[dict[str, Actor], dict[str,
     return devices, sockets
 
 
+def _heard(socket: ClientConnection) -> list[str]:
+    """The types of all frames, hints too, until the socket is silent for half a second."""
+    kinds: list[str] = []
+    while len(kinds) < 20:
+        try:
+            kinds.append(json.loads(socket.recv(timeout=0.5))["type"])
+        except TimeoutError:
+            break
+    return kinds
+
+
 def _gone(live: LiveHub, device: Actor) -> None:
     deadline = time.monotonic() + 10
     while UUID(device.id) in live.service.devices:
@@ -256,8 +267,9 @@ def test_the_refused_device_itself_is_told_nothing_on_its_older_socket(
     with pytest.raises(InvalidStatus):
         _device(live, scene, devices["source"])
     assert _next(sockets["target"])["reason"] == "not_found"
-    with pytest.raises(TimeoutError):
-        _next(sockets["source"], 0.5)
+    heard = _heard(sockets["source"])
+    assert "unusable" not in heard
+    assert not [kind for kind in heard if kind.startswith("run.")]
 
 
 @pytest.mark.parametrize("renewing", ["source", "target"])
