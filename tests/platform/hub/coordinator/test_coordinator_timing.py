@@ -30,7 +30,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import carry, enrol, machine, store, texts
+from agent_hub.coordinator import carry, enrol, failing, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.modes import catalog
@@ -431,7 +431,8 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
 
     def opened() -> None:
         with transaction(pool) as connection:
-            assert len(store.others(connection, task_id, None, now, newest)) == OPEN - 1
+            reads = store.others(connection, task_id, None, now, store.key_of(REPO, newest.number))
+            assert len([read() for read in reads.values()]) == OPEN - 1
 
     def reason() -> None:
         with transaction(pool) as connection:
@@ -449,10 +450,16 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     def kept() -> None:
         return None
 
+    def broken() -> None:
+        # the state of one of them cannot be read: every one is decided again in a savepoint of its own (`failing`)
+        value = {store.OTHERS: {store.key_of(REPO, 42): {"step": "checks", "repo": REPO, "number": 42}}}
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(value), task)
+
     _timed(
         (
             ("others (_OPEN)", opened, kept),
             ("start_reason_of (one pull request)", reason, kept),
+            (f"step ({OPEN} open pull requests, one that fails, written)", decision, broken),
             (f"step ({OPEN} open pull requests, written)", decision, cleared),
         )
     )
@@ -677,7 +684,10 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
 
     def recorded() -> None:
         with transaction(pool) as connection:
-            store._closing_records(connection, task_id, decided(head), switches, now)
+            failures = failing.Failures.of(connection, task_id, None, now)
+            name = store.key_of(REPO, NUMBER)
+            jobs = decided(head)
+            assert store._closing_records(connection, task_id, jobs, switches, now, name=name, failures=failures) == jobs
 
     def new_head() -> None:
         nonlocal head

@@ -23,6 +23,7 @@ Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session
 Amended on 2026-12-27 by [ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md): the step `done` reads what holds the finished pull request, orders a job for what a session can remove, names a person's step `person_merge` and gives the hub one hour for its own.
 Amended on 2026-12-27 by [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md): while the hub leads, a hand-back ends once the hub can lead the pull request and is ordered again until then, and the wait for a person holds only Ready and the merge.
 Amended by the addendum of 2026-12-28 ("Whether the hub leads is a setting of the workgroup"): whether the hub leads is a setting of each workgroup, off by default, in place of the switch `hub_leads_pulls`.
+Amended by the addendum of 2026-12-31 ("One failing pull request stops no other"): each pull request of a task is decided in a savepoint of its own, and a decision that keeps failing is shown and audited.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -772,6 +773,34 @@ This amends the addendum "The hub leads every pull request": what it says for th
 - Rejected:
   - a setting of the organization: the owner ordered the workgroup, and a workgroup can be led while the others of its organization are not;
   - the feature switch beside the setting: two places would decide the same thing, and switching needed a pull request.
+
+## Addendum 2026-12-31: One failing pull request stops no other
+
+- Before, one transaction decided every pull request of a task, so one that raised rolled all of them back in every pass, with only a line in the log.
+  A kept state the machine cannot read or a statement that ran into its time limit was enough.
+- **Isolation.**
+  The mode's row is still held once per decision, and the state is written once.
+  Within it every part that belongs to one pull request runs in a savepoint (`agent_hub.coordinator.failing.Failures.each`): its facts and its decision, its closing record, the start of a session for its job and the end of a kept one.
+  All of them share one savepoint first, so a pass without a failure costs two statements more however many pull requests the task has; only where one raises does each run again in its own.
+- **What a failing one keeps.**
+  It keeps its state exactly as it is stored, also one the machine cannot read, and gets no new job; the others go on.
+  A job whose start of a session fails stays ordered, and the next pass tries the start again.
+  A closing job whose record cannot be written is not kept, because the job names the record.
+- **Counting and showing.**
+  The driver state keeps under `failed` the failures in a row per pull request, with the class of the error and since when, never the error's text, which may hold data.
+  From the third on, the next step of the pull request is `step_failed` with that class, and one audit row `task.mode_driver` with that reason is written.
+  The count stops at three, so a failure that stays writes nothing more, and the first decision that works removes the entry.
+- **The whole decision.**
+  A failure of what all pull requests of the task share is rolled back, counted in a transaction of its own (`store.failed`) and shown on every pull request the hub leads for the task.
+- **Other readers of the states.**
+  The list of the jobs, the report of a delivery, the next steps of the open pull requests, the carry-over and the scope of a review leave out a state they cannot read and go on with the others.
+- **Limits.**
+  Several statements of one pass that each run into their time limit add up; no limit of the whole pass is set, because the pass of the next task starts after it in any case.
+- The contract change is in contracts/changes/ADR-1417.md.
+- No feature switch: it holds with the deployment of the hub.
+- Rejected:
+  - a transaction per pull request: the state of all of them is one row, so the others would wait for its lock, and one session gets the jobs of one pass together;
+  - a savepoint per pull request in every pass: two statements more for each pull request, also when nothing fails.
 
 ## Later
 
