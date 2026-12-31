@@ -377,8 +377,8 @@ class Channel:
         """Send a frame about a relayed stream, unless the hub does not know the relay any more (`detach`)."""
         if self._older_hub:
             raise StreamBroken("relay_unknown")
+        self._told = time.monotonic()  # before the frame: the hub may refuse it before the sending returns
         await self.emit(frame)
-        self._told = time.monotonic()
 
     async def report(self, frame: dict[str, Any]) -> None:
         """Tell the hub how a relayed stream ended; what cannot be sent now waits for the next device socket."""
