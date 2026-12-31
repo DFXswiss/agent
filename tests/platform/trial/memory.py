@@ -27,6 +27,7 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
+from threading import local as thread_state
 from types import FunctionType, MappingProxyType, ModuleType
 from typing import Any
 
@@ -43,7 +44,7 @@ EXCEPT: Mapping[str, str] = {
     "agent_hub.subscriptions.shared._STAMPS": _COUNTER,
 }
 """The modules and names a restart leaves as they are, each with its reason."""
-LOST = (queue.SimpleQueue, queue.Queue, threading.local, threading.Thread, itertools.count)
+LOST = (queue.SimpleQueue, queue.Queue, thread_state, threading.Thread, itertools.count)
 """Holders `Memory` cannot put back (`unheld`)."""
 SETTLES = 30.0
 """The real seconds the threads of the modules have to end their work before a restart; a longer one fails it."""

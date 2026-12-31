@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from threading import local as thread_state
 from typing import Any
 
 from agent_hub.audit import chain
@@ -25,7 +26,7 @@ class AuditLock:
 
     def __init__(self, inner: Callable[..., None]) -> None:
         self._inner = inner
-        self._held = threading.local()
+        self._held = thread_state()
         self._lock = threading.Lock()
         self.seconds: dict[str, list[float]] = {}
 
