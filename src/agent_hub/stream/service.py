@@ -96,7 +96,7 @@ from agent_hub.stream.sse import (
     readable_scopes,
     watchable,
 )
-from agent_hub.stream.ws import HEARTBEAT, HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
+from agent_hub.stream.ws import BEATS, HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
 from agent_hub.vnc.relay import TUNNELS
 from agent_hub.workplace import stream as workstream
 
@@ -944,11 +944,10 @@ class StreamService:
             await self._rows.room()
 
         def failed(error: BaseException) -> None:
-            if isinstance(error, (ValueError, TypeError)):  # a frame that breaks the form, as in `receive_loop`
-                socket.close(POLICY)
-                return
-            LOG.error("device socket %s failed", socket.device_id, exc_info=error)
-            socket.close(INTERNAL)
+            broken_form = isinstance(error, (ValueError, TypeError))  # of a frame, as in `receive_loop`
+            if not broken_form:
+                LOG.error("device socket %s failed", socket.device_id, exc_info=error)
+            socket.close(POLICY if broken_form else INTERNAL)
 
         backlog = Backlog(failed)
         sender = asyncio.create_task(socket.send_loop())
@@ -959,7 +958,7 @@ class StreamService:
             # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
             # meanwhile would stay on a socket that sends nothing more
             socket.close(INTERNAL)
-            backlog.cancel(HEARTBEAT)  # they would hold up the word that the device is offline
+            backlog.cancel(BEATS)  # they would hold up the word that the device is offline
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if backlog.broken in done or (receiver in done and receiver.exception() is None):
             with contextlib.suppress(Exception):

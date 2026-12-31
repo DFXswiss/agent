@@ -210,8 +210,7 @@ _DEVICE = (
 def usable(connection: Connection, device_ids: Iterable[UUID]) -> set[UUID]:
     """The devices among `device_ids` that may be used now, by the rule their next heartbeat is judged by."""
     rows = connection.execute(
-        "SELECT d.id FROM hub.device d JOIN hub.principal p ON p.id = d.id"
-        f" WHERE d.id = ANY(%s::uuid[]) AND {_USABLE}",
+        f"SELECT d.id FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = ANY(%s::uuid[]) AND {_USABLE}",
         (sorted({str(item) for item in device_ids}),),
     ).fetchall()
     return {UUID(str(row[0])) for row in rows}

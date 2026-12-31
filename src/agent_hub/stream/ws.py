@@ -49,7 +49,7 @@ from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
 from agent_hub.stream.backlog import Backlog
 
 LOG = logging.getLogger("agent_hub.stream")
-HEARTBEAT = "heartbeat"
+BEATS = "heartbeat"
 """The key of a socket's heartbeats in its backlog."""
 HINT_BUFFER = 256
 MAX_FRAME_BYTES = 64 * 1024
@@ -224,7 +224,7 @@ class DeviceSocket:
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
     run_relay: bool = False
     """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
-    clock: Callable[[], datetime] = partial(datetime.now, UTC)
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     """The hub's clock, which gives each heartbeat the time it arrived at."""
     _hints: deque[str] = field(default_factory=deque)
     _refusals: deque[str] = field(default_factory=deque)
@@ -339,4 +339,4 @@ class DeviceSocket:
             if backlog is None:
                 await beat()
             else:
-                await backlog.add(HEARTBEAT, beat)
+                await backlog.add(BEATS, beat)
