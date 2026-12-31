@@ -42,9 +42,11 @@ export interface Measured {
   readonly alias: string | null;
 }
 
-/** A run under way that stands still: since when nothing moved it, and why as far as the hub knew. */
+/** A run under way that stands still: since when nothing moved it, when the hub noticed, and why as far as it knew then.
+ *  The hub reads the reason that one time, so it says nothing about a later moment. */
 export interface Standstill {
   readonly since: string;
+  readonly at: string;
   readonly reason: string;
 }
 
@@ -142,7 +144,7 @@ function measured(found: Json): Measured {
 
 function standstill(value: unknown): Standstill {
   const found = record(value);
-  return { since: str(found.since), reason: str(found.reason) };
+  return { since: str(found.since), at: str(found.at), reason: str(found.reason) };
 }
 
 function run(value: unknown): Run {

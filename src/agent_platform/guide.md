@@ -1592,7 +1592,7 @@ First an org admin names the task its VMs belong to and are billed to, and the s
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
-agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `reason`) for one that makes no progress, and what can be measured
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request

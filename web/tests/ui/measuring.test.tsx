@@ -124,7 +124,7 @@ describe('the page of the measuring runs', () => {
     expect(screen.queryByRole('link', { name: 'Show all measuring runs' })).toBeNull();
   });
 
-  it('says since when and why a run stands still', async () => {
+  it('says since when a run stands still, when the hub noticed, and why as of that time', async () => {
     const under = { state: 'measuring', number: null, ended_at: null };
     const stands = (reason: string) => ({
       stands: { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason },
@@ -139,8 +139,15 @@ describe('the page of the measuring runs', () => {
     );
     const [still, odd, moving] = await screen.findAllByTestId('measuring.run');
     const said = within(still!).getByTestId('measuring.run.stands');
-    expect(said).toHaveTextContent(/^No progress since .+\. Devices are online, but the hub placed no VM on them\.$/);
+    expect(said).toHaveTextContent(
+      /^No progress since .+\. Noticed .+: Devices were online, but the hub had placed no VM on them\.$/,
+    );
     expect(said).toHaveAttribute('data-code', 'not_placed');
+    // the hub read the reason once: the time it noticed stands beside it, not only since when nothing moved
+    expect(within(said).getByTestId('measuring.run.stands.at').querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-31T03:15:00.000Z',
+    );
     expect(still).toHaveTextContent('384 waiting');
     expect(within(still!).queryByRole('button', { name: 'Show the code' })).toBeNull();
     // a reason of a later hub: its code on demand
@@ -155,7 +162,7 @@ describe('the page of the measuring runs', () => {
     const stands = { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason: 'vm_silent' };
     const { t, answer, reads } = await open(runPage([runRow(RUN, { ...under, stands })]));
     expect(await screen.findByTestId('measuring.run.stands')).toHaveTextContent(
-      'A VM started and has reported nothing since.',
+      'A VM had started and reported nothing since.',
     );
     const before = reads.length;
     act(() => frames.pulls(t.store, { org_id: t.org })); // a change of a pull request

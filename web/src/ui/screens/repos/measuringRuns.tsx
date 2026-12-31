@@ -115,7 +115,7 @@ function Reason({ code }: { readonly code: string }) {
   );
 }
 
-/** Since when nothing moved a run under way, and why, in a sentence. */
+/** Since when nothing moved a run under way, when the hub noticed, and why as of that time, in a sentence. */
 function Stands({ stands }: { readonly stands: Standstill }) {
   const { t } = useI18n();
   const known = STANDS_REASONS.has(stands.reason);
@@ -124,6 +124,8 @@ function Stands({ stands }: { readonly stands: Standstill }) {
       <p data-testid="measuring.run.stands" data-code={stands.reason}>
         {t('measuring.stands.since')} <TimeLabel at={Date.parse(stands.since)} />
         {'. '}
+        {t('measuring.stands.at')} <TimeLabel at={Date.parse(stands.at)} testId="measuring.run.stands.at" />
+        {': '}
         {t(`measuring.stands.reason.${known ? stands.reason : 'other'}`)}
       </p>
       {!known && <Code code={stands.reason} />}

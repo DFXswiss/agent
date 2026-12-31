@@ -3968,7 +3968,8 @@ It reads `GET /v1/orgs/{org}/measuring-runs` and again on the frame `pulls` with
 It also reads it every 20 s while it is visible, since the hub sends no frame for the other changes of a run (a defect against [E-105](../KONZEPT.md#e-105)).
 The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
-A run that stands still also says since when nothing moved it and why, in the tone of a warning (`stands`, ADR-2852 point 20).
+A run that stands still also says since when nothing moved it, when the hub noticed, and why, in the tone of a warning (`stands`, ADR-2852 point 20).
+The hub reads the reason that one time, so its sentence is in the past tense and stands behind that time.
 A reason without a sentence of its own says so and shows its code on demand.
 The line of the setting shows the task, the share of memory that stays free and how many VMs with how many cores run at the same time, on one device and in all; an admin changes them in its dialog, which offers the defaults first and refuses a number outside its range.
 The dialog sends the task and only the numbers the admin changed since it opened, so a number somebody else changed meanwhile stays; the page then shows the setting the hub answers.
