@@ -17,7 +17,8 @@ The hub's process runs on two cores and the database on two others, as productio
 
 A phase is `<operations a minute>[-profile]`: production accepted 65 a minute on 2026-12-31 from 10:10 to 10:25 UTC.
 `-profile` samples the holder of the interpreter lock (`py-spy --gil`). `--before` runs the hub with the parts of a push
-as they were before the repair (`pair_as_before`). Usage, in the root of a checkout as root, in a fresh Ubuntu VM:
+as they were before the repair (`pair_as_before`); `--database-cores` shows what more processors of the database give.
+Usage, in the root of a checkout as root, in a fresh Ubuntu VM:
 
     bash docs/platform/measurements/operations-backlog/run.sh --title before --before --phases 65 130 65-profile
     bash docs/platform/measurements/operations-backlog/run.sh --title after --phases 65 130 65-profile
@@ -436,14 +437,14 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
     return lock
 
 
-def pin_database(database: Any) -> None:
-    """The database on two cores of its own: its first process, before the hub connects, so every later one inherits."""
+def pin_database(database: Any, cores: set[int]) -> None:
+    """The database on cores of its own: its first process, before the hub connects, so every later one inherits."""
     import psycopg
 
     with psycopg.connect(**database.admin_params, autocommit=True) as connection:
         folder = connection.execute("SHOW data_directory").fetchone()[0]  # type: ignore[index]
     pid = int((Path(folder) / "postmaster.pid").read_text(encoding="utf-8").splitlines()[0])
-    os.sched_setaffinity(pid, DATABASE_CORES)
+    os.sched_setaffinity(pid, cores)
 
 
 def main() -> int:
@@ -451,6 +452,7 @@ def main() -> int:
     parser.add_argument("--serve", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--title", default="hub")
     parser.add_argument("--before", action="store_true", help="the parts of a push as before the repair")
+    parser.add_argument("--database-cores", type=int, default=len(DATABASE_CORES), help="the cores of the database")
     parser.add_argument("--seconds", type=float, default=SECONDS)
     parser.add_argument("--phases", nargs="+", default=["65", "130", "65-profile"])
     options = parser.parse_args()
@@ -464,7 +466,8 @@ def main() -> int:
         folder = Path(directory)
         devices, org = build(database, each, int(options.seconds / OTHER_EVERY_S + 2) * len(rates))
         load.present(database)
-        pin_database(database)
+        cores = set(range(min(DATABASE_CORES), min(DATABASE_CORES) + options.database_cores))
+        pin_database(database, cores)
         environ, log = folder / "environ.json", folder / "hub.log"
         named = {"AGENT_HUB_PORT": base.PORT, "AGENT_HUB_CORE_REPOS_ORG": org, "AGENT_HUB_SLOW_REQUEST_MS": "500"}
         environ.write_text(json.dumps(hub_environ(database, **named)), encoding="utf-8")
@@ -474,7 +477,7 @@ def main() -> int:
         assert hub.stdin is not None
         try:
             base.wait_for(base.healthy, hub, "the hub did not start", log)
-            os.sched_setaffinity(0, set(range(os.cpu_count() or 8)) - HUB_CORES - DATABASE_CORES)
+            os.sched_setaffinity(0, set(range(os.cpu_count() or 8)) - HUB_CORES - cores)
             for number, (phase, rate) in enumerate(zip(options.phases, rates, strict=True), 1):
                 result, folded = folder / f"{number}.json", folder / f"{number}.folded"
                 hub.stdin.write((json.dumps({"result": str(result), "switch_ms": 0.0, "other": 0}) + "\n").encode())
