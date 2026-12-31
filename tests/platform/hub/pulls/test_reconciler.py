@@ -438,6 +438,30 @@ def test_a_dropped_reconciliation_is_repeated_at_once_and_only_once(
     assert second() == 3 + drops
 
 
+def test_a_dropped_page_an_event_asked_for_is_not_repeated(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's reader reads a repository for an event, and the job's reconciliation, which began later, writes it."""
+    scene, job, repo = two.scene, two.job, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    answers = scene.reader._answers
+
+    async def overtaken(*args: Any, **kwargs: Any) -> Any:
+        found = await answers(*args, **kwargs)
+        scene.clock.advance(1)
+        await asyncio.to_thread(job.loop.run_until_complete, job.reconcile(scene.context, repo))
+        return found
+
+    monkeypatch.setattr(scene.reader, "_answers", overtaken)
+    scene.queue.enqueue(Key.repo(repo.id), "issues")
+    count = len(scene.github.queries)
+    scene.run()
+    marked = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)
+    assert marked == (scene.clock(),)
+    scene.run(1)
+    assert scene.operations()[count:] == ["reconcile", "reconcile"]
+    assert (scene.reader.due, scene.reader.repeated) == ({}, set())
+
+
 class Ticking:
     """The clock of the running hub: two looks at it never give the same time."""
 
