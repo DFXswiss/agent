@@ -170,9 +170,7 @@
     },
     "agent_runner.ci.controller": {
       "ARCHIVE_KEEP_S": "bound",
-      "BEGAN_SLACK_S": "transport",
       "BYPASS_KEEP_S": "transport",
-      "CLOCK_BEHIND_S": "transport",
       "Controller._ask_retry": "transport",
       "LEFT_KEEP_S": "transport",
       "RUNNER_ANSWER_S": "transport",
