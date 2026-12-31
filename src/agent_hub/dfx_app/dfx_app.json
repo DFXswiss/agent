@@ -77,6 +77,13 @@
         "checks": "write"
       }
     },
+    "ci.checks": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "checks": "write"
+      }
+    },
     "status.release": {
       "role": "coordinator",
       "permissions": {

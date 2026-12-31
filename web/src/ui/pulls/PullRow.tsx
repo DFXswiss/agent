@@ -17,7 +17,7 @@
 // (`Person.tsx`), the hub's reader of the repository when it is not
 // `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App - the row is its last read,
 // REVIEW.md E-88), the migration check in one sentence (HOT-54, ADR-386:
-// the commit status `agent/migrations` of the head from the hub's row - "Not mergeable" while it fails, else passed or
+// the check `agent/migrations` of the head from the hub's row - "Not mergeable" while it fails, else passed or
 // running), the task's newest review verdict with its head (marked when the head has moved on since), the auto-merge
 // line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict auto-fix state as the hub decided it
 // (ADR-1088, `AutoFix.tsx`).
@@ -125,7 +125,7 @@ function useFailure(): (code: string) => string {
   return (code) => (HUB_CODES.includes(code) ? t(`pulls.hub.${code}`) : reason(code));
 }
 
-/** The migration check in one sentence on the row's second line (module comment): the commit status
+/** The migration check in one sentence on the row's second line (module comment): the check
  * `agent/migrations` of the head - "not mergeable" while it fails, else passed or running. */
 function MigrationSummary({ status }: { readonly status: MigrationStatus }) {
   const { t } = useI18n();

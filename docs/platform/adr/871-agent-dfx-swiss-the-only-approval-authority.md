@@ -517,7 +517,8 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    platform: `agent-platform github connect --org <DFX> --app-id <id of dfx-agent-ci> --private-key <file>`, then
    `github enable` and `github default set` for the workgroups (ADR-681 section 6).
    Switch the CI controller's
-   repositories to `reports=both`, then, once the rulesets require check runs, to `reports=check_runs` (section 10).
+   repositories to `reports=both`, then, once the rulesets require check runs, to `reports=check_runs` (section 10;
+   since 2026-12-30 straight to `check_runs`, once the hub reads both, ADR-4550).
    **Carried out on 2026-12-10**, apart from the two points below: the App was renamed "DFX Agent" (slug `dfx-agent`,
    bot `dfx-agent[bot]`, ID 6 080 269 unchanged); it holds Contents, Issues, Checks, Actions and Workflows read and
    write; it is installed on all repositories of DFXswiss and of DFX's second GitHub organization; it is stored with
@@ -566,7 +567,8 @@ and the gate's `agent/approval` reach GitHub as check runs of the App, not as co
 `pending`:
 
 - `agent_runner.ci.github.AppGitHub.check_run`: the first report of a check on a head creates the run (`POST
-  /repos/{r}/check-runs`), every later one updates it in place (`PATCH …/check-runs/{id}`): `queued` while the check
+  /repos/{r}/check-runs`), a new text or the end updates it in place (`PATCH …/check-runs/{id}`), and since
+  [ADR-4550](4550-the-ci-controllers-checks-show-as-running.md) every other new phase, as the start of a queued check, creates a new run and ends the one before as `cancelled`: `queued` while the check
   is held for Review 1 or waits for capacity, `in_progress` with `started_at` once it runs, `completed` with its
   conclusion (`success`; `failure` for a check that failed or timed out; `cancelled` for every `error` - superseded,
   closed, stopped, cancelled, the runner restarted -, which is no result, as in statuses mode; #900) and `completed_at`,
@@ -644,8 +646,8 @@ organization.
 state of 2026-12-09.
 
 Quota: an installation token has the installation's own budget (5 000 per hour, more with repositories and users of
-the organization, at most 12 500), apart from the owner's account; a check run costs one write per phase change (at
-most three per check and head), the same count as the statuses it replaces.
+the organization, at most 12 500), apart from the owner's account; a check run costs one write per phase change, and
+the start of a queued check one more, which ends its queued run (four per check and head instead of three; ADR-4550).
 
 ### 11. Proposal (not decided): the lean GitHub workflows on runners of agent.dfx.swiss
 
