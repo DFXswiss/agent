@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import acting, cache
+from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.identities import Identity
 from agent_runner.github import branch_home, fork, gitdata, identity
 from agent_runner.github.branch_home import PULL_TYPE
@@ -238,23 +238,33 @@ def test_a_hub_that_cannot_answer_never_sends_a_branch_to_the_fork(  # noqa: PLR
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
+async def without_key(kit: Any, monkeypatch: pytest.MonkeyPatch, *, comes: bool = True) -> None:
+    """This device does not hold the credential key of the organization's records, and gets it later or never."""
+    async with kit.env.pool.connection() as conn:
+        await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s", (ORG_A,))
+    eligible = cache.eligible
+    monkeypatch.setattr(cache, "eligible", lambda context, owner: comes if owner == ORG_A else eligible(context, owner))
+
+
+@pytest.mark.parametrize("cached", [True, False], ids=["the record is cached", "the record is not cached yet"])
 @pytest.mark.parametrize("comes", [True, False], ids=["the key is on its way", "the key never comes here"])
-def test_a_writer_whose_key_is_on_its_way_holds_the_operation(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, comes: bool
+def test_a_writer_whose_key_is_on_its_way_holds_the_operation(  # noqa: PLR0917 - the cases
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, comes: bool, cached: bool
 ) -> None:
+    """The operation goes on once the key arrives, also when its first check found the record on this device and so
+    changed nothing else the pipeline remembers (`identities.generation`)."""
     github = start_github(world=forked_world())
 
     async def body(r: R10) -> None:
         kit, company, sid = await started(r)
-        async with kit.env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'cred' AND scope_id = %s", (ORG_A,))
-        eligible = cache.eligible
-        monkeypatch.setattr(
-            cache, "eligible", lambda context, owner: comes if owner == ORG_A else eligible(context, owner)
-        )
+        if cached:
+            await identities.sync_owner(kit.env.context, ORG_A)
+        await without_key(kit, monkeypatch, comes=comes)
         op = await r.run(sid, "github.create_branch", CREATE)
         if comes:
             assert (op.state, op.held_reason) == ("received", "github_connection")
+            await r.ok.pipeline.process(op.id)
+            assert (await r.ok.op(op.id)).state == "received"
             assert writes(github) == []
             async with session(kit.env.pool) as conn:
                 await store_scope_key(conn, kit.env.sync.storage_key, ("cred", ORG_A, 1), ck(ORG_A, 1), source="wrap")
@@ -265,6 +275,29 @@ def test_a_writer_whose_key_is_on_its_way_holds_the_operation(
             assert acted(op) == company
         else:
             assert ok(op, "github.create_branch")["fork"] == FORK
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+def test_a_branch_in_the_fork_goes_on_while_the_writers_key_is_on_its_way(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No writer changes where the branch of the fork goes, so its steps do not wait for one; a new branch does."""
+    github = start_github(world=forked_world())
+
+    async def body(r: R10) -> None:
+        kit, company, sid = await started(r)
+        await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
+        ok(await r.run(sid, "github.create_branch", CREATE), "github.create_branch")
+        await choose(kit.env.pool, enabled=[(company, WG)], session_id=sid, task_id=TASK)
+        await without_key(kit, monkeypatch)
+        commit = ok(await committed(r, sid, "first\n"), "github.commit")
+        assert commit["fork"] == FORK
+        assert ok(await pushed(r, sid, commit["commit_sha"]), "github.push")["fork"] == FORK
+        pull = await r.run(sid, "github.create_pull_request", PULL)
+        assert ok(pull, "github.create_pull_request")["fork"] == FORK
+        other = await r.run(sid, "github.create_branch", {**CREATE, "branch": "other"})
+        assert (other.state, other.held_reason) == ("received", "github_connection")
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 

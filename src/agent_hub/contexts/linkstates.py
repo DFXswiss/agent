@@ -1163,8 +1163,8 @@ class Asked:
 
 ASKED = Asked()
 MARKED = Asked()
-"""The links whose row a request stored with `fork` first (`renew`): the next pass sends their frames, as for those it
-stores itself (module docstring, "A pull request from a fork")."""
+"""The links whose row a request (`renew`), or a pass that failed before their frames, stored with `fork` first: the
+next pass sends their frames, as for those it stores itself (module docstring, "A pull request from a fork")."""
 
 
 class Tell:
@@ -1385,14 +1385,14 @@ class LinkStates:
                 told = MARKED.take()
                 failed: set[UUID] = set()
                 for wg in dict.fromkeys([*asked, *told, *(row[0] for row in found), *walked]):
-                    besides = asked.get(wg, []) + walked.get(wg, [])
+                    besides, marks = asked.get(wg, []) + walked.get(wg, []), told.get(wg, [])
                     try:
-                        changed += self._workgroup(context, connection, wg, besides, now, told=told.get(wg, []))
+                        changed += self._workgroup(context, connection, wg, besides, now, marks=marks)
                     except Exception:
                         connection.rollback()
                         failed.add(wg)
                         ASKED.add(wg, asked.get(wg, []))
-                        MARKED.add(wg, told.get(wg, []))
+                        MARKED.add(wg, marks)  # with those this pass stored itself
                         LOG.exception("%s workgroup %s failed", JOB, wg)
                 if back:
                     self._frames(context, back, now)
@@ -1441,21 +1441,23 @@ class LinkStates:
         frames.flush()
 
     def _workgroup(
-        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, *, told: list[Key]
+        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, *, marks: list[Key]
     ) -> int:
         """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a
-        workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`). `told`: the links whose
-        mark `fork` a request stored (`MARKED`)."""
+        workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`). `marks`: the links whose
+        mark `fork` a request stored (`MARKED`); this adds those it stores itself and empties the list once their frames
+        are sent, so after a failure it holds the ones whose frame is still due."""
         if connection.execute("SELECT 1 FROM hub.wg WHERE id = %s", (wg,)).fetchone() is None:
             connection.commit()
             return 0
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
         connection.commit()
         online = context.config.device_online_seconds
-        marked = _still_marked(connection, wg, told)
-        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, marked=marked)
-        if marked:
-            self._frames(context, {wg: list(dict.fromkeys(marked))}, now, fork=True)
+        marks[:] = _still_marked(connection, wg, marks)
+        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, marked=marks)
+        if marks:
+            self._frames(context, {wg: list(dict.fromkeys(marks))}, now, fork=True)
+            marks.clear()
         settled = settle(connection, wg, ends, now) if ends else []
         if settled:
             refresh(connection, wg, settled, now, online)  # an ended row shows the end its watch row says now

@@ -396,9 +396,11 @@ def test_a_failed_pass_leaves_the_marks_of_requests_to_the_next_one(
 ) -> None:
     task, _session = checkpoints.outbox.session()
     link = linked(checkpoints, task, 1)
-    tied(checkpoints, link)
+    listed, _held = tied(checkpoints, link)
+    read_as(checkpoints, listed, fork=True)
+    link_pass(checkpoints)
     wg = UUID(checkpoints.scene.wg)
-    linkstates.MARKED.add(wg, [(1, link)])
+    linkstates.MARKED.add(wg, [(1, link)])  # as `renew` leaves it once the stored row says `fork`
 
     def refresh(*_: Any, **_named: Any) -> Any:
         raise psycopg.OperationalError
@@ -406,6 +408,36 @@ def test_a_failed_pass_leaves_the_marks_of_requests_to_the_next_one(
     monkeypatch.setattr(linkstates, "refresh", refresh)
     link_pass(checkpoints)
     assert linkstates.MARKED.take() == {wg: [(1, link)]}
+
+
+def test_a_pass_that_fails_before_its_frames_leaves_its_own_marks_to_the_next_one(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mark is stored and no later pass stores it first again: the next pass sends the frame all the same, once."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    link_pass(checkpoints)
+    read_as(checkpoints, listed, fork=True)
+    published.clear()
+
+    def forks() -> list[Any]:
+        sent = [entry.data for entry in published.items() if entry.frame == watch.FRAME]
+        published.clear()
+        return [data["tag"] for data in sent if "fork" in data]
+
+    def fails(*_: Any, **_named: Any) -> None:
+        raise psycopg.OperationalError
+
+    with monkeypatch.context() as broken:
+        broken.setattr(linkstates.LinkStates, "_frames", fails)
+        link_pass(checkpoints)
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [True]
+    assert forks() == []
+    link_pass(checkpoints)
+    assert forks() == [link]
+    link_pass(checkpoints)
+    assert forks() == []
 
 
 def watched(checkpoints: Checkpoints, link: str, state: str) -> None:

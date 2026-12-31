@@ -14,8 +14,8 @@ merge or change protected paths follows from the task and the paths, never from 
 A failure of the moment while it asks is no answer: the operation is held and checked again, never sent to a fork for
 it (`identity.other_writer`).
 
-**A branch that is in the own fork already stays there** (`_stays`), so the open pull request of an earlier task
-keeps getting its commits:
+**A branch that is in the own fork already stays there** (`_stays`, decided before another record is looked for), so
+the open pull request of an earlier task keeps getting its commits:
 
 - `github.push` of a commit the task made in the fork (its `github.commit` result names `fork`);
 - `github.commit`, `github.push` and `github.create_pull_request` for a branch only the fork holds, or whose tip in
@@ -65,9 +65,10 @@ async def writes_here(
     push moves it to."""
     if fork.app_writes_itself(client) or fork.may_push(answer):
         return
-    if await identity.other_writer(request, repo) is None:
-        return
+    # first: no writer changes where such a branch goes, so one that cannot be asked now holds nothing up
     if branch is not None and await _stays(request, client, repo, branch, commit):
+        return
+    if await identity.other_writer(request, repo) is None:
         return
     values = {"login": await fork.login(client), "rights": fork.rights(answer)}
     raise identity.WriterNeeded(fork.read_only(client, repo, "branch_here", **values))

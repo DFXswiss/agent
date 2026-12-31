@@ -19,7 +19,7 @@ A task's branch now lies in the repository itself whenever an account of the tas
 
 ## Live frame
 
-- `pr_watch` carries `fork: true` once, from the pass of `contexts.link_states` that stored it first, or from the next one after a request that did; the hub wakes that pass as soon as its reader built the facts of a pull request from a fork.
+- `pr_watch` carries `fork: true` once, from the pass of `contexts.link_states` that stored it first, or from the next one after a request that did or a pass that failed before it sent the frame; the hub wakes that pass as soon as its reader built the facts of a pull request from a fork.
 - Every other `pr_watch` frame has no `fork`, and a client then keeps what it knows of the link.
 
 There is no migration and no feature switch.
