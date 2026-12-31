@@ -400,8 +400,8 @@ def _newest(
     where that one is newer (`_overtakes`), which then names the run as well. The times alone say nothing about an
     earlier row: GitHub may name an end before the start, or open a run again. Where the answer names a run unfinished
     that had ended before GitHub was asked - by a row, or by the mirror (`again`, `sync.Ended`) -, its time lies just
-    after that end, and after its start where that is later (the answer's where the row holds none), so the old end is no
-    news any more. `read_at` never goes back, so another read that asked before the delivery takes nothing back
+    after that end, and after its start where that is later (the answer's where the row holds none), so the old end is
+    no news any more. `read_at` never goes back, so another read that asked before the delivery takes nothing back
     either."""
     at, open_again = check.completed_at or check.started_at, check.status != "completed"
     if again is not None:

@@ -1262,6 +1262,8 @@ def test_a_late_start_of_a_pass_the_mirror_proves_hides_no_failure_github_names(
         read_head(writer, repo, kind, ident=40, conclusion="failure")
         assert stored_ci(writer, kind)[0] == "failure"  # type: ignore[index]
         assert ("CI", "build", "completed", "failure", 40) in [item[2:] for item in checks(writer)]
+        # the next read asks GitHub after that delivery
+        writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])
