@@ -794,18 +794,9 @@ SELECT gen_random_uuid(), %(org)s, %(repo)s, {NUMBER}, md5('led-' || n)::uuid, '
 """
 
 
-@pytest.mark.timing
-def test_the_way_back_stays_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task
-    (`coordinator.withdraw`), the states other tasks keep and whether one is still awaited (`store._elsewhere`,
-    `store._awaited`), whether the hub stopped leading a pull request (`openpulls.store._left_by_hub`), and whether it
-    leads it for another task (`openpulls.store._held`), each in every one of `CALLS` calls: beside `ENROLLED` tasks of
-    workgroups that lead, each with a driver state of `KEPT` other pull requests, `JOBS` of them with the measured pull
-    request too."""
-    task, _session_id = ops.session()
-    repo = _pull(ops, task)
+def _led_beside(ops: Ops, migrated_db: HubDatabase, task: str, repo: str) -> tuple[datetime, machine.State]:
+    """The rows of the way back's timing test, the task in the mode by the hub and its workgroup's setting off again:
+    the time and the state of the measured pull request in the driver state of every other task."""
     kept = {store.key_of(REPO, 100 + n): {"repo": REPO, "number": 100 + n, "head": f"{n:040x}"} for n in range(KEPT)}
     now = _now(ops)
     state = machine.State(step="review_1", repo=REPO, number=NUMBER, head=HEAD, since=store.in_ms(now))
@@ -824,6 +815,23 @@ def test_the_way_back_stays_below_100_ms(
     lead(ops.desk, enabled=False)
     tables = ("task", "task_mode", "wg_hub_leads", "core_pull_task", "core_pull", "core_repo", "core_pull_order")
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    return now, state
+
+
+@pytest.mark.timing
+def test_the_way_back_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task
+    (`coordinator.withdraw`), the states other tasks keep and whether one is still awaited (`store._elsewhere`,
+    `store._awaited`), whether the hub stopped leading a pull request (`openpulls.store._left_by_hub`), whether it leads
+    it for another task (`openpulls.store._held`), and what a noted task that left the mode makes due: the pull requests
+    to tell of (`openpulls.store.owed`) and the tasks that share one (`jobs._NOTED_TASKS`). Each in every one of `CALLS`
+    calls: beside `ENROLLED` tasks of workgroups that lead, each with a driver state of `KEPT` other pull requests,
+    `JOBS` of them with the measured pull request too."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    now, state = _led_beside(ops, migrated_db, task, repo)
     pool, task_id = ops.hub.pool, UUID(task)
     context = SimpleNamespace(pool=pool, clock=ops.hub.app.state.hub.clock)
     found = SimpleNamespace(repo=REPO, number=NUMBER, head=HEAD)
@@ -858,6 +866,15 @@ def test_the_way_back_stays_below_100_ms(
         assert step is not None  # the hub drives it for one of the others
         assert step.why == "working"
 
+    def owed() -> None:
+        with transaction(pool) as connection:
+            assert guard.owed(connection, [task_id]) == ({(UUID(repo), NUMBER): {task_id}}, [])
+
+    def sharing() -> None:
+        noted = {"mode": store.MODE, "tasks": [task_id], "repos": [], "numbers": []}
+        with transaction(pool) as connection:
+            assert len(connection.execute(jobs._NOTED_TASKS, noted).fetchall()) == JOBS
+
     def unchanged() -> None:
         return None
 
@@ -875,7 +892,14 @@ def test_the_way_back_stays_below_100_ms(
     ops.desk.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", task, repo)
     with transaction(pool) as connection:
         pulled = cast(guard.Pull, guard.read_pull(connection, UUID(repo), NUMBER))
-    _timed((("openpulls._left_by_hub", left, unchanged), ("openpulls._held", held, unchanged)))
+    _timed(
+        (
+            ("openpulls._left_by_hub", left, unchanged),
+            ("openpulls._held", held, unchanged),
+            ("openpulls.owed", owed, unchanged),
+            ("jobs._NOTED_TASKS (a task that left the mode)", sharing, unchanged),
+        )
+    )
 
 
 WORKGROUPS = 10_000

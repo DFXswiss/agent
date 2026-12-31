@@ -29,9 +29,8 @@ actor, and the task's devices are told as for every other change of a mode (`mod
 tasks per pass, each in a transaction of its own that only tries the global audit lock and the task's row (`FOR NO KEY
 UPDATE NOWAIT`) and reads the pull request again under them: no request waits for this job (ADR-1191 section 3). While
 another transaction holds either lock, or when the switch fails, the task is left for the next pass; the failure is
-logged with the task's ID. A task the hub took back goes on from its kept driver state (`modes.switch_on`), whose lock
-of the mode's row waits for nobody either: only a row that is on is held without the audit lock (`store.ROW`), and under
-the two locks this row is off or missing.
+logged with the task's ID. A task the hub took back goes on from its kept driver state (`modes.switch_on`). The
+mode's row is taken without waiting as well (`modes.store`), so whoever holds it leaves the task for the next pass too.
 """
 
 from __future__ import annotations
@@ -112,7 +111,7 @@ def enrol(context: Any) -> int:
         effects = Effects()
         try:
             changed += _switch_on(context, task_id, mode, effects)
-        except (AuditHeld, psycopg.errors.LockNotAvailable):  # the audit lock or the task is held: the next pass
+        except (AuditHeld, psycopg.errors.LockNotAvailable):  # one of the three locks is held: the next pass
             continue
         except Exception:  # one task's failure is logged with its ID and never stops the others
             LOG.exception("coordinator.enrol task=%s failed", task_id)

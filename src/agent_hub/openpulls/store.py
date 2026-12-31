@@ -124,11 +124,16 @@ itself (`agent_hub.notices.pull`). A task that is closed or whose session ended 
 `REPEAT_AFTER`; `GUARD_AFTER` holds there. An order made or handed since the mode went off ends that, so it is once per
 pull request and switch-off, and rule 3 still holds first: work that runs, a review of a delivered job for example, ends
 before the notice comes. So does rule 2: while the hub drives the pull request for another task, nobody is told, and the
-word is still owed once that task leaves the mode or is closed.
+word is still owed once that task leaves the mode or is closed. Neither waits for a sweep: each of these ends - of the
+mode, of a turn, of the last operation, of another task that drove the pull request - notes its task
+(`agent_hub.coordinator.noted`), and the job `coordinator.step` decides exactly the pull requests the word is still owed
+for because of it (`owed`, `jobs.owed`), within a second. An order that was no order while the hub drove for another
+task is still undelivered then, so its device is told of it again.
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
-is decided by the next pass, nothing waits (ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
+is decided by the next pass, nothing waits (ADR-1191 section 3; one still owed after an event is tried again after
+`agent_hub.coordinator.jobs.HELD_S`). While the switch `pull_supervision` is on, the lock of
 the pull request follows, tried as well (`agent_hub.supervision.facts.pull_lock`, keyed by its row), and rule 5 reads
 the supervision's rows only under it. The supervision takes the same lock of every pull request of the task it decides
 before it reads the guard's orders (`agent_hub.supervision.store.step`): of two sweeps that decide one pull request at
@@ -139,6 +144,7 @@ for a refused row ("Refused rows").
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -232,16 +238,63 @@ _BUSY = (
 """Rules 2 and 3 (module docstring): an open task in the working mode `coordinator` is left to its hub unless the hub
 gives this pull request no job (`agent_hub.coordinator.store.left_to_task`), and so is any task while the hub drives the
 pull request for another one (`driven_by_other`)."""
+
+
+def _left(*, repo: str, repo_id: str, number: str, key: str) -> str:
+    """The SQL condition that the mode `coordinator` of the row `m` of `hub.task_mode` went off while the machine drove
+    the pull request `(repo_id, number)` for its task (its repository's name `repo`, its key `key` in the driver state,
+    `coordinator.store.key_of`; SQL expressions of the outer query), and that no notice or start of the pull request was
+    ordered or handed since (module docstring, "Left by the hub"); by the index `core_pull_order_head`."""
+    return (
+        f"m.mode = %(mode)s AND m.state = 'off' AND ((m.driver_state ->> 'repo' = {repo}"
+        f" AND m.driver_state ->> 'number' = {number}::text)"
+        f" OR m.driver_state -> '{coordinator.OTHERS}' -> {key} IS NOT NULL)"
+        f" AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = {repo_id} AND o.number = {number}"
+        " AND o.kind = ANY(%(kinds)s) AND (o.ordered_at >= m.changed_at OR o.delivered_at >= m.changed_at))"
+    )
+
+
 _LEFT_BY_HUB = (
-    "SELECT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = %(task)s AND m.mode = %(mode)s AND m.state = 'off'"
-    " AND ((m.driver_state ->> 'repo' = %(repo)s AND m.driver_state ->> 'number' = %(number)s::text)"
-    f" OR m.driver_state -> '{coordinator.OTHERS}' -> %(key)s::text IS NOT NULL)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = %(repo_id)s AND o.number = %(number)s"
-    " AND o.kind = ANY(%(kinds)s) AND (o.ordered_at >= m.changed_at OR o.delivered_at >= m.changed_at)))"
+    "SELECT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = %(task)s AND "
+    + _left(repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s", key="%(key)s::text")
+    + ")"
 )
-"""The mode `coordinator` of the task went off while the machine drove the pull request for it, and no notice or start
-of the pull request was ordered or handed since (module docstring, "Left by the hub"); by the primary key of
-`hub.task_mode` and the index `core_pull_order_head`."""
+"""The hub stopped leading the pull request for the task and nobody was told since (`_left`), by the primary key of
+`hub.task_mode`."""
+_OF_TASKS = (
+    " FROM hub.core_pull_task nt JOIN hub.core_pull p ON p.repo_id = nt.repo_id AND p.number = nt.number"
+    " AND p.state = 'open' JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND r.full_name IS NOT NULL"
+)
+"""The open pull requests of listed, coordinated repositories the tasks `tasks` are linked to (`_BY_LINK`)."""
+_BY_LINK = " WHERE nt.task_id = ANY(%(tasks)s::uuid[]) AND (nt.role = 'created' OR nt.source = 'title')"
+"""The links by which the machine drives a pull request (`coordinator.store._TASK_LINK`), by the index of
+`hub.core_pull_task` on the task."""
+_OWED = (
+    "SELECT DISTINCT p.repo_id, p.number, nt.task_id"
+    + _OF_TASKS
+    + " JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id AND ct.number = p.number"
+    " AND (ct.role = 'created' OR ct.source = 'title') JOIN hub.task_mode m ON m.task_id = ct.task_id"
+    + _BY_LINK
+    + " AND "
+    + _left(repo="r.full_name", repo_id="p.repo_id", number="p.number", key="(r.full_name || '#' || p.number)")
+    + " ORDER BY p.repo_id, p.number, nt.task_id"
+)
+"""The pull requests of the tasks the hub stopped leading, for one of them or for another task of the pull request, and
+nobody was told of since (`_left`), each with the task that names it (`owed`)."""
+_UNHANDED = (
+    "SELECT DISTINCT s.device_id"
+    + _OF_TASKS
+    + " JOIN hub.core_pull_order w ON w.repo_id = p.repo_id AND w.number = p.number AND w.head_sha = p.head_sha"
+    " AND w.kind = ANY(%(kinds)s) AND w.delivered_at IS NULL JOIN hub.session s ON s.id = w.session_id"
+    " AND s.state = ANY(%(rests)s) AND s.device_id IS NOT NULL"
+    " JOIN hub.task_mode m ON m.task_id = w.task_id AND m.mode = %(mode)s AND m.state = 'off'"
+    + _BY_LINK
+    + " AND NOT "
+    + coordinator.driven_by_other(task="w.task_id", repo="r.full_name", repo_id="p.repo_id", number="p.number")
+)
+"""The devices of the resting sessions that have not got an order of those pull requests yet, though the hub drives them
+for no other task (any more): the order was no order while it did (`agent_hub.notices.pull`)."""
 _SUPERVISED = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_supervision s WHERE s.task_id IN (SELECT ct.task_id FROM hub.core_pull_task"
     " ct WHERE ct.repo_id = %s AND ct.number = %s AND ct.role = ANY(%s)) AND s.event IN ('woken', 'escalated')"
@@ -326,6 +379,18 @@ def candidates(connection: Connection, limit: int, after: tuple[UUID, int] = FIR
     their repository and number (`jobs.sweep` goes on after the last one of the pass before)."""
     rows = connection.execute(_CANDIDATES, (after[0], after[1], limit)).fetchall()
     return [(cast(UUID, row[0]), int(row[1])) for row in rows]
+
+
+def owed(connection: Connection, task_ids: Collection[UUID]) -> tuple[dict[tuple[UUID, int], set[UUID]], list[UUID]]:
+    """What the guard owes because of the tasks `task_ids`, whose turn, last operation, mode or life ended (module
+    docstring, "Left by the hub"): the pull requests to decide now, each with those of the tasks that name it (`_OWED`),
+    and the devices to tell of an order that waited until the hub drove its pull request for nobody else
+    (`_UNHANDED`)."""
+    named = {"tasks": sorted(task_ids), "mode": COORDINATOR, "kinds": [NOTICE, START], "rests": list(TURN_ENDED)}
+    found: dict[tuple[UUID, int], set[UUID]] = {}
+    for repo_id, number, task_id in connection.execute(_OWED, named).fetchall():
+        found.setdefault((repo_id, int(number)), set()).add(task_id)
+    return found, [cast(UUID, row[0]) for row in connection.execute(_UNHANDED, named).fetchall()]
 
 
 def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None:

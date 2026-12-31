@@ -14,9 +14,11 @@ from typing import Any
 
 import pytest
 
+from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import body_json, format_time
-from agent_hub.modes import catalog
+from agent_hub.db.pool import transaction
+from agent_hub.modes import catalog, routes
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import stored_agent
@@ -372,6 +374,19 @@ def _driver(ops: Ops, task: str, at: str, step: str = "woken", device: Any = Non
     state = {"step": step, "counters": {"runs": 1}, "next_at": None, "at": at}
     client = ops.fleet.client(device or ops.device)
     return client.put(f"/v1/device/tasks/{task}/modes/test/driver", json={"driver": state})
+
+
+def test_no_route_waits_for_a_held_mode(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every writer of a mode is answered while another transaction holds its row, the device's report included."""
+    monkeypatch.setattr(routes, "HELD_SECONDS", 0.0)
+    task, _session = ops.session()
+    assert _put(ops, task).status_code == 200
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+        answers = [_put(ops, task), _delete(ops, task), _driver(ops, task, "2026-11-26T10:00:00.000Z")]
+        try_audit_lock(holder)  # none of them kept the global audit lock
+    assert [(answer.status_code, answer.headers.get("retry-after")) for answer in answers] == [(503, "1")] * 3
+    assert _driver(ops, task, "2026-11-26T10:00:00.000Z").json() == {"on": True}
 
 
 def test_the_driver_state_is_kept_while_the_mode_is_on(ops: Ops) -> None:

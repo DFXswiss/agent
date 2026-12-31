@@ -78,7 +78,8 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    The sweep stays as the net.
    Amended on 2026-12-31: **the step runs in a job of its own**, `coordinator.step` (`coordinator.jobs.step_noted`).
    The build only notes the pull request in memory (`coordinator.noted`) and wakes that job, so no build waits for a step.
-   The end of a session's turn notes its task in the same way (the signal `session.rested`).
+   The end of a session's turn notes its task in the same way (the signal `session.rested`), and so do the end of the task's last operation, its closing (the signal `task.state`) and the switch-off of its mode.
+   For a noted task that is closed or out of the mode, the job decides the other tasks in the mode that share an open pull request with it, and tells the session of one nobody drives any more ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The way back").
    Each pass decides every noted task once, whatever number of its pull requests changed: the first note waits 0.3 seconds for others of the same event.
    A task the job decided less than 0.6 seconds ago waits for the rest of that time, because a push to the base changes the facts of its pull requests one after another.
    A task whose row another transaction holds is tried again after 0.2 seconds.

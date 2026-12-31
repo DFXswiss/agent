@@ -6,26 +6,28 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import ANY
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import try_audit_lock, wait_audit_lock
-from agent_hub.coordinator import machine, routes, store, withdraw
+from agent_hub.coordinator import jobs, machine, noted, routes, store, withdraw
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.modes import routes as mode_routes
 from agent_hub.modes import store as modes
 from agent_hub.notices import pull as pull_notice
-from agent_hub.openpulls import SWEEP_JOB
 from agent_hub.openpulls import jobs as guard_jobs
 from agent_hub.openpulls import store as guard
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -36,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _driver,
     _ended,
     _helper,
+    _hinted,
     _jobs,
     _main_sessions,
     _now,
@@ -62,18 +65,36 @@ SECOND = timedelta(seconds=1)
 
 
 @pytest.fixture(autouse=True)
-def _first_pass() -> None:
-    """The guard starts at the first pull request (the position is the process's own)."""
+def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard starts at the first pull request (the position is the process's own), and no task is noted yet."""
     guard_jobs._after[0] = guard.FIRST
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(jobs, "_stepped", {})
+    monkeypatch.setattr(jobs, "_waiting", {})
 
 
 @pytest.fixture
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
-    """The jobs the setting's route, the mode's route and the withdrawal wake, with their delay."""
+    """The jobs the setting's route, the withdrawal and a note wake, with their delay."""
     found: list[tuple[str, float]] = []
-    for module in (routes, mode_routes, withdraw):
+    for module in (routes, withdraw, noted):
         monkeypatch.setattr(module, "wake", lambda name, after=0.0: found.append((name, after)))
     return found
+
+
+def _fresh(woken: list[tuple[str, float]]) -> None:
+    """Forget what the preparation of a test noted and woke."""
+    noted.NOTED.take()
+    woken.clear()
+
+
+STEP = (noted.JOB, noted.SETTLE_S)
+"""The job a note wakes."""
+
+
+def _pass(ops: Ops) -> None:
+    """One pass of `coordinator.step`, a few seconds from now: the turns of `_turn` ended by then."""
+    jobs.step_noted(_context(ops, _now(ops) + 3 * SECOND))
 
 
 def _context(ops: Ops, now: datetime | None = None) -> Any:
@@ -156,11 +177,13 @@ def test_the_setting_off_ends_the_modes_the_hub_switched_on_and_no_other(
     assert _enrol(ops) == 2
     assert _withdraw(ops) == 0  # both workgroups lead
     lead(ops.desk, enabled=False)
+    _fresh(woken)
     assert _withdraw(ops) == 1
     assert _reason(ops, led) == ("off", "hub", "hub_leads_off", None)
     assert _modes(ops, chosen) == [("coordinator", "on", "web")]
     assert _modes(ops, elsewhere) == [("coordinator", "on", "hub")]
-    assert woken == [(SWEEP_JOB, 0.0)]  # the guard answers for the task's pull request at once
+    assert woken == [STEP]  # the guard answers for the task's pull request at once
+    assert noted.NOTED.take() == (set(), {UUID(led)})
     [row] = audit_rows(ops.desk, "task.mode_off")
     assert (row[0], row[1], str(row[2])) == ("hub", None, led)
     detail = {"mode": "coordinator", "reason": "hub_leads_off", "chosen_by": ANY, "operation_id": None}
@@ -214,6 +237,7 @@ def test_a_held_task_is_tried_again_and_one_failure_stops_no_other(
     lead(ops.desk)
     assert _enrol(ops) == 3
     lead(ops.desk, enabled=False)
+    _fresh(woken)
     real = modes.switch_off
 
     def failing(connection: Any, task: Any, *args: Any, **options: Any) -> bool:
@@ -226,7 +250,8 @@ def test_a_held_task_is_tried_again_and_one_failure_stops_no_other(
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (UUID(held),))
         assert _withdraw(ops) == 1
     assert [_reason(ops, task)[0] for task in (held, broken, fine)] == ["on", "on", "off"]
-    assert woken == [(SWEEP_JOB, 0.0), (withdraw.JOB, withdraw.RETRY_SECONDS)]
+    assert woken == [STEP, (withdraw.JOB, withdraw.RETRY_SECONDS)]
+    assert noted.NOTED.take() == (set(), {UUID(fine)})
     assert f"coordinator.withdraw task={broken} failed" in caplog.text
     assert _withdraw(ops) == 2
 
@@ -244,6 +269,7 @@ def test_a_busy_audit_lock_is_tried_again_and_is_no_failure(
         assert _enrol(ops) == 0
     assert _enrol(ops) == 1
     lead(ops.desk, enabled=False)
+    _fresh(woken)
     with transaction(ops.hub.pool) as holder:
         wait_audit_lock(holder)
         assert _withdraw(ops) == 0
@@ -263,6 +289,7 @@ def test_a_mode_s_row_a_decision_holds_is_never_waited_for(
     lead(ops.desk)
     assert _enrol(ops) == 1
     lead(ops.desk, enabled=False)
+    _fresh(woken)
     # the holder's transaction ends before the pool waits for its thread, so a withdrawal that waits ends the test too
     with ThreadPoolExecutor(max_workers=1) as pool, transaction(ops.hub.pool) as holder:
         assert holder.execute(store.ROW, (UUID(task), store.MODE)).fetchone() is not None  # as `store.step`
@@ -292,15 +319,73 @@ def test_the_switches_wake_the_jobs_that_follow_them(ops: Ops, woken: list[tuple
     assert _put(ops, False)[0] == 200
     assert _put(ops, False)[0] == 200  # whoever repeats the way back gets it at once
     assert woken == [(withdraw.JOB, 0.0)] * 2
-    woken.clear()
     task, _session_id = _on(ops)
+    _fresh(woken)
     _off(ops, task)
-    assert woken == [(SWEEP_JOB, 0.0)]
+    assert woken == [STEP]
+    assert noted.NOTED.take() == (set(), {UUID(task)})
     _off(ops, task)
     assert len(woken) == 1  # off already
     assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/test", json={}).status_code == 200
     assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/test").status_code == 200
     assert len(woken) == 1  # another mode leads no pull request
+
+
+# ------------------------------------------------------------------------------------------------- a held mode
+
+
+def _switched(ops: Ops, task: str, method: str) -> Any:
+    options: dict[str, Any] = {"json": {}} if method == "PUT" else {}
+    return ops.scene.writer.browser.request(method, f"/v1/tasks/{task}/modes/coordinator", **options)
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_a_person_s_switch_of_a_held_mode_is_answered_and_keeps_no_lock(ops: Ops, method: str) -> None:
+    """A decision holds the mode's row and takes the global audit lock at its end. Red on the old state: the route held
+    the audit lock and waited for the row, a deadlock with that decision."""
+    task, _session_id = _on(ops)
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction(ops.hub.pool) as holder:
+        assert holder.execute(store.ROW, (UUID(task), store.MODE)).fetchone() is not None  # as `store.step`
+        answer = pool.submit(_switched, ops, task, method).result(timeout=10)
+        try_audit_lock(holder)  # free: the decision can write its audit rows
+    assert (answer.status_code, answer.json()) == (503, {"error": "unavailable"})
+    assert answer.headers["retry-after"] == "1"
+    assert _modes(ops, task) == [("coordinator", "on", "web")]
+    assert _switched(ops, task, method).status_code == 200
+
+
+def test_a_person_s_switch_waits_out_a_decision_that_ends(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    task, _session_id = _on(ops)
+    tried, real = Event(), modes.switch_off
+
+    def switch_off(*args: Any, **options: Any) -> bool:
+        try:
+            return real(*args, **options)
+        except psycopg.errors.LockNotAvailable:
+            tried.set()
+            raise
+
+    monkeypatch.setattr(modes, "switch_off", switch_off)
+    monkeypatch.setattr(mode_routes, "HELD_SECONDS", 10.0)  # the test's machine may be slow; the bound is no part of it
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction(ops.hub.pool) as holder:
+            assert holder.execute(store.ROW, (UUID(task), store.MODE)).fetchone() is not None
+            answer = pool.submit(_switched, ops, task, "DELETE")
+            assert tried.wait(10)
+        assert answer.result(timeout=15).status_code == 200
+    assert _reason(ops, task)[0] == "off"
+
+
+def test_a_step_holds_the_row_of_a_mode_only_while_it_is_on(ops: Ops) -> None:
+    """Red on the old state: the step locked the row of a mode that is off, and the person's switch found it held."""
+    task, _session_id = _on(ops)
+    held = (UUID(task), store.MODE)
+    with transaction(ops.hub.pool) as connection:
+        assert connection.execute(jobs._FREE, held).fetchone() is not None
+    _off(ops, task)
+    with transaction(ops.hub.pool) as connection:
+        assert connection.execute(jobs._FREE, held).fetchone() is None
+        _mode_on(ops, task)
 
 
 # ------------------------------------------------------------------------------------------------- the jobs
@@ -414,6 +499,55 @@ def test_the_session_learns_at_once_that_it_leads_again(
     assert pull_notice.LEFT_BY_HUB in notice["text"]
     assert _guard(ops, at + SECOND) == {"left": 1}  # once per switch-off; from now on the guard's own times
     assert _guard(ops, at + LATER) == {"told": 1}
+
+
+def _told(ops: Ops, session: str) -> None:
+    """Exactly one notice waits, for `session`, and it says that the hub leads the pull request no more."""
+    [notice] = _notices(ops)
+    assert notice["session_id"] == session
+    assert pull_notice.LEFT_BY_HUB in notice["text"]
+
+
+@WAYS
+def test_a_session_at_work_learns_it_with_the_end_of_its_turn(
+    ops: Ops, woken: list[tuple[str, float]], published: MemoryPublisher, way: str
+) -> None:
+    """Through the signals alone, without a pass of the guard. Red on the old state: only the switch-off woke the guard,
+    which left the session at work, and the end of the turn woke nobody, so the word came up to a minute later."""
+    task, session, _repo, _at = _driven(ops)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _session(ops, session, "working")
+    _fresh(woken)
+    _leave(ops, task, way)
+    assert STEP in woken
+    _pass(ops)
+    assert _notices(ops) == []  # a turn that runs is never broken into
+    assert jobs._waiting == {}
+    _fresh(woken)
+    published.clear()
+    ops.desk.transition(session, "idle")  # the hub's own transition: it signals `session.rested`
+    assert woken == [STEP]
+    _pass(ops)
+    _told(ops, session)
+    assert _hinted(published) == [ops.device.id]
+    noted.note_task(UUID(task))
+    _pass(ops)
+    assert len(_notices(ops)) == 1  # once per switch-off
+
+
+def test_a_busy_audit_lock_costs_the_word_one_more_try(ops: Ops) -> None:
+    """Every writer of an audit row holds the global audit lock until its commit, and the guard only tries it."""
+    task, session, _repo, _at = _driven(ops)
+    _off(ops, task)
+    with transaction(ops.hub.pool) as holder:
+        wait_audit_lock(holder)
+        _pass(ops)
+        assert _notices(ops) == []
+        assert set(jobs._waiting) == {UUID(task)}
+    _pass(ops)
+    _told(ops, session)
+    assert jobs._waiting == {}
 
 
 def test_a_task_the_hub_never_led_waits_as_before(ops: Ops) -> None:
@@ -642,6 +776,67 @@ def _out(ops: Ops, how: str, driving: str, taking: str, repo: str) -> None:
         _leave(ops, driving, "setting")
     else:
         _hand_over(ops, how, driving=driving, taking=taking, repo=repo)
+
+
+def _close(ops: Ops, task: str) -> None:
+    """A person closes the task, which signals `task.state`."""
+    answer = ops.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert answer.status_code == 200, answer.text
+
+
+def test_the_end_of_the_other_driving_task_tells_the_responsible_session(
+    ops: Ops, shared: tuple[str, str, str], woken: list[tuple[str, float]]
+) -> None:
+    """Through the signal alone. Red on the old state: the closed task woke nobody, so the pull request had no leader
+    until the guard's next pass."""
+    other, responsible, repo = shared
+    _at, job = _first_review(ops, responsible, repo)
+    _off(ops, responsible)
+    _pass(ops)
+    assert _notices(ops) == []  # the hub drives it for the other task
+    _fresh(woken)
+    _close(ops, other)
+    assert STEP in woken
+    _pass(ops)
+    _told(ops, job["session_id"])
+
+
+@pytest.mark.parametrize("how", ["off", "closed"])
+def test_the_other_task_drives_on_at_once(ops: Ops, shared: tuple[str, str, str], how: str) -> None:
+    """The driving task leaves the mode or is closed: the note of it steps the other task in the mode, which goes on
+    from the same job. Red on the old state: it waited for the next sweep."""
+    other, driving, repo = shared
+    _first_review(ops, driving, repo)
+    given = _state(ops, driving).order
+    assert given is not None
+    noted.NOTED.take()
+    if how == "off":
+        _off(ops, driving)
+    else:
+        _close(ops, driving)
+    _pass(ops)
+    assert _state(ops, other).order == given
+    assert _notices(ops) == []
+
+
+def test_a_notice_that_waited_is_told_once_the_hub_stops_driving(
+    ops: Ops, shared: tuple[str, str, str], published: MemoryPublisher
+) -> None:
+    """Ordered before the hub led the pull request for the other task: its device is told again. Red on the old state:
+    the device asked only with its own interval."""
+    other, responsible, repo = shared
+    _first_review(ops, responsible, repo)
+    _off(ops, other)
+    _off(ops, responsible)
+    _pass(ops)
+    [notice] = _notices(ops)
+    _mode_on(ops, other)
+    assert _notices(ops) == []
+    published.clear()
+    _off(ops, other)
+    _pass(ops)
+    assert _hinted(published) == [ops.device.id]
+    assert [item["id"] for item in _notices(ops)] == [notice["id"]]
 
 
 def test_a_notice_waits_while_the_hub_drives_for_another_task(ops: Ops, shared: tuple[str, str, str]) -> None:

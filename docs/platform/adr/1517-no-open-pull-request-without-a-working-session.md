@@ -158,7 +158,9 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - When the mode goes off, the first order of each pull request the machine drove for the task waits neither for the ten minutes of section 2 nor for the hour of section 6 (`openpulls.store._left_by_hub`).
   Every other rule holds: a person's wait, a running session and a running operation still leave it alone.
 - The notice of that order says first that the hub no longer leads the pull request and the session leads it itself again.
-- The switch-off wakes the job `openpulls.sweep` after its commit; its interval stays the safety net.
+- The job `coordinator.step` decides such a pull request within a second (`openpulls.jobs.owed`): after the switch-off, after the end of the turn or operation it waited for, and after another task that drove it left the mode or was closed.
+  An order that waited while the hub drove the pull request for another task is told to its device again then.
+  The interval of `openpulls.sweep` stays the safety net.
 - The rules of the switch-off are in the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The way back".
 
 ## Consequences

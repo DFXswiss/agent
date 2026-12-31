@@ -6,10 +6,11 @@ and links to a task - by the task's own operation or by its title - that a sessi
 request waits for a person by the hub's row of the wait (`agent_hub.personwaits`).
 
 - `store`: the decision for one pull request (`step`) and the candidates of a pass (`candidates`).
-- `jobs`: the job `openpulls.sweep`, every minute, and at once when a task leaves the working mode `coordinator`.
+- `jobs`: the job `openpulls.sweep`, every minute, and `owed`, by which the job `coordinator.step` decides a pull
+  request at once whose session is to be told that the hub no longer leads it.
 - `agent_hub.notices.pull`: the hub's notice of an order, which the device of the session hands as a prompt of the
   platform (ADR-1316 P4).
 """
 
 SWEEP_JOB = "openpulls.sweep"
-"""The name of the guard's job, which whoever switches the mode `coordinator` off wakes (`agent_hub.jobs.wake`)."""
+"""The name of the guard's job."""

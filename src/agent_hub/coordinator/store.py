@@ -2085,6 +2085,7 @@ def _left(
     left: dict[str, machine.State],
     busy: set[str],
     now: datetime,
+    *,
     states_of: Callable[[Collection[str]], dict[str, str]],
     close: Callable[[str, machine.State, dict[str, Any], str | None], Decision | None],
 ) -> list[Decision]:
@@ -2168,19 +2169,14 @@ def step(
     decisions = _followed(
         _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
     )
-    close = partial(_closed, connection, task_id, switches=switches, now=now, leads=leads, once=once)
-    ended = _left(kept, left, busy, now, partial(_states_of, connection, task_id), close) + held
+    close = partial(_closed, connection=connection, task_id=task_id, switches=switches, now=now, leads=leads, once=once)
+    states_of = partial(_states_of, connection, task_id)
+    ended = _left(kept, left, busy, now, states_of=states_of, close=close) + held
     _log_silent(task_id, decisions)
     decisions = _one_wake(connection, task, decisions, now, wakes)
     after = decisions[0].after
-    rows: list[dict[str, Any]] = []
-    told = False
-    others_after: dict[str, Any] = {}
-    for item in decisions + ended:
-        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started)
-        rows, told = rows + more, told or new
-        if item.key is not None:
-            others_after[item.key] = _kept_as(item, stored_others, now)
+    rows, told = _told(decisions + ended)
+    others_after = _others_after(decisions + ended, stored_others, now)
     if after == before and not swapped and others_after == stored_others and set(others_after) == stored_keys:
         return None
     base = after.json(now) if after != before or swapped or not stored else stored
@@ -2193,6 +2189,23 @@ def step(
         append_audits(connection, [audit_row(HUB, "task.mode_driver", task, now, detail=detail) for detail in rows])
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _told(decisions: list[Decision]) -> tuple[list[dict[str, Any]], bool]:
+    """The details of the audit rows of every decision of the pass, in their order, and whether the device is told
+    (`_rows`)."""
+    rows: list[dict[str, Any]] = []
+    told = False
+    for item in decisions:
+        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started)
+        rows, told = rows + more, told or new
+    return rows, told
+
+
+def _others_after(decisions: list[Decision], stored_others: Kept, now: datetime) -> dict[str, Any]:
+    """The driver state's `others` after the pass: what it keeps of every decision besides the task's newest
+    (`_kept_as`)."""
+    return {item.key: _kept_as(item, stored_others, now) for item in decisions if item.key is not None}
 
 
 def _log_silent(task_id: UUID, decisions: list[Decision]) -> None:
@@ -2501,13 +2514,13 @@ def readied(connection: Connection, task_id: UUID, since: datetime) -> frozenset
 
 
 def _closed(
-    connection: Connection,
-    task_id: UUID,
     key: str,
     was: machine.State,
     value: dict[str, Any],
     state: str | None,
     *,
+    connection: Connection,
+    task_id: UUID,
     switches: Switches | None,
     now: datetime,
     once: Once,

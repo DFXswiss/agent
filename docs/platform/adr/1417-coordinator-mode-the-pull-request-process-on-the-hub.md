@@ -799,8 +799,7 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   The job `coordinator.withdraw` switches the mode off for every task of the workgroup the hub switched it on for (way `hub`), with the reason `hub_leads_off` and the hub as actor.
   The `PUT` wakes it after its commit, so the request itself never waits for the tasks; the interval of 60 seconds is the safety net.
   Each task has a transaction of its own and is read again under its lock, and one that fails holds up no other.
-  The transaction only tries the audit lock, the task's row and the mode's row; while another transaction holds one of them, the task is tried again after a second.
-  It never waits for the mode's row, because a decision of the coordinator holds that row and waits for the audit lock at its end.
+  The transaction waits at most 80 ms for the audit lock and then only tries the task's row and the mode's row; while another transaction holds one of the three, the task is tried again after 0.2 seconds.
   A mode a person chose stays on, and so does every mode of another workgroup.
   Closed tasks are withdrawn too, so none comes back in the mode when it is opened again.
 - **On again.**
@@ -818,8 +817,10 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   The driver state stays on the row (rule [E-66](../KONZEPT.md#e-66)).
 - **The session learns it, and somebody is responsible at once.**
   The guard's order of a pull request the kept driver state names waits neither for its ten minutes nor for its hour, once per pull request and switch-off, and its notice begins with the sentence that the session leads the pull request itself again (`agent_hub.openpulls.store._left_by_hub`, `agent_hub.notices.pull.LEFT_BY_HUB`).
-  The switch-off wakes the guard's job after its commit.
-  A turn that runs is not interrupted: the notice comes when it has ended.
+  The switch-off notes the task for the job `coordinator.step` ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md) point 5), which orders the notice within a second (`agent_hub.openpulls.jobs.owed`).
+  A turn that runs is not interrupted: its end notes the task again, and so does the end of the last operation the session waited for.
+  When another task that drove the pull request leaves the mode or is closed, that notes it too, so the responsible session or the next driving task follows within the same second.
+  The intervals of the sweeps are only the safety net, for a note a restart lost.
   This way needs the switch `open_pull_guard`, as the guard does.
 - **A closed task.**
   Its mode row stays on, but the hub drives nothing for it, so the guard counts the mode only while the task is open.
@@ -836,6 +837,12 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   A job no session got, and a fix, conflict or `ask` job of the earlier task, end; the facts of the head give the new task its own.
   The earlier task keeps its state with its time until the new one holds it or the head changes (`store._awaited`).
   A state of another head is never taken over.
+- **Nobody waits for a mode's row while holding the audit lock.**
+  A decision of the coordinator holds the mode's row from its start and waits for the global audit lock at its end; whoever held that lock and waited for the row would be in a deadlock with it.
+  So every other writer of the row takes the audit lock first and then only tries the row; when it is held, the writer rolls its whole transaction back and begins again.
+  The routes that switch a mode or report its driver state try again for 0.25 seconds, then answer `503 unavailable` with `Retry-After: 1`, and nothing has changed; that stays within their 500 ms.
+  The switch-off of a chooser without write access tries again every 0.2 seconds for ten seconds, each mode in a transaction of its own.
+  `coordinator.step` holds the row only while the mode is on.
 - Limit: a Review 1 that a helper of the earlier task still runs is not work of the new task, so the machine orders it again once it saw no work on it for `REVIEW_IDLE`.
 - No feature switch: the rules hold with the deployment of the hub, and the default of the setting stays off.
 - Rejected:

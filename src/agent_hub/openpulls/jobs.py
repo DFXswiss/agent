@@ -5,14 +5,18 @@ needs longer than one decision (ADR-1191 section 3). A notice is told to the dev
 (the hint `notice_now`, ADR-1316 P4); a started session is placed by the scheduler, whose hint the start sends. A pull
 request whose decision fails is logged with its repository and number and its transaction rolled back; the pass goes
 on with the next one. While the switch `pull_supervision` is also on, a head the supervision of ADR-1490 woke or
-escalated is left to it (rule 5 of `store`). The job is wakeable: whoever switches the working mode `coordinator` of a
-task off wakes it after the commit, so the guard takes the task's pull requests over at once ("Left by the hub" of
-`store`).
+escalated is left to it (rule 5 of `store`).
+
+A pull request the hub no longer leads does not wait for the sweep ("Left by the hub" of `store`): the job
+`coordinator.step` calls `owed` for the tasks an event noted (`agent_hub.coordinator.noted`), which decides exactly the
+pull requests whose session is still to be told, by the same `store.step`.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -31,19 +35,46 @@ SWEEP_LIMIT = 500
 _after: list[tuple[UUID, int]] = [store.FIRST]
 """The last pull request of the pass before: the next pass goes on after it. A position of this process only, never a
 fact: a new process starts at the first pull request."""
+_ORDERS = (store.NOTICE, store.START, store.GAVE_UP)
+
+
+def _decide(context: Any, repo_id: UUID, number: int, now: datetime) -> store.Step | None:
+    """The decision of one pull request in a transaction of its own, its device told after the commit (module
+    docstring); None when it failed, which is logged and never stops the others' decisions."""
+    features = context.config.features
+    effects = Effects()
+    try:
+        with transaction(context.pool) as connection:
+            stepped = store.step(
+                connection,
+                repo_id,
+                number,
+                now,
+                online_seconds=context.config.device_online_seconds,
+                effects=effects,
+                # rule 5 of `store`: a head the supervision of ADR-1490 woke or escalated is its own, only while its
+                # switch is on
+                supervision=features.enabled(PULL_SUPERVISION),
+                # the notice record of each order and count (`store`, "Records"), while `pull_records` and
+                # `pull_records_notice` are on
+                records=kinds.level(features, "notice"),
+                # the Review 2 of the head is its review record while the records decide, its comment otherwise
+                # (`Pull.decides`)
+                decides=features.enabled(RECORDS_DECIDE),
+            )
+    except Exception:
+        LOG.exception("openpulls.sweep repo=%s number=%d failed", repo_id, number)
+        return None
+    if stepped.device is not None:
+        effects.hint(stepped.device, NOTICE_HINT, {})
+    effects.flush()
+    return stepped
 
 
 def sweep(context: Any) -> dict[str, int]:
     """One pass (module docstring); the number of decisions of each kind (empty while the switch is off)."""
     if not context.config.features.enabled(OPEN_PULL_GUARD):
         return {}
-    # rule 5 of `store`: a head the supervision of ADR-1490 woke or escalated is its own, only while its switch is on
-    supervision = context.config.features.enabled(PULL_SUPERVISION)
-    # the notice record of each order and count (`store`, "Records"), while `pull_records` and `pull_records_notice`
-    # are on
-    records = kinds.level(context.config.features, "notice")
-    # the Review 2 of the head is its review record while the records decide, its comment otherwise (`Pull.decides`)
-    decides = context.config.features.enabled(RECORDS_DECIDE)
     now = context.clock()
     with transaction(context.pool) as connection:
         pulls = store.candidates(connection, SWEEP_LIMIT, _after[0])
@@ -51,31 +82,41 @@ def sweep(context: Any) -> dict[str, int]:
     _after[0] = pulls[-1] if len(pulls) == SWEEP_LIMIT else store.FIRST
     counted: dict[str, int] = {}
     for repo_id, number in pulls:
-        effects = Effects()
-        try:
-            with transaction(context.pool) as connection:
-                stepped = store.step(
-                    connection,
-                    repo_id,
-                    number,
-                    now,
-                    online_seconds=context.config.device_online_seconds,
-                    effects=effects,
-                    supervision=supervision,
-                    records=records,
-                    decides=decides,
-                )
-        except Exception:  # one pull request's failure is logged and never stops the others' decisions
-            LOG.exception("openpulls.sweep repo=%s number=%d failed", repo_id, number)
-            continue
-        if stepped.device is not None:
-            effects.hint(stepped.device, NOTICE_HINT, {})
-        effects.flush()
-        counted[stepped.kind] = counted.get(stepped.kind, 0) + 1
-    ordered = {kind: count for kind, count in counted.items() if kind in (store.NOTICE, store.START, store.GAVE_UP)}
+        stepped = _decide(context, repo_id, number, now)
+        if stepped is not None:
+            counted[stepped.kind] = counted.get(stepped.kind, 0) + 1
+    ordered = {kind: count for kind, count in counted.items() if kind in _ORDERS}
     if ordered:
         LOG.info("openpulls.sweep %s", " ".join(f"{kind}={count}" for kind, count in sorted(ordered.items())))
     return counted
 
 
-JOBS = (Job(SWEEP_JOB, SWEEP_INTERVAL_SECONDS, sweep, wakeable=True),)
+def owed(context: Any, task_ids: Collection[UUID]) -> set[UUID]:
+    """Decide at once every pull request whose session is still to be told that the hub no longer leads it, because of
+    the tasks `task_ids` (`store.owed`, module docstring); the tasks of those another transaction holds, which the
+    caller names again soon. It never raises: a failure is logged, and the sweep decides then."""
+    if not task_ids or not context.config.features.enabled(OPEN_PULL_GUARD):
+        return set()
+    try:
+        with transaction(context.pool) as connection:
+            pulls, devices = store.owed(connection, task_ids)
+    except Exception:
+        LOG.exception("openpulls.owed reading the pull requests failed")
+        return set()
+    effects = Effects()
+    for device in devices:
+        effects.hint(device, NOTICE_HINT, {})
+    effects.flush()
+    held: set[UUID] = set()
+    for (repo_id, number), tasks in pulls.items():
+        stepped = _decide(context, repo_id, number, context.clock())
+        if stepped is None:
+            continue
+        if stepped.kind == "busy":
+            held |= tasks
+        elif stepped.kind in _ORDERS:
+            LOG.info("openpulls.owed repo=%s number=%d %s", repo_id, number, stepped.kind)
+    return held
+
+
+JOBS = (Job(SWEEP_JOB, SWEEP_INTERVAL_SECONDS, sweep),)

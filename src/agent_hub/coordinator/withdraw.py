@@ -11,18 +11,19 @@ With the mode off
 
 - no device gets a job of the task any more, also one ordered and not delivered yet (`agent_hub.notices.coordinator`
   lists only tasks with the mode on); the driver state stays with the row (E-66) and nobody acts on it;
-- the guard of ADR-1517 answers for the task's pull requests. Its job is woken after the pass and tells a session at
-  rest at once that it leads them itself now, one at work when its turn ended (`agent_hub.openpulls.store`, "Left by
-  the hub").
+- the guard of ADR-1517 answers for the task's pull requests. Each task whose mode went off is noted for the job
+  `coordinator.step` after its commit (`noted`), which tells a session at rest that it leads them itself now, and one at
+  work once its turn ended (`agent_hub.openpulls.store`, "Left by the hub").
 
 `PUT /v1/workgroups/{wg}/hub-leads` wakes the job after its commit (`agent_hub.coordinator.routes`), so no request waits
 for the tasks. The pass every `INTERVAL_SECONDS` is the safety net: for a wake a restart of the hub lost, and for a task
 `enrol` took in the moment the setting went off. A pass decides each task once, read in pages of `PAGE`, each in a
-transaction of its own that only tries the global audit lock, the task's row and the mode's row, in this order, and
-reads the setting again under them (ADR-1191 section 3). It waits for none of them: a decision of the coordinator
-(`store.step`) holds the mode's row and waits for the audit lock at its end, so a wait for that row under the audit lock
-would be a deadlock. A task is tried again after `RETRY_SECONDS` when another transaction holds one of the three; one
-whose switch fails is logged with its ID and left for the next pass.
+transaction of its own that takes the global audit lock, the task's row and the mode's row, in this order, and reads the
+setting again under them (ADR-1191 section 3). It waits only for the audit lock, as the first one and at most
+`agent_hub.audit.chain.BRIEF_WAIT_MS`, since a try would find it held again and again on a busy hub. The two rows are
+only tried: a decision of the coordinator (`store.step`) holds the mode's row and waits for the audit lock at its end,
+so a wait for that row under the audit lock would be a deadlock. A task is tried again after `RETRY_SECONDS` when
+another transaction holds one of the three; one whose switch fails is logged with its ID and left for the next pass.
 """
 
 from __future__ import annotations
@@ -33,21 +34,21 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld
+from agent_hub.audit.chain import AuditHeld, brief_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
 from agent_hub.modes import choice
 from agent_hub.modes import store as modes
-from agent_hub.openpulls import SWEEP_JOB
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, try_lock_task
 
-from . import hubleads, store
+from . import hubleads, noted, store
 
 LOG = logging.getLogger("agent_hub.coordinator")
 JOB = "coordinator.withdraw"
 INTERVAL_SECONDS = 60.0
-RETRY_SECONDS = 1.0
+RETRY_SECONDS = 0.2
+"""When a held task is tried again: with the waits of `coordinator.step` (`noted.SETTLE_S`) well below one second."""
 PAGE = 100
 _ENROLLED = (
     "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %(mode)s"
@@ -63,7 +64,8 @@ _OF = {"mode": store.MODE, "way": modes.HUB_WAY}
 def _switch_off(context: Any, task_id: UUID, effects: Effects) -> bool:
     """The mode off for one task, in a transaction of its own (module docstring); whether it changed."""
     with transaction(context.pool) as connection:
-        task = try_lock_task(connection, task_id)
+        brief_audit_lock(connection)
+        task = try_lock_task(connection, task_id)  # the audit lock is held already
         if task is None or connection.execute(_ONE, {**_OF, "task": task_id}).fetchone() is None:
             return False  # the setting is on again, or the mode is off already
         modes.switch_off(connection, task, store.MODE, actor=HUB, now=context.clock(), reason=modes.HUB_LEADS_OFF)
@@ -97,10 +99,11 @@ def run(context: Any) -> int:
             LOG.exception("coordinator.withdraw task=%s failed", task_id)
             continue
         effects.flush()
-        changed += switched
+        if switched:
+            changed += 1
+            noted.note_task(task_id)  # the guard answers for its pull requests from now on
     if changed:
         LOG.info("coordinator.withdraw switched_off=%d", changed)
-        wake(SWEEP_JOB)  # the guard answers for their pull requests from now on
     if held:
         wake(JOB, after=RETRY_SECONDS)
     return changed

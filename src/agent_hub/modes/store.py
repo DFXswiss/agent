@@ -17,6 +17,14 @@ its way back, which only switches off (`coordinator.withdraw`). A test holds thi
   state (`_resumed`), so nothing the hub ordered before is ordered a second time.
 - `keep_hub_driver`: the driver state of a mode the hub runs itself (ADR-1417), written by its hub job and by a
   device's report of a delivered job (audited by that device); it never switches a mode on or off.
+
+**The mode's row is never waited for** (`_current`, `store_driver`). The callers of `switch_on`, `switch_off` and
+`store_driver` hold the task and with it the global audit lock, and a decision of the coordinator
+(`agent_hub.coordinator.store.step`) holds the mode's row while it waits for that lock at its end: a wait for the row
+under the audit lock would be a deadlock. So the row is taken `NOWAIT`, and `psycopg.errors.LockNotAvailable` ends the
+caller's transaction, which frees the audit lock and lets the decision end. The caller then does the whole step again: a
+route within its bound (`modes.routes`), the revocation (`modes.signals`) and the coordinator's jobs after a moment.
+
 - `active(connection, task_id)`: the modes that are on, in the API form (`common.json#/$defs/task_mode`), by name.
 - `devices_of(connection, task_id)`: the devices of the task's live sessions, which get `reconcile {}` after a change.
 """
@@ -106,8 +114,10 @@ def require_needs(connection: Connection, task_id: UUID, mode: Mode, also: Colle
 
 
 def _current(connection: Connection, task_id: UUID, name: str) -> dict[str, Any] | None:
+    """The mode while it is on, its row held and never waited for (module docstring)."""
     row = connection.execute(
-        f"SELECT {_COLUMNS}, state FROM hub.task_mode WHERE task_id = %s AND mode = %s FOR UPDATE", (task_id, name)
+        f"SELECT {_COLUMNS}, state FROM hub.task_mode WHERE task_id = %s AND mode = %s FOR UPDATE NOWAIT",
+        (task_id, name),
     ).fetchone()
     if row is None or row[-1] != ON:
         return None
@@ -235,7 +245,7 @@ def store_driver(
     no report of a mode without a device driver (`catalog.driven`, ADR-1417), so no device ever overwrites what the
     hub decided (rule E-76)."""
     row = connection.execute(
-        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'on' FOR UPDATE",
+        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'on' FOR UPDATE NOWAIT",
         (task.id, name),
     ).fetchone()
     if row is None:
