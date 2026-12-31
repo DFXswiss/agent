@@ -31,9 +31,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
    step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
    1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays). `stands_since` is the
-   beginning of the whole standstill: since when nothing of the task has worked, whatever reasons its record named since;
-   null while something works and of a closed task. `cause_since` is the beginning of the part of it in which the reason
-   has said why the task stands, or has not (`derive.UNNAMED_REASONS`); the job `attention.standstill` counts by it, and
+   beginning of the whole standstill: since when nothing of the task has worked, whatever reasons its record named
+   since; null while something works and of a closed task. `cause_since` is the beginning of the part of it in which the
+   reason has said why the task stands, or has not (`derive.UNNAMED_REASONS`); the job `attention.standstill` counts by it, and
    it is not served;
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,

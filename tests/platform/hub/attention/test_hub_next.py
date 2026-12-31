@@ -1,5 +1,6 @@
-"""What the hub does next with a task (ADR-4783), as a pure function of the facts, the category and the state word: every
-record of every category has one, also a reason a later release adds, and it never contradicts what the clients show."""
+"""What the hub does next with a task (ADR-4783), as a pure function of the facts, the category and the state word:
+every record of every category has one, also a reason a later release adds, and it never contradicts what the
+clients show."""
 
 from __future__ import annotations
 

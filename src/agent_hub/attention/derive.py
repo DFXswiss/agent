@@ -100,9 +100,9 @@ task assigned to a person who has not begun), `merge` (its pull requests are fin
 record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
 card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
 low, ADR-1148; `blocked/github_wait` and `blocked/model_retry`, rules 3c and 3d), `pull` (`done/pull_*`: its pull
-request lacks something other than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
-(`done/unstarted`: nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page,
-the task overview and the tools count the same tasks.
+request lacks something other than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its
+turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`: nobody started an agent on it) and `working`.
+Each lies in exactly one overview, so the start page, the task overview and the tools count the same tasks.
 
 The task state of the web client's design DFX Work (`WORK_STATES`, `work_state_of`) joins both for every record:
 `merge` (the situation), `waiting`, `working` and `noagent` (the rest of each overview) and `done` (`done/closed`).
@@ -666,8 +666,8 @@ class Inputs:
     """The task opened a pull request that is neither merged nor closed (`hub_next`); of an idle task not one the hub
     already knows as merged or closed although its link has no outcome yet."""
     turn_runs: bool = False
-    """A session of the task has a turn that runs: it is `working`, not interrupted, waits for no quota and its device is
-    neither offline nor retired (ADR-4783)."""
+    """A session of the task has a turn that runs: it is `working`, not interrupted, waits for no quota and its device
+    is neither offline nor retired (ADR-4783)."""
     machine_runs: bool = False
     """An operation of the task is machine work that runs now: a test whose computer runs it, or an operation
     `executing` that waits for nothing itself (`agent_hub.attention.store.WAITING_TYPES`)."""
