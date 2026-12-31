@@ -38,7 +38,7 @@ import contextvars
 import logging
 import math
 import threading
-from collections.abc import AsyncIterator, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple, TypeVar, cast
 from uuid import UUID
@@ -53,7 +53,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool
 from agent_hub.device import runner_version
-from agent_hub.device.features import SELF_PULL
+from agent_hub.device.features import RUN_RELAY, SELF_PULL
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
@@ -61,6 +61,7 @@ from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
@@ -156,6 +157,9 @@ class StreamService:
         self.by_org: dict[UUID, set[BrowserStream]] = {}
         self.by_user: dict[UUID, set[BrowserStream]] = {}
         self.devices: dict[UUID, DeviceSocket] = {}
+        origin = context.config.relay_origin
+        self.relay = None if origin is None else relay_paths.Paths(origin, context.config.signer().sign)
+        """The way through the relay process (`agent_hub.relay.paths`); None without its address."""
         self._connected: dict[UUID, datetime] = {}
         self._orgs: frozenset[UUID] = frozenset()
         self.browser_watchers: dict[UUID, set[BrowserStream]] = {}
@@ -364,6 +368,8 @@ class StreamService:
             self._end_keys(keys, self._browsers(item.audience))
             return
         if item.audience.kind == "device":
+            if item.frame == "decertified":
+                self._end_relayed(item.audience.id)
             socket = self.devices.get(item.audience.id)
             if socket is None:
                 return
@@ -655,6 +661,7 @@ class StreamService:
             runner=runner,
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
+            self._end_relayed(device_id)
             await websocket.close(POLICY)
             return
         # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section 7)
@@ -666,6 +673,7 @@ class StreamService:
         await websocket.accept()
         self_pull = SELF_PULL in features
         socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull)
+        socket.run_relay = RUN_RELAY in features
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
         socket.offer("hello", {"hub_time": format_time(now)})
@@ -694,16 +702,91 @@ class StreamService:
         self._connected[device_id] = now
         return now
 
+    async def _relayed(self, socket: DeviceSocket, frame: Any) -> bool:
+        """Handle a `run.*` frame of a stream that goes through the relay process (`agent_hub.relay.paths`); False for
+        one that belongs to the device sockets, whose handling is unchanged. With the switch `work_vm_anywhere` off the
+        renewal of a stream of calls is refused like any end, and its report is still taken."""
+        kind = frame.get("type") if isinstance(frame, Mapping) else None
+        if kind not in ("run.open", "run.renew", "run.ended"):
+            return False
+        calls = kind != "run.open" or self.context.config.features.enabled(WORK_VM_ANYWHERE)
+        kind, placement, phase, role = runstream.parse(frame, calls=calls)
+        if kind == "run.ended":
+            detail = relay_paths.ended(frame)
+            if self.relay is not None and self.relay.ended(socket.device_id, placement, phase):
+                await self._audit_run_stream("run_stream.close", socket.device_id, placement, detail)
+            return True
+        if kind == "run.renew":
+            await self._renewed(socket, placement, phase, role)
+            return True
+        if kind != "run.open" or self.relay is None or not socket.run_relay:
+            return False
+        return await self._relayed_open(self.relay, socket, placement, phase, role)
+
+    async def _relayed_open(
+        self, relay: relay_paths.Paths, socket: DeviceSocket, placement: UUID, phase: str, role: str
+    ) -> bool:
+        """Admit an end that opens and send it to the relay; False when it joins on the device sockets, where it is
+        then admitted and hinted as before."""
+        if runstream.CHANNELS.holds(placement, phase):
+            return False
+        peer = await self._admitted_peer(socket.device_id, placement, phase, role, opening=False)
+        if peer is None:
+            runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
+            return True
+        other = self.devices.get(peer)
+        # the check ran in a thread: the peer may have joined on the device sockets meanwhile
+        if runstream.CHANNELS.holds(placement, phase) or not relay.relayed(
+            placement, phase, peer=None if other is None else other.run_relay
+        ):
+            return False
+        text, joined = relay.frame(socket.device_id, placement, phase, role)
+        socket.offer_data(text)
+        if phase == runstream.CALLS and role == "source":
+            hint(peer, workstream.HINT, {"placement_id": str(placement)})
+        if joined:
+            await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
+        return True
+
+    async def _renewed(self, socket: DeviceSocket, placement: UUID, phase: str, role: str) -> None:
+        """Answer `run.renew`: the open end is admitted again and gets a fresh ticket; a refusal ends its stream. The
+        target gets no hint, since it holds its end already."""
+        peer = None
+        if self.relay is not None:
+            peer = await self._admitted_peer(socket.device_id, placement, phase, role, opening=False, renewing=True)
+        if self.relay is None or peer is None:
+            runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
+            return
+        socket.offer_data(self.relay.frame(socket.device_id, placement, phase, role, opening=False)[0])
+
+    def _end_relayed(self, device: UUID) -> None:
+        """End the relayed streams of a device that may no longer be used: the other end is told and leaves the relay.
+        Called when the device is decertified, whether it is connected or not, and when its heartbeat or its connection
+        finds it unusable. An end that cannot be told ends with the other one's ticket."""
+        if self.relay is None:
+            return
+        for peer, placement, phase, role in self.relay.peers(device):
+            other = self.devices.get(peer)
+            if other is not None:
+                with contextlib.suppress(runstream.FrameInvalid):  # too many refusals wait there: the next end is told
+                    runstream.CHANNELS.refuse(other, placement, phase, role, "not_found")
+
     async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
-        """Whether an end may join a placed run's stream (`agent_hub.runplace.stream.admitted`), checked in a worker
-        thread with the statements of a short call; never while the switch `placed_test_runs` is off (no statement).
+        return await self._admitted_peer(device, placement, phase, role) is not None
+
+    async def _admitted_peer(
+        self, device: UUID, placement: UUID, phase: str, role: str, *, opening: bool = True, renewing: bool = False
+    ) -> UUID | None:
+        """The device of the other end when an end may join a placed run's stream, else None
+        (`agent_hub.runplace.stream.admitted`), checked in a worker thread with the statements of a short call; never
+        while the switch `placed_test_runs` is off (no statement).
         An end of the phase `calls` belongs to a placed work VM instead (`_admit_call_end`)."""
         if phase == runstream.CALLS:
-            return await self._admit_call_end(device, placement, role)
+            return await self._admit_call_end(device, placement, role, opening=opening)
         if not self.context.config.features.enabled(PLACED_TEST_RUNS):
-            return False
+            return None
         try:
-            await asyncio.to_thread(
+            found = await asyncio.to_thread(
                 self._transaction,
                 runstream.admitted,
                 device,
@@ -711,20 +794,22 @@ class StreamService:
                 phase=phase,
                 role=role,
                 now=self.context.clock(),
+                renewing=renewing,
             )
         except HubError:
-            return False
-        return True
+            return None
+        return found.target if role == "source" else found.source
 
-    async def _admit_call_end(self, device: UUID, placement: UUID, role: str) -> bool:
-        """Whether an end may join a placed work VM's calls stream (`agent_hub.workplace.stream.admitted`), one
-        statement in a worker thread; never while the switch `work_vm_anywhere` is off (no statement; `on_frame`
-        refuses the phase before already). A source's end hints the target (`work.call`), whose runner then joins its
-        end within the pairing time; the hint carries the placement's ID only."""
+    async def _admit_call_end(self, device: UUID, placement: UUID, role: str, *, opening: bool) -> UUID | None:
+        """The device of the other end when an end may join a placed work VM's calls stream, else None
+        (`agent_hub.workplace.stream.admitted`), one statement in a worker thread; never while the switch
+        `work_vm_anywhere` is off (no statement; `on_frame` refuses the phase before already). A source's end that opens
+        hints the target (`work.call`), whose runner then joins its end within the pairing time; the hint carries the
+        placement's ID only."""
         if not self.context.config.features.enabled(WORK_VM_ANYWHERE):
-            return False
+            return None
         try:
-            target = await asyncio.to_thread(
+            source, target = await asyncio.to_thread(
                 self._transaction,
                 workstream.admitted,
                 device,
@@ -734,10 +819,10 @@ class StreamService:
                 now=self.context.clock(),
             )
         except HubError:
-            return False
-        if role == "source":
+            return None
+        if role == "source" and opening:
             hint(target, workstream.HINT, {"placement_id": str(placement)})
-        return True
+        return target if role == "source" else source
 
     async def _audit_run_stream(self, action: str, device: UUID, placement: UUID, detail: Any) -> None:
         """One audit row of a placed run's stream (`run_stream.connect`, `run_stream.close`), written in a worker
@@ -770,12 +855,16 @@ class StreamService:
                 capacity=capacity,
                 states=socket.states,
             )
+            if result.revoked:
+                self._end_relayed(socket.device_id)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current
 
         async def on_frame(frame: Any) -> None:
             runplace_store.served(self.context.clock())
+            if await self._relayed(socket, frame):
+                return
             await runstream.CHANNELS.frame(
                 socket,
                 frame,
