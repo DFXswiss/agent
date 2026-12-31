@@ -434,7 +434,8 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   A hand-back not confirmed within `DELIVERY_BOUND` becomes `overdue` once, as every job of the addendum "No silent stall": one row with `reason` `undelivered`, and the device is told again (`store._unconfirmed`).
   Amended by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): it is told again without an end, at growing intervals, and a resting session that never takes it is replaced.
 - **The job.**
-  Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, the heavy runs the change touches with their rows, Review 2, Ready), waiting for what it starts inside its turn.
+  Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason.
+  It tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, the heavy runs the change touches with their rows, Review 2, Ready), waiting for what it starts inside its turn.
   The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
   Since #3125 that is the topic `mode-coordinator`.
 - **A normal task from then on.**
