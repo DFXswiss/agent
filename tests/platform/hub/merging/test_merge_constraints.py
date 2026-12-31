@@ -3,7 +3,7 @@ and applies them to its own merges, never weaker ones.
 
 A person with `wg:write` (never a session, never a device: KONZEPT E-88) publishes the constraints of exactly the newest
 `settings.workgroup` event of the workgroup scope the hub holds (`409 conflict` `settings_stale` otherwise); only the
-event's author sets its row, and other constraints for the same event dispute the row (`constraints_mismatch`) until the
+event's author - the person or their own connected agent - sets its row, and other constraints for the same event dispute the row (`constraints_mismatch`) until the
 next settings event; the publication is audited and its history kept. The check behind the assessment's seam
 (`constraints.KeptCriteria`) refuses a request whose workgroup has no current undisputed kept constraints, a protected
 base, passed verdicts or separate duties it cannot count, and checks or approvals of exactly the pinned head that the
@@ -23,10 +23,13 @@ from psycopg.types.json import Jsonb
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine
+from agent_hub.mergepolicy import kept as keptstate
 from agent_hub.merging.policy import Pinned
 from agent_hub.pulls import leftovers
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
-from tests.platform.hub.merging.support import HEAD, pull, repo_id, session_client
+from tests.platform.hub.merging.support import HEAD, local_client, pull, repo_id, session_client
 from tests.platform.hub.tasks.support import audit_rows
 
 STALE = (409, {"error": "conflict", "detail": {"reason": "settings_stale"}})
@@ -51,22 +54,25 @@ def body(seq: int = 0, event: str | None = None, **values: Any) -> dict[str, Any
     }
 
 
-def settings_event(checkpoints: Checkpoints, wg: str | None = None) -> tuple[int, str]:
+def settings_event(
+    checkpoints: Checkpoints, wg: str | None = None, *, author: Any = None, kind: str = "user"
+) -> tuple[int, str]:
     """A `settings.workgroup` event of the workgroup scope as the hub holds it, numbered next; `(scope_seq, ID)`. The
-    hub reads only its number, kind and ID (the body is sealed)."""
+    hub reads only its number, kind, ID and author (the body is sealed): the scene's writer, or `author` of `kind`."""
     desk = checkpoints.outbox.desk
     scope, event = wg or desk.wg, uuid7()
     desk.execute(
         "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref,"
         " epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %s, COALESCE(max(scope_seq), 0) + 1, %s,"
         " 'wg', %s,"
-        " %s, %s, 'user', 'settings.workgroup', '', 1, now(), 0, '', '', %s, 0, now() FROM hub.event"
+        " %s, %s, %s, 'settings.workgroup', '', 1, now(), 0, '', '', %s, 0, now() FROM hub.event"
         " WHERE scope_id = %s",
         scope,
         event,
         desk.org,
         scope,
-        checkpoints.scene.writer.id,
+        author or checkpoints.scene.writer.id,
+        kind,
         bytes(64),
         scope,
     )
@@ -84,7 +90,8 @@ def publish(checkpoints: Checkpoints, payload: dict[str, Any], actor: Any = None
 
 def test_a_workgroup_without_settings_publishes_the_defaults_and_reads_them(checkpoints: Checkpoints) -> None:
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
-    assert error(scene_.reader.browser.get(path(checkpoints))) == (200, {"constraints": None, "newest_seq": 0})
+    empty = {"constraints": None, "newest_seq": 0, "state": "unpublished"}
+    assert error(scene_.reader.browser.get(path(checkpoints))) == (200, empty)
     status, kept = publish(checkpoints, body())
     assert status == 200, kept
     assert kept == {
@@ -95,7 +102,8 @@ def test_a_workgroup_without_settings_publishes_the_defaults_and_reads_them(chec
         "current": True,
         "disputed": False,
     }
-    assert error(scene_.reader.browser.get(path(checkpoints))) == (200, {"constraints": kept, "newest_seq": 0})
+    listed = {"constraints": kept, "newest_seq": 0, "state": "current"}
+    assert error(scene_.reader.browser.get(path(checkpoints))) == (200, listed)
     assert publish(checkpoints, body()) == (200, kept)  # the same again changes nothing
     rows = audit_rows(desk, constraints.AUDIT)
     assert [(row[0], str(row[1]), row[2], row[3]) for row in rows] == [
@@ -242,6 +250,140 @@ def test_a_person_who_did_not_write_the_settings_sets_nothing(checkpoints: Check
     assert disputed is True
     actors = [str(row[1]) for row in audit_rows(desk, constraints.AUDIT)]
     assert actors == [scene_.writer.id, other.id]
+
+
+def state(checkpoints: Checkpoints) -> str:
+    """The `state` the hub answers for the scene's workgroup."""
+    status, listed = error(checkpoints.scene.reader.browser.get(path(checkpoints)))
+    assert status == 200, listed
+    return str(listed["state"])
+
+
+def in_session(checkpoints: Checkpoints, agent: Any, *, profile: str | None = None) -> None:
+    """The agent's pairing belongs to a new session, whose task has the built-in profile `profile`."""
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    if profile is not None:
+        desk.execute(
+            "UPDATE hub.task SET agent_profile = %s WHERE id = %s",
+            Jsonb({"name": profile, "operations": [], "reads": "all"}),
+            task,
+        )
+    desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        checkpoints.outbox.device.id,
+        bytes(64),
+        agent.agent_id,
+    )
+
+
+@pytest.mark.parametrize("saved_by", ["person", "agent"])
+def test_a_save_by_the_persons_connected_agent_takes_effect_like_their_own(
+    checkpoints: Checkpoints, saved_by: str
+) -> None:
+    """One save - the settings event and its publication, both through the hub's routes - once by the person and once by
+    their connected agent, which signs the event under its own ID: the hub keeps the same constraints and judges the
+    same merge the same way. Red on the old state for the agent: `409` `not_settings_author`, and every merge of the
+    workgroup refused `merge_criteria`."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    person = scene_.admin
+    pull(checkpoints, 63)
+    pinned = request(checkpoints, 63)
+    assert publish(checkpoints, body(), person)[0] == 200  # the state before the save: the defaults
+    actor = person if saved_by == "person" else admin_agent(desk).actor
+    event = scene_.wg_event(actor)
+    stored = scene_.post(actor, event)
+    assert stored.status_code == 200, stored.text
+    [(seq, ident, kind)] = desk.rows(
+        "SELECT scope_seq, id::text, author_kind FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'",
+        scene_.wg,
+    )
+    assert kind == ("user" if saved_by == "person" else "agent")
+    assert state(checkpoints) == "stale"
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    strict = body(int(seq), ident, merge_criteria=STRICT, protected_branches=["main"])
+    status, kept = publish(checkpoints, strict, actor)
+    assert status == 200, kept
+    assert {key: kept[key] for key in strict} == strict
+    assert (kept["published_kind"], kept["published_by"]) == ("user", person.id)
+    assert (kept["current"], kept["disputed"], state(checkpoints)) == (True, False, "current")
+    assert check(checkpoints, pinned) == constraints.UNREAD  # judged on the strict values, not refused for the save
+    facts(checkpoints, 63, approvals=2)
+    assert check(checkpoints, pinned) == constraints.NOT_GREEN
+    run(checkpoints, "check_run", "lint", "completed", "success")
+    facts(checkpoints, 63, approvals=2)
+    assert check(checkpoints, pinned) is None
+    # the values are bound to the event, whoever of the two sends them
+    assert publish(checkpoints, strict, person) == (200, kept)
+    assert publish(checkpoints, body(int(seq), ident), person) == MISMATCH
+    assert state(checkpoints) == "disputed"
+
+
+def test_the_agents_save_is_published_again_later_by_either(checkpoints: Checkpoints) -> None:
+    """The repair needs no new settings event: the person publishes what their connected agent saved, and the agent what
+    the person saved, also after the agent was disconnected."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    agent = stored_agent(checkpoints.outbox.hub, UUID(scene_.writer.id))
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent")
+    assert state(checkpoints) == "stale"
+    assert publish(checkpoints, body(seq, event))[0] == 200  # the person themselves
+    seq, event = settings_event(checkpoints)
+    assert publish(checkpoints, body(seq, event), local_client(checkpoints, scene_.writer.id))[0] == 200
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent")
+    desk.execute(
+        "UPDATE hub.agent SET state = 'revoked', revoked_at = now(), bundle_ct = NULL WHERE id = %s", agent.agent_id
+    )
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    assert state(checkpoints) == "current"
+
+
+@pytest.mark.parametrize("author", ["another_persons_agent", "sessions_agent", "unknown_agent", "device"])
+def test_an_event_of_no_connected_agent_of_the_person_is_not_theirs(checkpoints: Checkpoints, author: str) -> None:
+    """The hub's own rows decide whose agent wrote the settings: an agent of another person, an agent of a session (a
+    session never publishes, so what it wrote is not published for it either), an agent the hub does not know and any
+    other kind of author set nothing."""
+    scene_, hub = checkpoints.scene, checkpoints.outbox.hub
+    ident: Any = uuid7()
+    if author == "another_persons_agent":
+        ident = stored_agent(hub, UUID(scene_.admin.id)).agent_id
+    elif author == "sessions_agent":
+        agent = stored_agent(hub, UUID(scene_.writer.id))
+        in_session(checkpoints, agent)
+        ident = agent.agent_id
+    seq, event = settings_event(checkpoints, author=ident, kind="device" if author == "device" else "agent")
+    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    assert publish(checkpoints, body(seq, event)) == not_author
+    assert publish(checkpoints, body(seq, event), local_client(checkpoints, scene_.writer.id)) == not_author
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert state(checkpoints) == "stale"
+
+
+def test_the_hosted_orchestrator_saves_for_its_person(checkpoints: Checkpoints) -> None:
+    """The person's hosted orchestrator acts for them (ADR-1528): it is no session's agent here either."""
+    scene_ = checkpoints.scene
+    agent = stored_agent(checkpoints.outbox.hub, UUID(scene_.writer.id))
+    in_session(checkpoints, agent, profile="orchestrator")
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent")
+    assert publish(checkpoints, body(seq, event))[0] == 200
+
+
+@pytest.mark.parametrize(
+    ("kept", "newest", "disputed", "expected"),
+    [
+        (None, None, False, "unpublished"),
+        (None, 4, False, "stale"),
+        (0, None, False, "current"),
+        (0, 0, True, "disputed"),
+        (0, 4, False, "stale"),
+        (4, 4, False, "current"),
+        (4, 4, True, "disputed"),
+        (4, 5, True, "stale"),  # a dispute ends with the next settings event
+    ],
+)
+def test_the_state_of_what_is_kept(kept: int | None, newest: int | None, disputed: bool, expected: str) -> None:
+    assert keptstate.state_of(kept, newest, disputed=disputed) == expected
+    assert expected in keptstate.STATES
 
 
 # ---------------------------------------------------------------------------------------------- the check
