@@ -762,7 +762,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),
         "core_branch_red_cause": (
             "record",
-            "one per cause of a red phase, at most one open per kind, at most 20 entries and 200 pull requests each"
+            "one per cause of a red phase, at most one open per kind, at most 200 rows, checks and pull requests each"
             " (E-66, ADR-4679)",
         ),
         "core_branch_rule": (

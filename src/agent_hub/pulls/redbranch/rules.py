@@ -52,7 +52,7 @@ SETTLE = timedelta(minutes=1)
 next job of a workflow may only begin."""
 STUCK = timedelta(minutes=120)
 """How long a run may stay without a result where no rule says otherwise."""
-CHECKS_MAX = 50
+CHECKS_MAX = 200
 """The names of red checks a red phase keeps, and each of its causes."""
 BROKEN = frozenset({"timed_out", "startup_failure"})
 

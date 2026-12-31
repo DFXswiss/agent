@@ -28,6 +28,7 @@
             "red": {
               "since": "2026-12-31T00:19:00.000Z",
               "checks": [],
+              "checks_total": 0,
               "causes": [
                 {
                   "kind": "weather",
@@ -39,6 +40,7 @@
                   "last_good_sha": null,
                   "unjudged": 0,
                   "pulls": null,
+                  "pulls_total": null,
                   "pulls_unnamed": 0
                 }
               ]

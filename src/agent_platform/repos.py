@@ -2,11 +2,12 @@
 read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/screens/repos/`).
 
 - `repo overview --org ORG`: every core repository of the organization with its open pull requests, as the hub keeps
-  them in the clear (ADR-1137): `GET /v1/orgs/{org}/pulls/summary` (per repository the counts, the CI of its listed
-  branches and in `light` the hub's verdict on each - `state`, `since` and in `red` the causes with the first red commit
-  and the pull requests in question (ADR-4679) -, `blocked`, its newest read and the reader's state `ok`, `throttled`
-  with `reset_at` or `not_configured`)
-  and `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
+  them in the clear (ADR-1137): `GET /v1/orgs/{org}/pulls/summary?evidence=all` (per repository the counts, its listed
+  branches, `blocked` - a red `develop` or `staging` -, its newest read and the reader's state `ok`, `throttled` with
+  `reset_at` or `not_configured`). A branch's state is the hub's verdict `light`: `state`, `since` and in `red` the
+  causes with every check, row, the first red commit and the pull requests in question (ADR-4679); while `light` is
+  null its `ci`, the last CI of its newest commit, stands for it. Then
+ `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
   end). No GitHub token and no key is needed: the hub counts (KONZEPT E-58), the tool prints.
   `--repo <owner/name>` or `--repo <alias>` (repeatable) only those repositories; `--summary` one object per repository
   without its pull requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class`
@@ -301,7 +302,7 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
     if args.since is not None:
         return changes(account, org, _since(args.since), wanted)
     fields = _fields(args.fields)
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/pulls/summary")
+    answer = account.call("GET", f"/v1/orgs/{segment(org)}/pulls/summary?evidence=all")
     rows = answer.get("repos")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise unverified("response_invalid")

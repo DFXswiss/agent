@@ -1678,7 +1678,8 @@
    "CHECKS_MAX": "answer"
   },
   "src/agent_hub/pulls/redbranch/store.py": {
-   "ENTRIES_MAX": "answer"
+   "ENTRIES_MAX": "answer",
+   "SHOWN_MAX": "page"
   },
   "src/agent_hub/pulls/review_carry.py": {
    "MAX_FILES": "external",

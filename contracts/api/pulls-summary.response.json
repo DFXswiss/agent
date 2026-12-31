@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-summary.response.json",
   "title": "GET /v1/orgs/{org}/pulls/summary response",
-  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state; the counts are the caller's: the open pull requests the caller ignores (ADR-1035 amendment 1) are left out, and each repository and the answer name how many (ignored)",
+  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI and the hub's verdict on each, blocked (a red develop or staging: by that verdict, by the CI only while there is none) and its reader state; the counts are the caller's: the open pull requests the caller ignores (ADR-1035 amendment 1) are left out, and each repository and the answer name how many (ignored)",
   "type": "object",
   "properties": {
     "repos": {
@@ -218,11 +218,16 @@
                                   "$ref": "../common.json#/$defs/time"
                                 },
                                 "checks": {
-                                  "description": "the names of the red checks of the newest judged head, at most 50",
+                                  "description": "the names of the red checks of the newest judged head, the first 10 of checks_total, with evidence=all every one",
                                   "type": "array",
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "checks_total": {
+                                  "description": "the red checks the hub keeps, at most 200",
+                                  "type": "integer",
+                                  "minimum": 0
                                 },
                                 "causes": {
                                   "type": "array",
@@ -257,7 +262,7 @@
                                         "$ref": "../common.json#/$defs/time"
                                       },
                                       "entries": {
-                                        "description": "rows of the lists of test runs and response times that do not pass, at most 20 of entries_total",
+                                        "description": "rows of the lists of test runs and response times that do not pass, the first 10 of entries_total, with evidence=all every one the hub keeps (at most 200)",
                                         "type": "array",
                                         "items": {
                                           "type": "object",
@@ -286,7 +291,7 @@
                                         "minimum": 0
                                       },
                                       "first_red_sha": {
-                                        "description": "the commit that brought the cause, null when it began without a new commit",
+                                        "description": "the commit that brought the cause, null when no commit did",
                                         "anyOf": [
                                           {
                                             "type": "string",
@@ -310,12 +315,12 @@
                                         ]
                                       },
                                       "unjudged": {
-                                        "description": "the commits between the two that never got a verdict, each of which may have brought the cause",
+                                        "description": "the commits between the two that say nothing about the cause, each of which may have brought it",
                                         "type": "integer",
                                         "minimum": 0
                                       },
                                       "pulls": {
-                                        "description": "the pull requests merged between the two, null while the hub does not know them",
+                                        "description": "the pull requests in question, merged between the two: the first 10 of pulls_total, with evidence=all every one; empty where no pull request brought the cause, as always for infrastructure; null while the hub does not know them",
                                         "anyOf": [
                                           {
                                             "type": "array",
@@ -323,6 +328,18 @@
                                               "type": "integer",
                                               "minimum": 1
                                             }
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "pulls_total": {
+                                        "description": "the pull requests in question, null while the hub does not know them",
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": 0
                                           },
                                           {
                                             "type": "null"
@@ -345,6 +362,7 @@
                                       "last_good_sha",
                                       "unjudged",
                                       "pulls",
+                                      "pulls_total",
                                       "pulls_unnamed"
                                     ],
                                     "additionalProperties": false
@@ -354,6 +372,7 @@
                               "required": [
                                 "since",
                                 "checks",
+                                "checks_total",
                                 "causes"
                               ],
                               "additionalProperties": false

@@ -440,6 +440,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
         "red": {
             "since": at,
             "checks": ["types"],
+            "checks_total": 1,
             "causes": [
                 {
                     "kind": "code",
@@ -451,6 +452,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
                     "last_good_sha": None,
                     "unjudged": 0,
                     "pulls": None,
+                    "pulls_total": None,
                     "pulls_unnamed": 0,
                 }
             ],

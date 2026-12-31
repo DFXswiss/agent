@@ -254,7 +254,8 @@ def test_the_overview_reads_the_hubs_core_pull_requests_without_a_switch(
 
 
 def test_the_overview_prints_why_a_branch_is_red_as_the_hub_says_it(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-4679: the state of a branch, since when, its causes with the first red commit and the pull requests."""
+    """ADR-4679: the state of a branch, since when, its causes with the first red commit and the pull requests; the
+    tool has no second page, so it asks for every one of them."""
     org, _wg, _keys = place(hub, account)
     core(hub, org)
     answer = json.loads((CONTRACTS / "fixtures/api/pulls-summary.response/valid/light.json").read_text("utf-8"))
@@ -265,6 +266,8 @@ def test_the_overview_prints_why_a_branch_is_red_as_the_hub_says_it(tool: Tool, 
     assert branches == answer["repos"][0]["branches"]
     assert [None if one["light"] is None else one["light"]["state"] for one in branches] == ["red", "green", None]
     assert [cause["pulls"] for cause in branches[0]["light"]["red"]["causes"]] == [[], [7, 8]]
+    (asked,) = [request for request in hub.requests if request.path.endswith("/pulls/summary")]
+    assert asked.query == {"evidence": "all"}
 
 
 def test_the_overview_filters_as_the_hub_and_pages_on(

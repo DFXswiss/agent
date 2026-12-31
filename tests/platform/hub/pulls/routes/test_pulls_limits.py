@@ -271,6 +271,8 @@ def test_the_total_ends_at_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch
         ("/summary", {"sort": "open"}),
         ("/summary", {"show": "red"}),
         ("/summary", {"repo": "a/b/c"}),
+        ("/summary", {"evidence": "some"}),
+        ("/summary", {"evidence": ""}),
         ("", {"limit": ""}),
         ("", {"limit": "0"}),
         ("", {"limit": "51"}),

@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.contexts.watch import WORKING_ROLES
 from agent_hub.pulls import metrics, read
+from agent_hub.pulls.redbranch import store
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, SHA_C, Seed
@@ -265,6 +266,51 @@ def test_the_summary_says_since_when_and_why_a_branch_is_red(desk: Desk, seed: S
         ("rows", None, SHA_A, []),
         ("code", SHA_B, SHA_A, [7]),
     ]
+    assert [one["pulls_total"] for one in causes] == [0, 1]
+
+
+def test_the_summary_names_the_first_ten_of_each_list_of_a_red_branch(desk: Desk, seed: Seed) -> None:
+    """ADR-4679, 06-web.md section 12.3c: a page that shows more than this gets ten of each list with the number of all
+    of them, `evidence=all` gets every one. Red on the old state: every read had up to 200 pull requests."""
+    now, many = seed.now, 12
+    repo = seed.repo("dfxswiss/agent", reader="ok", reconcile_seconds=60)
+    develop, red = seed.id(), seed.id()
+    seed.branch(repo, "develop", id=develop, head_sha=SHA_B, light_state="red", light_since=now)
+    checks = [f"check {number:02d}" for number in range(many)]
+    rows = [{"list": "tests", "entry": f"row {number:02d}"} for number in range(many)]
+    pulls = list(range(1, many + 1))
+    phase = {"id": red, "org_id": desk.scene.org, "branch_id": develop, "since": now, "head_sha": SHA_B}
+    seed.insert("core_branch_red", {**phase, "checks": checks})
+    cause = {"org_id": desk.scene.org, "red_id": red, "since": now, "unjudged": 0, "first_red_sha": SHA_B}
+    listed = {"kind": "rows", "reason": "row_missing", "entries": json.dumps(rows), "entries_total": many}
+    known = {"last_good_sha": SHA_A, "pulls": pulls, "pulls_unnamed": 0}
+    seed.insert("core_branch_red_cause", {**cause, **listed, **known, "id": seed.id()})
+    code = {"kind": "code", "reason": "failed_check", "entries": "[]", "entries_total": 0}
+    seed.insert("core_branch_red_cause", {**cause, **code, "pulls": None, "pulls_unnamed": 0, "id": seed.id()})
+    for params, most in (({}, store.SHOWN_MAX), ({"evidence": "all"}, many)):
+        shown = get(desk, "/summary", 200, **params)["repos"][0]["branches"][0]["light"]["red"]
+        unknown, found = shown["causes"]
+        assert (shown["checks"], shown["checks_total"]) == (checks[:most], many)
+        assert (found["entries"], found["entries_total"]) == (rows[:most], many)
+        assert (found["pulls"], found["pulls_total"]) == (pulls[:most], many)
+        assert (unknown["pulls"], unknown["pulls_total"]) == (None, None)
+
+
+def test_a_repository_is_blocked_by_the_verdict_on_its_branch(desk: Desk, seed: Seed) -> None:
+    """ADR-4679: one state per branch. The CI of a branch counts only while the hub has no verdict on it. Red on the old
+    state: the CI alone counted, so `blocked` said the opposite of `light`."""
+    for name, ci, light in (
+        ("green", "failure", "green"),
+        ("red", "pending", "red"),
+        ("none", "failure", None),
+        ("calm", "pending", None),
+    ):
+        since = None if light is None else seed.now
+        repo = seed.repo(f"dfxswiss/{name}", reader="ok", reconcile_seconds=60)
+        seed.branch(repo, "develop", head_sha=SHA_A, ci=ci, light_state=light, light_since=since)
+    body = get(desk, "/summary", limit="1")
+    assert (body["blocked"], body["blocked_repos"]) == (2, ["dfxswiss/red", "dfxswiss/none"])
+    assert [repo["blocked"] for repo in get(desk, "/summary")["repos"]] == [False, True, True, False]
 
 
 def test_the_summary_answers_a_repository_without_open_pull_requests(desk: Desk, seed: Seed) -> None:

@@ -32,8 +32,11 @@ from agent_hub.pulls.redbranch import origin, rules
 from agent_hub.pulls.sync import new_id
 
 AUDIT_ACTION = "branch.red"
-ENTRIES_MAX = 20
+ENTRIES_MAX = 200
 """The rows of the lists a cause names; it counts all of them."""
+SHOWN_MAX = 10
+"""The checks, rows and pull requests a page that shows anything else as well gets of each list (06-web.md section
+12.3c, C3); the answer names the number of all of them."""
 
 _FOLLOWED = "r.unlisted_at IS NULL AND b.unlisted_at IS NULL AND b.head_sha IS NOT NULL AND " + IN_EFFECT
 FOLLOWED = (
@@ -182,9 +185,10 @@ def episodes(connection: Any, org: UUID) -> list[Episode]:
     return [light.red for light in lights(connection, org) if light.red is not None]
 
 
-def shown(light: Light) -> dict[str, Any]:
-    """`light` of a branch in `GET /v1/orgs/{org}/pulls/summary`."""
-    red = light.red
+def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
+    """`light` of a branch in `GET /v1/orgs/{org}/pulls/summary`: of each list its first `SHOWN_MAX` entries, with
+    `whole` every stored one."""
+    red, most = light.red, None if whole else SHOWN_MAX
     return {
         "state": light.state,
         "since": format_time(light.since),
@@ -192,18 +196,20 @@ def shown(light: Light) -> dict[str, Any]:
         if red is None
         else {
             "since": format_time(red.since),
-            "checks": list(red.checks),
+            "checks": list(red.checks[:most]),
+            "checks_total": len(red.checks),
             "causes": [
                 {
                     "kind": cause.kind,
                     "reason": cause.reason,
                     "since": format_time(cause.since),
-                    "entries": list(cause.entries),
+                    "entries": list(cause.entries[:most]),
                     "entries_total": cause.entries_total,
                     "first_red_sha": cause.came.first_red_sha,
                     "last_good_sha": cause.came.last_good_sha,
                     "unjudged": cause.came.unjudged,
-                    "pulls": None if cause.came.pulls is None else list(cause.came.pulls),
+                    "pulls": None if cause.came.pulls is None else list(cause.came.pulls[:most]),
+                    "pulls_total": None if cause.came.pulls is None else len(cause.came.pulls),
                     "pulls_unnamed": cause.came.unnamed,
                 }
                 for cause in red.causes

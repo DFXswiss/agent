@@ -5,7 +5,7 @@
 - `POST /v1/orgs/{org}/repo-watches` (admins, else `403`; an ID that exists `409 id_conflict`): a new entry as the
   client sealed it.
 - `POST /v1/orgs/{org}/repo-watches/{id}/remove` (admins): ends an active entry (`404` otherwise).
-- `GET /v1/orgs/{org}/pulls/summary` (members; no query): the answer the test stored for the org
+- `GET /v1/orgs/{org}/pulls/summary` (members; no query but `evidence=all`): the answer the test stored for the org
   (`repos(hub).summaries`), else the empty one.
 - `GET /v1/orgs/{org}/pulls?repo&state&class&author&task&release&ignored&after` (members; another parameter
   `400 request_invalid`): the stored pull requests (`repos(hub).pulls`, full rows of `pulls.response.json`) filtered as
@@ -258,7 +258,7 @@ def _install_pulls(hub: HubFake, role: Callable[[Request, str], str | None]) -> 
     def summary(request: Request, body: Any, org: str) -> tuple[int, Any]:
         if role(request, org) is None:
             return 404, {"error": "not_found"}
-        if request.query:
+        if request.query not in ({}, {"evidence": "all"}):
             return 400, {"error": "request_invalid"}
         empty = {"repos": [], "totals": dict.fromkeys(COUNTS, 0), "blocked": 0, "ignored": 0}
         return 200, repos(hub).summaries.get(org, empty)

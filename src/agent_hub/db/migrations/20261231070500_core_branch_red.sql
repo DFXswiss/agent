@@ -44,7 +44,7 @@ CREATE TABLE hub.core_branch_red (
   branch_id  uuid        NOT NULL REFERENCES hub.core_branch (id),
   since      timestamptz NOT NULL,
   head_sha   text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
-  checks     text[]      NOT NULL CHECK (cardinality(checks) <= 50),
+  checks     text[]      NOT NULL CHECK (cardinality(checks) <= 200),
   ended_at   timestamptz,
   green_sha  text        CHECK (green_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   CHECK (green_sha IS NULL OR ended_at IS NOT NULL)
@@ -67,7 +67,7 @@ CREATE TABLE hub.core_branch_red_cause (
   unjudged       integer     NOT NULL CHECK (unjudged >= 0),
   pulls          integer[]   CHECK (cardinality(pulls) <= 200),
   pulls_unnamed  integer     NOT NULL CHECK (pulls_unnamed >= 0),
-  checks         text[]      NOT NULL DEFAULT '{{}}' CHECK (cardinality(checks) <= 50),
+  checks         text[]      NOT NULL DEFAULT '{{}}' CHECK (cardinality(checks) <= 200),
   -- pull requests are named only between two known commits
   CHECK (COALESCE(cardinality(pulls), 0) = 0 OR last_good_sha IS NOT NULL)
 );
