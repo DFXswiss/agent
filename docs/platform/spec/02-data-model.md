@@ -4418,8 +4418,9 @@ limit ended and their continuation (`not_before`, migration `20261210235037_retr
 `Retry-After` after the refusal, before which the continuation is never due while the session stays on that access;
 `not_before_seq` the access order the refusal came under, only a known, newer order without a wait releases it), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
-usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migration `20261231130500_billing_item`):
-`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`),
+usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migrations `20261231130500_billing_item`, `20261231165000_billing_item_sharers`):
+`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`)
+with the number of sessions that share its VM (`sharers`),
 and `billing_meter.began`, when the meter saw the VM first; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
 when each was handed over, accepted and its turn ended, no text, ADR-088 §1; ADR-631 §7 (migration
