@@ -5,27 +5,46 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.pulls import handoff, jobs, sync
+from agent_doubles.github import webhooks as gh
+from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, Switches
+from agent_hub.ghmirror import projector
+from agent_hub.pulls import handoff, jobs, read, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.pulls.redbranch import jobs as red_jobs
 from agent_hub.pulls.redbranch import store, told
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
-from tests.platform.hub.pulls.redbranch.support import World, sha
-from tests.platform.hub.pulls.test_core_handoff import ORG
+from tests.platform.hub.pulls.redbranch.support import MAX_AGE, World, sha
+from tests.platform.hub.pulls.test_core_handoff import ORG, double, pull
+
+
+@pytest.fixture
+def timed() -> list[float]:
+    """The delays of the wakes for a later time."""
+    return []
 
 
 @pytest.fixture(autouse=True)
-def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The jobs woken, with an empty set of announced repositories."""
+def woken(monkeypatch: pytest.MonkeyPatch, timed: list[float]) -> list[str]:
+    """The jobs woken at once, with an empty set of announced repositories."""
     found: list[str] = []
-    monkeypatch.setattr(told, "wake", found.append)
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        if after:
+            timed.append(after)
+        else:
+            found.append(name)
+        return True
+
+    monkeypatch.setattr(told, "wake", wake)
     monkeypatch.setattr(told, "TOLD", told.Told())
     return found
 
@@ -42,7 +61,21 @@ def frames() -> Iterator[MemoryPublisher]:
 
 @pytest.fixture
 def context(world: World, pool: Any) -> Any:
-    return SimpleNamespace(pool=pool, clock=world.clock)
+    features = Switches("local", frozenset({GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL}))
+    return SimpleNamespace(pool=pool, clock=world.clock, config=SimpleNamespace(features=features))
+
+
+def shown(world: World) -> dict[str, Any] | None:
+    """`light` of the branch as `GET /v1/orgs/{org}/pulls/summary` answers it."""
+    with world.writer.transaction():
+        answer = read.summary(world.writer, world.org, UUID(int=1))
+    (found,) = [branch for branch in answer["repos"][0]["branches"] if branch["name"] == world.branch]
+    light: dict[str, Any] | None = found["light"]
+    return light
+
+
+def missed(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if "no event announced it" in record.getMessage()]
 
 
 def state(world: World) -> str | None:
@@ -107,6 +140,184 @@ def test_the_sweep_judges_every_branch_and_a_wake_only_the_announced_ones(
     world.clock.advance(60)
     assert passes.run(context) == 1
     assert len(frames.items()) == 2  # nothing changed, so no page reads again
+
+
+@pytest.mark.parametrize("result", ["success", "failure"])
+def test_the_end_of_a_run_brings_the_verdict_to_the_page_without_the_sweep(
+    world: World, context: Any, frames: MemoryPublisher, woken: list[str], result: str
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)  # the sweep; the next one is a minute away
+    world.push("a")
+    world.workflow("a", "in_progress")
+    assert projector.drain(context) == 1
+    world.check("a", types=result)
+    told.announce([world.repo])  # what the hand-over of the check does
+    assert passes.run(context) == 1
+    assert (shown(world), woken) == (None, [red_jobs.JOB.name])  # the run goes on: more may come
+    world.clock.advance(5)
+    world.workflow("a", "completed")
+    assert projector.drain(context) == 1
+    assert woken == [red_jobs.JOB.name] * 2
+    assert passes.run(context) == 1
+    light = shown(world)
+    assert light is not None
+    assert light["state"] == {"success": "green", "failure": "red"}[result]
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+
+
+def test_only_the_owner_of_the_repository_ends_a_run_of_its_branch(
+    world: World, context: Any, woken: list[str]
+) -> None:
+    world.push("a")
+    told.ended(context.pool, [told.Commit(7, "someone-else", sha("a")), told.Commit(7, "invented-org", sha("b"))])
+    told.ended(context.pool, [])
+    assert (woken, told.TOLD.take()) == ([], set())
+    told.ended(context.pool, [told.Commit(7, "invented-org", sha("a"))])
+    assert told.TOLD.take() == {world.repo}
+
+
+@pytest.mark.parametrize(("base", "listed"), [("develop", True), ("feature-two", False)])
+def test_a_merge_into_a_listed_branch_names_its_repository(world: World, base: str, listed: bool) -> None:
+    named: list[UUID] = []
+    found = pull(base=base, state="merged", merged_at=1000, closed=1000, merged_sha=sha("b"))
+    payload = gh.pull_request(double(), found, "closed", world.at)
+    with world.writer.transaction():
+        handoff.hand_off(world.writer, "pull_request", payload, 1, world.clock(), branches=named)
+    assert named == ([world.repo] if listed else [])
+
+
+def test_a_verdict_that_waits_for_a_time_wakes_the_job_then(world: World, context: Any, timed: list[float]) -> None:
+    passes = red_jobs.Passes()
+    world.push("a")
+    world.check("a", types="success")
+    passes.run(context)
+    world.clock.advance(20)
+    told.announce([world.repo])
+    passes.run(context)
+    assert timed == [60 + told.MARGIN]  # one wake for the one time
+    world.clock.advance(41)
+    passes.swept_at = world.clock()  # no sweep is due
+    assert passes.run(context) == 1
+    assert state(world) == "green"
+
+
+def test_the_sweep_names_what_no_event_announced(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # nobody announces it
+    world.clock.advance(60)
+    assert passes.run(context) == 1
+    assert state(world) == "red"
+    assert missed(caplog) == []  # its announcement may still be on its way
+    world.clock.advance(60)
+    passes.run(context)
+    (line,) = missed(caplog)
+    assert line == (
+        f"pulls.red_branches repo={world.repo} branch={world.id()} head={sha('a')} judged by the sweep,"
+        " no event announced it"
+    )
+    world.clock.advance(60)
+    passes.run(context)
+    assert len(missed(caplog)) == 1
+
+
+def test_an_announcement_on_its_way_is_no_missed_event(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    world.clock.advance(60)
+    passes.run(context)  # the sweep comes between the commit and the announcement
+    world.clock.advance(1)
+    told.announce([world.repo])
+    passes.run(context)
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
+def test_the_first_sweep_after_a_start_names_nothing(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    for _ in range(3):
+        passes.run(context)
+        world.clock.advance(60)
+    assert state(world) == "red"
+    assert missed(caplog) == []
+
+
+def test_what_time_alone_brings_is_no_missed_event(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.rule(stuck=60)
+    world.push("a")
+    world.light_checks("a")
+    world.runs(contracts=MAX_AGE - timedelta(minutes=10))
+    passes = red_jobs.Passes()
+    minute = timedelta(minutes=1)
+    for _ in range(12):
+        world.clock.advance(minute.total_seconds())
+        passes.run(context)
+    assert set(world.causes()) == {"rows"}
+    world.push("b", "a")
+    world.running("b", "in_progress")
+    world.check("b", types=None)
+    told.announce([world.repo])
+    for _ in range(63):
+        world.clock.advance(minute.total_seconds())
+        passes.run(context)
+    assert set(world.causes()) == {"rows", "infrastructure"}
+    assert missed(caplog) == []
+
+
+def test_a_pass_without_a_change_writes_nothing_and_waits_for_no_lock(
+    world: World, context: Any, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    assert state(world) == "red"
+    before = world.written()
+    stepped: list[UUID] = []
+    monkeypatch.setattr(store, "step", lambda connection, branch, now: stepped.append(branch))
+    with owner.transaction():
+        for table in ("core_branch", "core_branch_head", "core_branch_red", "core_branch_red_cause"):
+            owner.execute(f"LOCK TABLE hub.{table} IN SHARE ROW EXCLUSIVE MODE")  # as a writer holds its rows, or more
+        world.clock.advance(60)
+        assert passes.run(context) == 1
+    assert (stepped, world.written()) == ([], before)
+
+
+def test_a_pass_reads_every_branch_in_the_same_statements(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    class Counting:
+        def execute(self, query: str, params: Any = None) -> Any:
+            asked.append(query)
+            return world.writer.execute(query, params)
+
+    world.push("a")
+    world.light_checks("a")
+    assert len(store.standings(Counting(), world.clock())) == 1
+    one = len(asked)
+    for branch in ("staging", "main"):
+        world.branch = branch
+        world.push("a")
+    asked.clear()
+    assert len(store.standings(Counting(), world.clock())) == 3
+    assert (len(asked), one) == (6, 6)
 
 
 def test_a_branch_that_cannot_be_judged_holds_up_no_other(

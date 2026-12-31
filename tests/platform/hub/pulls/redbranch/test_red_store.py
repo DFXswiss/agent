@@ -4,6 +4,7 @@ first test replays the night of 2026-12-31, on which both causes were open at on
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -12,7 +13,7 @@ import pytest
 
 from agent_hub.pulls.redbranch import store
 from agent_hub.pulls.redbranch.origin import Origin
-from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, TESTS, World, sha
+from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, TESTS, TIMES, World, sha
 
 RUN = "repository/contracts"
 MINUTE = timedelta(minutes=1)
@@ -134,7 +135,8 @@ def test_a_new_red_head_keeps_the_cause_with_its_first_commit(world: World) -> N
     world.merged(13, "c")
     world.check("c", types="failure", tests="failure")
     assert world.step(1)
-    assert world.causes()["code"] == first
+    assert first.checks == ("types",)
+    assert world.causes()["code"] == replace(first, checks=("tests", "types"))
     (episode,) = store.episodes(world.writer, world.org)
     assert (episode.head_sha, episode.checks) == (sha("c"), ("tests", "types"))
     assert len(world.audit()) == 1
@@ -160,7 +162,8 @@ def test_a_failure_of_the_infrastructure_hides_nothing_of_the_code_behind_it(wor
     world.check("b", types="timed_out")
     assert world.step(1)
     assert world.causes()["infrastructure"].reason == "stopped_run"
-    assert world.causes()["infrastructure"].came == Origin(sha("b"), sha("a"), pulls=(12,))
+    # no pull request stopped the runner
+    assert world.causes()["infrastructure"].came == Origin(sha("b"), sha("a"), pulls=())
     # the stopped run said nothing about the code, so its commit is not the last good one
     world.push("c", "b")
     world.merged(13, "c")
@@ -252,6 +255,170 @@ def test_a_list_of_an_older_head_says_nothing_about_the_new_one(world: World) ->
     world.check("b", types="failure")
     assert world.step(60)
     assert set(world.causes()) == {"code"}
+
+
+def test_rows_that_expired_before_a_new_head_came_blame_no_commit_of_it(world: World) -> None:
+    """The night of 2026-12-31 as it began: `repository/contracts` expires while a green commit stands, and the check of
+    the next one finds it."""
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
+    assert world.step(60)
+    world.clock.advance(15 * 60)
+    world.push("b", "a", pull=4600)
+    world.runs()
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    assert set(world.causes()) == {"rows"}
+    rows = world.causes()["rows"]
+    assert (rows.reason, rows.entries_total) == ("list_check_failed", 1)
+    assert rows.came == Origin(None, sha("a"), pulls=())
+    assert world.audit() == [("opened", "red_check", "none", "rows:list_check_failed")]
+
+
+def test_a_row_a_commit_brought_failing_names_that_commit(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=4600)
+    world.runs(missing=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    assert world.causes()["rows"].came == Origin(sha("b"), sha("a"), pulls=(4600,))
+
+
+def test_the_origin_of_rows_waits_for_the_list(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=4600)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    # nobody can tell yet whether a row expired or the commit brought it
+    assert world.causes()["rows"].came == Origin(sha("b"), sha("a"))
+    world.runs(missing=None)
+    assert world.step(1)
+    assert world.causes()["rows"].came == Origin(sha("b"), sha("a"), pulls=(4600,))
+
+
+def test_rows_that_expired_before_any_commit_the_hub_knows_blame_none(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.runs(**{RUN: MAX_AGE + MINUTE})
+    world.light_checks("a", runs="failure")
+    assert world.step(1)
+    assert world.causes()["rows"].came == Origin(None, None, pulls=())
+
+
+def test_a_head_behind_a_red_list_is_no_proof_that_the_code_was_good(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=1)
+    world.runs(missing=None)
+    world.light_checks("b", runs="failure")  # `check` fails too: with the list, or by itself
+    assert world.step(1)
+    assert set(world.causes()) == {"rows"}
+    world.push("c", "b", pull=2)
+    world.runs(missing=MINUTE)
+    world.check("c", types="success", check="failure")
+    world.status("c", TESTS, "success")
+    world.status("c", TIMES, "success")
+    assert world.step(1)
+    assert world.causes()["code"].came == Origin(sha("c"), sha("a"), unjudged=1, pulls=(1, 2))
+
+
+def test_a_list_the_hub_cannot_read_ends_no_red_phase(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
+    assert world.step(60)
+    assert world.step(10 * 60)
+    before = world.causes()["rows"]
+    world.lost()
+    assert not world.step(60)
+    assert world.causes()["rows"] == before
+    # nor does a new head whose checks of the lists have not run
+    world.push("b", "a")
+    world.check("b", types="success")
+    assert world.step(60)
+    assert world.causes()["rows"] == before
+    assert [row[0] for row in world.audit()] == ["opened"]
+    world.status("b", TESTS, "success")
+    assert world.step(60)
+    assert world.state() == ("green", world.clock() - MINUTE)
+
+
+def test_rows_of_another_owner_of_a_webhook_say_nothing(world: World) -> None:
+    """A delivery is bound to the GitHub owner whose hook spoke for it (`agent_hub.ghmirror.store`)."""
+    world.push("a")
+    world.check("a", types="success")
+    world.running("a", "in_progress", owner="someone-else")
+    assert world.step(60)
+    world.running("a", "completed", attempt=1)
+    world.running("a", "in_progress", owner="someone-else", attempt=2)
+    world.push("b", "a")
+    world.merged(666, "b", owner="someone-else")
+    world.check("b", types="failure")
+    assert world.step(1)
+    assert world.causes()["code"].came == Origin(sha("b"), sha("a"), pulls=(), unnamed=1)
+
+
+def test_a_newer_attempt_of_another_owner_hides_no_open_run(world: World) -> None:
+    world.push("a")
+    world.check("a", types="success")
+    world.running("a", "in_progress")
+    world.running("a", "completed", owner="someone-else", attempt=2)
+    assert not world.step(600)
+
+
+def test_a_rerun_on_a_head_of_long_ago_leaves_its_state(world: World) -> None:
+    world.green("a")
+    world.clock.advance(24 * 3600)
+    world.check("a", types=None)
+    world.running("a", "in_progress")
+    assert not world.step(3600)
+    assert world.state() == ("green", START)
+    began = world.clock() - timedelta(hours=1)
+    assert world.step(3600)
+    assert world.state() == ("red", began)
+    assert world.audit() == [("opened", "unfinished_run", "none", "infrastructure:unfinished_run")]
+
+
+def test_a_repository_listed_later_gets_the_rule_that_holds_for_everyone(world: World) -> None:
+    seeded = world.rows("SELECT org_id, tests_check, ignored_checks FROM hub.core_branch_rule")
+    assert seeded == [
+        (
+            None,
+            "heavy results check",
+            ["release gate", "release gate run", "release source branch", "platform-release-source"],
+        )
+    ]  # no core repository was listed when the migration ran
+    world.rule(org=None, stuck=60)
+    world.push("a")
+    (one,) = store.standings(world.writer, world.clock())
+    assert one.facts.rule is not None
+    assert (one.facts.rule.tests_check, one.facts.rule.stuck) == (TESTS, 60 * MINUTE)
+    world.rule(stuck=90)  # the organization's own row goes first
+    (one,) = store.standings(world.writer, world.clock())
+    assert one.facts.rule is not None
+    assert one.facts.rule.stuck == 90 * MINUTE
+
+
+def test_the_verdict_needs_no_setting_of_a_workgroup(world: World) -> None:
+    """No workgroup has `hub_leads` on, and no task the working mode of the coordinator."""
+    assert world.rows("SELECT 1 FROM hub.wg_hub_leads WHERE enabled") == []
+    assert world.rows("SELECT 1 FROM hub.task") == []
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="failure")
+    assert world.step(1)
+    assert world.causes()["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
 
 
 def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:

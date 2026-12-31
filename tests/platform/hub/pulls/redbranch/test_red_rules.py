@@ -1,5 +1,5 @@
 """What the stored checks of a branch's head say (`agent_hub.pulls.redbranch.rules`, ADR-4679): no verdict, green, or
-red with its causes. Pure functions, no database."""
+red with its causes, and what they leave open. Pure functions, no database."""
 
 from __future__ import annotations
 
@@ -9,12 +9,20 @@ from typing import Any
 import pytest
 
 from agent_hub.pulls.redbranch import rules
-from agent_hub.pulls.redbranch.rules import Cause, Check, Entry, Facts, Rule, Verdict
+from agent_hub.pulls.redbranch.rules import Cause, Check, Entry, Facts, Held, Rule, Verdict, Wait
 
 NOW = datetime(2026, 12, 31, 2, 0, tzinfo=UTC)
 SEEN = NOW - timedelta(minutes=30)
-RULE = Rule("heavy results", "times", frozenset({"develop"}), frozenset({"check"}), timedelta(minutes=60))
+RULE = Rule(
+    "heavy results",
+    "times",
+    frozenset({"develop"}),
+    frozenset({"check"}),
+    timedelta(minutes=60),
+    frozenset({"release gate"}),
+)
 ROW = Entry("test-results", "repository/contracts", NOW - timedelta(minutes=5))
+KNOWN = frozenset({"test-results", "response-times"})
 
 
 def ago(minutes: float) -> datetime:
@@ -29,6 +37,11 @@ def status(name: str, conclusion: str | None = "success", minutes: float = 10) -
     return Check("status", "", name, 1, conclusion, ago(minutes))
 
 
+def decide(*checks: Check, now: datetime = NOW, **facts: Any) -> Verdict | Wait:
+    values: dict[str, Any] = {"branch": "develop", "seen_at": SEEN, "checks": checks, **facts}
+    return rules.decide(Facts(**values), now)
+
+
 def judge(*checks: Check, now: datetime = NOW, **facts: Any) -> Verdict | None:
     values: dict[str, Any] = {"branch": "develop", "seen_at": SEEN, "checks": checks, **facts}
     return rules.judge(Facts(**values), now)
@@ -38,22 +51,33 @@ def said(verdict: Verdict | None) -> list[tuple[str, str]] | None:
     return None if verdict is None else [(cause.kind, cause.reason) for cause in verdict.causes]
 
 
+def unsure(*checks: Check, **facts: Any) -> set[str]:
+    found = judge(*checks, **facts)
+    assert found is not None
+    return set(found.unsure)
+
+
 def test_a_head_without_a_result_of_all_its_checks_has_no_verdict() -> None:
-    assert judge() is None
-    assert judge(run("types"), run("tests", None)) is None
+    assert decide() == Wait()
+    assert decide(run("types"), run("tests", None)) == Wait()
     assert judge(run("types", "failure"), run("tests", "queued")) is None  # not even a red one: more may fail
-    assert judge(run("types"), running=True) is None  # between two jobs of a run no check says that it goes on
+    assert judge(run("types"), running=[ago(1)]) is None  # between two jobs of a run no check says that it goes on
     assert judge(status("agent/hub")) is None  # the hub's own status is no check
 
 
-def test_a_head_is_green_once_all_its_checks_passed_for_a_minute() -> None:
+def test_a_head_without_a_known_run_is_green_once_all_its_checks_passed_for_a_minute() -> None:
     passed = (run("types", minutes=9), run("tests", "skipped", 0.5), status("lint", "neutral"))
-    assert judge(*passed) is None
-    assert judge(*passed, now=NOW + timedelta(minutes=1)) == Verdict(ago(0.5))
+    assert decide(*passed) == Wait(ago(-0.5))
+    assert judge(*passed, now=NOW + timedelta(minutes=0.5)) == Verdict(ago(0.5))
     found = judge(run("types", minutes=None))
     assert found == Verdict(SEEN)  # GitHub named no time
     assert found is not None
     assert (found.state, found.kinds) == ("green", [])
+
+
+def test_a_head_whose_workflow_run_ended_is_green_at_once() -> None:
+    assert judge(run("types", minutes=0), ended=True) == Verdict(NOW)
+    assert judge(run("types", minutes=0), ended=True, running=[NOW]) is None
 
 
 def test_a_time_ahead_of_the_clock_counts_as_now() -> None:
@@ -65,7 +89,8 @@ def test_a_time_ahead_of_the_clock_counts_as_now() -> None:
 
 def test_a_failed_check_is_a_defect_of_the_code() -> None:
     found = judge(run("tests", "failure", 7), run("types", "failure", 8), run("lint"))
-    assert found == Verdict(ago(8), (Cause("code", "failed_check", ago(8)),), ("tests", "types"))
+    names = ("tests", "types")
+    assert found == Verdict(ago(8), (Cause("code", "failed_check", ago(8), (), names),), names)
     assert found.state == "red"
 
 
@@ -76,7 +101,7 @@ def test_a_run_a_newer_one_replaced_counts_no_more() -> None:
 
 
 def test_a_cancelled_run_waits_for_the_push_that_cancelled_it_and_is_unclear_then() -> None:
-    assert judge(run("tests", "cancelled", 9), run("lint")) is None
+    assert decide(run("tests", "cancelled", 9), run("lint")) == Wait(ago(-1))
     assert said(judge(run("tests", "cancelled", 10), run("lint"))) == [("unclear", "cancelled")]
 
 
@@ -93,20 +118,39 @@ def test_a_check_that_failed_before_the_runs_were_cancelled_names_its_cause() ->
 @pytest.mark.parametrize("conclusion", ["timed_out", "startup_failure"])
 def test_a_stopped_run_is_a_failure_of_the_infrastructure(conclusion: str) -> None:
     found = judge(run("tests", conclusion, 9), run("check", "failure", 8), run("lint", "cancelled", 8))
-    assert found == Verdict(ago(9), (Cause("infrastructure", "stopped_run", ago(9)),), ("check", "lint", "tests"))
+    cause = Cause("infrastructure", "stopped_run", ago(9), (), ("tests",))
+    assert found == Verdict(ago(9), (cause,), ("check", "lint", "tests"))
     both = judge(run("types", "failure", 12), run("tests", conclusion, 9))
     assert said(both) == [("code", "failed_check"), ("infrastructure", "stopped_run")]
     assert said(judge(run("tests", conclusion, None))) == [("infrastructure", "stopped_run")]
 
 
 def test_a_run_that_never_ends_is_a_failure_of_the_infrastructure() -> None:
-    late = SEEN + rules.STUCK
+    late = ago(10) + rules.STUCK
     assert judge(run("tests", None), now=late - timedelta(seconds=1)) is None
     assert said(judge(run("tests", None), now=late)) == [("infrastructure", "unfinished_run")]
-    assert said(judge(run("tests"), running=True, now=late)) == [("infrastructure", "unfinished_run")]
+    assert said(judge(run("tests"), running=[ago(10)], now=late)) == [("infrastructure", "unfinished_run")]
+    # not even one of its checks began
+    assert said(judge(running=[ago(10)], now=late)) == [("infrastructure", "unfinished_run")]
     # the setting says when
-    found = judge(run("tests", None), run("types", "failure"), now=SEEN + RULE.stuck, rule=RULE)
+    found = judge(run("tests", None), run("types", "failure"), now=ago(10) + RULE.stuck, rule=RULE)
     assert said(found) == [("code", "failed_check"), ("infrastructure", "unfinished_run")]
+
+
+def test_a_run_is_stuck_from_its_own_start_and_not_from_the_first_look_at_the_head() -> None:
+    old = NOW - timedelta(days=2)
+    again = run("tests", None, minutes=1)
+    assert judge(run("types", minutes=2000), again, seen_at=old) is None  # a re-run on an older head
+    assert judge(run("types", minutes=2000), seen_at=old, running=[ago(1)]) is None
+    # as long as one run may still end there is no verdict, and the phase begins with the run that did not
+    assert judge(run("types"), seen_at=old, running=[ago(130), ago(1)]) is None
+    found = judge(run("types"), seen_at=old, running=[ago(130), ago(121)])
+    assert found is not None
+    assert (said(found), found.since) == ([("infrastructure", "unfinished_run")], ago(130))
+    began = Check("check_run", "ci", "tests", 1, None, ago(5), ago(125))
+    found = judge(began, seen_at=old)
+    assert found is not None
+    assert found.since == ago(125)
 
 
 @pytest.mark.parametrize("conclusion", ["error", "action_required"])
@@ -122,7 +166,8 @@ def test_a_failed_check_of_a_list_names_its_rows_and_no_defect_of_the_code() -> 
     other = Entry("response-times", "GET /v1/me")
     checks = (status("heavy results", "failure", 6), status("times"), run("check", "failure", 5), run("types"))
     found = judge(*checks, rule=RULE, entries=[other, ROW])
-    assert found == Verdict(ago(6), (Cause("rows", "list_check_failed", ago(6), (ROW,)),), ("check", "heavy results"))
+    cause = Cause("rows", "list_check_failed", ago(6), (ROW,), ("heavy results",))
+    assert found == Verdict(ago(6), (cause,), ("check", "heavy results"))
     # both at once: what no list turns red is a cause of its own
     both = judge(*checks[:-1], run("types", "failure", 7), rule=RULE, entries=[ROW])
     assert said(both) == [("code", "failed_check"), ("rows", "list_check_failed")]
@@ -138,16 +183,41 @@ def test_a_list_is_judged_only_on_its_branches_and_only_by_a_status() -> None:
     assert said(judge(run("heavy results", "failure"), rule=RULE)) == [("code", "failed_check")]
 
 
+def test_a_check_of_a_list_without_a_result_is_unclear_unless_something_else_explains_it() -> None:
+    lists = (status("heavy results", "error"), status("times"), run("check", "failure"))
+    assert said(judge(*lists, rule=RULE)) == [("unclear", "check_error")]
+    assert said(judge(*lists, rule=RULE, entries=[ROW])) == [("rows", "row_expired")]
+    assert said(judge(*lists, run("types", "failure"), rule=RULE)) == [("code", "failed_check")]
+
+
+def test_a_check_that_judges_no_branch_counts_neither_as_waiting_nor_as_failed() -> None:
+    gate = Check("status", "", "release gate", 1, "pending", ago(1))
+    job = Check("check_run", "release gate", "gate run", 1, "failure", ago(1))
+    nested = run("release gate / verdict", None, 1)
+    assert said(judge(run("types"), gate, job, nested, branch="staging", rule=RULE)) == []
+    assert judge(run("types"), gate, branch="staging") is None  # only the repository's rule says so
+    assert said(judge(run("release gates", "failure"), rule=RULE)) == [("code", "failed_check")]
+
+
 def test_a_row_that_expires_after_the_checks_passed_makes_the_branch_red() -> None:
     passed = (status("heavy results"), status("times"), run("types"))
     found = judge(*passed, rule=RULE, entries=[ROW], was_green=True)
     assert found == Verdict(ago(5), (Cause("rows", "row_expired", ago(5), (ROW,)),))
     # a row that did not pass before is no news: the check of the lists passed with it
-    old = Entry("test-results", "old", ago(20))
+    old = Entry("test-results", "old", ago(40))
     unknown = Entry("test-results", "unknown")
     assert said(judge(*passed, rule=RULE, entries=[old, unknown])) == []
     # a head whose checks of the lists did not run says nothing about them as long as nothing fails
     assert said(judge(run("types"), rule=RULE, entries=[ROW])) == []
+
+
+def test_a_row_that_expired_before_the_hub_looked_first_or_while_the_check_ended_is_named() -> None:
+    # the check judged the rows some time before GitHub got its status at 10 minutes ago
+    between = Entry("test-results", "between", ago(12))
+    passed = (status("heavy results"), status("times"))
+    assert said(judge(*passed, rule=RULE, entries=[between])) == [("rows", "row_expired")]
+    # the first look came after the expiry, as on the hub's first day with this judge
+    assert said(judge(*passed, rule=RULE, entries=[ROW], seen_at=ago(1))) == [("rows", "row_expired")]
 
 
 def test_a_failure_before_the_check_of_the_lists_ran_names_the_failing_rows_too() -> None:
@@ -158,10 +228,71 @@ def test_a_failure_before_the_check_of_the_lists_ran_names_the_failing_rows_too(
 
 def test_failing_rows_without_a_rule_leave_the_cause_open() -> None:
     found = judge(run("types", "failure"), entries=[ROW])
-    assert found == Verdict(ago(10), (Cause("unclear", "rows_unjudged", ago(10), (ROW,)),), ("types",))
+    cause = Cause("unclear", "rows_unjudged", ago(10), (ROW,), ("types",))
+    assert found == Verdict(ago(10), (cause,), ("types",))
+    assert unsure(run("types", "failure"), entries=[ROW]) == {"code", "rows", "infrastructure"}
+
+
+def test_a_head_says_which_causes_it_leaves_open() -> None:
+    passed = (status("heavy results"), status("times"))
+    assert unsure(run("types"), *passed, rule=RULE) == set()
+    # behind a red list the checks that turn red with it say nothing about the code
+    red = (status("heavy results", "failure"), status("times"))
+    assert unsure(run("check", "failure"), *red, rule=RULE) == {"code"}
+    assert unsure(run("types"), *red, rule=RULE) == set()
+    assert unsure(run("types", "timed_out"), rule=RULE, known=KNOWN) == {"code", "rows", "unclear"}
+    assert unsure(run("types"), rule=RULE) == {"rows"}
+    assert unsure(run("types", "timed_out")) == {"code", "unclear"}  # no rule: nothing is known of any list
+
+
+def test_an_unknown_list_closes_no_open_cause_of_the_rows() -> None:
+    held = Held("rows", "row_expired", ago(20), (Entry("test-results", "repository/contracts"),))
+    early = (status("heavy results", minutes=25), status("times", minutes=25), run("types", minutes=25))
+    found = judge(*early, rule=RULE, held=[held], was_green=True)
+    assert found == Verdict(ago(20), kept=(held,))
+    assert found.state == "red"
+    # the hub read the list and no row of it fails
+    assert said(judge(*early, rule=RULE, held=[held], known=KNOWN)) == []
+    assert judge(*early, rule=RULE, held=[held], known=KNOWN) == Verdict(ago(25))
+    # the check of the list passed since
+    late = (status("heavy results", minutes=15), status("times", minutes=25))
+    assert judge(*late, rule=RULE, held=[held]) == Verdict(ago(15))
+    # the check of the other list says nothing about this one
+    assert judge(run("types"), status("heavy results"), rule=RULE, held=[held]) == Verdict(ago(10))
+
+
+def test_a_failed_check_of_a_list_is_over_only_once_it_passed() -> None:
+    held = Held("rows", "list_check_failed", ago(20), (), ("heavy results",))
+    # the rows the hub knows do not show one that is missing
+    found = judge(run("types"), rule=RULE, held=[held], known=KNOWN)
+    assert found is not None
+    assert found.kept == (held,)
+    passed = judge(status("heavy results"), run("types"), rule=RULE, held=[held])
+    assert passed is not None
+    assert passed.state == "green"
+
+
+def test_an_open_cause_of_the_code_goes_on_behind_a_stopped_run_until_its_checks_passed() -> None:
+    held = Held("code", "failed_check", ago(40), (), ("types",))
+    stopped = run("tests", "timed_out")
+    found = judge(stopped, held=[held])
+    assert found is not None
+    assert (said(found), found.kept, found.since) == ([("infrastructure", "stopped_run")], (held,), ago(40))
+    found = judge(stopped, run("types"), held=[held])
+    assert found is not None
+    assert found.kept == ()
+
+
+def test_the_rows_of_a_list_the_hub_lost_are_named_beside_new_ones() -> None:
+    lost = Entry("response-times", "GET /v1/me")
+    held = Held("rows", "row_expired", ago(20), (lost,))
+    found = judge(status("heavy results", "failure"), rule=RULE, held=[held], entries=[ROW], known={ROW.list})
+    assert found is not None
+    assert found.causes[0].entries == (ROW, lost)
 
 
 def test_the_names_of_the_red_checks_are_bounded() -> None:
     found = judge(*(run(f"check {number:03d}", "failure") for number in range(rules.CHECKS_MAX + 1)))
     assert found is not None
     assert len(found.checks) == rules.CHECKS_MAX
+    assert len(found.causes[0].checks) == rules.CHECKS_MAX

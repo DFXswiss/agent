@@ -15,9 +15,12 @@ from agent_doubles.github.repos import CheckRun, CommitStatus
 from agent_hub.pulls.redbranch import store
 from agent_hub.pulls.sync import new_id
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
+from tests.platform.hub.ghmirror.support import Sent, stored
 from tests.platform.hub.pulls.test_core_handoff import ORG, double, hand, listed
 
 GITHUB_ID = 7
+OWNER = "invented-org"
+"""The GitHub owner of the repository, as the mirror names it."""
 START = FIXED_NOW.replace(microsecond=0)
 MAX_AGE = timedelta(hours=72)
 TESTS, TIMES = "heavy results", "times"
@@ -82,8 +85,9 @@ class World:
         self.status(head, TESTS, runs)
         self.status(head, TIMES, "success")
 
-    def merged(self, number: int, head: str) -> None:
-        """The pull request `number` whose merge gave the commit `head`, as the hub mirrors it."""
+    def merged(self, number: int, head: str, owner: str = OWNER) -> None:
+        """The pull request `number` whose merge gave the commit `head`, as the hub mirrors it from a delivery of the
+        GitHub owner `owner`."""
         now = self.clock()
         self.writer.execute(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -96,28 +100,51 @@ class World:
             "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, head_ref, head_sha,"
             " base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merge_sha, auto_merge,"
             " declared_switches, text_seq, text_digest, fact_digest, seq, as_of, written_at, source)"
-            " VALUES (%s, 'invented-org', %s, %s, 'closed', true, false, 'feature', %s, %s, %s, '{}', '{}', %s, %s,"
+            " VALUES (%s, %s, %s, %s, 'closed', true, false, 'feature', %s, %s, %s, '{}', '{}', %s, %s,"
             " %s, %s, false, '{}', 1, sha256('t'), sha256('f'), 1, %s, %s, 'delivery')",
-            (number, GITHUB_ID, number, "9" * 40, self.branch, "8" * 40, now, now, now, sha(head), now, now),
+            (number, owner, GITHUB_ID, number, "9" * 40, self.branch, "8" * 40, now, now, now, sha(head), now, now),
         )
 
-    def running(self, head: str, status: str) -> None:
-        """The state of the one workflow run of `head`."""
+    def running(self, head: str, status: str, *, owner: str = OWNER, attempt: int = 1, name: str = "ci") -> None:
+        """The state of the workflow run of `head` as a delivery of `owner` names it; a run begins when it is first
+        named."""
         self.writer.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, status, linked_numbers,"
-            " fact_digest, seq, as_of, written_at, source, owner) VALUES (5, %s, %s, 1, %s, '{}', sha256('f'), 1, %s,"
-            " %s, 'delivery', 'invented-org') ON CONFLICT (id, attempt, owner)"
+            " fact_digest, seq, as_of, written_at, source, owner, workflow_name) VALUES (5, %s, %s, %s, %s, '{}',"
+            " sha256('f'), 1, %s, %s, 'delivery', %s, %s) ON CONFLICT (id, attempt, owner)"
             " DO UPDATE SET status = EXCLUDED.status",
-            (GITHUB_ID, sha(head), status, self.clock(), self.clock()),
+            (GITHUB_ID, sha(head), attempt, status, self.clock(), self.clock(), owner, name),
         )
+
+    def workflow(self, head: str, action: str) -> None:
+        """The delivery of the workflow run of `head`, stored as the webhook route stores it; the projector of the
+        mirror takes it."""
+        payload = gh.workflow_run(
+            double(),
+            sha(head),
+            action,
+            self.at,
+            conclusion="success" if action == "completed" else None,
+            branch=self.branch,
+        )
+        stored(self.writer, Sent("workflow_run", payload), self.clock())
 
     # --- the lists and what the check names mean ---
 
-    def rule(self) -> None:
+    def rule(self, org: str | None = ORG, stuck: int = 120) -> None:
+        """What the check names mean, for the organization or, without one, for every organization."""
         self.writer.execute(
-            "INSERT INTO hub.core_branch_rule (org_id, repo, tests_check, times_check, list_branches, carriers, set_at)"
-            " VALUES (%s, 'invented-org/core', %s, %s, '{develop}', '{check}', %s)",
-            (ORG, TESTS, TIMES, self.clock()),
+            "INSERT INTO hub.core_branch_rule (id, org_id, repo, tests_check, times_check, list_branches, carriers,"
+            " ignored_checks, stuck_minutes, set_at)"
+            " VALUES (%s, %s, 'invented-org/core', %s, %s, '{develop}', '{check}', '{release gate}', %s, %s)",
+            (new_id(self.clock()), org, TESTS, TIMES, stuck, self.clock()),
+        )
+
+    def lost(self) -> None:
+        """GitHub does not answer for the list of the test runs of the newest head."""
+        self.writer.execute(
+            "UPDATE hub.core_list SET failed_at = %s WHERE repo_id = %s AND branch = %s",
+            (self.clock(), self.repo, self.branch),
         )
 
     def runs(self, ignored_until: datetime | None = None, /, **ages: timedelta | None) -> None:

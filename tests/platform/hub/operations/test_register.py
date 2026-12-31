@@ -567,14 +567,16 @@ CORE_SETTINGS = {
         "database_notice",
     ),
     # ADR-4679 (migration `20261231070500_core_branch_red`): what the check names of a repository mean for the judge of
-    # the red branches, one row per organization and repository; it names no pull request
+    # the red branches, one row per organization and repository and one for every organization; it names no pull request
     "core_branch_rule": (
+        "id",
         "org_id",
         "repo",
         "tests_check",
         "times_check",
         "list_branches",
         "carriers",
+        "ignored_checks",
         "stuck_minutes",
         "set_at",
     ),

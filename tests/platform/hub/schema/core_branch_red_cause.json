@@ -13,7 +13,8 @@
     ["last_good_sha", "text"],
     ["unjudged", "integer"],
     ["pulls", "ARRAY"],
-    ["pulls_unnamed", "integer"]
+    ["pulls_unnamed", "integer"],
+    ["checks", "ARRAY"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

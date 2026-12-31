@@ -602,8 +602,8 @@ class Estate:
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)
-                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds)"
-                " VALUES (%s, %s, %s, %s, %s, '{code}')",
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure)"
+                " VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}')",
                 (core_branch, org, "a" * 40, "b" * 40, now),
             ),
             (
@@ -613,8 +613,8 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, ended_at, entries,"
-                " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed)"
-                " VALUES (%s, %s, %s, 'code', 'failed_check', %s, %s, '[]', 0, %s, %s, 0, '{7}', 0)",
+                " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
+                " VALUES (%s, %s, %s, 'code', 'failed_check', %s, %s, '[]', 0, %s, %s, 0, '{7}', 0, '{lint}')",
                 (new_id(), org, core_red, now, now, "a" * 40, "b" * 40),
             ),
             (
@@ -1519,9 +1519,10 @@ class Estate:
             ),
             (
                 # what the check names of that repository mean (ADR-4679)
-                "INSERT INTO hub.core_branch_rule (org_id, repo, tests_check, list_branches, carriers, set_at)"
-                " VALUES (%s, 'example-org/app', 'test rows', '{develop}', '{tests}', %s)",
-                (org, now),
+                "INSERT INTO hub.core_branch_rule (id, org_id, repo, tests_check, list_branches, carriers,"
+                " ignored_checks, set_at) VALUES (%s, %s, 'example-org/app', 'test rows', '{develop}', '{tests}',"
+                " '{release}', %s)",
+                (new_id(), org, now),
             ),
             (
                 # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)

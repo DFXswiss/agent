@@ -765,7 +765,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per cause of a red phase, at most one open per kind, at most 20 entries and 200 pull requests each"
             " (E-66, ADR-4679)",
         ),
-        "core_branch_rule": ("entity", "at most one per org and repository: what its check names mean (ADR-4679)"),
+        "core_branch_rule": (
+            "entity",
+            "at most one per org and repository and one for every org: what its check names mean (ADR-4679)",
+        ),
         "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
         "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_skip_read": ("entity", "at most one per core repository (ADR-3234)"),

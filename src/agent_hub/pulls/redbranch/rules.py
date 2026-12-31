@@ -1,23 +1,31 @@
 """What the stored checks of a branch's head say (ADR-4679): green, red with its causes, or nothing yet. Pure functions,
 no database.
 
-**No verdict** (`judge` answers None, and the state before stays): a head without a check, one with a check or a
-workflow run that has not ended, one whose checks all passed less than `SETTLE` ago, and one whose checks were cancelled
-less than `GRACE` ago - the push that cancelled them follows. A run a newer run of its name replaced does not count
-(`derive.superseded_by`), so neither does one cancelled by it. Only after `Rule.stuck` a head whose runs never ended is
-judged by what it has.
+**No verdict** (`decide` answers `Wait`, `judge` None, and the state before stays): a head without a check, one with a
+check or a workflow run that has not ended, and one whose checks were cancelled less than `GRACE` ago - the push that
+cancelled them follows. A head whose checks all passed waits for `SETTLE` only while the hub knows of no workflow run of
+it that ended; `Wait.until` says when time alone brings the verdict. A run a newer run of its name replaced does not
+count (`derive.superseded_by`), so neither does one cancelled by it, nor does a check the repository's rule names as
+none of the branch (`Rule.ignored`). Only once every open run has been open for `Rule.stuck`, from its own start on, a
+head whose runs never ended is judged by what it has.
 
 **The causes**, any number of them at once:
 
 - `rows`: a row of the lists of test runs or response times expired, is missing or names a failed run. Either the check
-  that judges the list failed (`list_check_failed`), or it did not run or passed and the rows say so themselves
-  (`row_expired`): a row expires without an event of GitHub.
-- `code`: a check failed that judges the code (`failed_check`). While the check of a list is red, the checks that turn
-  red with it (`Rule.carriers`) name no cause of their own.
+  that judges the list failed (`list_check_failed`), or it gave no result or passed before and the rows say so
+  themselves (`row_expired`): a row expires without an event of GitHub.
+- `code`: a check failed that judges the code (`failed_check`). While the check of a list is red or gave no result, the
+  checks that turn red with it (`Rule.carriers`) name no cause of their own.
 - `infrastructure`: a run timed out or never began (`stopped_run`), or never ended (`unfinished_run`).
-- `unclear`: a cancelled run nothing replaced (`cancelled`), a check GitHub calls neither failed nor passed
-  (`check_error`), a failure on a commit that was green before (`passed_before`), and failing rows in a repository whose
-  check names no rule explains (`rows_unjudged`). `unclear` stands wherever the stored state does not prove a cause.
+- `unclear`: a cancelled run nothing replaced (`cancelled`), a check GitHub calls neither failed nor passed and that no
+  other cause explains (`check_error`), a failure on a commit that was green before (`passed_before`), and failing rows
+  in a repository whose check names no rule explains (`rows_unjudged`). `unclear` stands wherever the stored state does
+  not prove a cause.
+
+**What a head leaves open** (`Verdict.unsure`): the kinds of cause it neither names nor rules out - the code behind a
+stopped run or behind a red list, the rows of a list the hub could not read. Such a head is no proof that a commit was
+free of the cause (`agent_hub.pulls.redbranch.origin`), and it closes nothing: an open cause of such a kind goes on as it
+is (`Verdict.kept`), unless the checks that named it passed on this head.
 
 What failed after a run was stopped may only follow from that, so it names no cause. The hub keeps no log of a run: a
 runner that broke and that GitHub reports as `failure` reads as `failed_check`.
@@ -25,30 +33,32 @@ runner that broke and that GitHub reports as `failure` reads as `failed_check`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from agent_hub.pulls import derive
-from agent_hub.pulls.lists import TESTS, TIMES
+from agent_hub.pulls.lists import LISTS, TESTS, TIMES
 
 GREEN, RED = "green", "red"
 CODE, ROWS, INFRASTRUCTURE, UNCLEAR = KINDS = ("code", "rows", "infrastructure", "unclear")
+ROW_EXPIRED, UNFINISHED, CANCELLED = "row_expired", "unfinished_run", "cancelled"
+"""The reasons time alone brings (the first two), and the conclusion and reason of a cancelled run."""
 GRACE = timedelta(minutes=10)
 """How long a cancelled run waits for the push that cancelled it."""
 SETTLE = timedelta(minutes=1)
-"""How long all checks of a head have passed before it is green: the next job of a workflow may only begin."""
+"""How long all checks of a head have passed before it is green where the hub knows of no workflow run of the head: the
+next job of a workflow may only begin."""
 STUCK = timedelta(minutes=120)
 """How long a run may stay without a result where no rule says otherwise."""
 CHECKS_MAX = 50
-"""The names of red checks a red phase keeps."""
+"""The names of red checks a red phase keeps, and each of its causes."""
 BROKEN = frozenset({"timed_out", "startup_failure"})
-CANCELLED = "cancelled"
 
 
 class Check(NamedTuple):
-    """A row of `hub.core_check` with the time it ended, as far as GitHub named one."""
+    """A row of `hub.core_check` with the time it ended and the time it began, as far as GitHub named them."""
 
     kind: str
     workflow: str
@@ -56,6 +66,7 @@ class Check(NamedTuple):
     github_id: int
     conclusion: str | None
     at: datetime | None = None
+    started: datetime | None = None
 
     @property
     def row(self) -> derive.CheckRow:
@@ -64,6 +75,10 @@ class Check(NamedTuple):
     @property
     def pending(self) -> bool:
         return self.conclusion not in derive.FAILURE and self.conclusion not in derive.SUCCESS
+
+    @property
+    def passed(self) -> bool:
+        return self.conclusion in derive.SUCCESS
 
 
 class Entry(NamedTuple):
@@ -83,25 +98,50 @@ class Rule:
     list_branches: frozenset[str] = frozenset()
     carriers: frozenset[str] = frozenset()
     stuck: timedelta = STUCK
+    ignored: frozenset[str] = frozenset()
+
+    @property
+    def checked(self) -> Mapping[str, str]:
+        """The lists a commit status judges, by the name of that status."""
+        named = ((self.tests_check, TESTS), (self.times_check, TIMES))
+        return {check: name for check, name in named if check is not None}
 
     def list_of(self, check: Check) -> str | None:
         """The list the commit status `check` judges."""
-        if check.kind != "status":
-            return None
-        return {self.tests_check: TESTS, self.times_check: TIMES}.get(check.name)
+        return self.checked.get(check.name) if check.kind == "status" else None
+
+    def ignores(self, *names: str) -> bool:
+        """Whether one of the `names` - of a check or of its workflow - is none of the branch: the rule names it, or
+        the workflow whose jobs GitHub shows as `<workflow> / <job>`."""
+        return any(name == one or name.startswith(f"{one} / ") for name in names for one in self.ignored)
+
+
+class Held(NamedTuple):
+    """An open cause of the branch as it is stored; `checks` are the red checks that named it."""
+
+    kind: str
+    reason: str
+    since: datetime
+    entries: tuple[Entry, ...] = ()
+    checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Facts:
-    """The stored state of a head; `entries` holds only rows of a list the hub took over for this very head."""
+    """The stored state of a head; `entries` holds only rows of a list the hub took over for this very head, and `known`
+    names those lists."""
 
     branch: str
     seen_at: datetime
     checks: Sequence[Check]
-    running: bool = False
-    """A workflow run of the head has not ended, whether or not one of its checks says so."""
+    running: Sequence[datetime] = ()
+    """When each workflow run of the head that has not ended began, whether or not one of its checks says so."""
+    ended: bool = False
+    """The hub knows of a workflow run of the head that ended."""
     was_green: bool = False
     entries: Sequence[Entry] = ()
+    known: frozenset[str] = frozenset()
+    held: Sequence[Held] = ()
     rule: Rule | None = None
 
 
@@ -110,119 +150,226 @@ class Cause(NamedTuple):
     reason: str
     since: datetime
     entries: tuple[Entry, ...] = ()
+    checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Verdict:
-    """`since` is when the head turned so; `causes` in the order of `KINDS`, empty for a green head."""
+    """`since` is when the head turned so; `causes` in the order of `KINDS`, empty for a green head and for one that is
+    red only by the open causes it leaves open (`kept`)."""
 
     since: datetime
     causes: tuple[Cause, ...] = ()
     checks: tuple[str, ...] = ()
+    kept: tuple[Held, ...] = ()
+    unsure: frozenset[str] = field(default=frozenset(), compare=False)
 
     @property
     def state(self) -> str:
-        return RED if self.causes else GREEN
+        return RED if self.causes or self.kept else GREEN
 
     @property
     def kinds(self) -> list[str]:
+        """The kinds of cause the head itself names."""
         return [cause.kind for cause in self.causes]
 
 
-def counted(checks: Iterable[Check]) -> list[Check]:
-    """The checks of a head that count: no status of the hub itself, and of each name the newest run."""
-    found = [check for check in checks if derive.counts_as_check(check.kind, check.name)]
+class Wait(NamedTuple):
+    """There is no verdict yet; `until` is when time alone brings one, None where the end of a run does."""
+
+    until: datetime | None = None
+
+
+def counted(checks: Iterable[Check], rule: Rule | None = None) -> list[Check]:
+    """The checks of a head that count: no status of the hub itself, none the rule ignores, and of each name the newest
+    run."""
+    ignores = (rule or Rule()).ignores
+    found = [
+        check
+        for check in checks
+        if derive.counts_as_check(check.kind, check.name) and not ignores(check.name, check.workflow)
+    ]
     return [one for one in found if not any(derive.superseded_by(one.row, other.row) for other in found)]
+
+
+def _names(checks: Iterable[Check]) -> tuple[str, ...]:
+    return tuple(sorted({check.name for check in checks})[:CHECKS_MAX])
 
 
 class _Judge:
     """One head at `now`, with its checks sorted by what became of them."""
 
-    def __init__(self, facts: Facts, checks: Sequence[Check], now: datetime) -> None:
+    def __init__(self, facts: Facts, now: datetime) -> None:
         self.facts, self.now = facts, now
         self.rule = facts.rule or Rule()
-        self.waiting = [check for check in checks if check.pending]
+        self.checks = checks = counted(facts.checks, facts.rule)
+        waiting = [check for check in checks if check.pending]
+        self.starts = [*(check.started or check.at or facts.seen_at for check in waiting), *facts.running]
         self.broken = [check for check in checks if check.conclusion in BROKEN]
         self.cancelled = [check for check in checks if check.conclusion == CANCELLED]
+        self.stopped = [*self.broken, *self.cancelled]
         failed = [check for check in checks if check.conclusion in derive.FAILURE - BROKEN - {CANCELLED}]
-        stopped = [*self.broken, *self.cancelled]
-        first = min((check.at for check in stopped if check.at is not None), default=None)
+        first = min((check.at for check in self.stopped if check.at is not None), default=None)
         self.own = [
             check
             for check in failed
-            if not stopped or (check.at is not None and first is not None and check.at < first)
+            if not self.stopped or (check.at is not None and first is not None and check.at < first)
         ]
-        self.statuses = [check for check in checks if self.rule.list_of(check) is not None]
         self.judged = facts.branch in self.rule.list_branches
+        self.statuses = {
+            name: check for check in checks if self.judged and (name := self.rule.list_of(check)) is not None
+        }
+        self.held = {held.kind: held for held in facts.held}
 
     def since(self, times: Iterable[datetime | None]) -> datetime:
         """The earliest of `times`, never in the future; when the head was seen where GitHub named none."""
         return min(min((at for at in times if at is not None), default=self.facts.seen_at), self.now)
 
     def cause(self, kind: str, reason: str, checks: Sequence[Check], entries: Sequence[Entry] = ()) -> Cause:
-        return Cause(kind, reason, self.since(check.at for check in checks), tuple(entries))
+        return Cause(kind, reason, self.since(check.at for check in checks), tuple(entries), _names(checks))
 
-    def expired(self, since: Iterable[datetime | None] = ()) -> Cause | None:
-        """The rows that stopped passing after the newest time of `since` (none: every failing row) as a cause."""
-        after = max((at for at in since if at is not None), default=None)
-        found = [
-            entry
-            for entry in self.facts.entries
-            if after is None or (entry.expired_at is not None and entry.expired_at > after)
-        ]
-        if not found:
+    # --- the lists ---
+
+    def fails(self, entry: Entry) -> bool:
+        """Whether a failing row is a cause although no check of its list failed. A check that passed judged the rows
+        some time before it ended, so a row that expired since the head was seen or since then is news."""
+        status = self.statuses.get(entry.list)
+        if status is None:  # the check of the list never ran: as long as nothing else fails, nothing says it will not
+            return bool(self.own or self.stopped or self.starts)
+        if not status.passed:
+            return True
+        after = min(self.facts.seen_at, status.at or self.facts.seen_at)
+        return entry.expired_at is not None and entry.expired_at > after
+
+    def says(self, name: str) -> bool:
+        """Whether this head says of the list `name` that its rows pass: its check did, and not only before the row of
+        the open cause expired; or the hub read the list and no row of it fails, where that is all there is to know."""
+        held, status = self.held.get(ROWS), self.statuses.get(name)
+        since = held.since if held is not None and held.reason == ROW_EXPIRED else None
+        if status is not None and status.passed and (since is None or (status.at or self.facts.seen_at) >= since):
+            return True
+        return name in self.facts.known and (since is not None or name not in self.rule.checked.values())
+
+    @property
+    def open_lists(self) -> list[str]:
+        """The lists this head leaves open."""
+        named = {*self.rule.checked.values(), *(entry.list for entry in self.rows_held)} or set(LISTS)
+        return [name for name in LISTS if name in named and not self.says(name)]
+
+    @property
+    def rows_held(self) -> tuple[Entry, ...]:
+        return self.held[ROWS].entries if ROWS in self.held else ()
+
+    def rows(self) -> Cause | None:
+        """The failing rows as a cause: those of a list whose check failed, those that fail beside it (`fails`), and
+        those the open cause names of a list this head leaves open."""
+        if not self.judged:
             return None
-        return Cause(ROWS, "row_expired", self.since(entry.expired_at for entry in found), tuple(found))
+        failed = {name: check for name, check in self.statuses.items() if check in self.own and _red(check)}
+        found = [entry for entry in self.facts.entries if entry.list in failed or self.fails(entry)]
+        if not failed and not found:
+            return None
+        seen = self.facts.known | {entry.list for entry in found}
+        lost = [entry for entry in self.rows_held if entry.list in self.open_lists and entry.list not in seen]
+        if failed:
+            return self.cause(ROWS, "list_check_failed", list(failed.values()), [*found, *lost])
+        return Cause(ROWS, ROW_EXPIRED, self.since(entry.expired_at for entry in found), (*found, *lost))
+
+    # --- the causes ---
 
     def failures(self) -> list[Cause]:
-        """The causes of the failures that follow from no stopped run."""
-        red = [check for check in self.own if check.conclusion == "failure"]
-        if not red:
-            return [self.cause(UNCLEAR, "check_error", self.own)] if self.own else []
-        listed = [check for check in red if check in self.statuses] if self.judged else []
-        others = [check for check in red if check not in listed]
-        causes: list[Cause] = []
-        if listed:
-            lists = {self.rule.list_of(check) for check in listed}
-            entries = [entry for entry in self.facts.entries if entry.list in lists]
-            causes.append(self.cause(ROWS, "list_check_failed", listed, entries))
-            others = [check for check in others if check.name not in self.rule.carriers]
-        elif self.facts.rule is None and self.facts.entries:
+        """The causes of the failures that follow from no stopped run, and of the rows."""
+        red = [check for check in self.own if _red(check)]
+        if red and self.facts.rule is None and self.facts.entries:
             return [self.cause(UNCLEAR, "rows_unjudged", red, self.facts.entries)]
-        elif self.judged and not self.statuses and (rows := self.expired()) is not None:
-            causes.append(rows)  # the check of the lists never ran, the rows fail all the same
+        rows = self.rows()
+        causes = [] if rows is None else [rows]
+        others = [check for check in red if check not in self.statuses.values() and check not in self.carried]
         if others:
             kind, reason = (UNCLEAR, "passed_before") if self.facts.was_green else (CODE, "failed_check")
             causes.append(self.cause(kind, reason, others))
+        if self.own and not causes:
+            causes.append(self.cause(UNCLEAR, "check_error", [check for check in self.own if not _red(check)] or red))
         return causes
+
+    @property
+    def carried(self) -> list[Check]:
+        """The failed checks that may only repeat what the check of a list says."""
+        if not any(check in self.own for check in self.statuses.values()):
+            return []
+        return [check for check in self.own if check.name in self.rule.carriers]
 
     def causes(self) -> list[Cause]:
         found = self.failures()
         if self.broken:
             found.append(self.cause(INFRASTRUCTURE, "stopped_run", self.broken))
-        elif self.waiting or self.facts.running:
-            found.append(Cause(INFRASTRUCTURE, "unfinished_run", self.since(())))
+        elif self.starts:
+            waiting = _names(check for check in self.checks if check.pending)
+            found.append(Cause(INFRASTRUCTURE, UNFINISHED, self.since(self.starts), (), waiting))
         elif self.cancelled and not self.own:
             found.append(self.cause(UNCLEAR, CANCELLED, self.cancelled))
-        if not found and self.judged and self.statuses:  # they passed, so only a row that expired since fails
-            rows = self.expired([self.facts.seen_at, *(check.at for check in self.statuses)])
-            found.extend([] if rows is None else [rows])
         return sorted(found, key=lambda cause: KINDS.index(cause.kind))
+
+    def unsure(self, kinds: Sequence[str]) -> frozenset[str]:
+        """The kinds of cause the head leaves open beside the ones it names."""
+        found = set()
+        if self.stopped or self.starts or self.carried or UNCLEAR in kinds:
+            found.add(CODE)
+        if (self.judged and self.open_lists) or (self.facts.rule is None and self.facts.entries):
+            found.add(ROWS)
+        if INFRASTRUCTURE in kinds:
+            found.add(UNCLEAR)
+        if UNCLEAR in kinds:
+            found.add(INFRASTRUCTURE)
+        return frozenset(found - set(kinds))
+
+    def kept(self, unsure: frozenset[str]) -> tuple[Held, ...]:
+        """The open causes of the code and the rows that go on because this head does not say that they are over."""
+        return tuple(
+            held
+            for held in self.facts.held
+            if held.kind in unsure and held.kind in (CODE, ROWS) and not self.over(held)
+        )
+
+    def over(self, held: Held) -> bool:
+        """Whether the head rules this one open cause out although it leaves its kind open: the checks that named it
+        passed here, or its lists did."""
+        if held.kind == CODE:
+            return set(held.checks) <= {check.name for check in self.checks if check.passed}
+        checked = self.rule.checked
+        lists = {*(entry.list for entry in held.entries), *(checked[name] for name in held.checks if name in checked)}
+        return not (lists or set(LISTS)) & set(self.open_lists)
+
+
+def _red(check: Check) -> bool:
+    return check.conclusion == "failure"
+
+
+def decide(facts: Facts, now: datetime) -> Verdict | Wait:
+    """The verdict on a head at `now`, or why there is none (module docstring)."""
+    head = _Judge(facts, now)
+    checks = head.checks
+    if not checks and not facts.running:
+        return Wait()
+    if head.starts and now < max(head.starts) + head.rule.stuck:
+        return Wait()
+    causes = head.causes()
+    cancelled = [cause for cause in causes if cause.reason == CANCELLED and now - cause.since < GRACE]
+    if cancelled:
+        return Wait(cancelled[0].since + GRACE)
+    unsure = head.unsure([cause.kind for cause in causes])
+    kept = head.kept(unsure)
+    if causes:
+        red = _names(check for check in checks if not check.passed)
+        since = min(cause.since for cause in (*causes, *kept))
+        return Verdict(since, tuple(causes), red, kept, unsure)
+    passed_at = min(max((check.at for check in checks if check.at is not None), default=facts.seen_at), now)
+    if not facts.ended and now - passed_at < SETTLE:
+        return Wait(passed_at + SETTLE)
+    return Verdict(min(held.since for held in kept) if kept else passed_at, kept=kept, unsure=unsure)
 
 
 def judge(facts: Facts, now: datetime) -> Verdict | None:
-    """The verdict on a head at `now`, None while there is none (module docstring)."""
-    checks = counted(facts.checks)
-    if not checks:
-        return None
-    head = _Judge(facts, checks, now)
-    if (head.waiting or facts.running) and now - facts.seen_at < head.rule.stuck:
-        return None
-    causes = head.causes()
-    if [cause.reason for cause in causes] == [CANCELLED] and now - causes[0].since < GRACE:
-        return None
-    if not causes:
-        passed_at = min(max((check.at for check in checks if check.at is not None), default=facts.seen_at), now)
-        return Verdict(passed_at) if now - passed_at >= SETTLE else None
-    red = {check.name for check in checks if check.conclusion not in derive.SUCCESS}
-    return Verdict(min(cause.since for cause in causes), tuple(causes), tuple(sorted(red)[:CHECKS_MAX]))
+    """The verdict on a head at `now`, None while there is none."""
+    found = decide(facts, now)
+    return None if isinstance(found, Wait) else found

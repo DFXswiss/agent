@@ -6,7 +6,8 @@
     ["before_sha", "text"],
     ["seen_at", "timestamp with time zone"],
     ["kinds", "ARRAY"],
-    ["green_at", "timestamp with time zone"]
+    ["green_at", "timestamp with time zone"],
+    ["unsure", "ARRAY"]
   ],
   "primary_key": ["branch_id", "head_sha"],
   "plaintext_allowed": [

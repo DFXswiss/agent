@@ -71,7 +71,7 @@ so the hand-off needs no waiver list. Every real class change is written as a ch
   `check`, at most once per `CHECK_EVERY` seconds per pull request (`CheckThrottle`: a later one is delayed, never
   dropped);
 - `push` to a listed branch: the branch, `push` (the push also keeps the head before the new one, and like a result of a
-  check there it wakes the judge of the red branches, ADR-4679);
+  check there and a pull request merged into it, it wakes the judge of the red branches, ADR-4679);
 - `push` to any branch: every open pull request into it, `base_moved`, and every one with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
@@ -743,6 +743,10 @@ def _pull_request(hand: Hand) -> list[Read]:
             readied=readied,
         )
     closed = fields is not None and hand.payload.get("action") == "closed"
+    pull = _obj(hand.payload.get("pull_request"))
+    base = _text(_obj(pull.get("base")).get("ref"), BRANCH_MAX)
+    if closed and pull.get("merged") is True and base in hand.repo.branches:
+        hand.branches.append(hand.repo.id)  # an open cause may name this pull request now
     key = Key.pull(hand.repo.id, number)
     return [Read(key, "pull_request", readied=readied[0] if readied else None, closed=closed)]
 
@@ -943,8 +947,8 @@ class Reads(list[Read]):
     """The reads a hand-off asks for, with the live frames it queued (`frames`: the `pr_watch` frame of a linked pull
     request whose cause of a failed read the delivery cleared), the pull requests that changed without a read of
     GitHub (`unread`: a check of the head ended and the CI state stayed) and the repositories of which a listed branch
-    got a push or a result of a check (`branches`, `agent_hub.pulls.redbranch`); `enqueue` sends and announces them
-    after the commit, with the reads."""
+    got a push, a result of a check or a merged pull request (`branches`, `agent_hub.pulls.redbranch`); `enqueue` sends
+    and announces them after the commit, with the reads."""
 
     def __init__(
         self,

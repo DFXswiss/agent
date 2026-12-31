@@ -330,7 +330,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": ["red_check", "row_expired", "causes_changed", "checks_green", "unlisted"],
+                    "enum": [
+                        "red_check",
+                        "row_expired",
+                        "unfinished_run",
+                        "causes_changed",
+                        "checks_green",
+                        "unlisted",
+                    ],
                 }
             ],
             "red_id": [
