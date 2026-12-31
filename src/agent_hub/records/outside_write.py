@@ -27,7 +27,8 @@ them), and carries each out at most once, as `prflow.ready` carries out the hub'
    (#2549): the write may have marked a newer head ready, so the next read is compared once (step 4). So is an error
    the writer does not name, which may come after the write (Review 1 of #2549, as `prflow.ready` compensates an
    unclear outcome).
-3. A second transaction records the outcome: `done`, `reverted`, `unconfirmed` or `refused:<code>`.
+3. A second transaction records the outcome: `done`, `reverted`, `unconfirmed` or `refused:<code>`; a refusal is
+   audited once and shown on the pull request's page (`tell_refused`), and never tried again by itself.
 4. The comparison, as `prflow.ready` compares an answer without its head with the reader's head: the first read that
    started after the outcome `UNCONFIRMED` turns it into `COMPARE` (`outside_read.WRITE`). A pass reads such rows in
    the same pages (`COMPARED`, partial index `pull_record_pull_compare`), holds each as in step 1 and decides it from
@@ -56,10 +57,12 @@ from typing import Any, LiteralString
 from uuid import UUID
 
 from agent_hub import github_access
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.prflow import live, store
 from agent_hub.records import outside, outside_read, outside_ready
+from agent_hub.records import store as records
 
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
@@ -106,6 +109,42 @@ SETTLE: LiteralString = (
 `pull_record_pull_ready_claimed`): a claimed one may have been written, so it is `UNCONFIRMED` and compared with the
 next read (step 4), as `prflow.ready` closes a stuck claim with the unclear compensation; a way back to draft that did
 not end is `revert_failed`. So no such row stays busy for the reader for ever."""
+
+
+REFUSED = "refused:"
+"""The start of the outcome of a write GitHub or the writer refused."""
+AUDIT = "pr.merge_held"
+OWNERS: LiteralString = "SELECT org_id, wg_id, task_id, number FROM hub.pull_record_pull WHERE id = %s"
+"""Whose pull request a row is, by its primary key."""
+
+
+def tell_refused(connection: Any, row_id: Any, hold: str, outcome: str | None, now: datetime) -> None:
+    """Audit a refused write (`outcome` `refused:<code>`) as `pr.merge_held` on the pull request with the reason
+    `<hold>:<code>` (`records.store.READY_REFUSED`, `LIGHT_REFUSED`), in the transaction that keeps the outcome: once
+    per write, which is never sent again, so a repository the App may not write to is named instead of tried again. The
+    page shows the same hold (`records.store.OUTSIDE_PULL`). Nothing for any other outcome."""
+    if outcome is None or not outcome.startswith(REFUSED):
+        return
+    org, wg, task, number = connection.execute(OWNERS, (row_id,)).fetchone()
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="hub",
+            action=AUDIT,
+            result="ok",
+            org_id=org,
+            wg_id=wg,
+            task_id=task,
+            target_kind="pull_record_pull",
+            target_id=str(row_id),
+            detail={
+                "number": int(number),
+                "reason": f"{hold}:{outcome.removeprefix(REFUSED)}"[:59],
+                "merged_by": "person",
+            },
+        ),
+    )
 
 
 def _ours(connection: Any, row: outside_ready.Kept) -> bool | None:
@@ -212,6 +251,7 @@ def _one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str
             outcome = _carried_out(write, writer)
             with transaction(pool) as connection:  # `DEFERRED` has no outcome: a later pass takes the row again
                 connection.execute(OUTCOME, (None if outcome == DEFERRED else outcome, now, pending[0], pending[1]))
+                tell_refused(connection, pending[0], records.READY_REFUSED, outcome, now)
     except Exception:  # one Ready's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_write row=%s failed", pending[0])
         outcome = "error"

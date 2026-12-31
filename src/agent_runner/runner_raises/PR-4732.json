@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner reads the reason heavy_workflow of a refused github.rerun and announces rerun.heavy, so the session learns what to do instead; an older runner gets the same refusal without a reason"}
