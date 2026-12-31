@@ -1,13 +1,14 @@
 """The passes of the hub's CI controller (ADR-1316 P11a and P11b). Each runs in every hub process. While a device's
 CI controller still asks for its starts the hub takes no head (`lead`); it takes over by itself once that one is gone.
-When one comes back, the hub brings the heads it took to their end: it follows their checks and writes their statuses.
+When one comes back, the hub brings the heads it took to their end: it follows their checks and reports them.
 
 - `cicontrol.plan` reads the open pull requests from the hub's own records, takes their heads (`store.open_head`), ends
   those that were pushed over or closed, follows the checks on the devices, carries out the starts and fills the queue.
   GitHub is asked only for `.agent/ci.json` of a base it has not read yet (`definition`), outside every transaction.
 - `cicontrol.links` fetches the short-lived download link of the head for each placed check. The device downloads the
   code itself; the hub never holds it.
-- `cicontrol.statuses` writes the commit statuses `agent/<check>` and `agent/ci` (`statuses`).
+- `cicontrol.statuses` writes `agent/<check>` and `agent/ci` as check runs, and while the hub leads ends those a
+  device's controller left (`statuses`, `checkruns`).
 - `cicontrol.migrations` writes the commit status `agent/migrations` (`migrations`).
 - `cicontrol.releases` opens the release pull requests (`releases`).
 """
@@ -219,7 +220,7 @@ def links(context: Any) -> int:
 
 
 def write_statuses(context: Any) -> int:
-    return statuses.write(context) if able(context) else 0
+    return statuses.write(context, led=leads(context)) if able(context) else 0
 
 
 def write_migrations(context: Any) -> int:

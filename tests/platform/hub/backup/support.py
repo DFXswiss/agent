@@ -1081,6 +1081,15 @@ class Estate:
                 (new_id(), now, now, now, now, self.session),
             ),
             (
+                # the check run that reported it and that GitHub ended before the hub did, every column filled
+                # (migration 20261230184500_hub_ci_report)
+                "INSERT INTO hub.ci_report (id, head_id, org_id, name, n, check_run_id, phase, said, asked_at,"
+                " ended_at, failure) SELECT %s, h.id, h.org_id, 'agent/light', 1, 4711, 'completed',"
+                " 'success [0123456789ab] passed in 0m01s', %s, %s, 'refused:http_422' FROM hub.ci_head h"
+                " WHERE h.session_id = %s",
+                (new_id(), now, now, self.session),
+            ),
+            (
                 # the work VM of that start placed on the device and ended when the device deleted it, kept as its
                 # record (ML-18, migration 20261222222426_work_placement)
                 "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"

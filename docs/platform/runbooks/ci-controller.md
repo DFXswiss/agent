@@ -2,7 +2,7 @@
 
 Scope: installing the CI controller next to `agent-runner` on one macOS pool device, creating the GitHub App "agent
 CI" without the platform browser, starting it and checking that the pull requests of a configured repository get their
-commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
+commit statuses or check runs (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7).
 Placeholders in angle brackets; nothing here names a device.
 
@@ -11,7 +11,8 @@ Placeholders in angle brackets; nothing here names a device.
 > is a plain, interchangeable VM host; it carries no service, token or configuration of its own.
 > This runbook only
 > serves to update and restart the CI controller that already runs, with its repositories and rules unchanged (section
-> 6), and to remove it (section 8).
+> 6), to let it report check runs instead of commit statuses (section 9, "Check runs instead of statuses"), and to
+> remove it (section 8).
 > Add no repository, release rule, build rule, App key or registry token; section 10
 > does not apply any more.
 
@@ -609,7 +610,8 @@ settings.
 
 Since #4534 the hub runs the controller itself ([16 §18.1c](../spec/16-ci-runners.md), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a and P11b).
 It leads once no device's controller has asked it for starts for 5 minutes, so nobody switches anything on; time in which the hub was down itself does not count.
-A controller cut off from the hub for longer than that, but not from GitHub, runs its open heads beside the hub until it reaches the hub again; the hub then brings the heads it took to their end, so both statuses end.
+A controller cut off from the hub for longer than that, but not from GitHub, runs its open heads beside the hub until it reaches the hub again; the hub then brings the heads it took to their end, so the check runs of both end.
+The hub reports check runs without a setting ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)); a commit status goes out only for a name of which one stands on the head already.
 Keep this order; the checks pause for the 5 minutes of step 4 and for nothing else.
 
 1. **Release**: the hub, the central executor and the runner of every device run a release with #4534.
@@ -631,6 +633,8 @@ Keep this order; the checks pause for the 5 minutes of step 4 and for nothing el
 
    No controller follows the checks that still ran there: their VMs go at the end of their time at the latest, and the hub runs the open heads again.
    A head whose checks had ended is checked once more by the hub.
+   Check runs the controller left unfinished are ended by the hub as `cancelled` once it leads: on a head it checks after its own `agent/ci` stands there, on an open head it does not check after an hour.
+   It does so for the repositories it checks itself; for any other one do the last point of section 9 before this step.
 5. **Prove it**, from 5 minutes later on, before anything else goes:
    - an open pull request of a repository the platform checks has `agent/ci` with a time after step 4, and its page shows the checks on any device;
    - `sudo launchctl print system/swiss.dfx.agent-ci` on the device answers that there is no such service;
@@ -703,6 +707,79 @@ Then switch a repository to `aggregate` in this order:
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`).
    New heads get `agent/ci` alone; statuses already on a commit stay there.
+
+### Check runs instead of statuses
+
+A commit status has no state for "running", so GitHub draws a running check as the yellow dot of a waiting one.
+With `"reports": "check_runs"` the controller reports check runs of the App instead: queued, running with the turning symbol, and ended with its result ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)).
+Without the key the controller reports statuses, so an update of the controller alone changes nothing.
+The target is `check_runs` for each repository the controller serves, that is for each entry of `repositories` in its configuration.
+`both` keeps the yellow dot beside the check run and is no target.
+The key is for the controller of a device only: where the hub runs the checks itself (section 8.1) it always reports check runs.
+
+The configuration `/var/agent-ci/config.json` exists on the controller's host only and is versioned nowhere, so nothing in a repository shows or changes this setting.
+
+Carry the steps out in this order:
+
+1. **The hub first.**
+   Production runs a release with ADR-4550, whose hub reads the App's check runs beside its statuses.
+   An older hub reads the start of the light checks from the status `agent/ci` alone and would order them again and again.
+2. **Then the controller.**
+   Install a commit with ADR-4550 (section 6, "Update to the next release") and check it ("Check the running commit").
+   An older controller leaves unfinished check runs behind at each restart.
+3. **No branch rule requires a status.**
+   A required check `agent/<name>` or `agent/ci` that is bound to the App is met by its check run as well; one that names another source is changed first.
+4. **Set the key** in each entry of `repositories` of the configuration, as the controller's account, and keep a copy of the file beside it:
+
+   ```json
+   "reports": "check_runs"
+   ```
+
+   With `install` instead, the option is part of the repository's whole entry, so repeat its `statuses=` and `release=`:
+
+   ```sh
+   sudo <program> --config /var/agent-ci/config.json install \
+     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,statuses=<as before>,reports=check_runs' \
+     --start
+   ```
+5. **Restart** (`install --start` did it already): `sudo launchctl kickstart -k system/swiss.dfx.agent-ci`.
+   Here and in step 2 the controller has to run again within 5 minutes; after a longer silence the hub leads until the controller asks again (section 8.1).
+6. **Verify** on a pull request of DFXswiss/backend whose head was pushed after the restart, while a check runs:
+
+   ```sh
+   gh pr view <n> --repo DFXswiss/backend --json statusCheckRollup \
+     --jq '.statusCheckRollup[] | select((.name // .context) | startswith("agent/")) | [.__typename, .name // .context, .status // .state, .conclusion] | @tsv'
+   ```
+
+   - The running check and `agent/ci` are each a `CheckRun` with `IN_PROGRESS`, a waiting one a `CheckRun` with `QUEUED`.
+   - No `StatusContext` `agent/<name>` or `agent/ci` is `PENDING`.
+   - Each name is listed once, and not as `CANCELLED` while its check runs.
+   - The page of the pull request in a browser shows the turning symbol at the running check.
+   - After the end, each is `COMPLETED` with its result, and the head's light checks were ordered once only.
+   - The result of each name is that of its newest check run, the one with the highest ID, also where an older one ended later:
+
+     ```sh
+     gh api 'repos/DFXswiss/backend/commits/<sha>/check-runs?filter=all&per_page=100' \
+       --jq '[.check_runs[] | select(.name | startswith("agent/"))] | group_by(.name)[] | max_by(.id) | [.name, .id, .status, .conclusion] | @tsv'
+     ```
+
+     A name whose newest run here is `success` but that the page shows as `CANCELLED` had the end of its replaced run taken late.
+     The hub counts the newest run then (ADR-4550, "What the hub reads"); only GitHub's page is wrong, until the next push.
+
+What to expect and to look for:
+
+- **A head from before the change** keeps its statuses, which nobody can delete.
+  The controller keeps them up to date beside the check runs, so the yellow dot stays there until the check ends or the next push.
+- **`ci.check_run_forbidden context=<name> state=<state>`** in `agent-ci.log`: GitHub refuses the App's check runs on that repository, and the result went out as a status.
+  The installation needs Checks: Read and write (section 5, and ADR-871 section 10); the check runs come back by themselves after that.
+- **`ci.github_failed call=check_run`** and `agent_ci_github_errors_total{call="check_run"}`: a call for a check run failed; a later tick or poll repeats it.
+- **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
+  Look at the space and the rights of the spool.
+  Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
+- **Back to statuses:** set `"reports": "statuses"` and restart.
+  The controller ends its unfinished check runs as `cancelled` and posts statuses again.
+- **Before a repository is taken out of the configuration, or the controller is uninstalled**, set it back to `statuses`, restart and wait for one poll.
+  Otherwise its unfinished check runs stay until the hub leads and ends them (section 8.1), and in a repository the hub does not check until GitHub ends them after 14 days.
 
 ## 10. A public repository whose suites run on the platform CI (ADR-817, ADR-863)
 
