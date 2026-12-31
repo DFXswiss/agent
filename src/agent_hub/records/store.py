@@ -488,6 +488,15 @@ _PAGES: dict[tuple[bool, bool], tuple[LiteralString, LiteralString, LiteralStrin
 }
 """The first page, a later page and the total of `records_of_pull` by `outside` and whether only the earlier heads are
 read."""
+
+
+def _turned(statement: LiteralString) -> LiteralString:
+    """A statement of `_PAGES` that reads the same range of its index the other way round, the oldest record first."""
+    return statement.replace("(at, id) <", "(at, id) >").replace("ORDER BY at DESC, id DESC", "ORDER BY at, id")
+
+
+_OLDEST_PAGES = {key: (_turned(first), _turned(later), total) for key, (first, later, total) in _PAGES.items()}
+"""`_PAGES` with the oldest record first."""
 HEAD_RECORDS: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
@@ -1678,18 +1687,19 @@ def records_of_pull(
     outside: bool = False,
     limit: int | None = None,
     head: str | None = None,
+    oldest: bool = False,
 ) -> Page:
-    """A page of the records of a pull request of the organization, newest first; `before` is the `next` of the page
-    before. A repository of another organization is an empty page, read by its key alone. `outside`: `repo` is the row
-    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`). `limit`: the
-    records of the page, `lists.PAGE` without it. `head`: only the records of the other heads (`EARLIER`). `total` of
-    the page counts the records of every page (`TOTAL`), at most `lists.RECORDS_TOTAL_MAX` + 1, which says "more than
-    `lists.RECORDS_TOTAL_MAX`"."""
+    """A page of the records of a pull request of the organization, newest first or with `oldest` the other way round;
+    `before` is the `next` of the page before. A repository of another organization is an empty page, read by its key
+    alone. `outside`: `repo` is the row of a pull request outside the core repositories (`hub.pull_record_pull`,
+    `RECORDS_OF_OUTSIDE`). `limit`: the records of the page, `lists.PAGE` without it. `head`: only the records of the
+    other heads (`EARLIER`). `total` of the page counts the records of every page (`TOTAL`), at most
+    `lists.RECORDS_TOTAL_MAX` + 1, which says "more than `lists.RECORDS_TOTAL_MAX`"."""
     if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return Page([])
     size = lists.PAGE if limit is None else limit
     params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": size + 1, "head": head}
-    first, later, total = _PAGES[outside, head is not None]
+    first, later, total = (_OLDEST_PAGES if oldest else _PAGES)[outside, head is not None]
     if before is None:
         rows = connection.execute(first, params).fetchall()
     else:

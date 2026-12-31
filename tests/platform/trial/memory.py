@@ -1,73 +1,70 @@
 """What a hub process keeps in memory, found in the modules themselves, so that a restart in a trial forgets all of it.
 
-`Memory` imports every module of `PACKAGES` and keeps the content of each list, mapping, set, queue and object of the
-hub's own classes a module holds, also inside another one, and the plain attributes of its classes. `restore` puts that
-content back into the same objects and empties the caches of functions. A module that starts to keep something new is
-covered without a change here; what `Memory` cannot take back is named by `unheld` and fails a test of the trial.
+`Memory` takes every module of the hub (`modules`) and keeps the content of each list, mapping, set, queue and object of
+the hub's own classes a module holds, also inside another one or a tuple, the plain attributes of its classes and the
+names its functions bind anew with `global`. `restore` waits for the threads of the modules, puts that content back into
+the same objects and empties the caches of functions. A module that starts to keep something new is covered without a
+change here; what `Memory` cannot take back and `EXCEPT` does not name with its reason, `unheld` lists, which fails a
+test of the trial.
+
+Two kinds stay outside: a `ContextVar`, whose value belongs to the context of one request or pass and ends with it, and
+what only a function's closure holds.
 """
 
 from __future__ import annotations
 
-import ast
 import importlib
 import inspect
+import itertools
 import pkgutil
 import queue
+import re
+import sys
+import threading
 import weakref
 from collections import deque
-from collections.abc import Iterable, Iterator
-from concurrent.futures import Executor
+from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
 from threading import local as thread_state
-from types import FunctionType, ModuleType
+from types import FunctionType, MappingProxyType, ModuleType
 from typing import Any
 
-PACKAGES = (
-    "agent_hub.automerge",
-    "agent_hub.autofix",
-    "agent_hub.cistart",
-    "agent_hub.coordinator",
-    "agent_hub.deliveryledger",
-    "agent_hub.dfx_app",
-    "agent_hub.earlystop",
-    "agent_hub.failover",
-    "agent_hub.github_access",
-    "agent_hub.mergepolicy",
-    "agent_hub.merging",
-    "agent_hub.movedtarget",
-    "agent_hub.notices",
-    "agent_hub.openpulls",
-    "agent_hub.prflow",
-    "agent_hub.pulls",
-    "agent_hub.records",
-    "agent_hub.scheduler",
-    "agent_hub.sessions",
-    "agent_hub.supervision",
-)
-"""The packages and modules whose jobs and routes a trial runs."""
-LOST = (queue.SimpleQueue, queue.Queue, thread_state, weakref.WeakKeyDictionary, weakref.WeakValueDictionary)
-"""Holders `Memory` cannot put back (`unheld`), but for those of `REGISTRIES`."""
-REGISTRIES = ("agent_hub.pulls.github_app._KEPT",)
-"""Weak registries by value that `restore` puts back as they were: an ETag cache of a client from before the restart
-stays listed while anything still refers to it, and one a module makes at its import (`hubfacts.SETTLED`) is listed in
-every new process."""
+import agent_hub
+
+ROOTS = ("agent_hub", "agent_core")
+"""The packages whose modules make up the memory of a hub process."""
+_COUNTER = "a counter that only grows: the hub compares its numbers with each other and stores none"
+EXCEPT: Mapping[str, str] = {
+    "agent_hub.http.timing": "the measurement of the trial, which goes on over every restart",
+    "agent_hub.automerge.hubdecide._TURNS": _COUNTER,
+    "agent_hub.automerge.hubfacts._BUILDS": _COUNTER,
+    "agent_hub.capacity.later._turns": _COUNTER,
+    "agent_hub.subscriptions.shared._STAMPS": _COUNTER,
+}
+"""The modules and names a restart leaves as they are, each with its reason."""
+LOST = (queue.SimpleQueue, queue.Queue, thread_state, threading.Thread, itertools.count)
+"""Holders `Memory` cannot put back (`unheld`)."""
+SETTLES = 30.0
+"""The real seconds the threads of the modules have to end their work before a restart; a longer one fails it."""
 _PLAIN = (FunctionType, classmethod, staticmethod, property, type)
+_WEAK = (weakref.WeakKeyDictionary, weakref.WeakValueDictionary)
+_GLOBAL = re.compile(r"^[ \t]+global[ \t]+(\w+(?:[ \t]*,[ \t]*\w+)*)[ \t]*(?:#.*)?$", re.MULTILINE)
 
 
-def modules(packages: Iterable[str] = PACKAGES) -> Iterator[ModuleType]:
-    """Every module of the packages, imported."""
-    for name in packages:
-        found = importlib.import_module(name)
-        yield found
-        for item in pkgutil.walk_packages(getattr(found, "__path__", ()), f"{name}."):
-            if not item.name.endswith("__main__"):
-                yield importlib.import_module(item.name)
+def modules() -> list[ModuleType]:
+    """Every module of the hub, imported, and each one of `ROOTS` those load, without the exceptions."""
+    for item in pkgutil.walk_packages(agent_hub.__path__, f"{agent_hub.__name__}."):
+        if not item.name.endswith("__main__"):
+            importlib.import_module(item.name)
+    names = sorted(name for name in sys.modules if name.partition(".")[0] in ROOTS)
+    return [sys.modules[name] for name in names if name not in EXCEPT and not name.endswith("__main__")]
 
 
 def _owned(value: object) -> bool:
     """Whether `value` is an object of a class of the hub that keeps attributes."""
-    if isinstance(value, (type, Enum, ModuleType)) or not type(value).__module__.startswith("agent_hub."):
+    if isinstance(value, (type, Enum, ModuleType)) or type(value).__module__.partition(".")[0] not in ROOTS:
         return False
     return hasattr(value, "__dict__") or bool(_slots(value))
 
@@ -90,63 +87,112 @@ def _attributes(kind: type) -> dict[str, Any]:
     }
 
 
+def _bound(module: ModuleType) -> list[str]:
+    """The names of the module its functions bind anew with `global`."""
+    source = inspect.getsourcefile(module)
+    if source is None:
+        return []
+    found = _GLOBAL.findall(Path(source).read_text(encoding="utf-8"))
+    names = {name.strip() for line in found for name in line.split(",")}
+    return sorted(names & vars(module).keys())
+
+
 class Memory:
     """The memory of the hub's modules as it is now (module docstring)."""
 
-    def __init__(self, packages: Iterable[str] = PACKAGES) -> None:
+    def __init__(self, found: Iterable[ModuleType] | None = None) -> None:
         self.names: set[str] = set()
         """Each module-level name whose content is kept."""
-        self._held: dict[int, tuple[Any, Any]] = {}
+        self.lost: set[str] = set()
+        """Each module-level name that holds something `restore` cannot put back."""
+        self._seen: dict[int, tuple[Any, bool]] = {}
+        """Every value looked at, which keeps it alive and its `id` its own, and whether it has content to put back."""
+        self._held: list[tuple[Any, Any]] = []
         self._classes: list[tuple[type, dict[str, Any]]] = []
+        self._globals: list[tuple[ModuleType, str, Any]] = []
         self._caches: list[Any] = []
-        for module in list(modules(packages)):
-            for name, value in list(vars(module).items()):
-                if name.startswith("__"):
-                    continue
-                if isinstance(value, type):
-                    if value.__module__ == module.__name__ and not issubclass(value, Enum):
-                        self._class(value)
-                elif hasattr(value, "cache_clear"):
-                    self._caches.append(value)
-                elif f"{module.__name__}.{name}" in REGISTRIES:
-                    self._held[id(value)] = (value, list(value.items()))
-                    self.names.add(f"{module.__name__}.{name}")
-                elif self._keep(value):
-                    self.names.add(f"{module.__name__}.{name}")
+        self._threads: list[ThreadPoolExecutor] = []
+        for module in modules() if found is None else found:
+            self._module(module)
 
-    def _class(self, kind: type) -> None:
+    def _module(self, module: ModuleType) -> None:
+        for name in _bound(module):
+            self._globals.append((module, name, vars(module)[name]))
+            self.names.add(f"{module.__name__}.{name}")
+        for name, value in list(vars(module).items()):
+            path = f"{module.__name__}.{name}"
+            if name.startswith("__") or path in EXCEPT:
+                continue
+            if isinstance(value, type):
+                if value.__module__ == module.__name__ and not issubclass(value, Enum):
+                    self._class(value, path)
+            elif hasattr(value, "cache_clear"):
+                self._caches.append(value)
+            elif self._keep(value, path):
+                self.names.add(path)
+
+    def _class(self, kind: type, path: str) -> None:
+        for value in vars(kind).values():
+            cached = getattr(value, "__func__", value)  # a class method or a static one around the cache
+            if hasattr(cached, "cache_clear"):
+                self._caches.append(cached)
         if hasattr(kind, "__pydantic_fields__"):
             return
         found = _attributes(kind)
         if found:
             self._classes.append((kind, found))
             for value in found.values():
-                self._keep(value)
+                self._keep(value, path)
 
-    def _keep(self, value: Any) -> bool:
-        """Keep the content of `value` and of what it holds; False for a value that has none to change."""
-        if id(value) in self._held:
-            return True
-        inner: list[Any]
-        if isinstance(value, dict):
-            content: Any = list(value.items())
-            inner = list(value.values())
+    def _keep(self, value: Any, path: str) -> bool:
+        """Keep the content of `value` and of what it holds; False when nothing of it can change."""
+        if id(value) in self._seen:
+            return self._seen[id(value)][1]
+        content: Any = None
+        if isinstance(value, (dict, *_WEAK)):
+            content = list(value.items())
+            inner = [one for pair in content for one in pair]
         elif isinstance(value, (list, deque, set)):
             content = inner = list(value)
         elif _owned(value):
             content = {**getattr(value, "__dict__", {}), **{name: getattr(value, name) for name in _slots(value)}}
             inner = list(content.values())
+        elif isinstance(value, MappingProxyType):
+            inner = [one for pair in value.items() for one in pair]
+        elif isinstance(value, (tuple, frozenset)):
+            inner = list(value)
         else:
+            self._other(value, path)
             return False
-        self._held[id(value)] = (value, content)
-        for one in inner:
-            self._keep(one)
-        return True
+        self._seen[id(value)] = (value, True)
+        if content is not None:
+            self._held.append((value, content))
+        within = [self._keep(one, path) for one in inner]
+        self._seen[id(value)] = (value, content is not None or any(within))
+        return self._seen[id(value)][1]
+
+    def _other(self, value: Any, path: str) -> None:
+        """A value without content of its own: a pool of threads is waited for, a holder of `LOST` is named."""
+        if isinstance(value, ThreadPoolExecutor):
+            if all(value is not one for one in self._threads):
+                self._threads.append(value)
+        elif isinstance(value, LOST):
+            self.lost.add(path)
+
+    def settle(self) -> None:
+        """Wait until the threads of the modules have done all their work: each pool gets as many pieces as it has
+        threads, and these end only once all of them run."""
+        for pool in self._threads:
+            size = pool._max_workers
+            together = threading.Barrier(size)
+            for done in [pool.submit(together.wait, SETTLES) for _ in range(size)]:
+                done.result()
 
     def restore(self) -> None:
         """Every held object as it was when this memory was made."""
-        for value, content in self._held.values():
-            if isinstance(value, (dict, weakref.WeakValueDictionary)):
+        self.settle()
+        for value, content in self._held:
+            if isinstance(value, (dict, *_WEAK)):
                 value.clear()
                 for key, one in content:
                     value[key] = one
@@ -162,6 +208,8 @@ class Memory:
             for name, one in attributes.items():
                 if vars(kind).get(name) is not one:
                     setattr(kind, name, one)
+        for module, name, one in self._globals:
+            setattr(module, name, one)
         for cache in self._caches:
             cache.cache_clear()
 
@@ -181,26 +229,6 @@ def _refill(value: Any, content: dict[str, Any]) -> None:
         held.update(own)
 
 
-STATELESS = ("agent_hub.scheduler.signals._placer", "agent_hub.scheduler.signals._writer")
-"""The threads of the scheduler's work after a request: the end of a hub waits for them (`HubProcess._stop`), and they
-hold nothing between two pieces of work."""
-
-
-def unheld(packages: Iterable[str] = PACKAGES) -> list[str]:
-    """What a module of the packages keeps and `Memory` does not put back: a holder of `LOST`, an executor of a module,
-    and a name a function binds anew with `global`."""
-    found = []
-    for module in modules(packages):
-        for name, value in vars(module).items():
-            if isinstance(value, (*LOST, Executor)):
-                found.append(f"{module.__name__}.{name}")
-        source = inspect.getsourcefile(module)
-        if source is not None:
-            tree = ast.parse(Path(source).read_text(encoding="utf-8"))
-            found += [
-                f"{module.__name__}.{name} (global)"
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Global)
-                for name in node.names
-            ]
-    return sorted(set(found) - {*STATELESS, *REGISTRIES})
+def unheld() -> list[str]:
+    """The names of the hub's modules that hold what a restart cannot take back, but for `EXCEPT`."""
+    return sorted(Memory().lost)

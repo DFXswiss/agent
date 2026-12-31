@@ -759,8 +759,11 @@ def test_an_ignored_run_linked_only_to_a_stacked_pull_request_holds_no_head(
 ) -> None:
     """ADR-695, addendum of 2026-12-15 as changed on 2026-12-29: a pull request stacked on this branch gets a
     canceller's run of its own at this head. Red without the change: its skipped check run made `checks` a `failure`.
-    Any other workflow still counts."""
-    read = world()
+    Any other workflow still counts: the base has its file (addendum of 2026-12-31)."""
+    read, tip = world(), "d" * 40
+    listed = [{"name": name, "path": f".github/workflows/{name}"} for name in ("check.yml", "more.yml")]
+    read.answers[f"/repos/{REPO}/git/ref/heads/develop"] = {"object": {"sha": tip}}
+    read.answers[f"/repos/{REPO}/contents/.github/workflows"] = listed
     read.answers[f"/repos/{REPO}/actions/runs"]["workflow_runs"].append(
         {"id": 4, "path": f".github/workflows/{path}", "status": "completed", "conclusion": conclusion,
          "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 12, "pull_requests": [{"number": 99}]}
