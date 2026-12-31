@@ -51,6 +51,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `skipped`: merges of a head without a clean Review 1, a clean Review 2 or finished green checks; a review carried over to the head counts as its own.
   A release has rules of its own and is left out.
 - `lost`: jobs no row of their pull request followed within 2 hours while it stayed open at that head.
+  A row that only says that nobody took the job, that a session was started for it or that a start is late follows nothing.
 - `jobs_at_once`: `count` is the number of jobs, `max` how many ran at the same time; a job runs until the next step or job of its pull request.
 - `jobs_told_again`: jobs that became overdue without a delivery; the audit names each once, so it is the least number.
 - `sessions_replaced`: main sessions created in the period after the first one of their task.

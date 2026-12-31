@@ -30,7 +30,7 @@ from agent_hub.crypto.encoding import format_time
 WAIT = timedelta(minutes=10)
 """A longer time between two events of a pull request is a wait (the criterion "No unnamed wait" of the trial)."""
 LOST = timedelta(hours=2)
-"""A job without any later row of its pull request after this time, while its head stayed the newest one, is lost."""
+"""A job no row of its pull request followed (`_follows`) in this time, while its head stayed the newest, is lost."""
 UNNAMED = frozenset({"silent", "review_late", "light_late"})
 """The reasons of the coordinator that say that it knows none, or that a start is late."""
 ITEMS_SHOWN = 200
@@ -365,12 +365,18 @@ def _skipped(one: _One) -> list[str]:
     return [name for name, there in held.items() if not there]
 
 
+def _follows(step: Step) -> bool:
+    """Whether the row says that a job went on: one that repeats a job with a reason (nobody took it, a session was
+    started for it) does not, nor one that says that a start is late or that no reason is known."""
+    return step.reason is None or (step.job is None and step.reason not in UNNAMED)
+
+
 def _lost(one: _One) -> list[Step]:
-    """The jobs nothing followed (`LOST`)."""
+    """The jobs nothing followed (`LOST`, `_follows`)."""
     found = []
     for step in _jobs(one):
         late = step.at + LOST
-        followed = any(step.at < other.at <= late for other in one.steps)
+        followed = any(step.at < other.at <= late and _follows(other) for other in one.steps)
         if not followed and one.end >= late and step.head in (None, _at_head(one, late)):
             found.append(step)
     return found

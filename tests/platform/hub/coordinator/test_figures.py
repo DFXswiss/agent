@@ -289,6 +289,13 @@ def test_a_lost_job_is_found_and_a_followed_or_replaced_one_is_not() -> None:
     assert _all(_led(open_pull, delivered))["lost"]["count"] == 0
     assert _all(_led(open_pull, STEPS[:1]))["lost"]["count"] == 0  # its head was replaced within the time
     assert _all(_led(open_pull, STEPS[:4]), until=at(100))["lost"]["count"] == 0  # the time is not over
+    for reason in ("undelivered", "session_ended"):  # the hub told it again or started a session: nobody took it yet
+        repeated = Step(at(75), "review_1", "review_1", SECOND, reason=reason)
+        assert _all(_led(open_pull, (*STEPS[:4], repeated)))["lost"]["count"] == 1, reason
+        taken = Step(at(80), "review_1", delivery=True)
+        assert _all(_led(open_pull, (*STEPS[:4], repeated, taken)))["lost"]["count"] == 0, reason
+    late = Step(at(75), "review_1", reason="review_late")
+    assert _all(_led(open_pull, (*STEPS[:4], late)))["lost"]["count"] == 1
 
 
 def test_jobs_of_two_pull_requests_run_at_the_same_time() -> None:
