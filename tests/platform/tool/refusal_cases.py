@@ -242,6 +242,7 @@ WRITES: dict[str, Case] = {
     "milestone item done": "--org {org} --milestone {unknown} --item {unknown}",
     "milestone item remove": "--org {org} --milestone {unknown} --item {unknown}",
     "pr name": "--wg {wg}",
+    "pr release-rules": "--repo octo-org/demo --pr 7",
     "platform source add": "--kind hub_env --name hub-env-a --origin https://hub-a.example",
     "platform source retire": "{unknown}",
     "org admit": "--org {board} --user {user} --name Bob",

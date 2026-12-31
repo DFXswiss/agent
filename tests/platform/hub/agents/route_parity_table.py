@@ -398,6 +398,7 @@ CASES: Mapping[str, tuple[str, ...]] = {
     "release_approve": ("POST /v1/workgroups/{wg}/release-approvals", "POST /v1/tasks"),
     "release_canary": ("POST /v1/tasks",),
     "release_review": ("POST /v1/tasks",),
+    "rules_release": ("POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release",),
     "screen_open": ("POST /v1/device-requests",),
     "screen_pass": ("POST /v1/vnc/{request}/passes",),
     "session_confirm": ("PUT /v1/vault/items/{id}/vm/sessions/{session}",),

@@ -15,7 +15,7 @@ import pytest
 
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing
-from agent_platform.resign import REPAIR, SKEW, Resigner, left, replaced_agents
+from agent_platform.resign import REPAIR, SKEW, Resigner, left, named, replaced_agents
 from agent_platform.state import PARALLEL_REASON, REVOKED_REASON, SELF_REVOKED_REASON, Home
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.log import vectors as v
@@ -213,6 +213,10 @@ def test_only_a_record_that_does_not_open_or_is_gone_is_left() -> None:
     assert left(PlatformError("hub_refused", reason="author_not_writer"))
     assert not left(PlatformError("hub_refused", hub_error="forbidden"))  # the hub refused: the step runs again
     assert not left(PlatformError("hub_unreachable"))
+    # of what is left only a record the rule covers misses its re-seal
+    assert named(PlatformError("hub_refused", reason="record_unreadable"))
+    assert not named(PlatformError("hub_refused", reason="author_not_writer"))
+    assert not named(PlatformError("not_found"))
 
 
 def test_the_resigner_opens_only_what_a_replaced_agent_signed_within_its_history() -> None:

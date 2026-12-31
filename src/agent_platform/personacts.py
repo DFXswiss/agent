@@ -308,7 +308,7 @@ def _refusal(error: PlatformError) -> str:
     return str(reason)
 
 
-UNDER_WAY = frozenset({"merged", "ready", "rerun", "handed", "pending"})
+UNDER_WAY = frozenset({"merged", "ready", "rerun", "released", "handed", "pending"})
 """The outcomes of an act that came about, or that the hub or the person took and that waits by design (`pending`,
 `handed`): the answer says which."""
 

@@ -28,10 +28,12 @@ from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.invites.support import create_invitation, revoke_invitation
 from tests.platform.hub.merging import support as merging
 from tests.platform.hub.merging import test_merge_constraints as merge_constraints_suite
+from tests.platform.hub.merging.test_executor_workflows import kept
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
 from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
 from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
+from tests.platform.hub.personacts.support import Acts, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
@@ -255,6 +257,20 @@ def github_account(stage: Stage) -> None:
     client = stage.actor.browser
     client.put("/v1/me/github-account", json={"account_id": 101})
     client.post(f"/v1/orgs/{stage.scene.org}/person-pulls", json={"repo": "DFXswiss/example", "number": 41})
+
+
+@case("writer", session_refused=True)
+def rules_release(stage: Stage) -> None:
+    """The release of a pull request that changes rules documents (ADR-4767) by an admin of its repository on GitHub,
+    then the same release again, which answers the kept one."""
+    checkpoints, number = stage.checkpoints, 61
+    acts = Acts(checkpoints, sealer=stage.desk)
+    right(checkpoints, "admin", name=merging.REPO.lower())
+    merging.pull(checkpoints, number)
+    kept(checkpoints, number, {"rules_files": "only"})
+    path = f"/v1/orgs/{acts.org}/pulls/{merging.REPO}/{number}/rules-release"
+    for _ in range(2):
+        stage.actor.browser.post(path, json={"head_sha": merging.HEAD})
 
 
 @case("writer")

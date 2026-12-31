@@ -22,6 +22,7 @@ from agent_runner.crypto.log.wraps import CRED, WrapSlot
 from . import test_deploy_sign as deploys
 from . import test_identities as identities
 from . import test_optimize as analyses
+from . import test_pr_merge as merges
 from . import test_subscriptions as subscriptions
 from .fakes.identities import ORG, add_record
 from .fakes.programs import runs_both
@@ -222,6 +223,19 @@ def ignored_pulls(world: World) -> Values:
     return {}
 
 
+def rules_pull(world: World) -> Values:
+    """An open pull request of a kept repository, whose release the hub stores."""
+    fake, org = world.fake, world.values["org"]
+    reader = {"state": "ok", "reconcile_seconds": 60, "reset_at": None}
+    kept = {"repo": "octo-org/demo", "reader": reader, "read_error": None, "read_at": merges.TIME}
+    repos(fake).summaries[org] = {"repos": [kept], "totals": {}, "blocked": 0, "ignored": 0}
+    path = f"/v1/orgs/{org}/pulls/octo-org/demo/7"
+    released = {"release": {"number": 7, "head_sha": merges.HEAD, "released_at": merges.TIME}}
+    fake.hooks[("GET", path)] = lambda _body, _request: (200, merges.row(7, repo="octo-org/demo"))
+    fake.hooks[("POST", f"{path}/rules-release")] = lambda _body, _request: (200, released)
+    return {}
+
+
 PREPARED: dict[str, Callable[[World], Values]] = {
     "org admit": second_org,
     "org rotate": member_left,
@@ -253,6 +267,7 @@ PREPARED: dict[str, Callable[[World], Values]] = {
     "milestone link-pr": milestone,
     "milestone unlink-pr": milestone,
     "milestone unlink-task": milestone,
+    "pr release-rules": rules_pull,
     "repo ignore add": core_pulls,
     "repo ignore remove": ignored_pulls,
 }

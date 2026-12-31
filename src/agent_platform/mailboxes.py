@@ -49,7 +49,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import mailsignin, refusals
+from agent_platform import mailsignin, refusals, resign
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import MAILBOX_NAME_RE, MAX_PURPOSE, MAX_RELEASES, valid_mailbox, valid_oauth
@@ -558,7 +558,7 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
         except PlatformError as error:
             if not left(error):
                 failure = failure or error
-            elif error.code != "not_found":  # it stays signed by the replaced agent; one that is gone needs nothing
+            elif resign.named(error):  # it stays signed by the replaced agent
                 refusals.refuse("mailboxes_rewrap", error, mailbox_id=meta["id"])
     if failure is not None:
         raise failure

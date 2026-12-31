@@ -210,7 +210,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, refusals, subaddresses, sublist, subsummary, vnc, weblinks
+from agent_platform import devicereq, refusals, resign, subaddresses, sublist, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -2343,7 +2343,7 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
         except PlatformError as error:
             if not left(error):
                 failure = failure or error
-            elif error.code != "not_found":  # it stays signed by the replaced agent; one that is gone needs nothing
+            elif resign.named(error):  # it stays signed by the replaced agent
                 refusals.refuse("subscriptions_rewrap", error, subscription_id=meta["id"])
     if failure is not None:
         raise failure

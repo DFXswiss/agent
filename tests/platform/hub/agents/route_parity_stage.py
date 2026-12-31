@@ -90,12 +90,15 @@ they name the agent beside or in place of its person, as they should."""
 AUTHOR_COLUMNS: Mapping[str, frozenset[str]] = {
     "community_epoch": frozenset({"created_by"}),
     "community_message": frozenset({"deleted_by"}),
+    "rules_release": frozenset({"session_id"}),
     "task": frozenset({"opener_id"}),
     "vault_item": frozenset({"created_by", "policy_set_by", "revoked_by", "updated_by"}),
 }
 """The same for columns of single tables. A column is named here only when nothing but the shown author follows from it
 (the costs of a task opened by an agent are its person's, `agent_hub.costs.attribution`), so any other table whose
 `created_by` holds the agent is a difference: rules may ask such a column for the person."""
+AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {"pr.rules_release": frozenset({"session_id"})}
+"""The same for the detail of single audit actions: the session of the orchestrator the act came through."""
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
@@ -266,6 +269,8 @@ class Stage:
         kept = {key: value for key, value in row.items() if key not in authors}
         if about != table_name and isinstance(row.get("old_values"), dict):
             kept["old_values"] = {key: value for key, value in row["old_values"].items() if key not in authors}
+        if about == "audit" and (through := AUTHOR_DETAILS.get(str(row.get("action")))):
+            kept["detail"] = {key: value for key, value in row["detail"].items() if key not in through}
         return json.dumps(plain(kept, names), sort_keys=True)
 
     def state(self, own: frozenset[str] = frozenset()) -> dict[str, list[str]]:

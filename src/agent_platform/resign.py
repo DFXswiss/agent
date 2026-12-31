@@ -83,6 +83,13 @@ def left(error: PlatformError) -> bool:
     return error.code == "not_found" or (error.code == "hub_refused" and "hub_error" not in error.fields)
 
 
+def named(error: PlatformError) -> bool:
+    """Whether a record that is `left` misses its re-seal, so the command names it. One that is gone needs none, and one
+    whose author the re-signer's rule does not cover (`author_not_writer`: revoked or foreign) is no part of the step:
+    it stays unverifiable by design, and the list shows it so without a repair (ADR-082 section 9.14)."""
+    return error.code != "not_found" and error.fields.get("reason") != "author_not_writer"
+
+
 @dataclass(frozen=True)
 class Replaced:
     """An agent its own replacement chain superseded: its signing key and the end of its history (its replacement)."""
