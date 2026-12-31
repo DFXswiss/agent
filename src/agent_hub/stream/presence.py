@@ -144,8 +144,7 @@ def _words(row: str = "") -> str:
 # an entry without a time (of a hub of `develop` from before the times, never of a release) goes
 _NAMED_AT = "CASE WHEN jsonb_typeof(e.value) = 'array' THEN (e.value ->> 1)::float8 END"
 _NAMED = (
-    _kept(_words(), _NAMED_AT)
-    + f" || (SELECT jsonb_build_object('{FRAME}', n.at,"
+    _kept(_words(), _NAMED_AT) + f" || (SELECT jsonb_build_object('{FRAME}', n.at,"
     f" '{BACK}', CASE WHEN {last_frame()} > n.at - {SILENT_SECONDS} THEN (reported_states ->> '{BACK}')::float8"
     " ELSE n.at END,"
     f" '{UNSTEADY}', CASE WHEN {last_frame()} > n.at - {SILENT_SECONDS} THEN"
