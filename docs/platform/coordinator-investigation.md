@@ -17,8 +17,8 @@ The times hold while the hub leads the pull request (`Facts.leads`); a task that
 
 ## How one pull request is led
 
-1. A push, a review record, a check result or the end of a turn changes the facts the hub keeps.
-2. The job `coordinator.step` decides the pull request's task within a second after the hub rebuilt its facts, and the job `coordinator.sweep` decides every task again 60 seconds after its last pass ended.
+1. A push, a review record, a check result, the end of a merge request or the end of a turn changes the facts the hub keeps.
+2. The job `coordinator.step` decides the pull request's task within a second after the hub rebuilt its facts or a merge request of it ended, and the job `coordinator.sweep` decides every task again 60 seconds after its last pass ended.
 3. One transaction per task holds the row of its mode, reads the facts of every pull request and asks the pure machine (`machine.py`) for the next step.
 4. A job is stored as an order and offered to the device of the main session, which hands it over as a prompt.
 5. The session does the work or starts a subagent for it, and the result comes back as a record or a new head, never as text the hub interprets.

@@ -1,6 +1,8 @@
 """What the job `coordinator.step` has to decide next (ADR-3487 amendment "The step runs in a job of its own").
 
-A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request, and the
+A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request, and so
+do the end of a merge request (`agent_hub.merging.requests.note_ended`) and a decision that took the outcome of an
+attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The
 end of a session's turn notes its task (`agent_hub.coordinator.signals`). A note is one entry in memory: it reads and
 decides nothing, so the few workers that build the facts wait for no step. The first note after a pass took them wakes
 the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests of a task whose facts
@@ -86,7 +88,7 @@ NOTED = Noted()
 
 
 def note_pull(key: Key) -> None:
-    """The facts of the pull request changed: the tasks that drive it are due."""
+    """The facts of the pull request changed or a merge of it ended: the tasks that drive it are due."""
     if NOTED.pull(key):
         wake(JOB, after=SETTLE_S)
 

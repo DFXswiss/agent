@@ -79,6 +79,8 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    Amended on 2026-12-31: **the step runs in a job of its own**, `coordinator.step` (`coordinator.jobs.step_noted`).
    The build only notes the pull request in memory (`coordinator.noted`) and wakes that job, so no build waits for a step.
    The end of a session's turn notes its task in the same way (the signal `session.rested`).
+   So does the end of a merge request, of any origin and also without a link or by a person's cancel (`merging.requests.note_ended`), and a decision that took the outcome of an attempt or stopped a link (`automerge.hubdecide.note_end`).
+   Each notes the pull request after its commit, so what now holds the merge becomes a job or a wait without a sweep.
    Each pass decides every noted task once, whatever number of its pull requests changed: the first note waits 0.3 seconds for others of the same event.
    A task the job decided less than 0.6 seconds ago waits for the rest of that time, because a push to the base changes the facts of its pull requests one after another.
    A task whose row another transaction holds is tried again after 0.2 seconds.

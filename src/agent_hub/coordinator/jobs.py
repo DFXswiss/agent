@@ -9,11 +9,11 @@ first switches the mode on for the tasks whose open pull requests nobody leads i
 them (`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same pass decides them; each decision
 reads that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
 
-A task whose pull request changed, or whose session ended its turn, does not wait for the next pass: the job
-`coordinator.step` is woken by the event (`noted`) and takes the same step for the noted tasks, each once per pass,
-whatever number of its pull requests changed (`step_noted`, ADR-3487). A task it decided less than `REST_S` ago, or
-whose row another transaction holds, stays noted for the pass right after that. Both jobs record how long their passes
-take (`passes`).
+A task whose pull request changed, of whose pull request a merge request ended or a link was stopped, or whose session
+ended its turn, does not wait for the next pass: the job `coordinator.step` is woken by the event (`noted`) and takes
+the same step for the noted tasks, each once per pass, whatever number of its pull requests changed (`step_noted`,
+ADR-3487). A task it decided less than `REST_S` ago, or whose row another transaction holds, stays noted for the pass
+right after that. Both jobs record how long their passes take (`passes`).
 """
 
 from __future__ import annotations
