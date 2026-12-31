@@ -2329,7 +2329,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
    What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
    A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`); one its controller had cancelled ends `cancelled` instead.
-   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); a heavy one keeps that end.
+   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); no heavy check runs here ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)).
    A check handed to the hub whose placement was not kept has its ticket settled at the hub (section 18.1a step 2): it starts here only when no device claimed it, and a claimed one is followed.
    Of several kept records that name the same run, VM or placement, of whatever queue, only one is taken up; the others are forgotten.
 6. **Report.**

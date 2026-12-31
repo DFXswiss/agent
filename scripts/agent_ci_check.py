@@ -141,8 +141,8 @@ LEGACY_NEVER = (
     ".coveragerc-platform",
     ".agent/ci.json",
 )
-"""The case patterns of the job `scope` of `test.yml`, in its order: the files of `LEGACY_ALWAYS` run the legacy
-suite, then the platform areas of ADR-001 do not, and every other file does (a test keeps both equal)."""
+"""The case patterns that say whether a change touches the legacy suite, in their order: the files of `LEGACY_ALWAYS` run
+it, then the platform areas of ADR-001 do not, and every other file does."""
 
 
 class CheckFailed(Exception):

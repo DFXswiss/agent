@@ -708,8 +708,8 @@ Then switch a repository to `aggregate` in this order:
 
 `DFXswiss/agent` can let the platform CI check the heads of its pull requests: its `.agent/ci.json` runs
 `scripts/agent_ci_check.py`.
-Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
-no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
+Its GitHub workflows no longer hand anything over: none of them runs a heavy suite, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)), so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
 No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).

@@ -1641,8 +1641,8 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Light are the kinds `lint` and `format`, and `custom` with the script of a single measurement (`testrun.MEASUREMENT`, for example `measure_response_time.py`), while the command names no test program of `test_rule` (§12.1a); every other run is heavy.
   The device does not know the pull request of a run, so the task and the repositories the command and `cwd` name stand for it; a command that names none counts for every repository of the task.
   Limits: runs of subagents on other devices and of two tasks on one pull request are not seen, because the hub cannot read the sealed command (E-62).
-  A heavy `test.run`, a heavy check of the CI controller ([16](16-ci-runners.md)) and a suite on GitHub Actions do not see each other either: each of the three keeps to one run by itself.
   There the rule alone holds.
+  The CI adds no heavy run: neither the CI controller ([16](16-ci-runners.md), [ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)) nor a workflow of this repository runs one ([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)).
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
   `timeout_seconds`, `vault`, `files`, `files_from`, `model` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
@@ -1900,6 +1900,7 @@ it runs on the device whose controller holds its head archive.
   An entry that is left out (a link, a special file, a name the format cannot hold) counts as a file, and the names of one run take at most 2 MiB.
   The run's state never depends on its files.
 - The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
+  Each of the two lists also ends before its items, as JSON, take more than 16 KiB; the counts are complete.
   A named path with nothing there is always in `missing`, and so is every entry that was left out.
   A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes, and `%`, as `%XX`, an entry whose path is too long as its folder.
   Of the result the hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.

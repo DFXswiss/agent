@@ -58,12 +58,12 @@ of the pull request that added this file.
   `src/agent_runner/ci/controller.py` `ORDERS_SEEN_MAX` (311), `Controller.seen` (958), `Controller.dropped` (961), `Controller.handled` (972), `Controller.pending` (976), `Controller._load_commands` (1165), `Controller._orders` (1398), `Controller._reconcile` (1448), `Controller._forget` (1469), `Controller._seed` (1476), `Controller._take_orders` (1490)
 - names: `agent_runner.ci.github:order_of`, `agent_runner.ci.github:AppGitHub.orders`, `agent_runner.ci.controller:Controller._orders`, `agent_runner.ci.controller:Controller._reconcile`, `agent_runner.ci.controller:Controller._forget`, `agent_runner.ci.controller:Controller._seed`
 - kind: admit, policy-check, local-state, threshold
-- decides: that a line `/agent-ci run <head sha> [<check> ...]` among the newest 100 comments of the repository starts checks, only from a person's account (`user.type` `User`) whose collaborator permission is `admin`, `maintain` or `write` (the set of the A38 guard's `collaborator_has_write`);
+- decides: that a line `/agent-ci run <head sha> <check> ...` among the newest 100 comments of the repository starts the light checks it names (a heavy one never, ADR-4552), only from a person's account (`user.type` `User`) whose collaborator permission is `admin`, `maintain` or `write` (the set of the A38 guard's `collaborator_has_write`);
   that a command for another head waits until that head is current (`dropped`: logged once, read again every poll); that a command is applied once (`seen` in memory, `handled` in the ledger, `pending` until its checks are added, all read back by `_load_commands`);
   that the ledger keeps every handled command while the read still returns it, forgets it once a complete read no longer does, and that the first complete read after a ledger without `orders` marks every command handled without applying it (seeding); and that at most 10 000 handled commands are remembered.
 - inputs: GitHub's comments and collaborator permissions, the open pull requests, the controller's ledger on the device.
-- hub knows today: nothing of the commands; a heavy check that ran shows only as its audit rows.
-- two devices differ: two controllers, or one before and after a restart with another ledger, apply the same comment a different number of times, so a heavy check runs twice or not at all; the permission is read by each device at its own time.
+- hub knows today: nothing of the commands; a check that ran shows only as its audit rows.
+- two devices differ: two controllers, or one before and after a restart with another ledger, apply the same comment a different number of times, so a check runs twice or not at all; the permission is read by each device at its own time.
 - verdict: moves
 - why: who may start work and whether a command was handled are central facts: the hub records the command once (with its person) and hands the device the check, so no device ledger decides a replay.
 - adr538: none
