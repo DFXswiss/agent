@@ -2558,6 +2558,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `maximum` NULL (the maximum response time in ms the row of an endpoint names; without one the default holds, ADR-4525, hub migration `20261230141308_core_list_maximum`)
   - Keys: PK (`repo_id`, `branch`, `list`, `entry`); (`repo_id`, `branch`, `list`) → `core_list`; partial index (`repo_id`, `branch`, `list`) WHERE `gone_at` IS NULL
   - Notes: one row of such a list as the file has it; whether it is due or red is judged at the time of the question and stored nowhere.
+    `20261230141308_core_list_maximum` clears `blob_sha`, `written_at`, `refused_sha` and `refused` of every list of response times, held or refused, so the next read of each file fills `maximum`.
     A row the file no longer has is marked, never deleted (E-66); every overwrite is kept by `hub.keep_row()`.
 - Table: `core_skip_read` **(new, ADR-3234)**
   - Columns: `repo_id` PK → `core_repo`, `org_id`, `branch` (the branch read), `started_at` (when the newest read began),

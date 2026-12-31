@@ -393,18 +393,47 @@ def test_a_list_of_another_repository_with_its_maxima_is_taken_over(held: Scene)
     assert (written, refused) == (seen, None)
 
 
+def _read_again() -> str:
+    """The statement of the migration that has the lists of response times read again."""
+    text = (ROOT / "src/agent_hub/db/migrations/20261230141308_core_list_maximum.sql").read_text(encoding="utf-8")
+    [statement] = re.findall(r"^UPDATE [^;]*;$", text, re.MULTILINE)
+    return str(statement)
+
+
 def test_the_migration_has_a_list_the_hub_before_refused_read_again(held: Scene) -> None:
     files = held.github.repos[NAME].files
     files["develop", TIME_PATH], files["develop", TEST_PATH] = "no list\n", "no list\n"
     held.run()
     assert [_files(held)["develop", kind][5] for kind in (TIMES, TESTS)] == ["unreadable"] * 2
-    text = (ROOT / "src/agent_hub/db/migrations/20261230141308_core_list_maximum.sql").read_text(encoding="utf-8")
-    [statement] = re.findall(r"^UPDATE .*;$", text, re.MULTILINE)
-    held.writer.execute(statement)
+    held.writer.execute(_read_again())
     assert [_files(held)["develop", kind][5] for kind in (TIMES, TESTS)] == [None, "unreadable"]
     held.run(300)
     assert held.operations().count("lists") == 2
     assert _files(held)["develop", TIMES][5] == "unreadable"  # it is no list for this hub either
+
+
+def test_the_migration_has_a_list_the_hub_before_held_read_again(held: Scene) -> None:
+    """A hub that took the six columns over without the maxima holds the file: unchanged, it is read no more, and every
+    row would be judged by the default."""
+    held.github.repos[NAME].files["develop", TIME_PATH] = (
+        ",".join(lists.HEADERS[TIMES]) + '\nGET /a,12,2026-11-20T10:00:00Z,,900,"It waits, by its nature."\n'
+    )
+    held.run()
+    held.writer.execute("UPDATE hub.core_list_row SET maximum = NULL WHERE list = %s", (TIMES,))
+    before = _files(held)
+    held.run(300)
+    assert held.operations().count("lists") == 1
+    assert _limits(held) == [("GET /a", 12.0, None)]
+    held.writer.execute(_read_again())
+    seen, seen_at, *_ = before["develop", TIMES]
+    assert _files(held) == before | {("develop", TIMES): (seen, seen_at, None, None, None, None)}
+    assert _limits(held) == [("GET /a", 12.0, None)]  # the rows stay until the file is read
+    held.run(300)
+    assert held.operations().count("lists") == 2
+    assert _limits(held) == [("GET /a", 12.0, 900.0)]
+    after = _files(held)
+    assert after["develop", TIMES] == (seen, seen_at, seen, FIXED_NOW + timedelta(seconds=600), None, None)
+    assert after["develop", TESTS] == before["develop", TESTS]
 
 
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:

@@ -6,11 +6,14 @@
 -- build.
 --
 -- The hub code before this migration refused a list with the columns `max_ms` and `max_reason` as `unreadable`, and a
--- refused file is not read again until it changes. The mark goes from every list of response times, so the next pass of
--- `pulls.read` takes over the file; one that is unreadable for another reason is refused again.
+-- refused file is not read again until it changes. Hub code that takes over the two columns without this one holds the
+-- file, and a held file is not read again either: its rows would name no maximum. So both marks go from every list of
+-- response times, at most two rows per core repository, and `pulls.read` reads each file again; one that is unreadable
+-- for another reason is refused again. The rows stay, and the read writes only those that differ.
 --
 -- Additive: the previous hub code neither reads nor writes the column.
 
 ALTER TABLE hub.core_list_row ADD COLUMN maximum double precision CHECK (maximum > 0);
 
-UPDATE hub.core_list SET refused_sha = NULL, refused = NULL WHERE list = 'response-times' AND refused = 'unreadable';
+UPDATE hub.core_list SET blob_sha = NULL, written_at = NULL, refused_sha = NULL, refused = NULL
+WHERE list = 'response-times';
