@@ -1891,7 +1891,7 @@ def test_failures_at_github_are_retried(tmp_path: Path) -> None:
 
 def test_an_unreachable_runner_delays_the_decision(tmp_path: Path) -> None:
     control, link, _github, _clock, logs = _controller(tmp_path)
-    link.fail["pull"] = [LinkDown("x")]
+    link.fail["pull"] = [LinkDown("x"), LinkDown("x")]  # the poll's question and the one the same tick asks again
     link.fail["audit"] = [LinkRefused("request_invalid")]
     _tick(control)
     assert control.heads == {}
