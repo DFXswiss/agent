@@ -498,7 +498,7 @@ function Figures({
           ]}
         />
       </div>
-      {/* the repositories are those of the setting whatever age is chosen, so their number stands in no card of the age */}
+      {/* the counted repositories are the same whatever age is chosen, so their number stands in no card of the age */}
       <div id="repos" className="flex min-w-0 scroll-mt-4 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         <Link
           className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"

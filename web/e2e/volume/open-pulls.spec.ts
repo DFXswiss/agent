@@ -70,7 +70,9 @@ test('route:/o/:org/pulls/open', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('pulls.every.row').first(),
     also: ['list:open-pulls.every'],
   });
-  // the filter "Repository" offers every repository the hub counts, so many that it is a searched field
+  // the filter "Repository" offers every repository the hub counts, so many that it is a searched field; the bar shows
+  // its first filters, the others stand behind "More filters"
+  await volume.page.getByTestId('calm.filter.more').click();
   await expect(volume.page.locator('input[data-key="orepo"]')).toHaveCount(1);
 });
 

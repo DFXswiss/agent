@@ -132,8 +132,8 @@ export function queryOf(
 }
 
 /** The filters of the list (module comment): the repositories are every one the hub counts (`loadOpenCounts` without a
- *  limit), a searched field above ten; `own` adds the list's own age, and `person` (chosen) leaves "No task" out. The former state `REVIEW` is a choice only while it is
- *  chosen (`chosen`), by a kept address. */
+ *  limit), a searched field above ten; `own` adds the list's own age, and `person` (chosen) leaves "No task" out. The
+ *  former state `REVIEW` is a choice only while it is chosen (`chosen`), by a kept address. */
 export function useEveryFilters(
   org: string,
   person: string | null,
