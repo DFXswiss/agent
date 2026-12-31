@@ -21,7 +21,7 @@ from agent_hub import github_access
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import every, overview, sync, tasks
+from agent_hub.pulls import course, every, overview, sync, tasks
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -471,6 +471,10 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
     assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
+    # its past counts as read, so the chart over time has its line without a reader of GitHub (ADR-1516 section 17)
+    assert course.run_job(desk.hub.app.state.hub) == 1
+    chart = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/open-history?days=1&form=3")
+    assert (chart["state"], chart["points"][-1]["open"]) == ("ready", 6)
 
     calls: list[str] = []
     clock = [5.0]  # a process that starts within a minute of the boot still reads in its first round

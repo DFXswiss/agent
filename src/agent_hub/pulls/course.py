@@ -53,7 +53,8 @@ SLOTS = max(DAYS) * A_DAY
 """The points of a stored line: those of the longest window."""
 LATE = 2 * SLOT
 """A course that ends longer than this before the page's total was not counted on: the job stands still."""
-WRITE = 200
+PAGE, WRITE = 100, 25
+"""The lines one statement compares and writes, so that none of them is long (ADR-1191)."""
 READY, BUILDING, NONE = "ready", "building", "none"
 """The states of an answer: its points are the course, the hub is still working it out, or the page counts no
 repository."""
@@ -142,7 +143,8 @@ KEEP: LiteralString = (
 )
 UNREADY: LiteralString = "UPDATE hub.pull_course SET ready = false WHERE org_id = %s AND ready RETURNING org_id"
 STORED: LiteralString = (
-    "SELECT l.reach, l.who, l.age, md5(l.points::text) FROM hub.pull_course_line l WHERE l.org_id = %s"
+    "SELECT l.reach, l.who, l.age, md5(l.points::text) FROM hub.pull_course_line l WHERE l.org_id = %(org)s"
+    " AND (l.reach, l.who, l.age) > (%(reach)s, %(who)s, %(age)s) ORDER BY l.reach, l.who, l.age LIMIT %(page)s"
 )
 LINES: LiteralString = (
     "INSERT INTO hub.pull_course_line (org_id, reach, who, age, points, stored_at)"
@@ -176,7 +178,7 @@ def _reaches(connection: Connection, org_id: UUID, wgs: Sequence[UUID]) -> set[f
 
 def _keep_lines(connection: Connection, org_id: UUID, wanted: Mapping[Line, Sequence[int]], now: datetime) -> int:
     """Write each line that changed; one that is no longer wanted, or is 0 throughout, becomes empty. How many did."""
-    kept: dict[Line, str] = {(reach, who, older): digest for reach, who, older, digest in _stored(connection, org_id)}
+    kept = _stored(connection, org_id)
     empty = _digest([])
     full = {line: points for line, points in wanted.items() if any(points)}
     changed = [line for line, points in full.items() if kept.get(line) != _digest(points)]
@@ -190,8 +192,17 @@ def _keep_lines(connection: Connection, org_id: UUID, wanted: Mapping[Line, Sequ
     return len(changed)
 
 
-def _stored(connection: Connection, org_id: UUID) -> list[tuple[Any, ...]]:
-    return connection.execute(STORED, (org_id,)).fetchall()
+def _stored(connection: Connection, org_id: UUID) -> dict[Line, str]:
+    """The digest of every stored line."""
+    kept: dict[Line, str] = {}
+    after, more = (UUID(int=0), "", ""), True
+    while more:
+        asked = {"org": org_id, "reach": after[0], "who": after[1], "age": after[2], "page": PAGE}
+        found = connection.execute(STORED, asked).fetchall()
+        kept |= {(reach, who, older): digest for reach, who, older, digest in found}
+        more = len(found) == PAGE
+        after = found[-1][:3] if more else after
+    return kept
 
 
 def build(connection: Connection, org_id: UUID, now: datetime) -> bool:

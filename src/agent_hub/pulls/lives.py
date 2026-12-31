@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, NamedTuple
@@ -59,7 +59,10 @@ hub may not have heard."""
 NOTE_SECONDS = 60
 """How often `counted_at` moves."""
 PAGES_MAX = 200
-WRITE = 500
+PAGE = 500
+"""The pull requests one statement reads."""
+WRITE = 200
+"""The pull requests one statement writes."""
 
 
 # ----------------------------------------------------------------------------------------------- the repositories
@@ -137,24 +140,37 @@ class Kept(NamedTuple):
 
 
 LIVES: LiteralString = (
-    "SELECT l.repo_id, l.number, l.created_at, l.opened, l.closed, tt.wg_id, "
+    "SELECT l.number, l.created_at, l.opened, l.closed, tt.wg_id, "
     + shown.PERSON
-    + " FROM hub.pull_life l LEFT JOIN hub.task tt ON tt.id = l.task_id WHERE l.repo_id = ANY(%(repos)s)"
-    " AND (l.ended_at IS NULL OR l.ended_at >= %(since)s)"
+    + " FROM (SELECT q.number, q.created_at, q.opened, q.closed, q.task_id FROM hub.pull_life q"
+    " WHERE q.repo_id = %(repo)s AND q.number > %(after)s AND (q.ended_at IS NULL OR q.ended_at >= %(since)s)"
+    " ORDER BY q.number LIMIT %(page)s) l LEFT JOIN hub.task tt ON tt.id = l.task_id ORDER BY l.number"
 )
 
 
 def _kept(source: shown.Source) -> LiteralString:
     """The pull requests of `source` that are open or ended since `since`, with their responsible person."""
     return (
-        "SELECT p.repo_id, p.number, p.created_at, p.updated_at,"
-        " CASE WHEN p.state <> 'open' THEN coalesce(p.closed_at, p.merged_at) END, tt.wg_id, "
+        "SELECT p.number, p.created_at, p.updated_at, p.ended_at, tt.wg_id, "
         + shown.PERSON
-        + " FROM "
+        + " FROM (SELECT q.number, q.created_at, q.updated_at, q.responsible_task,"
+        " CASE WHEN q.state <> 'open' THEN coalesce(q.closed_at, q.merged_at) END AS ended_at FROM "
         + source.pull
-        + " p LEFT JOIN hub.task tt ON tt.id = p.responsible_task WHERE p.repo_id = ANY(%(repos)s)"
-        " AND (p.state = 'open' OR coalesce(p.closed_at, p.merged_at) >= %(since)s)"
+        + " q WHERE q.repo_id = %(repo)s AND q.number > %(after)s"
+        " AND (q.state = 'open' OR coalesce(q.closed_at, q.merged_at) >= %(since)s)"
+        " ORDER BY q.number LIMIT %(page)s) p LEFT JOIN hub.task tt ON tt.id = p.responsible_task ORDER BY p.number"
     )
+
+
+def _pages(connection: Connection, statement: LiteralString, repo: UUID, since: datetime) -> Iterator[tuple[Any, ...]]:
+    """The rows of one repository, `PAGE` per statement, so that none of them is long (ADR-1191)."""
+    after, more = 0, True
+    while more:
+        asked = {"repo": repo, "since": since, "after": after, "page": PAGE}
+        found = connection.execute(statement, asked).fetchall()
+        yield from found
+        more = len(found) == PAGE
+        after = found[-1][0] if more else after
 
 
 _TASK_CORE: LiteralString = "hub.core_pull_responsible_now(v.repo_id, v.number, v.org_id, v.title)"
@@ -255,15 +271,15 @@ def follow(
 
     One GitHub answered as open that the hub does not keep as open or ended since is left out: it is in no figure of the
     page either."""
-    asked = {"repos": list(repos), "since": since}
-    lives: dict[Key, tuple[Times, Owner]] = {
-        (repo, number): (Times(created, tuple(opened), tuple(closed)), None if wg is None else (wg, person))
-        for repo, number, created, opened, closed, wg, person in connection.execute(LIVES, asked).fetchall()
-    }
+    lives: dict[Key, tuple[Times, Owner]] = {}
     kept: dict[Key, Kept] = {}
-    for source in shown.SOURCES:
-        of = {"repos": [repo for repo, entry in repos.items() if shown.source_of(entry) is source], "since": since}
-        for repo, number, created, updated, ended, wg, person in connection.execute(_kept(source), of).fetchall():
+    for repo, entry in repos.items():
+        for number, created, opened, closed, wg, person in _pages(connection, LIVES, repo, since):
+            times = Times(created, tuple(opened), tuple(closed))
+            lives[repo, number] = times, None if wg is None else (wg, person)
+        for number, created, updated, ended, wg, person in _pages(
+            connection, _kept(shown.source_of(entry)), repo, since
+        ):
             kept[repo, number] = Kept(created, updated, ended, None if wg is None else (wg, person))
     found: list[Open] = []
     changed: list[dict[str, Any]] = []
