@@ -739,7 +739,7 @@ def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timi
     executor.shutdown(wait=True)
     assert (executor.busy, executor.queued, executor.device_busy, executor.device_queued) == (0, 0, 0, 0)
     assert device.thread_wait_seconds > 0
-    with pytest.raises(RuntimeError):  # both lanes are shut down
+    with pytest.raises(RuntimeError):  # every lane is shut down
         executor.submit(int)
     token = timing.CURRENT.set(device)
     try:

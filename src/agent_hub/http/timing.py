@@ -612,7 +612,7 @@ class TimedExecutor(ThreadPoolExecutor):
     (`agent-hub-device`), everything else on the `max_workers` threads of this executor (`agent-hub-worker`), so no
     other call waits for a thread a device call holds (ADR-1191). Of the device calls, the reports of the devices
     (`report_work`: the outbox push) run on a lane of `report_workers` threads of their own (`agent-hub-report`): the
-    hub learns the state of every session from them, and a push hands its work to a thread up to three times, so behind
+    hub learns the state of every session from them, and a push hands its work to a thread several times, so behind
     the polls of the other device calls (work starts, pulls, the device state) the states arrived late while those
     were many. The connections follow the first two lanes (`agent_hub.db.pool.HubPool`): a report borrows from the
     device calls' pool, so the hub opens no more connections. The device lane has as many threads as the one lane had
