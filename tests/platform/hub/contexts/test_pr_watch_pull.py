@@ -302,6 +302,53 @@ def test_the_hub_decides_when_the_title_and_text_are_judged_again(
     assert watched(checkpoints)["items"][0]["pull"]["text_due"] is True
 
 
+def base_at(checkpoints: Checkpoints, repo_id: str, tip: str) -> None:
+    """The head the hub keeps of the listed `develop`."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha)"
+        " VALUES (%s, %s, %s, 'develop', %s, %s)"
+        " ON CONFLICT (repo_id, name) DO UPDATE SET head_sha = EXCLUDED.head_sha",
+        new_id(),
+        checkpoints.scene.org,
+        repo_id,
+        checkpoints.outbox.hub.clock(),
+        tip,
+    )
+
+
+def test_a_moved_base_is_noticed_while_head_and_githubs_recorded_base_stay(
+    checkpoints: Checkpoints, core_org: CoreOrg
+) -> None:
+    """#4601: the device takes `base_sha` for the base tip of the conflict - its identity, which keeps it from noting
+    one conflict twice. It named the base GitHub recorded with the pull request, which stays where it is while the
+    branch moves, so a new conflict against a new tip looked like the noted one. Now it names the head the hub keeps of
+    the listed base."""
+    repo_id, _updated = bound(checkpoints, core_org)
+    for tip in ("c" * 40, "d" * 40):
+        base_at(checkpoints, repo_id, tip)
+        pull = watched(checkpoints)["items"][0]["pull"]
+        assert (pull["state"], pull["head_sha"], pull["base_sha"]) == ("conflict", HEAD, tip)
+    # a base the hub does not list has no kept head: GitHub's recorded base names the conflict as before
+    checkpoints.outbox.desk.execute("UPDATE hub.core_branch SET unlisted_at = now()")
+    assert watched(checkpoints)["items"][0]["pull"]["base_sha"] == BASE
+
+
+def test_a_push_to_the_base_does_not_make_the_title_and_text_due(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """#4601: a push to the base changes no title or text, so it asks no device to read each pull request into it again;
+    the mark follows the base GitHub records with the pull request."""
+    repo_id, updated = bound(checkpoints, core_org)
+    base_at(checkpoints, repo_id, "c" * 40)
+    mark = watched(checkpoints)["items"][0]["pull"]["text_mark"]
+    assert mark == hub_watch.text_mark(HEAD, "develop", updated, BASE)
+    assert report(checkpoints, item(text=[], pull=named(text_mark=mark)))[0] == 200
+    base_at(checkpoints, repo_id, "d" * 40)
+    pull = watched(checkpoints)["items"][0]["pull"]
+    assert (pull["base_sha"], pull["text_mark"], pull["text_due"]) == ("d" * 40, mark, False)
+    recorded = "UPDATE hub.core_pull SET mergeable_base_sha = %s WHERE repo_id = %s"
+    checkpoints.outbox.desk.execute(recorded, "d" * 40, repo_id)
+    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is True
+
+
 @pytest.mark.parametrize(
     "columns",
     [

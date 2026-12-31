@@ -4357,7 +4357,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "run_stream.close": {
         "properties": {
             "phase": [{"type": "string", "enum": ["workspace", "result", "calls"]}],
-            "reason": [{"type": "string", "enum": ["source_left", "target_left", "flow", "expired"]}],
+            "reason": [{"type": "string", "enum": ["source_left", "target_left", "flow", "expired", "broken"]}],
             "seconds": [{"type": "integer", "minimum": 0}],
             "bytes": [{"type": "integer", "minimum": 0}],
         },

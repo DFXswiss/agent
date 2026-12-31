@@ -1754,6 +1754,16 @@
   "src/agent_hub/records/store.py": {
    "EXIT_MAX": "integer"
   },
+  "src/agent_hub/relay/paths.py": {
+   "MAX_COUNT": "integer"
+  },
+  "src/agent_hub/relay/server.py": {
+   "MAX_MESSAGE": "size",
+   "WRITE_LIMIT": "size"
+  },
+  "src/agent_hub/relay/ticket.py": {
+   "MAX_TICKET": "size"
+  },
   "src/agent_hub/release/canary.py": {
    "RUN_MAX": "time"
   },
@@ -3154,6 +3164,9 @@
   "src/agent_runner/rules/session_request.py": {
    "CONTEXT_MAX_CHARS": "size",
    "RULES_MAX_CHARS": "size"
+  },
+  "src/agent_runner/runplace/relay.py": {
+   "MAX_MESSAGE": "size"
   },
   "src/agent_runner/runplace/stream.py": {
    "RECORD_MAX": "size"
@@ -7252,7 +7265,9 @@
   "contracts/ws/device/objects.json": {
    "/$defs/heartbeat/properties/sessions/maxItems": "answer",
    "/$defs/heartbeat/properties/vms/maxItems": "answer",
-   "/$defs/run_credit/properties/n/maximum": "answer"
+   "/$defs/run_credit/properties/n/maximum": "answer",
+   "/$defs/run_ended/properties/bytes/maximum": "integer",
+   "/$defs/run_ended/properties/seconds/maximum": "integer"
   },
   "contracts/ws/sse/objects.json": {
    "/$defs/data_metrics/properties/samples/maxItems": "answer",

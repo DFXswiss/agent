@@ -304,7 +304,7 @@ Decision of the owner of 2026-12-30.
 The setting of 2026-12-26 speaks for a repository and base as a whole; an admin can now also say it for one pull request or for one task, without opening the repository for everything else.
 
 - **What a release says, and the levels.**
-  The rule, its values and the order of the levels stand in one place, [Which reviews Ready and a merge need](../../a38.md#which-reviews-ready-and-a-merge-need).
+  The rule, its values and the order of the levels stand in one place, `docs/a38.md`, "Which reviews Ready and a merge need".
   The command and the API take the values of a release as they stand there.
 - **Why no level asks for both reviews.**
   A pull request is held back with auto-merge `off`, a hold or a draft already, so a second way would only add a contradiction between the levels.
