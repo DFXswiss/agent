@@ -44,9 +44,7 @@ def _merged(checkpoints: Checkpoints, made: dict[int, str]) -> list[int]:
     return [number for number, ident in made.items() if ident in ended]
 
 
-def test_the_window_moves_on_wraps_and_ends_at_most_a_pass_s_share(
-    checkpoints: Checkpoints, monkeypatch: Any
-) -> None:
+def test_the_window_moves_on_wraps_and_ends_at_most_a_pass_s_share(checkpoints: Checkpoints, monkeypatch: Any) -> None:
     """With a window of 3 and 2 proven requests ended per pass: r5, proven beyond the first window, ends in the second
     pass; the third window wraps from r7 to r1 and r2, and ends r1; of r3, r4 and r6, all proven in the fourth window,
     that pass ends two and the fifth, after the window came round, the third."""

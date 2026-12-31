@@ -873,14 +873,15 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
     # an owner's write beside the valid referring text B passes the trigger, which runs before the row is written, and
     # the unique index `release_request_merge` refuses it as a second owner of A's record (Review 2 of the follow-up)
-    fourth = uuid4()
-    release.desk.execute(_COPY, fourth, "f" * 64, now + timedelta(hours=12), now, now, second)
+    fourth, later = uuid4(), now + timedelta(seconds=1)  # created after C, so it is listed after C
+    release.desk.execute(_COPY, fourth, "f" * 64, now + timedelta(hours=12), later, later, second)
     with pytest.raises(psycopg.errors.UniqueViolation) as refused:
         release.desk.execute(_OWNS, mine, now, fourth)
     assert refused.value.diag.constraint_name == "release_request_merge"
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", fourth) == [("open",)]
     release.desk.execute(_REFERS, mine, now + timedelta(hours=2), third)  # B expired by then
-    assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False)]
+    # the refused fourth text stays open without a merge request (`merge_owner` keeps its default)
+    assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False), (None, True)]
 
 
 _ROLLOUT_RECORD = (
