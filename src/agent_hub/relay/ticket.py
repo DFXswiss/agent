@@ -31,8 +31,8 @@ VERSION = 1
 OPEN_SECONDS = 60
 """How long a ticket opens a connection: the end connects at once, and its peer has as long to join."""
 RUN_SECONDS = 300
-"""How long a stream runs on one ticket. It bounds what a revoked device keeps when nobody can tell its peer, and how long
-the hub may be away before the open streams end; the ends renew every minute."""
+"""How long a stream runs on one ticket. It bounds what a revoked device keeps when nobody can tell its peer, and how
+long the hub may be away before the open streams end; the ends renew every minute."""
 SKEW_SECONDS = 30
 """How far the clocks of the hub and the relay may differ."""
 MAX_TICKET = 2048
