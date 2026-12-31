@@ -122,6 +122,7 @@
                       "silent",
                       "person_merge",
                       "earlier_open",
+                      "rounds_pause",
                       "read_throttled",
                       "read_failed",
                       "not_tied",
@@ -166,7 +167,17 @@
                   "until": {
                     "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
                   },
-                  "overdue": { "type": "boolean" }
+                  "overdue": { "type": "boolean" },
+                  "repeats": {
+                    "description": "ADR-4718: only while something repeats without an end. many_rounds: the pull request does not converge, count its rounds over all heads. job_again: the job of the head came again without a result, count how often.",
+                    "type": "object",
+                    "properties": {
+                      "reason": { "enum": ["many_rounds", "job_again"] },
+                      "count": { "type": "integer", "minimum": 1 }
+                    },
+                    "required": ["reason", "count"],
+                    "additionalProperties": false
+                  }
                 },
                 "required": ["kind", "step", "unknown", "by", "since", "until", "overdue"],
                 "additionalProperties": false

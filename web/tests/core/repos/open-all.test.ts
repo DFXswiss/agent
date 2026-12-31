@@ -4,7 +4,7 @@
 // "Load more" or "Load all" asked for read one after the other.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { loadOpenAll, NEXT, openAllQuery, readOpenAll, STATES } from '../../../src/core/repos/openAll';
+import { loadOpenAll, NEXT, openAllQuery, readOpenAll, STATES, WORK_REPEATS } from '../../../src/core/repos/openAll';
 import { loadOpenCounts, loadOpenList } from '../../../src/core/repos/openCounts';
 import { loadOpenHistory } from '../../../src/core/repos/openHistory';
 import { taskWorld } from '../tasks/world';
@@ -114,7 +114,8 @@ describe('the answer of the hub', () => {
       taskHidden: false,
       personId: ROW.person_id,
       next: 'person',
-      work: ROW.work,
+      // a hub that names nothing that repeats, as every one before ADR-4718
+      work: { ...ROW.work, repeats: null },
     });
     expect(page.pulls[1]!.task).toBeNull();
     expect(page.pulls[1]!.work).toMatchObject({ kind: 'hidden', step: null, by: null });
@@ -141,6 +142,20 @@ describe('the answer of the hub', () => {
     expect(page.total).toBeNull();
     expect(page.pulls.slice(0, STATES.length).map((pull) => pull.state)).toEqual([...STATES]);
     expect(page.pulls.slice(STATES.length).map((pull) => pull.next)).toEqual([...NEXT]);
+  });
+
+  it('reads what repeats without an end with its count', async () => {
+    const t = await taskWorld();
+    const repeats = WORK_REPEATS.map((reason, index) => ({ reason, count: index + 3 }));
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total: 2,
+      uncounted: 0,
+      pulls: repeats.map((found) => ({ ...ROW, work: { ...ROW.work, repeats: found } })),
+      more: false,
+      next: null,
+    }));
+    const page = await loadOpenAll(t.context, t.org, { kind: 'all' }, null);
+    expect(page.pulls.map((pull) => pull.work?.repeats)).toEqual(repeats);
   });
 
   it('keeps the total as the hub gives it: none is null, never the number of its rows', async () => {
@@ -192,6 +207,9 @@ describe('the answer of the hub', () => {
         { ...ROW.work, by: 'hub' },
         { ...ROW.work, by: { kind: 'someone', id: null } },
         { ...ROW.work, by: { kind: 'hub', id: 7 } },
+        { ...ROW.work, repeats: 'many_rounds' },
+        { ...ROW.work, repeats: { reason: 'weather', count: 3 } },
+        { ...ROW.work, repeats: { reason: 'job_again', count: 'three' } },
       ].map((work) => ({ total: 1, uncounted: 0, pulls: [{ ...ROW, work }], more: false, next: null })),
       { total: 1, uncounted: 0, pulls: [7], more: false, next: null },
     ];

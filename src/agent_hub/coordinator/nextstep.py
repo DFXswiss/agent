@@ -112,6 +112,7 @@ STEPS = (
     "silent",
     "person_merge",
     "earlier_open",
+    "rounds_pause",
     # the reader's reasons (`reads.READ_REASONS`)
     "read_throttled",
     "read_failed",
@@ -272,6 +273,8 @@ class Next:
     id: UUID | None = None
     since: datetime | None = None
     until: datetime | None = None
+    repeats: tuple[str, int] | None = None
+    """What repeats without an end on the head, and how often (`Kept.repeats`); the field is left out without one."""
 
     def overdue(self, now: datetime) -> bool:
         return self.until is not None and self.until < now
@@ -293,6 +296,7 @@ class Next:
             "since": None if self.since is None else format_time(self.since),
             "until": None if self.until is None else format_time(self.until),
             "overdue": self.overdue(now),
+            **({} if self.repeats is None else {"repeats": {"reason": self.repeats[0], "count": self.repeats[1]}}),
         }
 
 
@@ -397,6 +401,17 @@ class Kept:
         """How often the job came again because nobody worked on it (`machine.Order.rested`)."""
         found = None if self.order is None else self.order.get("rested")
         return found if isinstance(found, int) else 0
+
+    @property
+    def repeats(self) -> tuple[str, int] | None:
+        """What the machine says repeats without an end, and how often (`machine.State.repeats`,
+        `machine.State.repeated`); None for a word this module does not know."""
+        reason = self.value.get("repeats")
+        if not self.hub or reason not in machine.REPEATS:
+            return None
+        rounds = self.value.get("total", self.value.get("rounds"))
+        count = self.rested if reason == machine.JOB_AGAIN else rounds
+        return (str(reason), count) if isinstance(count, int) else None
 
     @property
     def began(self) -> datetime | None:
@@ -572,6 +587,7 @@ def _event(kept: Kept, reason: str | None) -> Next:
         machine.MERGE_PENDING: (HUB, kept.since, None),
         machine.OTHER_JOB: (HUB, kept.since, None),
         machine.EARLIER_OPEN: (HUB, kept.since, None),
+        machine.ROUNDS_PAUSE: (HUB, kept.since, machine.FIX_WAIT),  # the machine names the end itself (`Kept.until`)
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
@@ -1132,6 +1148,8 @@ def read(connection: Connection, pulls: Mapping[UUID, Facts], now: datetime) -> 
             around = task.counted(state, key, works, checks.get(ident, (False, None)))
         machine_state = None if state is None else state.value
         work = derive(pull, machine_state, live, now, given=given, main=main, around=around)
+        if state is not None and pull.leads and state.value.get("head") == pull.head:
+            work = replace(work, repeats=state.repeats)
         wgs = {wg for wg in (row[7], None if pull.request is None else row[14]) if wg is not None}
         found[ident] = _shown(wgs, pull, work, now)
     return found

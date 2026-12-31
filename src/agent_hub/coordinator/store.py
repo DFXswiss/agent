@@ -2310,6 +2310,9 @@ def _rows(
         rows.append(
             {"mode": MODE, "step": after.step, "reason": _LATE.get(cast(str, after.late), REVIEW_LATE), **extra}
         )
+    if after.repeats is not None and (before.repeats != after.repeats or after.repeated > before.repeated):
+        # what repeats without an end, a row of its own with each further time (ADR-4718)
+        rows.append({"mode": MODE, "step": after.step, "reason": after.repeats, "count": after.repeated, **extra})
     if started:
         rows.append(
             {"mode": MODE, "step": after.step, **_job(cast(machine.Order, order)), "reason": SESSION_ENDED, **extra}
