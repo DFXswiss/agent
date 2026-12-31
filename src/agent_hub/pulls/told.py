@@ -29,7 +29,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import UUID
 
@@ -152,12 +152,25 @@ TOLD = Told()
 """The set of the hub process."""
 
 
+_RELAY: list[Callable[[Iterable[Key]], object] | None] = [None]
+
+
+def relay(to: Callable[[Iterable[Key]], object] | None) -> None:
+    """In a process without the job `JOB` - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `announce` tells
+    the hub's instead; None: this process's own."""
+    _RELAY[0] = to
+
+
 def announce(keys: Iterable[Key]) -> None:
     """The pull requests `keys` changed: keep them and begin the next pass of `JOB` now; without `keys` only the pass
     begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
     now as well: a new head, a review or a new definition changes their checks. While a merge request waits for the
     place of a base merge or for work on its branch, the merge executor looks too: the event may have ended that wait
     (`agent_hub.merging.basewait`). After the commit of the change."""
+    to = _RELAY[0]
+    if to is not None:
+        to(keys)
+        return
     TOLD.tell(keys)
     wake(JOB)
     wake(PLAN_JOB)
