@@ -1863,7 +1863,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC); index (`repo_id`, `number`) WHERE `number` IS NOT NULL (since `20261227030000_measuring_changes`)
     index (`org_id`, `repo_id`, `created_at`) WHERE `night` IS NULL AND `started_by` IS NULL (`measuring_run_renewal`, since `20261231184500_measuring_renewal`): the runs that renew rows before they are too old
   - Renewal: a run with neither `night` nor `started_by` is one the job `measuring.renew` started (`agent_hub.measuring.renewal`); the tries of a row are counted from these runs and kept nowhere else.
-    One the night took over from is `stopped` with the reason `night_began` and counts as no try.
+    One the night took over from is `failed` with the reason `night_began` and counts as no try.
   - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` is the commit the hub wrote for it and `number` the pull request it ended with, by which the hub knows that pull request (`agent_hub.prflow.measured`).
     The commit is kept as soon as it exists, so a run that is `publishing` or `failed` may have one without a `number`.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.

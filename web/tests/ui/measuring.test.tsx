@@ -263,7 +263,7 @@ describe('the page of the measuring runs', () => {
   });
 
   it('says that the night took over from a run', async () => {
-    await open(runPage([runRow(RUN, { night: null, state: 'stopped', reason: 'night_began', number: null })]));
+    await open(runPage([runRow(RUN, { night: null, state: 'failed', reason: 'night_began', number: null })]));
     const run = await screen.findByTestId('measuring.run');
     expect(run).toHaveTextContent('The nightly run took over: it measures these values as well.');
     expect(within(run).queryByTestId('measuring.code')).toBeNull();
