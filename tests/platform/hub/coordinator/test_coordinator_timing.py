@@ -756,12 +756,13 @@ def test_the_enrolment_stays_below_100_ms(
 ENROLLED = 20_000
 """Tasks of other workgroups in the mode, switched on by the hub (the way back's timing test)."""
 _ENROLLED = f"""
-INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
-SELECT md5('led-' || n)::uuid, %(org)s, md5('led-wg-' || (n %% 100))::uuid, %(owner)s, 'idle', now(), now(), now()
-  FROM generate_series(1, %(count)s) n;
-INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)
-SELECT md5('led-' || n)::uuid, 'coordinator', 1, 'on', %(owner)s, 'hub', now(), %(state)s
-  FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number, status_at,
+  rank)
+SELECT md5('led-' || n)::uuid, %(org)s, md5('led-wg-' || (n %% 100))::uuid, %(owner)s, 'idle', now(), now(), now(),
+  1000000 + n, now(), 'a' || lpad(n::text, 8, '0') || '1' FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.task_mode (task_id, wg_id, mode, version, state, chosen_by, way, changed_at, driver_state)
+SELECT md5('led-' || n)::uuid, md5('led-wg-' || (n %% 100))::uuid, 'coordinator', 1, 'on', %(owner)s, 'hub', now(),
+  %(state)s FROM generate_series(1, %(count)s) n;
 INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)
 SELECT md5('led-wg-' || n)::uuid, %(org)s, true, %(owner)s, now() FROM generate_series(0, 99) n;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
