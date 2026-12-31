@@ -42,7 +42,7 @@ from tests.platform.hub.ops.support import colours, item, person, read, told, wr
 
 @pytest.fixture
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
-    """Every wake of the collection, with its delay, wherever it comes from."""
+    """Every wake of the collection and of the count of the waiting subscriptions, with its delay."""
     found: list[tuple[str, float]] = []
 
     def record(name: str, after: float = 0.0) -> bool:
@@ -209,8 +209,8 @@ def test_an_enrolment_and_an_operators_change_wake_it(watch: Watch, woken: list[
     assert watch.fleet.enroll_platform(device, invite).status_code == 200
     assert woken == NOW
     woken.clear()
-    watch.fleet.certify(device, invite)
-    assert woken == NOW
+    watch.fleet.certify(device, invite)  # an entry of the platform log, on which the verdict of a subscription depends
+    assert woken == [(subscriptions.JOB, 0.0), *NOW]
     woken.clear()
     assert close(operator, watch.own.id)["changed"]
     assert woken == NOW
