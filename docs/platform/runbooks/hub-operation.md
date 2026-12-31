@@ -611,7 +611,13 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 
 The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
-Without the line no drain ends: look for the statement that holds the audit lock.
+Without the line no drain ends: look for the work that holds the lock it waits for.
+The table `hub.hub_wait` keeps it, also when the log no longer reaches back that far:
+`SELECT minute, kind, subject, holder, holder_state, place, waiting, waited_seconds, held_seconds FROM hub.hub_wait ORDER BY seen_at DESC LIMIT 50`.
+
+- `lock`: `holder` is the route, job or worker that held the lock `subject` (`advisory:742180101` is the lock of the audit chain), `held_seconds` how long its transaction had run.
+  `idle in transaction` means that it computed or waited elsewhere meanwhile; `place` names where, innermost first.
+- `queue`: nothing was closed for `waited_seconds`; `holder` and `place` name the thread that works on the queue, or what the worker did instead.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 

@@ -26,10 +26,12 @@ DUE_SQL = (
 
 
 class Progress:
-    """The rows this hub process closed and since when it closes none of the due ones."""
+    """The rows this hub process closed and since when it closes none of the due ones. One with a `source` counts none
+    itself: it follows the closed rows of the other, so a second observer keeps its own time of the last look."""
 
-    def __init__(self) -> None:
+    def __init__(self, source: Progress | None = None) -> None:
         self._lock = threading.Lock()
+        self._source = source
         self._closed = 0
         self._seen = 0
         self._since: datetime | None = None
@@ -39,10 +41,18 @@ class Progress:
         with self._lock:
             self._closed += 1
 
+    def count(self) -> int:
+        """The rows closed so far."""
+        if self._source is not None:
+            return self._source.count()
+        with self._lock:
+            return self._closed
+
     def still(self, due: int, now: datetime) -> float:
         """The seconds the queue has stood still at `now`, with `due` rows due."""
+        closed = self.count()
         with self._lock:
-            moved, self._seen = self._closed != self._seen, self._closed
+            moved, self._seen = closed != self._seen, closed
             if not due:
                 self._since = None
             elif moved or self._since is None:

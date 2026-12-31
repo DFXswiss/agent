@@ -19,6 +19,7 @@ from psycopg import pq
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from agent_core.record.connection import ConnectionString
+from agent_hub.db import holders
 from agent_hub.db.opener import Lane, Opener, ServedConnection
 from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attributed, device_work, pool_waited
 
@@ -60,7 +61,10 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     one, to every other borrower - the browser's calls, the jobs and the threads of the process. So the device calls
     keep their connections, and no other call waits for a connection a device call holds. `putconn` gives a connection
     back to the pool that lent it (psycopg_pool's own field `_pool` of the connection;
-    `test_pool.test_a_general_connection_goes_back_to_the_general_pool` fails when it moves). `close` closes both."""
+    `test_pool.test_a_general_connection_goes_back_to_the_general_pool` fails when it moves). `close` closes both.
+
+    Every lending and its return are noted with the work that borrows (`agent_hub.db.holders`), so the watch of the
+    locks names the work that holds one (`agent_hub.db.lockwatch`)."""
 
     general: HubPool | None = None
     opener: Opener | None = None
@@ -94,6 +98,7 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
                 else:
                     if isinstance(connection, TimedConnection):
                         connection.carrier, connection.held = self.carrier, ()
+                    holders.lent(connection)
                     return connection
         finally:
             pool_waited(time.perf_counter() - begun)
@@ -105,6 +110,7 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
         if isinstance(lender, HubPool) and lender is not self:
             lender.putconn(conn)
             return
+        holders.returned(conn)
         super().putconn(conn)
 
     @contextmanager

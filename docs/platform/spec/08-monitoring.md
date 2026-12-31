@@ -496,6 +496,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_access_pending_due` (the rows of `hub.access_pending` a drain would take now) / `agent_hub_access_pending_oldest_seconds` (the time since the newest request of the oldest of them) / `agent_hub_access_pending_still_seconds` (how long rows have been due while the hub process closed none; hub textfile, `agent_hub.models.pending_figures`, ADR-818 section 6)
   - Type: gauge / gauge / gauge
   - Labels: none
+- Metric: `agent_hub_wait_seconds` (the longest wait of the hub's own work in the database that its watch kept in the last 2 minutes: `lock` for a lock waited for longer than 3 seconds, `queue` for the queue of the access decisions while it closed nothing for 30 seconds; both lines always, 0 without a wait; hub textfile, `agent_hub.db.lockwatch`);
+  the watch looks every 2 seconds in a thread and on a connection of its own and keeps in `hub.hub_wait` which work held the lock, how long, in which state and at which place of the code, a ring of 2,000 rows
+  - Type: gauge
+  - Labels: `kind`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
   - Type: gauge / counter
   - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)

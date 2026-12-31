@@ -77,6 +77,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_access_pending_due` | gauge | - (access decisions a drain would take now) |
 | `agent_hub_access_pending_oldest_seconds` | gauge | - (time since the newest request of the oldest of them) |
 | `agent_hub_access_pending_still_seconds` | gauge | - (how long decisions were due while none was closed) |
+| `agent_hub_wait_seconds` | gauge | `kind` (`queue`, `lock`: longest wait the watch kept in 2 min, `db.lockwatch`) |
 | `agent_hub_coordinator_pass_seconds` | histogram | `job` (the time of a pass, `agent_hub.coordinator.passes`) |
 | `agent_hub_coordinator_pass_tasks_total`, `_pulls_total` | counter | `job` (what these passes decided and read) |
 
@@ -515,6 +516,7 @@ def write(
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.coordinator import passes as coordinator_passes  # noqa: PLC0415 - as above
+    from agent_hub.db import lockwatch  # noqa: PLC0415 - as above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.models import pending_figures  # noqa: PLC0415 - as above
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
@@ -562,6 +564,7 @@ def write(
             decisions=[
                 *start_figures.lines(start_figures.STATE, now),
                 *pending_figures.lines(connection, pending_figures.PROGRESS, now),
+                *lockwatch.lines(connection, now),
             ],
         ),
     )

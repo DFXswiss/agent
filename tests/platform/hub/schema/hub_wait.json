@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["slot", "integer"],
+    ["minute", "timestamp with time zone"],
+    ["kind", "text"],
+    ["subject", "text"],
+    ["holder", "text"],
+    ["holder_state", "text"],
+    ["place", "text"],
+    ["samples", "integer"],
+    ["waiting", "integer"],
+    ["waited_seconds", "real"],
+    ["held_seconds", "real"],
+    ["seen_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what the hub's own work waited for in the database, a ring of 2,000 rows (agent_hub.db.lockwatch, migration 20261231143000_hub_wait)"
+    ]
+  }
+}
