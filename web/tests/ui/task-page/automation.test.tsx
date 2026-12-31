@@ -903,7 +903,9 @@ describe('the full list of the runs on a task', () => {
     fireEvent.click(within(failed).getByTestId('task.rule-runs.page.more-failed.retry'));
     await waitFor(() => expect(screen.queryByTestId('task.rule-runs.page.more-failed')).toBeNull());
     const asked = t.client.of(`GET /v1/tasks/${TASK}/rule-runs`).map((call) => call.target.split('?')[1]);
-    expect(asked).toEqual(['limit=200', `limit=200&before=${runId(199)}`, `limit=200&before=${runId(199)}`]);
+    // every page names the order, so the first one tells whether the hub orders the list
+    const next = `limit=200&sort=newest&before=${runId(199)}`;
+    expect(asked).toEqual(['limit=200&sort=newest', next, next]);
   });
 
   it('orders the whole list by the name of the rule, whose further page it reads for that', async () => {
