@@ -17,14 +17,15 @@ change and one row of `hub.access_pending` in the same transaction (`owner`, `ta
 2. one short transaction per session decides it again (`access.decide_again` of that session alone, with the row's
    trigger, `after_answer`: the hold by urgency begins and ends here, as in the periodic review), and its frames,
    hints and notification rows go out after its commit - the decisions, audit rows, notifications and the lock
-   order (the task row, then the audit chain) are those the request made before; the row of a `subagent.request` whose
-   child starts on another device than its parent's (`session` with the trigger `child`,
-   `agent_hub.operations.children.create_child`) makes the child's first decision instead and announces the child
-   (`agent_hub.sessions.child_retry.begin`), and is closed in that same transaction, because the state of the child's
-   device leaves the child out while the row is open (`agent_hub.device.state.LIVE_SQL`);
+   order (the task row, then the audit chain) are those the request made before;
 3. one statement closes the row's version (`pos`): a request that made the row open again meanwhile keeps it open.
 
 The rows are decided in the order they were opened (`pos`), so the facts of one push are decided in their order.
+
+No start of a session waits here (#4724): the registration of a `subagent.request` decides the access of the child it
+places in its own transaction (`agent_hub.operations.children.create_child`). A row with the trigger `child`, which the
+hub before #4724 left for a child on another device than its parent's, is carried out by
+`agent_hub.sessions.first_start` alone, ahead of and beside every other row.
 
 A failure to find the sessions or to decide one of them is logged and stops no other session; the row then stays open
 with one more failed attempt (`attempts`) and the time of its next try (`retry_at`, `RETRY_SECONDS` doubled per
@@ -101,10 +102,10 @@ _RECORD_OWNERS = "SELECT id::text, owner_id FROM hub.credential WHERE id = ANY(%
 _OPEN = (
     "SELECT occasion, subject, trigger, user_id, kind, record_id, removed, pos, requested_at, attempts"
     " FROM hub.access_pending WHERE decided_at IS NULL AND requested_at <= COALESCE(%s::timestamptz, 'infinity')"
-    " AND (retry_at IS NULL OR retry_at <= %s) ORDER BY pos LIMIT %s"
+    " AND (retry_at IS NULL OR retry_at <= %s) AND trigger <> 'child' ORDER BY pos LIMIT %s"
 )
 """The open rows whose next try is due, in the order they were opened, up to a time or all of them (null), by
-`access_pending_open`."""
+`access_pending_open`. A row that holds the start of a child (trigger `child`, module docstring) is none of them."""
 _DECIDED = "UPDATE hub.access_pending SET decided_at = %s WHERE pos = %s AND decided_at IS NULL"
 """Close the version a drain decided (a later request gave the row a new `pos` and keeps it open)."""
 _FAILED = "UPDATE hub.access_pending SET attempts = attempts + 1, retry_at = %s WHERE pos = %s AND decided_at IS NULL"
@@ -172,9 +173,8 @@ def task(connection: Connection, effects: Effects, task_id: UUID, trigger: str, 
 
 
 def sessions(connection: Connection, effects: Effects, found: Sequence[UUID], trigger: str, at: datetime) -> None:
-    """A device reported a fact about the access of `found` (an observation, a reading, a refusal), or a registration
-    placed the child `found` on another device than its parent's (trigger `access.CHILD`): one row per session, for the
-    session's owner."""
+    """A device reported a fact about the access of `found` (an observation, a reading, a refusal): one row per session,
+    for the session's owner."""
     if not found:
         return
     connection.execute(_UPSERT_SESSIONS, (trigger, at, sorted({str(session) for session in found})))
@@ -296,25 +296,17 @@ def decide(context: Any, connection: Connection, row: Pending, verified: access.
         effects, notices = Effects(), list[Notification]()
         try:
             with connection.transaction():
-                if row.trigger == access.CHILD:
-                    from agent_hub.sessions import child_retry  # noqa: PLC0415 - the sessions area imports the models
-
-                    child_retry.begin(connection, session, now, effects)
-                    # closed with the decision, before its hint `session.start` goes out: the state of the child's
-                    # device leaves the child out while the row is open (`agent_hub.device.state.LIVE_SQL`)
-                    connection.execute(_DECIDED, (context.clock(), row.pos))
-                else:
-                    access.decide_again(
-                        connection,
-                        [session],
-                        now,
-                        trigger=row.trigger,
-                        effects=effects,
-                        notices=notices,
-                        verified=verified,
-                        # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
-                        after_answer=True,
-                    )
+                access.decide_again(
+                    connection,
+                    [session],
+                    now,
+                    trigger=row.trigger,
+                    effects=effects,
+                    notices=notices,
+                    verified=verified,
+                    # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
+                    after_answer=True,
+                )
         except Exception as error:
             LOG.warning(
                 "access.pending_failed session=%s trigger=%s error=%s", session, row.trigger, type(error).__name__

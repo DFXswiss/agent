@@ -1,0 +1,304 @@
+"""U-HUB-models (#4724): the first start of a child on another device than its parent's waits in no queue of the hub. The
+registration decides and announces it in its own transaction (`agent_hub.operations.children.create_child`), whatever
+the queue of `hub.access_pending` holds and whatever its worker does; `agent_hub.sessions.first_start` finds a child
+whose start is missing all the same. Through the real routes and a real PostgreSQL."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Iterator
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.crypto.ids import uuid7
+from agent_hub.models import access, pending
+from agent_hub.notifications import signals as worker
+from agent_hub.scheduler import settings
+from agent_hub.sessions import child_retry, first_start, jobs
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream import publish
+from tests.platform.hub.conftest import real_decisions
+from tests.platform.hub.models.pending_support import drained, open_count
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _current, _log
+from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main, _review
+from tests.platform.hub.tasks.support import frames, hints
+
+QUEUED = 640
+"""Open rows of the queue, as many as production held on 2026-12-31 while children waited."""
+
+
+@pytest.fixture
+def published() -> Iterator[publish.MemoryPublisher]:
+    """A publisher that records every live frame."""
+    recorder = publish.MemoryPublisher()
+    previous = publish.set_publisher(recorder)
+    yield recorder
+    publish.set_publisher(previous)
+
+
+@pytest.fixture
+def parent(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Any]:
+    """A working session whose review child of the second program goes to the other device, since the older runner of
+    its own does not start it (ADR-1882), and the operations of the scene."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    return session, ops
+
+
+def _registered(parent: tuple[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The child of a new registration and its answer."""
+    session, ops = parent
+    _operation, answer = _review(ops, session, ASTRA)
+    assert answer["child_elsewhere"] is True
+    return str(answer["child_session_id"]), answer
+
+
+def _starts(keys: Keys) -> set[str]:
+    """The sessions the state of the child's device lists."""
+    return {str(item["session_id"]) for item in keys.state(keys.issuer)["sessions"]}
+
+
+def _hinted(keys: Keys, published: publish.MemoryPublisher, child: str) -> int:
+    """How often the child's device got the hint to start it."""
+    return hints(published, keys.issuer, "session.start").count({"type": "session.start", "session_id": child})
+
+
+def _started_once(keys: Keys, published: publish.MemoryPublisher, child: str) -> None:
+    """The child has one decision, one order and one hint, and its device lists it."""
+    assert _current(keys, child)[0:3] == (1, "subscription", "own")
+    assert [row[1] for row in _log(keys, child)] == [access.CHILD]
+    assert _hinted(keys, published, child) == 1
+    assert child in _starts(keys)
+
+
+def _lost(keys: Keys, parent: tuple[str, Any], monkeypatch: pytest.MonkeyPatch, *, queued: bool) -> str:
+    """A placed child without an order: `queued` as the hub before #4724 left it, with an open row that nobody was
+    told of; else as a defect of the registration would."""
+
+    def left(connection: Any, child: UUID, now: Any, *, trigger: str, effects: Effects) -> None:
+        if queued:
+            pending.sessions(connection, Effects(), [child], trigger, now)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "decide_placed", left)
+        patch.setattr(Effects, "hint", lambda *_args: None)
+        child, _answer = _registered(parent)
+    assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
+    return child
+
+
+def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name == first_start.LOG.name]
+
+
+def _fill(keys: Keys) -> None:
+    """The queue with `QUEUED` open rows, whose signal reached nobody."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(QUEUED):
+            pending.task(connection, Effects(), UUID(uuid7()), access.MODEL, keys.hub.clock(), user=UUID(uuid7()))
+
+
+def test_the_registration_decides_and_announces_the_child_whatever_the_queue_holds(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher
+) -> None:
+    """Hundreds of open rows and a worker that is stuck in a piece of work: the child has its order, its hint and its
+    frame once the registration answered, and left no row in the queue."""
+    _fill(keys)
+    gate, stuck = threading.Event(), threading.Event()
+
+    def held(_context: Any) -> None:
+        stuck.set()
+        gate.wait(60)
+
+    with real_decisions(keys.hub):
+        try:
+            worker.queue(held)
+            assert stuck.wait(10)
+            child, answer = _registered(parent)
+            assert answer["child_model"] == {"model_id": ASTRA, "required": True}
+            assert keys.rows("SELECT device_id::text, state FROM hub.session WHERE id = %s", child) == [
+                (keys.issuer.id, "requested")
+            ]
+            _started_once(keys, published, child)
+            [listed] = [item for item in keys.state(keys.issuer)["sessions"] if item["session_id"] == child]
+            assert answer["child_access"] == listed["access"]
+            assert child in [str(frame["session"]["session_id"]) for frame in frames(published, "session")]
+            assert keys.rows("SELECT 1 FROM hub.access_pending WHERE subject = %s", child) == []
+            assert open_count(keys) == QUEUED
+        finally:
+            gate.set()
+
+
+def test_the_registration_starts_the_child_while_a_row_of_the_queue_fails(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, _ops = parent
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.sessions(connection, Effects(), [UUID(session)], access.READING, keys.hub.clock())
+
+    def refused(*_args: Any, **_options: Any) -> None:
+        raise RuntimeError("the hub's own state")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "decide_again", refused)
+        assert drained(keys) == []
+        child, _answer = _registered(parent)
+    assert open_count(keys) == 1  # the failed row waits for its next try
+    _started_once(keys, published, child)
+
+
+def test_a_repeated_registration_answers_the_same_order_and_starts_nothing_again(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher
+) -> None:
+    session, ops = parent
+    body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+
+    def answered() -> dict[str, Any]:
+        response = ops.register(body)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    first = answered()
+    assert first["child_access"]["kind"] == "subscription"
+    assert answered() == {**first, "replayed": True}
+    keys.hub.clock.advance(first_start.GRACE_SECONDS + 1)
+    assert first_start.run(keys.hub) == 0
+    _started_once(keys, published, str(first["child_session_id"]))
+
+
+@pytest.mark.parametrize("queued", [True, False], ids=["an open row", "no trace"])
+def test_a_start_that_got_lost_is_found_and_logged(
+    keys: Keys,
+    parent: tuple[str, Any],
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    queued: bool,
+) -> None:
+    """After a restart the first pass starts the child, once, and names it as a defect. Until then no device lists a
+    child whose start an open row holds."""
+    child = _lost(keys, parent, monkeypatch, queued=queued)
+    if queued:
+        assert child not in _starts(keys)
+    else:
+        assert first_start.run(keys.hub) == 0  # it may still be on its way
+    assert drained(keys) == []  # the queue never carries a start out
+    keys.hub.clock.advance(first_start.GRACE_SECONDS + 1)
+    with caplog.at_level(logging.WARNING, logger=first_start.LOG.name):
+        assert first_start.run(keys.hub) == 1
+        assert first_start.run(keys.hub) == 0
+    path = first_start.QUEUE if queued else first_start.MISSING
+    assert _lines(caplog) == [f"first_start.recovered session={child} age_seconds=4.0 path={path}"]
+    _started_once(keys, published, child)
+    assert open_count(keys) == 0
+
+
+def test_the_pass_runs_at_start_and_every_few_seconds(keys: Keys) -> None:
+    """Its run at the start binds what the first registration needs to decide an access."""
+    [job] = [found for found in jobs.JOBS if found.name == first_start.JOB]
+    assert (job.at_start, job.interval_seconds, job.run) == (True, first_start.JOB_SECONDS, first_start.run)
+    settings.unbind()
+    assert job.run(keys.hub) == 0
+    assert settings.access() is not None
+
+
+def test_two_that_start_the_same_child_at_once_start_it_once(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = _lost(keys, parent, monkeypatch, queued=True)
+    settings.bind(keys.hub.config)
+    together, answers = threading.Barrier(2), list[bool]()
+
+    def start() -> None:
+        effects = Effects()
+        together.wait(10)
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            answers.append(child_retry.begin(connection, UUID(child), keys.hub.clock(), effects))
+        effects.flush()
+
+    threads = [threading.Thread(target=start) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(answers) == [False, True]
+    _started_once(keys, published, child)
+
+
+def test_a_child_that_fails_or_is_held_stops_no_other(
+    keys: Keys,
+    parent: tuple[str, Any],
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The first child of the pass fails, or no pass gets the lock: each is named, stays out of its device's state and
+    is started by a later pass; the other child starts at once."""
+    broken = _lost(keys, parent, monkeypatch, queued=True)
+    other = _lost(keys, parent, monkeypatch, queued=True)
+    real = access.decide_placed
+
+    def refused(connection: Any, child: UUID, now: Any, **options: Any) -> Any:
+        return None if str(child) == broken else real(connection, child, now, **options)
+
+    with monkeypatch.context() as patch, caplog.at_level(logging.WARNING, logger=first_start.LOG.name):
+        patch.setattr(access, "decide_placed", refused)
+        assert first_start.run(keys.hub) == 1
+    assert _lines(caplog) == [
+        f"first_start.failed session={broken} age_seconds=0.0 path=queue error=Undecided",
+        f"first_start.recovered session={other} age_seconds=0.0 path=queue",
+    ]
+    _started_once(keys, published, other)
+    assert broken not in _starts(keys)
+    caplog.clear()
+    with keys.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        with caplog.at_level(logging.WARNING, logger=first_start.LOG.name):
+            assert first_start.run(keys.hub) == 0
+    assert _lines(caplog) == [f"first_start.held session={broken} age_seconds=0.0 path=queue"]
+    assert first_start.run(keys.hub) == 1
+    _started_once(keys, published, broken)
+
+
+def test_a_child_stopped_before_its_start_gets_no_access(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = _lost(keys, parent, monkeypatch, queued=True)
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", child)
+    assert first_start.run(keys.hub) == 0
+    assert open_count(keys) == 0
+    assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
+    assert _hinted(keys, published, child) == 0
+
+
+def test_an_order_another_decision_recorded_stays_and_is_announced(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child's device connected anew before the start was carried out: the hub decided its sessions then."""
+    child = _lost(keys, parent, monkeypatch, queued=True)
+    settings.bind(keys.hub.config)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.adopt(connection, UUID(keys.issuer.id), keys.hub.clock())
+    before = _current(keys, child)
+    assert first_start.run(keys.hub) == 1
+    assert _current(keys, child) == before
+    assert _hinted(keys, published, child) == 1
+
+
+def test_the_reads_of_a_pass_use_the_indexes_of_the_open_work(keys: Keys) -> None:
+    """Both reads look at the sessions on their way to a VM and at the open rows alone, never at the hub's history."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        connection.execute("SET LOCAL enable_sort = on")
+        missing = connection.execute(f"EXPLAIN {first_start.MISSING_SQL}", (keys.hub.clock(),)).fetchall()
+        left = connection.execute(f"EXPLAIN {first_start.LEFT_SQL}").fetchall()
+    assert any("access_pending_open" in row[0] for row in left), left
+    assert not any("Seq Scan" in row[0] for row in missing), missing
+    assert any("session_device_awaited" in row[0] or "session_device_pending" in row[0] for row in missing), missing

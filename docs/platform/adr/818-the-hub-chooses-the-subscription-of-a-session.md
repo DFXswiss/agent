@@ -80,6 +80,8 @@ decides
 *Amended 2026-12-27 by #3318: the second point holds for a child on its parent's device.
 For a child its registration places on another device the hub decides right after the answer, and for one that waits without a device in the transaction that places it (section 5).*
 
+*Amended 2026-12-31 by #4724: the second point holds again for a child on any device, since a start waits behind no other work of the hub (section 5).*
+
 **A resume and a continuation make no decision of their own.**
 The runner provisions the order that is current when
 the session resumes or continues (section 14, steps 3 to 5); the hub is not asked at that moment.
@@ -351,6 +353,11 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   (`agent_hub.models.pending`, `agent_hub.sessions.child_retry.begin`).
   For a child that waits without a device it decides in the transaction that places it (`agent_hub.sessions.child_retry.place`).
   The first answer names `child_access: null` for either, a repeated registration the order as it stands then, and the state of its device lists the child only once the order exists.*
+
+  *Amended 2026-12-31 by #4724: the step after the answer shared one queue and one worker with every other decision, and children waited 14 to 24 minutes behind them in production.
+  The registration therefore decides the access of a child on another device in its own transaction again, as for one on its parent's device, and its first answer names that order.
+  The job `sessions.first_start` (`agent_hub.sessions.first_start`) finds a placed child without an order at the hub's start and every five seconds, starts it and logs it as a defect; it also carries out the starts an older hub left open.
+  A child that waits without a device keeps its named reason and is decided where it is placed.*
 
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of
