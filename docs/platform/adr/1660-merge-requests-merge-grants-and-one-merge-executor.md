@@ -225,6 +225,7 @@ What existed before this decision:
   | `L` | a cancel | `S`: only marked, it waits from the cancel for the facts, also without a writer (note 6) |
   | `L` | a writer is available | the next claim reads GitHub's answer first and ends it `merged` where GitHub merged it, never a second write |
   | `L` | no writer is available, no cancel, no proof | waits like every ordinary request; the proof ends it `merged` (first row, note 12) |
+  | `L` not marked, without proof | the claim's read of GitHub fails at the third attempt or later | `failed` with `read_failed` at once, no wait; at an earlier attempt back with `read_failed` |
   | `L` marked by a cancel, also while the read runs | the claim's read of GitHub fails, or the writer does not know the scope yet (`scope_unknown`) | `merged` where the proof is there; else `S`, from then (notes 12 and 16) |
   | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
   | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
@@ -267,6 +268,7 @@ What existed before this decision:
   Note 14: new with the follow-up of #4452 (point 3), decided anew with its second analysis (point 3).
   Decision: one merge has exactly one record, owned by exactly one release text (the unique index `release_request_merge` over the owners, `merge_owner`); a later valid text of the same pull request and head that rolls the merge out refers to that record without owning it (`merge_owner` false, migration `20261230120000_release_request_refers`).
   It is refused `request_ordered` while the owning text can still be carried out - its merge still decides, or its text is still valid for the rollout of the merge - and while a text that refers to it is still valid (`approvals._order`, `_HOLDING`); the release page offers the rollout again once every text that ordered it expired (`personacts.release._ORDERED`).
+  The job `personacts.offers` works a merged release out again while a release text of the workgroup expired within two days or is still valid (`offers._TEXT_RECENT`), not only for two days after GitHub's row of the pull request last changed; before (Review 2 of #4464), a text issued a day after the merge expired after the release had left the job, and the page named `request_ordered` for ever.
   So one valid approval allows exactly one rollout, whatever text asks (follow-up of #4464); before, the approval read the owner alone, and a third text was ordered beside a valid one that referred to the merge.
   The trigger `release_request_one_rollout` (migration `20261230215000_release_request_one_rollout`) refuses the same write of a hub that still reads the owner alone, during a rolling start or after a way back.
   Reason: the device refuses an update under an expired approval and the stale sweep voids only open requests, so with a refusal for ever a merge whose rollout did not end within its text's validity could never be rolled out again.
@@ -303,6 +305,7 @@ What existed before this decision:
   - a merge proven before the request ended is recorded `merged` on exactly one request of the pull request, at exactly its pinned head, also where the proof arrives before the settlement and the person approves again, and where the settlement and the approval run at the same moment;
   - without proof no request is ever recorded `merged`;
   - the uncertainty of a request ends only by the proof, by its deadline or by the person's next own order, never at once by a cancel, also one that came while its worker ran, with or without a writer;
+    the one exception is an `L` without a cancel mark whose claim's read of GitHub fails at its third attempt or later: it ends `failed` with `read_failed` at once, without proof and without a wait (`executor._unread`, the rule of `read_failed` above; Review 2 of #4464);
   - every state ends within its wait once no lease that holds blocks it, without a writer and through a freeze;
     the one exception is a request that the former `_EXPIRED` (before the follow-up of #4452, note 12) put back as `lease_expired` with its cancel mark: it is not converted, so without a writer and without proof it does not end,
     while the proof ends it `merged` (`_settle_tried`) and with a writer its next claim reads GitHub first and ends it or turns it into `S` (Review 2 of #4464, finding 4);

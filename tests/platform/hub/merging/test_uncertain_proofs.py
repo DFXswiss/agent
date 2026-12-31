@@ -756,6 +756,34 @@ def test_the_page_offers_the_rollout_again_once_the_text_that_ordered_it_expired
     assert release.own()["refusal"] == "request_ordered"  # while B is valid
 
 
+def test_the_page_offers_the_rollout_again_also_two_days_after_the_merge(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4464 (ADR-1660 note 14): GitHub merged the release at T and its row did not change since; a text
+    issued at T+29h, valid 24 hours, rolls the merge out. At T+49h the release is older than `offers.RECENT`, its text
+    still valid: the page names `request_ordered`. From T+53h the approval may roll the merge out again, and the page
+    offers it again. Red on develop: the job `personacts.offers` stopped working the release out two days after
+    GitHub's row last changed (`offers.LIVE`), and the page kept `request_ordered` for ever."""
+    release = Release(checkpoints)
+    release.merged_on_github()
+    merged_at = release.hub.clock()
+    release.desk.execute("UPDATE hub.core_pull SET updated_at = %s WHERE number = %s", merged_at, NUMBER)
+    assert release.own()["refusal"] is None
+    _later(release, 29)
+    _proposed(release, hours=24)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+    mine = body["merge_request"]["id"]
+    assert release.own()["refusal"] == "request_ordered"
+    _later(release, 20)  # T+49h: GitHub's row is older than RECENT, the text valid until T+53h
+    assert release.desk.rows("SELECT updated_at FROM hub.core_pull WHERE number = %s", NUMBER) == [(merged_at,)]
+    assert release.own()["refusal"] == "request_ordered"
+    _later(release, 5)  # T+54h: every text that ordered the rollout expired
+    assert release.own()["refusal"] is None
+    _proposed(release)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
 _ORDERED_WITH = "SELECT merge_request_id::text, merge_owner FROM hub.release_request ORDER BY created_at, id"
 
 
