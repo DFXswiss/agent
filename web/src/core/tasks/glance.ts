@@ -18,7 +18,7 @@ import type { AttentionRow } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
 import { type TaskUsage, taskUsageOf } from '../store/slices/usage';
 
-export const GLANCE_STATES = ['working', 'waiting', 'done', 'failed'] as const;
+export const GLANCE_STATES = ['working', 'waiting', 'done', 'failed', 'unknown'] as const;
 export type GlanceState = (typeof GLANCE_STATES)[number];
 /** The words of `state_word` (ADR-4759): `pending` goes on by itself, of `unknown` the hub cannot tell. */
 export const GLANCE_WORDS = [...GLANCE_STATES, 'pending', 'unknown'] as const;

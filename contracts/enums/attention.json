@@ -36,7 +36,8 @@
         "pulls_unfinished",
         "wake_undelivered",
         "wake_pending",
-        "wake_unknown"
+        "wake_unknown",
+        "pulls_unheard"
       ]
     },
     {

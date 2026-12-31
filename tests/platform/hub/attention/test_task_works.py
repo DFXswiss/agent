@@ -86,7 +86,8 @@ def test_an_operation_of_a_resting_session_works_only_while_it_is_carried_out(si
     assert (situation.kind(task), _word(situation, task)) == (("working", "operation"), "working")
     situation.ops.finish(operation)  # the reported step settles the task in its own transaction
     assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("blocked", "wake_pending")  # nothing runs, and its agent is woken for the end
+    # nothing works any more, and the hub wakes the session for the end it was not told of (ADR-4685)
+    assert situation.kind(task) == ("blocked", "wake_pending")
     # an operation registered while the session rests is no work before it is carried out, and its expiry ends the wait
     waiting, _answer = situation.ops.decide(session, "github.comment")
     assert _state(situation, task) == ("pending", "operation")
@@ -431,6 +432,38 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     situation.step(session, "idle")
     assert _state(situation, task) == ("idle", None)
     assert (situation.kind(task), _word(situation, task)) == (("done", "idle"), "result")
+
+
+def test_a_refused_login_is_expected_to_continue_in_a_subagent_only(situation: Situation) -> None:
+    """The runner continues a subagent's turn after a refused login, never a main session's: the hub waits for the
+    report of the first and names the second at once."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    situation.step(session, "idle")
+    situation.step(child, "idle", "model_authentication_failed")
+    stopped = situation.hub.clock()
+    assert _state(situation, task) == ("idle", "model_authentication_failed")
+    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
+        (stopped + STOP_REPORT_WAIT,)
+    ]
+    # the runner reported no continuation in time: the record names the stop
+    situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
+    assert attention_jobs.recheck(situation.hub.app.state.hub) == 1
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("blocked", "model_refused"), stopped)
+    # a main session's refused login is never continued
+    situation.step(child, "stopped")
+    situation.step(session, "working")
+    situation.step(session, "idle", "model_authentication_failed")
+    assert _state(situation, task) == ("idle", "model_authentication_failed")
+    assert situation.kind(task) == ("blocked", "model_refused")
 
 
 def test_a_stop_of_a_subagent_is_the_reason_of_its_idle_task(situation: Situation) -> None:

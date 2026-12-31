@@ -54,8 +54,14 @@ newest transition into it) is `session_resume_stuck` instead of `task_running`, 
 device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
 (2026-12-26: three such sessions, and diagnose said `task_running`).
 
+A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
+attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
+the computer of its agent takes no notice of the hub, so nobody knows whether the agent still works, and
+`pulls_unfinished` once the platform's wakes changed nothing.
+
 A task whose agent the hub is waking for the end of a step, or could not wake for it, is no `task_running` either: its
-attention record names that (`WAKE_RECORDS`, ADR-4685), and the finding carries the record's beginning as `since`.
+attention record names that (`WAKE_RECORDS`, ADR-4685). A finding from the attention record carries the record's
+beginning as `since`.
 """
 
 from __future__ import annotations
@@ -278,7 +284,19 @@ REASONS |= {
         " `agent-platform task queue --task <task_id>`: a prompt listed there still waits; sent again, it would run"
         " twice."
     ),
+    "pulls_unheard": (
+        "Unknown whether the task's agent still works: its computer has not taken the platform's reminder about an open"
+        " pull request. Check that the computer is on and online (`agent-platform device list`); it gets the reminder"
+        " by itself once it answers again."
+    ),
+    "pulls_unfinished": (
+        "The task rests with an open pull request, and the platform's wakes did not move it on; it sends no further one"
+        " for this state. `agent-platform task show --task <task_id>` shows the pull request and what it lacks; write"
+        ' to the task what to do next (`agent-platform task prompt --task <task_id> --text "…"`).'
+    ),
 }
+STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
+"""The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind
@@ -604,8 +622,9 @@ def _refused(answer: dict[str, Any]) -> bool:
 
 def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     """The finding of an open task that has a place: a start that does not finish, a prompt that does not arrive, a
-    resume that does not finish, an agent the hub is waking or could not wake (`WAKE_RECORDS`, with the record's
-    `since`), else what its state says (`_OF_STATE`) with everything of it that waits."""
+    resume that does not finish, a pull request nobody moves on (`STANDING`) or an agent the hub is waking or could not
+    wake (`WAKE_RECORDS`), both with the record's `since`, else what its state says (`_OF_STATE`) with everything of it
+    that waits."""
     now = datetime.now(UTC)
     slow = start_stuck(answer, now)
     if slow is not None:
@@ -618,10 +637,11 @@ def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, An
     if row.get("state") == "idle" and _refused(answer):
         return finding("task", "model_refused")
     record = answer.get("attention")
-    woken = WAKE_RECORDS.get(str(record.get("reason"))) if isinstance(record, dict) else None
-    if woken is not None:
+    reason = str(record.get("reason")) if isinstance(record, dict) else ""
+    standing = reason if reason in STANDING else WAKE_RECORDS.get(reason)
+    if standing is not None:
         since = cast(dict[str, Any], record).get("since")
-        return {**finding("task", woken), **({} if _time(since) is None else {"since": str(since)})}
+        return {**finding("task", standing), **({} if _time(since) is None else {"since": str(since)})}
     waits = waits_of(row)
     unreported = row.get("state") == "unknown" and row.get("state_reason") == UNREPORTED
     named = UNREPORTED if unreported else _OF_STATE[str(row["state"])]

@@ -4755,9 +4755,9 @@ what the runner does: it carries the order out and reports facts.
   (`retry.answered`), otherwise it is kept in memory until the turn ends, so after a daemon restart only the own wait
   counts) while the session stays on the access of the
   order the refusal came under (`not_before_seq`: the order the gateway holds, else the newest one the device state
-  lists): only a known, newer order without a wait - also a move to another access of the same kind in place -
-  releases it, and the continuation is due at its own time on the new access; the same, an older or an unknown order
-  keeps it - at most three continuations until a turn
+  lists, else the first one seen after the refusal): only a newer order - also a move to another access of the same
+  kind in place - releases it, and the continuation is due at its own time on the new access, or for a subagent at the
+  end of the wait that order names; the same or an older order keeps it - at most three continuations until a turn
   ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for a release the runner does not
   know) for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
@@ -4766,7 +4766,10 @@ what the runner does: it carries the order out and reports facts.
   (`runner.turn_retry`).
   It continues on the same access and ranks nothing (ADR-818 §6).
   A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
-  It takes the same three waits with a count of its own, it follows a wait of its order, and after the last one the subagent fails as before (runner migration `20261231100500_turn_retry_login`).
+  The hub orders how often and after which waits (`model_fallback.child_login.backoff_s` of the device state: 10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md, KONZEPT E-76); without that field the runner continues no such turn and logs `decision_missing field=model_fallback.child_login`.
+  Before the first device state after a start of the runner the turn stays open undecided (`runner.turn_retry.undecided`); once that state is there it is scheduled or ended.
+  These continuations are counted apart from those after the other errors, both until a turn ends normally, so errors that alternate end as well (runner migrations `20261231100500_turn_retry_login` and `20261231193500_turn_retry_login_attempts`).
+  The continuation follows a wait of its order, and after the last one the subagent fails as before.
   Its prompt says "The model provider refused the login of the last request, so your last turn ended early.
   Continue the interrupted work where you stopped."; a main session is left to `model.revocation`.
   A person's waiting prompt or
@@ -5531,6 +5534,11 @@ A notice the hub lists although its session accepted the prompt before (`runner.
 handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
 That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
 others again.
+For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`).
+A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
+minutes of the session's rest, added up over its turns (`delivery.pending`).
+The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
+(`notices.session_state`), and fetches at once after its commit.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 
@@ -6764,7 +6772,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   (§9 "Wake").
   A turn that ends with
   `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
-  `server_error`, and a refused login, `authentication_failed`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
+  `server_error`, and a refused login, `authentication_failed`, as often as the hub orders it): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
   only when it gives up does the child fail.
   Until then the parent's next instruction waits as behind any running
   turn and the result answers `working`; `subagent.stop` ends the wait.

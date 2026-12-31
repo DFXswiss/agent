@@ -83,6 +83,7 @@ BY_RECORD = {
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
+    "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working
@@ -173,6 +174,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "conflict_untold", None),
         # "Open task" and write to the agent: the platform's one wake did not finish the reviews (ADR-1490)
         ("blocked", "pulls_unfinished", None),
+        # nothing helps before the device answers again (ADR-1517 section 10)
+        ("blocked", "pulls_unheard", None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", None),
         # it continues by itself, and a raised urgency lifts the hold at once (ADR-1148 section 7 point 5)

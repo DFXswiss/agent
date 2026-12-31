@@ -69,6 +69,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // itself. `wake_unknown`: its computer is away, so whether it works is unknown
     'wake_pending',
     'wake_unknown',
+    // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
+    // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
+    'pulls_unheard',
   ],
   // the causes of a wait that ends by itself (ADR-4759, `common.json#/$defs/wait_cause`): nothing of the task works now.
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on

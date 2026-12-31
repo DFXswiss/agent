@@ -90,9 +90,11 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
     quiet = {key for key in found if key[0] in {"working", "pending", "unknown"}}
     assert quiet >= {("pending", reason) for reason in ("model_retry", "quota_wait", "urgency_hold")}
     assert {key: found[key] for key in quiet} == dict.fromkeys(quiet)
-    # the wait for the wake of an agent is the only quiet part of `blocked` (ADR-4685)
-    assert {found[key] for key in QUIET_WAITS} == {None}
-    loud = {kind for key, kind in found.items() if key[0] == "blocked" and key not in QUIET_WAITS}
+    # the wait for the wake of an agent (ADR-4685) and a silent computer (ADR-1517 section 10) are the only quiet parts
+    # of `blocked`
+    still = {*QUIET_WAITS, ("blocked", "pulls_unheard")}
+    assert {found[key] for key in still} == {None}
+    loud = {kind for key, kind in found.items() if key[0] == "blocked" and key not in still}
     assert loud == {"failed", "stopped"}
     assert found["blocked", "urgency_hold"] == "stopped"
     assert (found["needs_decision", "question"], found["needs_decision", "approval"]) == ("question", "question")
@@ -101,7 +103,7 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
     # every other reason but the start of a task wakes, also one that is added later
     silent = {key for key, kind in found.items() if kind is None}
-    assert silent - quiet == {("done", "unstarted"), *QUIET_WAITS}
+    assert silent - quiet == {("done", "unstarted"), *still}
 
 
 # --- the schedule ---

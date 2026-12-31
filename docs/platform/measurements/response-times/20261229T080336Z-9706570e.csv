@@ -1,4 +1,0 @@
-9706570e,2026-12-29T07:57:07.475Z,5.6,,GET /v1/orgs/{org}/person-acts
-9706570e,2026-12-29T08:02:00.856Z,13.2,,GET /v1/workgroups/{wg}/release-overview
-9706570e,2026-12-29T08:02:35.766Z,17.6,,POST /v1/orgs/{org}/person-acts
-9706570e,2026-12-29T07:57:24.461Z,4.2,,POST /v1/orgs/{org}/person-pulls

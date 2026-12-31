@@ -105,14 +105,19 @@ def derivation_sql(task: str) -> str:
     """SQL, the four JSON columns the state of the task whose ID is the SQL expression `task` is derived from: its main
     session (`[state, state_reason, placed, interrupted, id]`, NULL for none), its live sessions and its running
     operations (`agent_hub.sessions.work.parts_sql`), and the stop by the model provider that holds it
-    (`[reason, received_at, session]`, NULL for none). One read in the statement of the caller, by indexes, however
-    many sessions and ended operations the task has."""
+    (`[reason, received_at, session, subagent]`, NULL for none; `subagent`: for a refused login the newest subagent that
+    rests with one, which the runner continues, `agent_hub.sessions.work.LOGIN_STOP`, else NULL). One read in the
+    statement of the caller, by indexes, however many sessions and ended operations the task has."""
     return (
         f"(SELECT jsonb_build_array(m.state, m.state_reason, m.device_id IS NOT NULL, {INTERRUPTED_SQL}, m.id)"
         f" FROM hub.session m WHERE m.task_id = {task} AND m.depth = 0"
         " ORDER BY m.created_at DESC, m.id DESC LIMIT 1),"
         f" {parts_sql(task)},"
-        f" (SELECT jsonb_build_array(z.reason, z.received_at, z.id) FROM {model_stop_sql(task)} z)"
+        f" (SELECT jsonb_build_array(z.reason, z.received_at, z.id, CASE WHEN z.reason = '{work.LOGIN_STOP}' THEN"
+        # the row keeps the stop's reason through a pause (`agent_hub.sessions.transitions._STOP_KEPT`)
+        f" (SELECT c.id FROM hub.session c WHERE c.task_id = {task} AND c.depth > 0"
+        f" AND c.state IN ('{IDLE}', '{SUSPENDED}') AND c.state_reason = '{work.LOGIN_STOP}'"
+        f" ORDER BY c.created_at DESC, c.id DESC LIMIT 1) END) FROM {model_stop_sql(task)} z)"
     )
 
 

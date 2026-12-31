@@ -375,7 +375,8 @@ def _derived(
         now,
         main_interrupted=main is not None and main.interrupted and main.state not in FINAL,
         stop=stop,
-        stopped=None if stop_row is None else UUID(stop_row[2]),
+        stopped=None if stop_row is None else UUID(stop_row[3] or stop_row[2]),
+        subagent_login=stop_row is not None and stop_row[3] is not None,
     )
     state = task_state(closed=False, parts=found, main=main, scheduling_reason=scheduling_reason, model_stop=stop)
     return Derived(state, stored(found), changed_meanings(live, found))

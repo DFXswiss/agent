@@ -214,8 +214,10 @@ MODEL_STOPS = {
 `idle` transition and of its task while it is `idle` (a copy of `contracts/common.json` `model_stop_reason`; the
 runner's `agent_runner.sessions.journal.MODEL_STOPS` holds the same pairs)."""
 CONTINUED_STOPS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
-"""The stops by the model provider the runner continues by itself (`agent_runner.model.retry`); it never continues a
-refused sign-in or a billing refusal."""
+"""The stops by the model provider the runner continues by itself in every session (`agent_runner.model.retry`); it
+never continues a billing refusal."""
+LOGIN_STOP = MODEL_STOPS["authentication_failed"]
+"""The refused login, which the runner continues in a subagent only: never in a main session."""
 STOP_REPORT_WAIT = timedelta(seconds=60)
 """How long after such a stop the hub expects the runner's report of its continuation (ADR-4581): the runner reports
 the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
@@ -223,10 +225,14 @@ continuation follows 10 seconds after the stop. Until then the task waits for th
 end, never for a person."""
 
 
-def continuation_expected(reason: str | None, stopped_at: datetime | None, now: datetime) -> datetime | None:
+def continuation_expected(
+    reason: str | None, stopped_at: datetime | None, now: datetime, *, subagent_login: bool = False
+) -> datetime | None:
     """Until when the report of a continuation is expected after the stop `reason` at `stopped_at`
-    (`STOP_REPORT_WAIT`), None for a stop the runner does not continue and once that time has passed."""
-    if stopped_at is None or reason not in CONTINUED_STOPS:
+    (`STOP_REPORT_WAIT`), None for a stop the runner does not continue and once that time has passed. `subagent_login`:
+    a subagent of the task rests with a refused login (`LOGIN_STOP`)."""
+    continued = reason in CONTINUED_STOPS or (reason == LOGIN_STOP and subagent_login)
+    if stopped_at is None or not continued:
         return None
     until = stopped_at + STOP_REPORT_WAIT
     return until if until > now else None
@@ -435,11 +441,12 @@ def parts(
     main_interrupted: bool = False,
     stop: tuple[str, datetime] | None = None,
     stopped: UUID | None = None,
+    subagent_login: bool = False,
 ) -> Parts:
     """The parts of a task from the two columns of `parts_sql` (module docstring). `stop`: the newest stop by the model
     provider that holds a live session of the task, with its time: while the runner's report of the continuation is
     expected, and none is known yet, the task and that session, `stopped`, wait for the model provider since the
-    stop."""
+    stop. `subagent_login`: as `continuation_expected` takes it; `stopped` is then that subagent."""
     works, waits = False, []
     meanings: dict[str, Meaning] = {}
     for row in sessions or ():
@@ -453,7 +460,7 @@ def parts(
         if wait is not None:
             waits.append(wait)
     if stop is not None and not any(wait.cause == MODEL_RETRY for wait in waits):
-        until = continuation_expected(stop[0], stop[1], now)
+        until = continuation_expected(stop[0], stop[1], now, subagent_login=subagent_login)
         if until is not None:
             waits.append(Wait(MODEL_RETRY, stop[1], until, stopped))
             if stopped is not None and meanings.get(str(stopped), meaning(REST)) == meaning(REST):

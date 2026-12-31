@@ -648,8 +648,8 @@ def test_a_running_session_keeps_its_record_while_it_is_usable(keys: Keys) -> No
 
 
 def test_a_new_session_takes_the_record_with_the_most_left(keys: Keys) -> None:
-    """The first program's rule (`order_key`): the highest selection figure, whatever is placed there; the decision log
-    names every record with its reason, as for the first program's subscriptions."""
+    """KONZEPT E-73, the rule of both programs; the decision log names every record with its reason, as for the first
+    program's subscriptions."""
     _session, primary, further = _sessions(keys)
     _reading(keys, primary, 60)
     _reading(keys, further, 10)
