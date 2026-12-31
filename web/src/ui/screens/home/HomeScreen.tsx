@@ -139,8 +139,8 @@ export function HomeScreen() {
   const former = formerTarget(org, search);
   if (former !== null) return <Navigate to={former} replace />;
   // the one period of every chart of the page, in the header (ADR-3861, ADR-4707), at one place of the tree beside the
-  // content: it stays there while the page loads another organization, and an open menu and the focus outlast the end of
-  // the loading
+  // content: it stays there while the page loads another organization, and an open menu and the focus outlast the end
+  // of the loading
   const withPeriod = (content: ReactNode) => (
     <>
       <PeriodFilter period={period} onPeriod={setPeriod} />

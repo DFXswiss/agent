@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-31), a decision of that day.
 It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (where the one period of the page stands), and with it the texts of [ADR-1189](1189-start-page-net-free.md) and [ADR-796](796-calm-pages.md) that name that place.
-Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): the layer of the place (decision 2), what the button announces, its height and what a change of the form does (decision 3) and what the end of the loading leaves alone (decision 5).
+Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): the layer of the place (decision 2), what the button announces, its height and what a change of the form does (decision 3), which form the credit leaves at 1280 px (decision 4) and what the end of the loading leaves alone (decision 5).
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -50,7 +50,7 @@ Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): th
    So a window of 1280 px without a credit in the bar shows the segmented control beside a short organization name ("DFX") in every language.
    The credit, at most 160 px wide, takes its width from the same bar, so there its balance counts too.
    Beside "DFX" at 1280 px the segmented control stays in English with a balance of two digits before the point ("Credit $12.34").
-   A larger one in English, as "Credit $123,456.78", and in German already "Guthaben 12,34 $" leave less than 24rem, and the period is its button.
+   A large one in English, as "Credit $123,456.78", and in German already "Guthaben 12,34 $" leave less than 24rem, and the period is its button.
    Then the control itself, down to its button.
    Last the name in the organization switcher and, from 640 px and below `lg`, the words of the credit, each down to a touch target of 44 px.
    "Create", the bell and the account entry keep their size and place, and the bar its 64 px.
