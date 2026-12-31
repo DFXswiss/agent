@@ -546,6 +546,7 @@ def test_no_end_joins_a_socket_whose_sending_failed(monkeypatch: pytest.MonkeyPa
             context=context,
             _admit_run_end=net.admit,
             _audit_run_stream=net.record,
+            _record=lambda _socket, *row: net.record(*row),
             _relayed=relayed,
             _rows=SimpleNamespace(room=room),
             _beats=set(),

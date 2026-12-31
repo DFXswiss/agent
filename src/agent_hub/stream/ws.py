@@ -225,7 +225,9 @@ class DeviceSocket:
     run_relay: bool = False
     """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
-    """The hub's clock, which gives each heartbeat the time it arrived at."""
+    """The hub's clock, read once for each heartbeat when it arrives."""
+    wrote_rows: bool = False
+    """A frame of this socket wrote audit rows since it last waited for room (`agent_hub.stream.backlog.Rows.room`)."""
     _hints: deque[str] = field(default_factory=deque)
     _refusals: deque[str] = field(default_factory=deque)
     _lanes: deque[deque[str]] = field(default_factory=deque)

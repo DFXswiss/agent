@@ -168,6 +168,7 @@ CREATE TABLE hub.device_load (
 - **Append-only.**
   Every heartbeat that carries a measurement adds one row, in the transaction that refreshes the
   presence and `device.capacity`.
+  When the connection ended before its heartbeat was recorded, the row is added alone, with the time the heartbeat arrived at.
   No job prunes, rolls up or replaces a row, and the foreign key has no `ON DELETE
   CASCADE` ([E-66](../KONZEPT.md#e-66)).
   `agent_hub/storage/bounds.py` lists the table as kept without a bound, with

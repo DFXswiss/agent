@@ -42,10 +42,12 @@ RETRY_SECONDS = 1.0
 
 class Backlog:
     """The work of one device socket: in order for one key, side by side for different ones. The first failure goes to
-    `failed`, ends `broken`, and nothing that still waits is begun after it."""
+    `failed`, ends `broken`, and nothing that still waits is begun after it, but for the work of the key `kept`. What
+    fails after it is named in the log alone."""
 
-    def __init__(self, failed: Callable[[BaseException], None]) -> None:
+    def __init__(self, failed: Callable[[BaseException], None], *, kept: Hashable = None) -> None:
         self._failed = failed
+        self._kept = kept
         self._last: dict[Hashable, asyncio.Task[None]] = {}
         self._tasks: dict[asyncio.Task[None], Hashable] = {}
         self.broken: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -62,7 +64,7 @@ class Backlog:
     async def add(self, key: Hashable, work: Callable[[], Awaitable[None]]) -> None:
         """Begin `work` after everything of `key` before it, then wait while more than `WORK_PER_SOCKET` pieces are
         open: a caller cancelled in that wait has handed its work over already."""
-        task = asyncio.create_task(self._run(self._last.get(key), work))
+        task = asyncio.create_task(self._run(key, self._last.get(key), work))
         self._last[key] = task
         self._tasks[task] = key
         task.add_done_callback(lambda done: self._ended(key, done))
@@ -74,10 +76,10 @@ class Backlog:
         while open_work := [task for task, key in self._tasks.items() if without is None or key != without]:
             await asyncio.wait(open_work)
 
-    async def _run(self, before: asyncio.Task[None] | None, work: Callable[[], Awaitable[None]]) -> None:
+    async def _run(self, key: Hashable, before: asyncio.Task[None] | None, work: Callable[[], Awaitable[None]]) -> None:
         if before is not None:
             await asyncio.wait({before})
-        if not self.broken.done():
+        if not self.broken.done() or (self._kept is not None and key == self._kept):
             await work()
 
     def _ended(self, key: Hashable, task: asyncio.Task[None]) -> None:
@@ -85,9 +87,13 @@ class Backlog:
         if self._last.get(key) is task:
             del self._last[key]
         error = None if task.cancelled() else task.exception()
-        if error is not None and not self.broken.done():
-            self.broken.set_result(None)
-            self._failed(error)
+        if error is None:
+            return
+        if self.broken.done():
+            LOG.warning("work of a device socket (%s) failed after its first failure", key, exc_info=error)
+            return
+        self.broken.set_result(None)
+        self._failed(error)
 
 
 class Asked[Q, A]:

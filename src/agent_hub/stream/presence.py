@@ -17,7 +17,8 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   time gets access orders that count for its live sessions (`agent_hub.models.access.adopt`, ADR-818 section 7);
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
-  a newer one, expired, or the device was decertified or removed, and the socket closes). The states of the sessions
+  a newer one, expired, or the device was decertified or removed, and the socket closes); of a heartbeat recorded
+  after its connection ended the load measurement alone is stored. The states of the sessions
   it names go to `reported_states` (session ID to state and the hub's time of the frame): they do
   not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
   (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
@@ -351,6 +352,17 @@ def record_load(
     return True
 
 
+def _revived(
+    connection: Connection, device_id: UUID, now: datetime, capacity: Mapping[str, Any], before: datetime | None
+) -> bool:
+    """Store the load measurement a heartbeat carries, if any (`record_load`). True when the device had no fresh score
+    (`before`: the time of the one it had) and has one now: it became eligible, so the placement runs again."""
+    found = measurement(capacity)
+    if found is None or not record_load(connection, device_id, now, *found, figures=capacity):
+        return False
+    return before is None or before < now - timedelta(seconds=LOAD_FRESH_SECONDS)
+
+
 def heartbeat(
     connection: Connection,
     device_id: UUID,
@@ -392,12 +404,11 @@ def heartbeat(
             connected_at,
         ),
     ).fetchone()
-    if owned is None or device is None or not device[0]:
-        usable_now = device is not None and device[0]
-        if usable_now and found is not None:
-            # the connection ended while its heartbeat waited: only the measurement still counts, at its own time
-            record_load(connection, device_id, now, *found, figures=capacity)
-        return Heartbeat(current=False, revoked=not usable_now)
+    if device is None or not device[0]:
+        return Heartbeat(current=False, revoked=True)
+    if owned is None:
+        # the connection ended while its heartbeat waited: only the measurement still counts, at its own time
+        return Heartbeat(current=False, capacity_changed=_revived(connection, device_id, now, capacity, device[2]))
     # a connect through a hub process of an older release did not clear it (ADR-087 section 1); no signal follows: the
     # comparison of the job of the operations finds a task whose stored state lags behind it (ADR-4581 section 1)
     connection.execute(
@@ -413,12 +424,7 @@ def heartbeat(
         connection.execute(
             "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
         )
-    # the device had no fresh score and has one now: it became eligible, so the placement runs again
-    revived = (
-        found is not None
-        and record_load(connection, device_id, now, *found, figures=capacity)
-        and (device[2] is None or device[2] < now - timedelta(seconds=LOAD_FRESH_SECONDS))
-    )
+    revived = _revived(connection, device_id, now, capacity, device[2])
     return Heartbeat(current=True, capacity_changed=changed or revived)
 
 

@@ -114,8 +114,6 @@ ENDS_OWNER = "live.ends"
 ROWS_OWNER = "live.audit"
 """The owner of the audit rows of the streams (`task live.audit`, `StreamService._write_rows`)."""
 FLUSH_SECONDS = 5.0
-ROW_FRAMES = frozenset({"run.open", "run.began", "run.ended", "run.close"})
-"""The frames that begin or end a stream, so audit rows follow them: only their senders wait while too many rows do."""
 EVENT_FRAMES = frozenset({watched_kinds.EVENT_FRAME, *watched_kinds.FRAMES})
 """Frames announced for events: every process learns of them through `hub_events`, never through `hub_stream`."""
 FILL_LIMIT = 100
@@ -728,7 +726,7 @@ class StreamService:
         await websocket.accept()
         self_pull = SELF_PULL in features
         socket = DeviceSocket(
-            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self.context.clock
+            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self._arrival
         )
         socket.run_relay = RUN_RELAY in features
         previous = self.devices.get(device_id)
@@ -759,6 +757,13 @@ class StreamService:
         self._connected[device_id] = now
         return now
 
+    def _arrival(self) -> datetime:
+        """The time of a heartbeat that arrives now. Its arrival shows that the hub is reachable, not its record, which
+        may follow long after: a lease of a placed run is judged only after a whole lease of this (in memory)."""
+        now = self.context.clock()
+        runplace_store.served(now)
+        return now
+
     async def _relayed(self, socket: DeviceSocket, frame: Any) -> bool:
         """Handle a `run.*` frame of a stream that goes through the relay process (`agent_hub.relay.paths`); False for
         one that belongs to the device sockets, whose handling is unchanged. With the switch `work_vm_anywhere` off the
@@ -773,12 +778,12 @@ class StreamService:
             known = None if self.relay is None else self.relay.ended(socket.device_id, placement, phase)
             if known is not None:
                 if known.unrecorded:  # it was paired, only the word of its beginning got lost
-                    await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
-                await self._audit_run_stream("run_stream.close", socket.device_id, placement, detail)
+                    await self._record(socket, "run_stream.connect", socket.device_id, placement, {"phase": phase})
+                await self._record(socket, "run_stream.close", socket.device_id, placement, detail)
             return True
         if kind == "run.began":
             if self.relay is not None and self.relay.began(socket.device_id, placement, phase):
-                await self._audit_run_stream("run_stream.connect", socket.device_id, placement, {"phase": phase})
+                await self._record(socket, "run_stream.connect", socket.device_id, placement, {"phase": phase})
             return True
         if kind == "run.renew":
             await self._renewed(socket, placement, phase, role)
@@ -923,10 +928,13 @@ class StreamService:
         )
         self._rows.add(prepare(entry))
 
+    async def _record(self, socket: DeviceSocket, action: str, device: UUID, placement: UUID, detail: Any) -> None:
+        """`_audit_run_stream` for a frame of `socket`, which is then read no further while too many rows wait."""
+        socket.wrote_rows = True
+        await self._audit_run_stream(action, device, placement, detail)
+
     async def _serve(self, socket: DeviceSocket, window: float) -> None:
         async def on_heartbeat(capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime) -> bool:
-            # the hub is reachable: a lease of a placed run is judged only after a whole lease of this (in memory)
-            runplace_store.served(self.context.clock())
             result = await asyncio.to_thread(
                 self._transaction,
                 presence.heartbeat,
@@ -950,7 +958,7 @@ class StreamService:
                 socket,
                 frame,
                 admit=self._admit_run_end,
-                audit=self._audit_run_stream,
+                audit=partial(self._record, socket),
                 calls=self.context.config.features.enabled(WORK_VM_ANYWHERE),
             )
 
@@ -965,10 +973,11 @@ class StreamService:
                 await backlog.add(key, partial(handle, frame))
             else:
                 await handle(frame)
-            if kind in ROW_FRAMES:  # after the frame: a socket that ends here loses neither it nor its rows
+            if socket.wrote_rows:  # by this frame, or by one that waited; a socket that ends here loses none of them
+                socket.wrote_rows = False
                 await self._rows.room()
 
-        backlog = Backlog(partial(work_failed, socket))
+        backlog = Backlog(partial(work_failed, socket), kept=BEATS)
         sender = asyncio.create_task(socket.send_loop())
         receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame, backlog))
         try:
