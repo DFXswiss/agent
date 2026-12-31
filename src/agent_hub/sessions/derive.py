@@ -105,7 +105,7 @@ def works_sql(task: str) -> str:
     order of an index, as `agent_hub.attention.store._RUNNING`: the plan reads only the task's running operations).
     A session whose device failed (`INTERRUPTED_SQL`) counts in neither: nothing of it runs, and its task shows the
     failure (`device_failed`) as before. An operation counts neither while the device of its session is offline or
-    retired - a resting session there is never interrupted, and nothing reports the operation's end - nor while a
+    retired - a resting session there is never interrupted, and the device cannot wake it - nor while a
     live main session of the task is interrupted."""
     startup = _quoted((*STARTUP, RESUMING))
     return (

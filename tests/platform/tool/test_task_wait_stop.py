@@ -11,7 +11,7 @@ from agent_platform import tasks
 
 from .conftest import Tool
 from .hubfake import HubFake, User
-from .test_task_wait import clocked, queue, working_task
+from .test_task_wait import ACCEPTED, clocked, output, queue, working_task
 
 STOPPED_AT = "2026-12-30T09:15:02.000Z"
 RETRY_AT = "2026-12-30T09:18:02.000Z"
@@ -20,6 +20,7 @@ RETRY_AT = "2026-12-30T09:18:02.000Z"
 def stopped(hub: HubFake, task: str, reason: str = "model_rate_limit") -> None:
     """The task as the hub shows it after its main session's turn was refused: `idle` with the reason of the stop."""
     hub.tasks[task]["task"] |= {"state": "idle", "state_reason": reason, "state_at": STOPPED_AT}
+    hub.tasks[task]["sessions"][0]["session"] |= {"state": "idle", "state_reason": reason}
 
 
 def record(hub: HubFake, task: str, category: str, reason: str, **fields: object) -> None:
@@ -53,6 +54,26 @@ def test_a_stop_nothing_continues_settles_the_wait_at_once_with_its_reason(
     assert (waited["agent_state"], waited["agent_reason"]) == ("failed", "model_refused")
     shown = tool.run("task", "show", "--task", task)[1]
     assert shown["stop"] == waited["stop"]
+
+
+def test_a_stop_of_a_subagent_still_waits_for_the_final_message_of_the_main_turn(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task names the stop of a subagent, but its main session ended its own turn normally: the final message of
+    that turn may still be on its way, so the wait is held for it and never returns an earlier text as the last one."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    write("session.hook", ACCEPTED)  # the main session's last turn began, and its final message has not arrived
+    stopped(hub, task)
+    hub.tasks[task]["sessions"][0]["session"] |= {"state": "idle", "state_reason": None}
+    record(hub, task, "blocked", "model_refused")
+    queue(hub, task, [[]] * 8)
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    # the earlier text is the newest one there is, and `timed_out` says that it is not the last of the turn
+    assert (waited["state"], waited["answer"], waited["timed_out"]) == ("idle", "Earlier answer", True)
+    assert clock.sleeps > 0
+    assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": False}
 
 
 def test_a_continuation_that_is_due_holds_the_wait(

@@ -957,7 +957,9 @@ Task state is derived: any session `working` ⇒ task `working`; main session `i
 main session failed and no retry is pending; `closed` only by user action.
 A task works also while something of it runs whose end wakes it (ADR-4581, `agent_hub.sessions.derive.works_sql`): a subagent that starts or resumes, or an operation in `accepted` or `executing` of a session that has not ended (a test run, a review, a wait for checks).
 A session whose device failed (`interrupted_at`) counts in neither, so its task shows the failure as before, also while an operation of it stays `executing`.
-So `idle` without a reason means that no session of the task works and nothing pending wakes it.
+An operation counts neither while the device of its session is offline or retired nor while a live main session of the task is interrupted.
+The hub derives the state at a write of a session or an operation of the task, not when a device goes away or returns.
+So `idle` without a reason means that no session of the task works and nothing pending on a device that is online wakes it.
 The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
 The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
 The hub writes the state where a session changes and where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`); no reader derives it again.

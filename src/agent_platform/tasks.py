@@ -1269,7 +1269,8 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     a subagent works or starts or an operation of it runs, so the wait goes on for it. `stop` names a turn the model
     provider refused (`provider_stop`): while the platform continues it by itself (`continues`) the task has not
     settled and the wait goes on, `timed_out` true when the time runs out first; a stop nothing continues settles the
-    wait at once, without waiting for a final message that never comes.
+    wait at once when the main session's own turn was refused, without waiting for a final message that never comes;
+    after a stop of a subagent the final message of the main turn is waited for as for every turn.
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -1301,9 +1302,11 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         # a turn the model provider refused that the platform continues by itself has not settled (ADR-4581)
         settled = row.get("state") in SETTLED and not pending and not (stop is not None and stop["continues"])
         # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
-        # starts the grace anew - never for a task that waits for a person's answer, and never for a refused turn,
-        # which has no final message
-        waits = row.get("state") in WAITING_FOR_ANSWER and stop is None
+        # starts the grace anew - never for a task that waits for a person's answer, and never for a turn of the main
+        # session the provider refused, which has no final message; a subagent's stop leaves the main turn's message due
+        main = _main_row(found)
+        refused = stop is not None and main is not None and main.get("state_reason") in MODEL_STOPS
+        waits = row.get("state") in WAITING_FOR_ANSWER and not refused
         held = settled and not asks and waits and not turn_ended(account, place, found)
         grace = (time.monotonic() + ANSWER_GRACE_S if grace is None else grace) if held else None
         settled = settled and not held
