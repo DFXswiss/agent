@@ -4245,8 +4245,9 @@ wipe never changes the identity (legacy rule).
   - Notes: the hub's notice an early stop's continuation answers, with the notices it covers and the turn it answers, bound to that continuation's platform prompt before its registration goes to a guest of `CONTINUATION_TURN` (`agent_runner.notices.delivery.hand`).
     `notice_covers` alone, without a `notice_id`, is the list of jobs a prompt of the coordinator holds, written right before its registration goes to the guest (`_SENDING`, since 2026-12-31).
     After a restart of the runner between the hand-over and its report exactly these jobs are reported delivered (`taken`), so none is handed a second time.
-    While such a prompt is neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`pending`), at most `PENDING_S` (15 minutes) in which the session rests, because the guest may have lost it.
-    A registration again with another list keeps only what both lists hold, because the guest may have taken either.
+    While such a prompt is neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`pending`), at most `PENDING_S` (15 minutes) of the session's rest, added up over its turns, because the guest may have lost it.
+    Its acceptance or refusal sends `NOTIFY runner_notices` in the transaction that stores it (`agent_runner.notices.session_state`), which wakes the fetch after the commit.
+    A registration again with another list keeps only what both lists hold, because the guest may have taken either; a job only one of them names is not held back.
     The daemon settles every bound continuation by its acceptance (`settled`) and reports the outcome also after a lost answer of the guest and after its own restart; the binding goes once the hub took the outcome or answered `404`, or the guest refused the registration (`unbind`), and no count of the daemon gives it up.
     `notice_not_before`: the hub's `Retry-After` of a refused report of the bound continuation, honoured also after a restart of the daemon and cleared with the binding.
     `notice_registered_vm`: the VM (`session.vm_id`) whose guest answered the registration of the bound continuation with `2xx`, cleared by a new binding and with the binding (Review 1 of #2335 at 50aa2f6, finding 1).
@@ -4255,7 +4256,7 @@ wipe never changes the identity (legacy rule).
     A new attempt is a UUIDv7 whose time is later than that of the bound one and of every one the daemon's process made before (`agent_runner.notices.delivery._attempt`), because the guest refuses an older one (Review 2 of #2335 at 217e299, point 2).
     A refusal of the guest that names another attempt marks no `refused_at` (Review 2 of #2335 at 25f020d, finding 3).
     The columns hold IDs, a count and times, no content; the row goes with the task's wipe as before.
-  - Statements: `_SENDING` updates one row by the primary key `prompt_id`, `_TAKEN` and `_PENDING` read the prompts of one session that keep a list along the partial index `platform_prompt_covers`, `_TAKEN` also one row by the primary key.
+  - Statements: `_SENDING` updates one row by the primary key `prompt_id`, `_TAKEN` and `_PENDING` read the prompts of one session that keep a list along the partial index `platform_prompt_covers`, `_TAKEN` also one row by the primary key; `pending` locks the one `session` row by its primary key meanwhile, and `session_state._NOTIFY` reads one row by the primary key.
     `_BIND`, `_UNBIND`, `_WAIT`, `_REGISTERED` and `_UNDECIDED` update one row by the primary key `prompt_id` (`_UNDECIDED` binds the attempt only while the binding is undecided and returns the row); `_CONFIRMED` reads one row by it; the refusal of `acting.prompt_refused` updates one row by it.
     `_BOUND` reads at most `BOUND_LIMIT` (100) rows after the last row of the page before, a range of the partial index `platform_prompt_notice` on (`created_at`, `prompt_id`) in its order.
     `_BOUND_LISTED` reads at most the 100 rows the hub's listing names by the primary key `prompt_id`.

@@ -6130,6 +6130,8 @@ covers that.
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the bound attempt (#2335); a prompt the guest accepted before is reported `delivered`, a fact; a job waits for the guest's answer to the prompt that holds it, at most `PENDING_S`, a timeout of the VM
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+- Module: `src/agent_runner/notices/session_state.py`
+  - Items: none - wakes the fetch once the guest answered to a prompt that holds jobs, and measures the session's rest
 - Module: `src/agent_runner/notices/tasks.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/operations/failures.py`

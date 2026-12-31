@@ -23,6 +23,8 @@ from agent_runner.sync.runtime import runtime
 TARGET = "/v1/device/notices"
 ATTRIBUTE = "hub_notices"
 WAKE_ATTRIBUTE = "hub_notices_wake"
+CHANNEL = "runner_notices"
+"""The database channel that wakes the fetch (`session_state` sends, `tasks.listen` hears)."""
 CAUSES = {
     "monitor": "monitor",
     "coordinator": "mode",
@@ -54,8 +56,8 @@ COVERS_KEPT = frozenset({"coordinator"})
 """The kinds whose hand-over keeps the notice's `covers` with its platform prompt (`notice_covers`, `_SENDING`): one
 prompt holds several jobs, and a second hand-over of one starts a second review or fix (#4699)."""
 PENDING_S = 900.0
-"""How long a notice waits, while its session rests, for a registered prompt that holds one of its jobs and that the
-guest neither accepted nor refused (`pending`): the bound of the hub for a job not confirmed
+"""How long a notice waits, by the rest of its session added up over its turns, for a registered prompt that holds one
+of its jobs and that the guest neither accepted nor refused (`pending`): the bound of the hub for a job not confirmed
 (`agent_hub.supervision.rules.DELIVERY_BOUND`). A resting session gets a prompt its guest holds within seconds, so after
 that time the guest has lost it, as at a suspension or a move to another VM, and the job is handed again."""
 TURN_BOUND = frozenset({"moved_target", "early_stop"})
@@ -128,6 +130,23 @@ Key = tuple[str, str]
 
 
 @dataclass
+class Wait:
+    """The rest of a session since a notice waits for one of its prompts (`pending`), added up over its turns."""
+
+    session_id: str
+    rested: float = 0.0
+    since: float | None = None
+    """The time of the daemon's loop since which the session rests; None while it works."""
+
+    def seen(self, resting: bool, now: float) -> float:
+        """The session rests or works at `now`: the seconds it rested so far."""
+        if self.since is not None:
+            self.rested += now - self.since
+        self.since = now if resting else None
+        return self.rested
+
+
+@dataclass
 class Memory:
     """What the fetches of this daemon keep between rounds, only for the notices the hub lists."""
 
@@ -153,12 +172,9 @@ class Memory:
     also while a bound continuation is on no page `bound` read (`run_once`), so each entry lives at most its
     `Retry-After`. For a bound continuation the time is also kept in the runner's store (`notice_not_before`, `_WAIT`),
     and a daemon after a restart takes it from there when `bound` reads it (Review 2 of #2335 at 80407f6, finding 7)."""
-    waits: dict[str, float] = field(default_factory=dict)
-    """The ID of a prompt the guest may still hold -> the time of the daemon's loop since which a listed notice waits
-    for it while its session rests (`pending`); only of the prompts this fetch waits for."""
-    waited: dict[str, float] = field(default_factory=dict)
-    """`waits` of the fetch before (`run_once`), so the time goes on from fetch to fetch; it ends with a fetch that no
-    longer waits for the prompt, or that finds its session at work."""
+    waits: dict[str, Wait] = field(default_factory=dict)
+    """The ID of a prompt a listed notice waited for -> how long its session rested since (`pending`); it ends once the
+    guest accepted or refused the prompt or the session ended (`observed`)."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
 
@@ -319,6 +335,7 @@ async def hand(context: Any, notice: Notice) -> str:
         async def sending(conn: Any) -> None:
             values = {"covers": list(notice.covers), "prompt": notice.prompt_id, "session": notice.session_id}
             await conn.execute(_SENDING, values)
+            memory(context).waits.pop(notice.prompt_id, None)  # the guest gets it anew: so does a wait for it
 
         extra["sending"] = sending
     line = speaker.check(speaker.PLATFORM + notice.line)
@@ -488,7 +505,8 @@ _SENDING = (
 )
 """What the prompt about to be registered holds (`hand`; the primary key). The guest may hold the text of an earlier
 registration whose answer was lost, so of two lists only what both name stays: a job the session may not have got is
-handed again, never lost."""
+handed again, never lost. A job only one of them names is therefore held back by nothing (`pending`), and the session
+can do it twice (ADR-3486, consequences): holding it would only delay that, since the acceptance names no list."""
 _TAKEN = (
     "SELECT true, notice_covers::text[] FROM runner.platform_prompt WHERE prompt_id = %(prompt)s"
     " AND session_id = %(session)s AND accepted_at IS NOT NULL"
@@ -622,21 +640,47 @@ async def pending(context: Any, notice: Notice) -> bool:
     session would do a job twice. The notice's own prompt holds nothing up: the guest takes one prompt ID once.
 
     It waits as long as the session works, since a prompt waits at the guest for the end of the turn without limit, and
-    at most `PENDING_S` while the session rests (`Memory.waits`). That time belongs to the prompt waited for, not to the
-    notice: once the oldest job of the notice ends the hub lists the others under another ID, and the wait goes on. A
-    daemon that restarts begins it anew."""
+    `PENDING_S` of rest in all (`Memory.waits`): the rests between its turns add up, so a busy session holds its jobs no
+    longer than one that rests. That time belongs to the prompt waited for, not to the notice: once the oldest job of
+    the notice ends the hub lists the others under another ID, and the wait goes on. A daemon that restarts begins it
+    anew. The journal's acceptance or refusal ends the wait at once (`session_state`).
+
+    The session's row is locked while its state is noted: the journal changes that state under the same lock and tells
+    the waits before its commit (`observed`), so an older state read here never replaces a newer one."""
     deliverer = deliverer_for(context) if notice.kind in COVERS_KEPT else None
     if deliverer is None:
         return False
     values = {"prompt": notice.prompt_id, "session": notice.session_id, "covers": list(notice.covers)}
     async with deliverer.env.transaction() as conn:
+        session = await records.get(conn, notice.session_id, lock=True)
         prompts = [str(row[0]) for row in await (await conn.execute(_PENDING, values)).fetchall()]
-        session = await records.get(conn, notice.session_id) if prompts else None
-    if session is None or session.state not in RESTING:
-        return bool(prompts)
-    kept, now = memory(context), _now()
-    begun = [kept.waits.setdefault(prompt, kept.waited.get(prompt, now)) for prompt in prompts]
-    return now - max(begun) < PENDING_S
+        resting = session is not None and session.state in RESTING
+        rested = [_wait(context, notice, prompt).seen(resting, _now()) for prompt in prompts]
+    return bool(prompts) and (not resting or min(rested) < PENDING_S)
+
+
+def _wait(context: Any, notice: Notice, prompt: str) -> Wait:
+    """The wait for the prompt, begun and logged with the first notice that waits for it (`pending`)."""
+    waits = memory(context).waits
+    if prompt not in waits:
+        waits[prompt] = Wait(notice.session_id)
+        _line(context, f"notice_waits id={notice.id} prompt_id={prompt}")
+    return waits[prompt]
+
+
+def observed(context: Any, session: records.LocalSession, decided: str | None) -> None:
+    """The guest reported on the session (`session_state`): its waits learn whether it rests, and end with the session
+    or with the prompt `decided` that the guest accepted or refused."""
+    kept = getattr(context, ATTRIBUTE, None)
+    if not isinstance(kept, Memory):
+        return
+    for prompt, wait in list(kept.waits.items()):
+        if wait.session_id != session.id:
+            continue
+        if prompt == decided or session.state in records.FINAL:
+            del kept.waits[prompt]
+        else:
+            wait.seen(session.state in RESTING, _now())
 
 
 def _now() -> float:
@@ -699,7 +743,6 @@ async def run_once(context: Any) -> int:
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
     kept.delivered = {key: handed for key, handed in kept.delivered.items() if key in keep}
-    kept.waited, kept.waits = kept.waits, {}
     now = _now()  # a refusal's time is kept whatever page its binding is on, until it passed
     for gone in [key for key, until in kept.not_before.items() if key not in keep and until <= now]:
         del kept.not_before[gone]
@@ -824,16 +867,22 @@ def _wake(context: Any) -> asyncio.Event:
 @at_once
 async def hint(context: Any, _hint: Mapping[str, object]) -> None:
     """The hint `notice_now {}`: the notices are fetched at once (`run`). It carries nothing and is never trusted."""
+    wake(context)
+
+
+def wake(context: Any) -> None:
+    """Fetch the notices at once (`run`): for the hint, and once the guest accepted or refused a prompt a notice may
+    wait for (`tasks.listen`)."""
     _wake(context).set()
 
 
 async def run(context: Any) -> None:
-    """The daemon task `notices`: a fetch with every hint `notice_now`, and for a lost hint with the conflict watch's
+    """The loop of the daemon task `notices`: a fetch with every `wake`, and for a lost one with the conflict watch's
     tick (`events.TICK_S`). A failing fetch is logged and the loop goes on."""
-    wake = _wake(context)
+    woken = _wake(context)
     while not context.stopping.is_set():
-        await events.until(context, wake, events.TICK_S)
-        wake.clear()
+        await events.until(context, woken, events.TICK_S)
+        woken.clear()
         try:
             await run_once(context)
         except Exception as exc:

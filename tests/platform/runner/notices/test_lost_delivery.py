@@ -12,15 +12,19 @@ the hub are stood in for.
 from __future__ import annotations
 
 import asyncio
+import io
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.notices import delivery
+from agent_runner.notices import delivery, session_state, tasks
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.modes.support import MAIN
@@ -259,6 +263,26 @@ def test_a_job_the_guest_may_never_have_got_is_handed_again(store_dsn: str, rig:
     _run(store_dsn, body)
 
 
+def test_a_job_only_the_first_of_two_lists_named_is_handed_again(store_dsn: str, rig: Any, hub: Any) -> None:
+    """The limit ADR-3486 states: the answer of the first registration was lost and the second one named one job less.
+    The guest holds one of the two texts and nobody can tell which, so that job is not held back."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        found = hub([_jobs(KEY, LATE), _jobs(KEY), _jobs(LATE, prompt=LATE)], [{"state": "open"}, TAKEN, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        env.answers = True
+        assert await delivery.run_once(ctx) == 1
+        assert await delivery.run_once(ctx) == 1
+        assert _reported(found) == [("held", [KEY, LATE]), ("delivered", [KEY]), ("delivered", [LATE])]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, PROMPT, LATE]
+
+    _run(store_dsn, body)
+
+
 def test_a_prompt_handed_before_its_jobs_were_kept_is_reported_by_its_own_id(
     store_dsn: str, rig: Any, hub: Any
 ) -> None:
@@ -285,7 +309,32 @@ def _pending(monkeypatch: pytest.MonkeyPatch, hub: Any) -> tuple[Any, list[float
     clock = [1000.0]
     monkeypatch.setattr(delivery, "_now", lambda: clock[0])
     later = _jobs(LATE, prompt=LATE)
-    return hub([_jobs(KEY, LATE), later, later, later], [HubRefusal(503, "unavailable"), TAKEN]), clock
+    return hub([_jobs(KEY, LATE), *[later] * 4], [HubRefusal(503, "unavailable"), TAKEN]), clock
+
+
+ANSWERS = {True: "prompt_accepted", False: "prompt_refused"}
+
+
+async def _observe(conn: AsyncConnection[Any], ctx: Any, record: dict[str, Any]) -> None:
+    """The journal hands the guest's record to the observer, in the transaction of its page."""
+    found = await records.get(conn, MAIN)
+    assert found is not None
+    await session_state.observe(SimpleNamespace(env=SimpleNamespace(context=ctx)), conn, found, record)
+
+
+async def _state(pool: AsyncConnectionPool[Any], ctx: Any, state: str) -> None:
+    """The guest reports that the session works or rests."""
+    async with pool.connection() as conn, conn.transaction():
+        await records.update(conn, MAIN, state=state)
+        await _observe(conn, ctx, {"state": state})
+
+
+async def _until(reached: Callable[[], bool]) -> None:
+    for _ in range(3000):  # up to 30 s (a loaded device), returns as soon as reached
+        if reached():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("not reached")
 
 
 def test_a_job_waits_for_the_registered_prompt_that_holds_it(
@@ -329,12 +378,37 @@ def test_a_job_of_a_refused_prompt_is_handed_again_at_once(
     _run(store_dsn, body)
 
 
-@pytest.mark.parametrize("worked", [False, True], ids=["resting", "worked meanwhile"])
 def test_a_job_of_a_lost_prompt_is_handed_again_once_its_session_rested(
-    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, worked: bool
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The guest lost the prompt without a word: the job is handed again after `PENDING_S` of rest. A turn in between
-    begins that time anew, because a prompt waits at the guest for the end of the turn."""
+    """The guest lost the prompt without a word: the job is handed again after `PENDING_S` of rest. The log names the
+    wait once, not with every fetch."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        _found, clock = _pending(monkeypatch, hub)
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        ctx = SimpleNamespace(log=io.StringIO())
+        assert await delivery.run_once(ctx) == 1
+        clock[0] += delivery.PENDING_S - 1
+        assert await delivery.run_once(ctx) == 1
+        assert len(env.prompts) == 1
+        clock[0] += 1
+        assert await delivery.run_once(ctx) == 1
+        assert len(env.prompts) == 2
+        assert ctx.log.getvalue() == f"runner.notices notice_waits id={LATE} prompt_id={PROMPT}\n"
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("fetched", [False, True], ids=["not listed", "fetched at work"])
+def test_two_short_rests_with_a_turn_between_add_up(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, fetched: bool
+) -> None:
+    """A busy session never rests `PENDING_S` in a row: its rests add up, and its turn, however long, does not count,
+    whether a fetch falls into it or not."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Once(pool)
@@ -344,17 +418,56 @@ def test_a_job_of_a_lost_prompt_is_handed_again_once_its_session_rested(
         assert await delivery.run_once(_context()) == 1
         ctx = _context()
         assert await delivery.run_once(ctx) == 1
+        clock[0] += delivery.PENDING_S - 1
+        await _state(pool, ctx, "working")
         clock[0] += delivery.PENDING_S
-        if worked:
-            async with pool.connection() as conn:
-                await records.update(conn, MAIN, state="working")
-        assert await delivery.run_once(ctx) == 1
-        assert len(env.prompts) == (1 if worked else 2)
-        if worked:
-            async with pool.connection() as conn:
-                await records.update(conn, MAIN, state="idle")
+        if fetched:
             assert await delivery.run_once(ctx) == 1
-            assert len(env.prompts) == 1
+            clock[0] += delivery.PENDING_S
+        await _state(pool, ctx, "idle")
+        assert await delivery.run_once(ctx) == 1
+        assert len(env.prompts) == 1
+        clock[0] += 1
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "refused"])
+def test_the_guest_s_answer_to_the_other_prompt_ends_the_wait_at_once(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, accepted: bool
+) -> None:
+    """Rule E-105: the daemon task runs, and no tick and no hint ever comes. Once the journal stored the acceptance or
+    the refusal of the prompt waited for, the job is reported or handed."""
+
+    async def never(_seconds: float) -> None:
+        await asyncio.Event().wait()
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found, _clock = _pending(monkeypatch, hub)
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        host = SimpleNamespace(sleep=never)
+        ctx = SimpleNamespace(dsn=store_dsn, log=io.StringIO(), stopping=asyncio.Event(), host=host)
+        task = asyncio.ensure_future(tasks.run_notices(ctx))
+        try:
+            await _until(lambda: "notice_waits" in ctx.log.getvalue())
+            assert (len(found.reports), len(env.prompts)) == (1, 1)
+            async with pool.connection() as conn, conn.transaction():
+                if accepted:
+                    await acting.prompt_accepted(conn, MAIN, PROMPT)
+                else:
+                    await acting.prompt_refused(conn, MAIN, PROMPT)
+                await _observe(conn, ctx, {"state": ANSWERS[accepted], "prompt_id": PROMPT})
+            await _until(lambda: len(found.reports) == 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert _reported(found)[1:] == [("delivered", [LATE])]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, *([] if accepted else [LATE])]
 
     _run(store_dsn, body)
 

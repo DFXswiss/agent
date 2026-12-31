@@ -5505,6 +5505,11 @@ A notice the hub lists although its session accepted the prompt before (`runner.
 handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
 That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
 others again.
+For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`).
+A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
+minutes of the session's rest, added up over its turns (`delivery.pending`).
+The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
+(`notices.session_state`), and fetches at once after its commit.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 

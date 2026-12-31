@@ -78,8 +78,13 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 - No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
   Since #4699 the runner keeps that list with the prompt before the guest gets it (`agent_runner.notices.delivery.taken`), so a restart between the hand-over and its report hands no job a second time.
   While such a prompt is registered and neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`agent_runner.notices.delivery.pending`).
-  The guest can lose a registered prompt without a word, as at a suspension, so that wait ends after 15 minutes in which the session rests (`PENDING_S`), and the job is handed again.
+  The acceptance or refusal wakes the fetch as soon as the runner stored it (`agent_runner.notices.session_state`), so the job waits for no tick.
+  The guest can lose a registered prompt without a word, as at a suspension, so that wait ends after 15 minutes of rest of the session (`PENDING_S`), added up over its turns, and the job is handed again.
+  The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
+- Limit: when the answer to a registration is lost and the same prompt is registered again with another list, the guest holds one of the two texts, and the runner cannot tell which.
+  Only the jobs both lists name are then held back and reported; a job only one of them names is handed again, so the session can do it twice.
+  Holding it as well would only delay that, because the acceptance does not name the text either; to report it could lose a job the session never got.
 
 - A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
 - Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.
