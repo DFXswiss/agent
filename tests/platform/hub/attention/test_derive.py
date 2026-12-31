@@ -594,6 +594,25 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     assert derive.derive(_inputs("idle", main_state="idle")) == Attention("done", "idle")
 
 
+def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> None:
+    """ADR-4681 section 7: only a task that rests carries the reasons, what its pull requests lack comes first, and an
+    ended session leaves nothing unchecked."""
+    early = Attention("blocked", "ended_early", "session", MAIN)
+    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True)) == early
+    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True, end_unchecked=True)) == early
+    unchecked = Attention("done", "end_unchecked")
+    assert derive.derive(_inputs("idle", main_state="idle", end_unchecked=True)) == unchecked
+    assert derive.derive(_inputs("idle", main_state="stopped", end_unchecked=True)) == Attention("done", "idle")
+    for field in ("ended_early", "end_unchecked"):
+        lacking = _inputs("idle", main_state="idle", pull="pull_review_missing", **{field: True})
+        assert derive.derive(lacking) == Attention("done", "pull_review_missing")
+        assert derive.derive(_inputs("working", main_state="working", **{field: True})).category == "working"
+        assert derive.derive(_inputs("closed", **{field: True})) == Attention("done", "closed")
+    assert derive.situation_of(*derive.ENDED_EARLY) == derive.SITUATION_STUCK
+    assert derive.situation_of(*derive.END_UNCHECKED) == derive.SITUATION_RESULT
+    assert (derive.agent_state(*derive.ENDED_EARLY), derive.agent_state(*derive.END_UNCHECKED)) == ("failed", "result")
+
+
 def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> None:
     """ADR-4581, rule 5: a task whose main session ended its turn works while a subagent of it works or starts
     (`subagent_working` counts both) or an operation of it runs."""

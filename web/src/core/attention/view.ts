@@ -62,14 +62,18 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
     // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
     'model_refused',
+    // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
+    // continued it (ADR-4681): the hub does not close the task
+    'ended_early',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
-  // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)
-  done: ['idle', 'closed', 'unstarted', ...PULL_LACKS],
+  // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`); `end_unchecked`: the computer
+  // reports no turns that stop early, so nobody knows whether the work is finished (ADR-4681)
+  done: ['idle', 'closed', 'unstarted', 'end_unchecked', ...PULL_LACKS],
 };
 
 /** The message key of a reason's plain words (`attention` catalog). */

@@ -47,6 +47,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store as attention
+from agent_hub.attention.derive import END_UNCHECKED, ENDED_EARLY
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered
 from agent_hub.tasks.pending import pending_sql, silent_sql
@@ -75,7 +76,7 @@ from .rules import (
 Connection = psycopg.Connection[Any]
 MAX_TODOS = 100
 """The to-dos a row names at most, the bound of `contracts/audit/task.supervision.json`; the key counts the same."""
-CALM = frozenset({("done", "idle"), ("blocked", "pulls_unfinished")})
+CALM = frozenset({("done", "idle"), ("blocked", "pulls_unfinished"), ENDED_EARLY, END_UNCHECKED})
 """The attention records under which the task shows nothing else a person or the platform does."""
 _NEWEST = (
     "(SELECT s.event IN ('woken', 'escalated') AND " + store.OF_TODOS.format(row="s") + " FROM hub.task_supervision s"

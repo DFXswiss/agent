@@ -23,7 +23,9 @@ The rule (`held`, None when it holds) reads the hub's own rows only. The task is
    adopted, pushed, rebased, resolved the conflicts of or gave its title is still open (`open_pull`);
 7. no to-do of it is open, whatever the switch `task_todos` says;
 8. the early-stop check (`agent_hub.earlystop`) does not say the work was broken off: that turn end has no case, or one
-   decided `legitimate`; an undecided or continued case and every other decision keep the task open;
+   decided `legitimate`; an undecided or continued case and every other decision keep the task open, and so does a
+   device whose runner does not report the check (`agent_hub.tasks.pending.end_unchecked_sql`), since no case proves
+   nothing then. The attention record names the reason (`SHOWN`, section 7 of the decision);
 9. nobody else leads it: no working mode is on but `auto_merge`, which only decides about pull requests and gives the
    task no work, it is no hosted orchestrator's task and no process analysis, and no urgency hold of the session is
    open.
@@ -57,15 +59,21 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS as HOSTED_ROWS
+from agent_hub.attention import store as attention
+from agent_hub.attention.derive import END_UNCHECKED, ENDED_EARLY, RESTS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, audit, close_task, lock_task
-from agent_hub.tasks import completion, obligations
+from agent_hub.tasks import completion, obligations, pending
 
 Connection = psycopg.Connection[Any]
 REASON = "result_delivered"
-QUIET = timedelta(minutes=15)
+UNCHECKED = "early_stop_unknown"
+"""The word of `held` for a turn whose runner does not report early stops."""
+SHOWN = {completion.EARLY: ENDED_EARLY[1], UNCHECKED: END_UNCHECKED[1]}
+"""The reasons of the rule a person sees as the reason of the attention record: `held`'s word → the record's reason."""
+QUIET = pending.REST
 """How long a task rests before it is closed: the bound the hub gives a wake to reach its session
 (`agent_hub.supervision.rules.DELIVERY_BOUND`), so nothing the platform still hands over is overtaken by the close."""
 LIMIT = 200
@@ -91,7 +99,8 @@ _CANDIDATES = (
     "SELECT f.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.state = 'idle' AND t.open_todos = 0"
     " AND t.analysis IS NULL AND t.state_at <= %(quiet)s"
     f" AND (t.state_at > %(since)s OR {SLOT} OR {CHANGED})"
-    " AND (SELECT a.category = 'done' AND a.reason = 'idle' FROM hub.task_attention a WHERE a.task_id = t.id)"
+    f" AND (SELECT a.reason IN ({', '.join(repr(reason) for reason in RESTS)}) FROM hub.task_attention a"
+    " WHERE a.task_id = t.id)"
     " AND (SELECT bool_or(s.state IN ('idle', 'suspended')) FROM hub.session s WHERE s.task_id = t.id"
     " AND s.depth = 0) OFFSET 0) f WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
 )
@@ -186,14 +195,14 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
     if output is None or output < began or (prompt is not None and output <= prompt):
         return Held("no_answer")
     if broken_off:
-        return Held("early_stop")
+        return Held(completion.EARLY)
     found = supervision.read(connection, task_id, now)
     if found is None or found.session_state not in ("idle", "suspended") or found.running:
         return Held("works")
     if found.stopped or found.interrupted:
         return Held("stopped")
     if found.attention != ("done", completion.IDLE):
-        return Held("attention")
+        return Held(UNCHECKED if found.attention == END_UNCHECKED else "attention")
     if found.person_at is None or found.person_at >= ended:
         return Held(completion.PROMPT)
     reopened = completion.reopened_at(connection, task_id)
@@ -208,9 +217,22 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
     return Held(owed) if owed is not None else Held(None, session, ended, len(pulls))
 
 
+def _show(connection: Connection, task_id: UUID, why: str, now: datetime, effects: Effects) -> None:
+    """Derive the task's attention record again when it does not say yet what `held` found (`SHOWN`), or still says
+    it although something else keeps the task open now: time makes these records, no write of the task does. A record
+    that is right costs one read and no lock."""
+    row = connection.execute("SELECT reason FROM hub.task_attention WHERE task_id = %s", (task_id,)).fetchone()
+    stored = None if row is None else row[0]
+    if stored != SHOWN.get(why) and (why in SHOWN or stored in SHOWN.values()):
+        attention.refresh(connection, task_id, now, effects)
+
+
 def close_if_delivered(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
-    """Close the task when its result is delivered (module docstring); whether this call closed it."""
-    if held(connection, task_id, now).why is not None:
+    """Close the task when its result is delivered (module docstring), or show why its end is none (`_show`); whether
+    this call closed it."""
+    why = held(connection, task_id, now).why
+    if why is not None:
+        _show(connection, task_id, why, now, effects)
         return False  # most candidates: neither the audit lock nor the row is taken
     task = lock_task(connection, task_id)
     found = held(connection, task_id, now)

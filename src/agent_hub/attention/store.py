@@ -24,10 +24,11 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
-   `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
-   step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
-   1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
+   ADR-4581), as of `blocked/ended_early` and `done/end_unchecked` the end of the turn (ADR-4681). A new row starts
+   with `seq` 1 and `since` = the task's last state change. The `since` of an open step (rule 1a) is always the time
+   the step was captured, so a record that is derived again and a step that was closed and opened again keep the step's
+   age. `need` is what the agent on an open step waits for (rule 1a); it is never served, and its start counts as an
+   occasion (`seq` +1, `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
@@ -59,6 +60,8 @@ from agent_hub.attention.derive import (
     BLOCKING_CODES,
     CLOSED,
     DONE,
+    END_UNCHECKED,
+    ENDED_EARLY,
     GITHUB_WAIT,
     MODEL_REFUSED,
     MODEL_RETRY,
@@ -86,6 +89,7 @@ from agent_hub.orchestration import events
 from agent_hub.sessions.derive import RESUMING, STARTUP
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
+from agent_hub.tasks.pending import REST, end_unchecked_sql, ended_early_sql
 
 Connection = psycopg.Connection[Any]
 FRAME = "attention"
@@ -173,6 +177,11 @@ _LINK_OPEN = (
 """The task has a link of a session that is neither merged nor closed (`pr_link_task_open`)."""
 _SUBAGENT_WORKS = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
 """The states of a subagent that works or is on its way to work (rule 5)."""
+_RESTED = (
+    "t.state = 'idle' AND t.state_at <= %(now)s::timestamptz"
+    f" - make_interval(secs => {int(REST.total_seconds())})"
+)
+"""The task is idle and rested for `REST`: only then the end of its last turn is judged (rule 6, ADR-4681)."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -212,7 +221,12 @@ _INPUTS = (
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # rule 6 (ADR-4681 section 7): the last turn stopped early, or nobody knows, because its runner does not report it.
+    # The device tells only the runner it runs now, so a record that says so of this rest stays when it was updated.
+    f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} ELSE false END,"
+    f" CASE WHEN {_RESTED} THEN COALESCE(a.reason = '{END_UNCHECKED[1]}' AND a.since = t.state_at, false)"
+    f" OR {end_unchecked_sql('t.id')} ELSE false END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -479,7 +493,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked = row[25:31]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -508,6 +522,8 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        ended_early=bool(ended_early),
+        end_unchecked=bool(end_unchecked),
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
@@ -566,6 +582,12 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
         seq, since = current.seq, read.state_at
+    elif (derived.category, derived.reason) in (ENDED_EARLY, END_UNCHECKED):
+        # the beginning is the end of the turn, not the pass that looked (E-106); never of an open step (rule 1a)
+        entered = derived.category != current.category or (
+            derived.category in OCCASIONS and (derived.reason, derived.ref_id) != (current.reason, current.ref_id)
+        )
+        seq, since = current.seq + entered, read.state_at
     elif derived.category != current.category:
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:

@@ -35,7 +35,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import pulls, store
-from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
+from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS, RESTS
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
@@ -91,13 +91,16 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
     """The idle tasks whose open pull requests lack something else than their record names, and what (module
     docstring)."""
     with connection.transaction():
-        stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *PULL_LACKS],)).fetchall()
+        stored = connection.execute(_PULLED, ([MERGE[1], *RESTS, *PULL_LACKS],)).fetchall()
     found: dict[UUID, str] = {}
     for start in range(0, len(stored), PULLED):
         part = stored[start : start + PULLED]
         with connection.transaction():
             lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now, every=True)()
-        found |= {task_id: lacks.get(task_id, IDLE) for task_id, reason in part if lacks.get(task_id, IDLE) != reason}
+        for task_id, reason in part:
+            lack = lacks.get(task_id, IDLE)
+            if lack != (IDLE if reason in RESTS else reason):
+                found[task_id] = lack
     return found
 
 

@@ -217,6 +217,12 @@ it holds no ordinary placed VM to the cap and samples a placed test VM as a work
 (`runner_raises/PR-3683.json`) may also delete the disk of a stopped VM the hub still keeps. `MINIMUM` stays below it:
 such a runner gets all other work, only no placed work VM (`keeps_disks`), and its sessions start their work VMs on
 their own device as with the switch `work_vm_anywhere` off."""
+EARLY_STOP_VERSION = 31
+"""The first runner version that hands its guests the early-stop rule and reports the turns it finds
+(`agent_hub.earlystop`): the number of the raise `runner_raises/ADR-2194.json` in merge order (module docstring, "One
+file per raise"; `tests/platform/test_runner_raises_guard.py` compares the two). From an older or unknown runner the
+absence of a report says nothing about the end of a turn (`reports_early_stops_sql`, ADR-4681 section 7). It gives and
+withholds no work, so `MINIMUM` stays below it."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"
@@ -268,6 +274,12 @@ def keeps_disks(version: int | None) -> bool:
 def keeps_disks_sql(alias: str) -> str:
     """`keeps_disks` as SQL over a device `alias` of `hub.device` (NULL, unknown, does not)."""
     return f"COALESCE({alias}.runner_version >= {KEPT_DISK_VERSION:d}, false)"
+
+
+def reports_early_stops_sql(alias: str) -> str:
+    """SQL over a device `alias` of `hub.device`: its running runner reports the turns that stopped early
+    (`EARLY_STOP_VERSION`; NULL, unknown, does not)."""
+    return f"COALESCE({alias}.runner_version >= {EARLY_STOP_VERSION:d}, false)"
 
 
 def withheld(below: bool, state: str) -> bool:

@@ -20,6 +20,7 @@ import pytest
 from agent_hub.contexts import jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.runner_version import EARLY_STOP_VERSION
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, pending
@@ -37,6 +38,17 @@ def first_pass() -> Iterator[None]:
     jobs._after[0] = delivered.FIRST
     yield
     jobs._after[0] = delivered.FIRST
+
+
+def runs_version(ops: Ops, version: int | None) -> None:
+    """The device runs a runner of this version (None: it named none)."""
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+
+
+@pytest.fixture(autouse=True)
+def checks_turn_ends(ops: Ops) -> None:
+    """The device runs a runner that reports early stops (ADR-4681 section 7); the test fleet's is older."""
+    runs_version(ops, EARLY_STOP_VERSION)
 
 
 def _pass(ops: Ops) -> int:
@@ -487,6 +499,8 @@ ENDED_WAITS: dict[str, Callable[[Ops, str, str], None]] = {
     **{case: wait for case, (wait, _why_open) in WAITS.items() if case != "person"},
     "person": _credit,  # nobody waits for the answer of a question any more (ADR-2911), but a person tops up a balance
     "prompt_waits": _prompted,
+    "early_stop_undecided": _undecided,
+    "early_stop_final": _broken_off,
 }
 
 
@@ -561,6 +575,110 @@ def test_a_pushed_pull_request_that_ended_keeps_nothing_open(ops: Ops) -> None:
     _wait(ops)
     assert (_why(ops, task), _pass(ops)) == (completion.PULLS_OPEN, 0)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE head_sha = %s", HEAD)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+# ------------------------------------------------------------------------------------------ a turn that stopped early
+
+
+def _record(ops: Ops, task: str) -> tuple[Any, ...]:
+    """The stored attention record, which page, CLI and Agent API read: category, reason, ref and beginning."""
+    query = "SELECT category, reason, ref_id::text, since FROM hub.task_attention WHERE task_id = %s"
+    return tuple(ops.desk.rows(query, task)[0])
+
+
+@pytest.mark.parametrize("decisions", [(), ("limit",)])
+def test_a_task_whose_turn_stopped_early_stays_open_and_says_so(ops: Ops, decisions: tuple[str, ...]) -> None:
+    """Red before: the task stayed `done/idle`, "Result ready", and nothing said why the hub left it open."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    _early_stop(ops, task, session, *decisions)
+    _wait(ops, QUIET - 1)
+    assert _pass(ops) == 0
+    assert _record(ops, task)[:2] == ("done", "idle")  # a continuation the hub ordered may still be on its way
+    _wait(ops, 1)
+    assert _pass(ops) == 0
+    shown = ("blocked", "ended_early", session, ended)
+    assert _record(ops, task) == shown
+    _wait(ops, 60)
+    assert _pass(ops) == 0
+    assert _record(ops, task) == shown
+    assert _state(ops, task)[0] == "idle"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_the_next_turn_ends_the_record_of_an_early_stop_and_the_task_closes(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "ended_early")
+    _prompt(ops, task)
+    _turn(ops, session)
+    assert _record(ops, task)[:2] == ("done", "idle")
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_a_late_decision_that_the_end_was_legitimate_closes_the_task(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "ended_early")
+    ops.desk.execute(
+        "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, reason, at)"
+        " SELECT %s, case_id, org_id, wg_id, task_id, session_id, 'final', 'legitimate', %s"
+        " FROM hub.early_stop_event WHERE task_id = %s AND event = 'found'",
+        *(str(uuid7()), ops.hub.clock(), task),
+    )
+    assert _pass(ops) == 1  # the rule derives the record now and never reads the stored one
+    assert _closed(ops, task)
+
+
+@pytest.mark.parametrize("decision", pending.SETTLED)
+def test_a_settled_early_stop_keeps_no_task_of_ended_pull_requests_open(ops: Ops, decision: str) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _early_stop(ops, task, session, decision)
+    _merged(ops, task, session)
+    _stored_at_rest(ops, task)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    [close] = audit_rows(ops.desk, "task.close")
+    assert close[3]["reason"] == completion.REASON
+
+
+@pytest.mark.parametrize("version", [None, EARLY_STOP_VERSION - 1])
+def test_a_task_of_a_runner_that_reports_no_early_stops_stays_open_as_unknown(ops: Ops, version: int | None) -> None:
+    """Red before: no case was read as a finished turn. A runner updated later says nothing about that turn."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    runs_version(ops, version)
+    _wait(ops)
+    assert _why(ops, task) == delivered.UNCHECKED
+    assert _pass(ops) == 0
+    shown = ("done", "end_unchecked", None, ended)
+    assert _record(ops, task) == shown
+    runs_version(ops, EARLY_STOP_VERSION)
+    assert _pass(ops) == 0
+    assert _record(ops, task) == shown
+    _prompt(ops, task)
+    _turn(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1  # a turn of the newer runner is checked
+    assert _closed(ops, task)
+
+
+def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -> None:
+    """The merge is the proof of the end there, not the turn (`completion`)."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    runs_version(ops, None)
+    _merged(ops, task, session)
+    _stored_at_rest(ops, task)
+    _wait(ops)
     assert _pass(ops) == 1
     assert _closed(ops, task)
 

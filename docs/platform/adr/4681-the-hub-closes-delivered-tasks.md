@@ -54,7 +54,7 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 5. Nobody reopened the task since that turn began.
 6. Every pull request it opened ended and owes nothing, and none its own work is in is open.
 7. No to-do of it is open.
-8. The early-stop check has no case for that turn end, or found it legitimate.
+8. The early-stop check has no case for that turn end, or found it legitimate, and the device's runner reports that check (section 7).
 9. No working mode, orchestrator, process analysis or urgency hold leads it.
    The mode `auto_merge` leads no task: it only decides about pull requests.
 
@@ -124,6 +124,23 @@ Every rule that closes a task shares one check of it (`agent_hub.tasks.completio
 - A closed task is an end, and `result_delivered` is the reason of its audit row.
 - The states a waiting task shows are not changed here; that is the decision E-106 announces.
 
+### 7. A turn that stopped early is no end
+
+A turn that ends with a question in plain text, an announced step or open work has not finished its task.
+The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to-the-end.md)) and the hub keeps it as a case.
+
+- After 15 minutes without a new turn, the attention record of such an idle task is `blocked/ended_early`, with the end of the turn as its beginning.
+  Like every other `blocked` record it tells the task's owner once.
+- A case the hub decided as `legitimate`, or for a session with its own rules of rest, gives no such record.
+- Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
+  The agent's own report still does: with it, the agent named the end.
+- A runner below the version that brought the check reports nothing, so its silence proves no end.
+  Such a task is `done/end_unchecked` and is not closed as a delivered result; the rule of the ended pull requests closes it as before, since the merge is its proof.
+- That version is the number of the raise file `ADR-2194.json` in develop's merge order (`EARLY_STOP_VERSION`), and a test fails when another raise moves it.
+- The hub knows only the runner a device runs now.
+  A record that already says `end_unchecked` therefore stays for that rest after an update.
+- The job `contexts.pulls_done` writes both records, since time makes them and no event; the page, the CLI and the Agent API read the one stored row.
+
 ## Consequences
 
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
@@ -133,7 +150,10 @@ Every rule that closes a task shares one check of it (`agent_hub.tasks.completio
 - A finished task whose device was retired stays open until a person closes it.
 - A conversation somebody leaves for 15 minutes is closed; the next prompt opens it again.
 - A task that ends with a question in plain text stays open while the early-stop check has not found the end legitimate.
-  A device that does not run that check reports no case, and such a task closes.
+  So does a task whose pull requests all ended.
+- A finished task on a device with an older runner stays open until a person closes it or a newer runner ran a turn of it.
+- A turn on a runner updated within the 15 minutes after it counts as checked, because the hub keeps no version per turn.
+- The guest checks only a turn whose instruction asked for work, so a question that ends the answer to a mere question is not found, and such a task closes.
 - A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.
 
 ## Alternatives

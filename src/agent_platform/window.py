@@ -927,6 +927,14 @@ RECORDS = {
         " always does (agent-platform task edit --task {task} --urgency urgent)."
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
+    ("blocked", "ended_early"): (
+        "The session ended its last turn with a question, an announced step or open work, and nothing continued it: the"
+        " task is not finished; a prompt starts the next turn."
+    ),
+    ("done", "end_unchecked"): (
+        "The session finished its turn; whether the work is finished is unknown, because its computer does not report"
+        " turns that stop early."
+    ),
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
 the person at the window, by category and reason."""

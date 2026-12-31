@@ -84,6 +84,7 @@ BY_RECORD = {
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
+    "blocked/ended_early": "failed",  # ADR-4681: the last turn stopped early and nothing continued it
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -94,6 +95,7 @@ BY_RECORD = {
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
+    "done/end_unchecked": "result",  # ADR-4681: a result, but whether the turn stopped early is unknown
     # what an open pull request of the resting task lacks (contracts/changes/PULL-LACKS.md)
     "done/pull_late_silent": "pull",
     "done/pull_late_change_unread": "pull",

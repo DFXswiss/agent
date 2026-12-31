@@ -4,6 +4,8 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
 
 - `audit/task.close.json`: the reason `result_delivered` (by `system`), with `at`, the end of the turn that delivered the result, and `pulls` where the task opened pull requests.
 - `audit/task.supervision.json`: the optional `todos`, the number of open to-dos a wake or an escalation names; `pulls` is 0 then.
+- `enums/attention.json`: the reasons `blocked/ended_early` (the last turn stopped before its work was finished) and `done/end_unchecked` (the device's runner does not report that check, so nobody knows).
+  A client that does not know them shows the generic text of their category.
 - No route, no operation and no enum of a device changes: the wake is a notice of the existing kind `supervision` with another text and line, which every runner that takes this kind hands to the session.
-- No migration: `hub.task_supervision.heads` holds `{todo}` entries for such a row.
+- No migration: `hub.task_supervision.heads` holds `{todo}` entries for such a row, and `hub.task_attention.reason` takes every reason of the form (0021).
 - An older hub or client reads both audit rows as before; the new values only appear once this hub writes them.

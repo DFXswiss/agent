@@ -33,7 +33,8 @@
         "conflict_untold",
         "urgency_hold",
         "pulls_unfinished",
-        "model_refused"
+        "model_refused",
+        "ended_early"
       ]
     },
     {
@@ -56,6 +57,7 @@
         "idle",
         "closed",
         "unstarted",
+        "end_unchecked",
         "pull_late_silent",
         "pull_late_change_unread",
         "pull_late_merge_unknown",

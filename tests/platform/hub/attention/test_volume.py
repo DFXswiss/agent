@@ -30,17 +30,19 @@ EXPECTED = {
 
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 """A random UUID with the version digit of a UUIDv7 (the contracts accept only those IDs)."""
+STEP = "interval '500 milliseconds'"
+"""Between two tasks: all rested for less than 15 minutes, after which the end of a turn is judged (ADR-4681)."""
 _TASKS = """
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at, last_activity_at,
   closed_at)
 SELECT {V7}, %(org)s, (%(wgs)s::uuid[])[1 + i %% %(groups)s],
   CASE WHEN i %% 2 = 0 THEN %(writer)s::uuid ELSE %(reader)s::uuid END, s.state,
   CASE s.state WHEN 'failed' THEN 'agent_exited' WHEN 'scheduling' THEN 'device_offline' END,
-  %(now)s - i * interval '1 second', %(now)s - i * interval '1 second', %(now)s - i * interval '1 second',
-  CASE WHEN s.state = 'closed' THEN %(now)s - i * interval '1 second' END
+  %(now)s - i * {STEP}, %(now)s - i * {STEP}, %(now)s - i * {STEP},
+  CASE WHEN s.state = 'closed' THEN %(now)s - i * {STEP} END
 FROM generate_series(0, %(last)s) i
 CROSS JOIN LATERAL (SELECT (%(states)s::text[])[1 + i %% 5] AS state) s
-""".replace("{V7}", V7)
+""".replace("{V7}", V7).replace("{STEP}", STEP)
 _MAIN = """
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, state_reason, created_at)
 SELECT {V7}, t.id, t.org_id, t.wg_id, t.owner_id, 0,

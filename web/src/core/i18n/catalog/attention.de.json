@@ -79,6 +79,8 @@
   "reason.urgency_hold": "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp",
   "reason.pulls_unfinished": "Der Agent hat aufgehört, obwohl Reviews eines von ihm geänderten Pull Requests fehlen oder To-dos des Tasks offen sind – die Erinnerung der Plattform hat sie nicht erledigt",
   "reason.model_refused": "Angehalten – der Modellanbieter hat die Anfrage abgelehnt (Ratenlimit, Überlastung oder verweigerter Zugang), und nichts läuft von selbst weiter",
+  "reason.ended_early": "Der Agent hat vor dem Ende der Arbeit aufgehört",
+  "reason.end_unchecked": "Unbekannt, ob die Arbeit fertig ist",
   "reason.github_wait": "Wartet auf GitHub-Kontingent",
   "reason.github_wait.at": "Wartet auf GitHub-Kontingent – prüft erneut um {time}",
   "reason.model_retry": "Läuft nach einem Fehler des Modellanbieters weiter",
