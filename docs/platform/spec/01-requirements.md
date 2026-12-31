@@ -1525,7 +1525,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-49
   - Ref: [E-49](../KONZEPT.md#e-49)
   - Rule (short): An AI agent acting for a user has the same standing as that user: whatever the user may do on the platform, the agent may do in the same way and with the same effect (same rights, same checks, same attribution in audit, consumption and GitHub), also under an own identity of the agent;
-    an inequality is allowed only where a written exception names the case and the reason (WebAuthn ceremonies, the person's passkey approval of a new main orchestrator, solving a check for humans), any other is a defect.
+    an inequality is allowed only where the list of [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names the case (E-106), any other is a defect.
   - Status: teils
   - Where: [ADR-056](../adr/056-delegated-agent-access.md), `agent_hub/agents/scope.py`, [agent-parity.md](../agent-parity.md); open: consumption per person for an agent with its own identity ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-50
@@ -1917,6 +1917,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Anything that alters what the user sees must appear in the open app within one second, pushed from the source to the page and never fetched by an interval; a periodic comparison may only detect lost events, and a Reload has to start a fresh comparison with the source immediately.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Hard rule: every event reaches the user in under one second, event-based"), `REVIEW.md` ("Hard rule: every event reaches the user in under one second"), `README.md`
+- ID: E-106
+  - Ref: [E-106](../KONZEPT.md#e-106)
+  - Rule (short): An agent with full access is never refused, limited, delayed or silently ignored where its person is not; the same action has the same effect with its follow-up effects, no step goes back to the person, and no command reports success when a part was refused.
+    Only the owner adds an exception to the one list, and parity is measured by the effect.
+  - Status: offen
+  - Where: [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (rule, guards, exceptions); [agent-parity-inventory](../agent-parity-inventory/README.md); `CONTRIBUTING.md` ("Rules for every change"), `REVIEW.md` ("An agent with full access is never restricted (E-106)")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

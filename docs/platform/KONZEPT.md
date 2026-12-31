@@ -1517,6 +1517,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ungleichbehandlung ist ein Fehler und wird behoben.
   Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
   es mindert seine Wirkung nicht.
+- **Geändert durch [E-106](#e-106)** (2026-12-31): Eine geschriebene Notiz genügt nicht mehr.
+  Erlaubt ist eine Ungleichbehandlung nur, wenn sie in der Liste von [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) Abschnitt 4 steht, und in diese Liste kommt nur, was der Auftraggeber ausdrücklich für diesen Fall entschieden hat.
+  Diese Liste ersetzt die Aufzählungen der Ausnahmen in diesem Eintrag.
 - **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
   ist, dass ein ki agent gleichberechtigt mit einem menschen sein muss, ich bin der meinung das haben wir klar als
   anfgorderung definiert, wenn das nicht klar als regel drinsteht dann muss das ergänzt werden“
@@ -4327,6 +4330,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      The person's own steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
      This replaces, for the hosted orchestrator, the limit to capturing tasks, managing sessions and looking things up.
      Supplement of 2026-12-27: of the releases only the merge into a production branch stays the person's own step; either orchestrator may have the hub merge the release pull request `develop` -> `staging` under a release grant of the person ([E-60](#e-60), supplement of the same day).
+- **Geändert durch [E-106](#e-106)** (2026-12-31): Both kinds of agent are also equal to their person.
+  Which confirmations and steps stay with the person says the list of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 alone; a restriction that hits both kinds alike but is not listed there is a defect as well.
 - **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
   Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
   (Auftrag vom 2026-12-19, über den Agenten erteilt.)
@@ -4858,6 +4863,37 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md`, `REVIEW.md` ("Hard rule: every event reaches the user in under one second") and `README.md`.
   What the built state still does by an interval stands under [Offene Abweichungen](#d-offen).
 
+<a id="e-106"></a>
+
+### E-106 – An agent with full access is never restricted compared with its person
+
+- **Datum:** 2026-12-31
+- **Rule:**
+  1. **Never less than the person.**
+     When a person gave an agent full access, the platform never refuses, limits, delays or silently ignores an action of that agent that the person may do with the same rights.
+  2. **Being an agent is no reason.**
+     That an agent asks is never by itself a reason for a refusal or for another result.
+  3. **The same effect.**
+     The same action has the same effect, follow-up effects included: what the hub accepts, keeps and applies later counts from the agent wherever it counts from the person.
+  4. **No step back to the person.**
+     A person is never sent to the web page, to a click or to another manual step for something they asked their agent to do.
+  5. **No false success.**
+     A command never reports success when a part of its effect was refused.
+  6. **Limits.**
+     An agent never gets more than its person has, and never the rights of another person.
+     A session or a subagent that was not given full access keeps its own limits ([E-72](#e-72)), and the audit names the agent and the person.
+  7. **Exceptions only by the owner.**
+     The deliberate exceptions stand in one complete list, [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
+     None is added without the owner's explicit decision that names the case, and a restriction that is not listed is a merge blocker of every review.
+  8. **Measured by the effect.**
+     Parity is proven by the same outcome of the same action, never by the existence of a command.
+- **Bezug:** Changes [E-49](#e-49): a written note alone no longer justifies a difference.
+  Changes [E-91](#e-91) in the same point, and keeps its equality of the two kinds of agent.
+  Sharpens [E-04](#e-04) and [E-27](#e-27).
+  Keeps [E-39](#e-39), [E-55](#e-55), [E-60](#e-60) and [E-102](#e-102), whose steps of the person are entries of that list.
+- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md); the rule texts are `CONTRIBUTING.md` ("Rules for every change") and `REVIEW.md` ("An agent with full access is never restricted (E-106)").
+  The [inventory](agent-parity-inventory/README.md) names what the built state still does differently, see [Offene Abweichungen](#d-offen).
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5266,6 +5302,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
     Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
   - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
+- Regel / Stelle: [E-106](#e-106) An agent with full access is never restricted compared with its person
+  - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in places no exception covers; the [inventory](agent-parity-inventory/README.md) lists them as "unintended".
+    Further written restrictions have no decision of the owner that names the case ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 5).
+  - Schließt: the repair of every place the inventory calls "unintended", the two guards of ADR-4749 section 3, and for each restriction of its section 5 the repair or the owner's decision
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.

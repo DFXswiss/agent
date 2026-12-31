@@ -253,6 +253,8 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
 - *Way for the person:* the orchestrator says so and points the person to the web (the task page, "Arbeitsweisen"),
   where the person switches the mode on (session rules, section "Hosted orchestrator").
 - [KONZEPT.md part D](../KONZEPT.md#d-offen) lists the open decision with both variants.
+- *Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md):* this exception has ended.
+  [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) lets the hosted orchestrator switch a mode on for its person, and nobody is pointed to the web for it.
 
 **Forbidden, enforced by the platform** (not only by the prompt):
 - **No operation type at all**: the built-in profile `orchestrator` allows the empty set.

@@ -59,6 +59,15 @@ The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text t
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+- **An agent with full access is never restricted compared with its person** ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)): when a person gave an agent full access, the platform never refuses, limits, delays or silently ignores an action of that agent that the person may do with the same rights.
+  That an agent asks is never by itself a reason for a refusal or for another result.
+  The same action has the same effect, follow-up effects included: an event, a record or a setting of the agent counts wherever the same one of the person counts.
+  Never send a person to the web page, to a click or to another manual step for something they asked their agent to do.
+  Never let a command report success when a part of its effect was refused; it names the part and the reason.
+  An agent never gets more than its person has and never another person's rights; a session or subagent that was not given full access keeps its own limits; the audit names the agent and the person.
+  The deliberate exceptions stand in ADR-4749 section 4 alone.
+  Never add one, in code or in text, without the owner's explicit decision that names the case; no other text permits a difference, whatever it says.
+  Parity is measured by the effect and not by the existence of a command: a new writing route comes with its case in the guard that runs the action once as the person and once as their agent.
 - **Local agents and the hosted orchestrator have the same platform actions** ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every action available on agent.dfx.swiss to a locally connected agent is equally available to the hosted platform orchestrator, and vice versa.
   With the same user rights, resource, state and inputs, both have the same effective capabilities, scope, approval requirements and results.
   Connection origin alone never grants or denies a platform action.
@@ -609,7 +618,7 @@ The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text t
   - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
   - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends a merge manager, on its person's word and with that person's rights at the hub.
     Every admin of the organization has the right to set grants, and needs none for their own request into a base that is no release branch (ADR-1660, amendment of 2026-12-29); `github.merge` of a session always needs one.
-  - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, the release route, and **A person's own act** above.
+  - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, the release route, and **A person's own act** above (ADR-4749 section 4, X6, X8 and X9).
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
@@ -628,9 +637,9 @@ The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text t
   A person still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   That person merges them on the pull request's page of the platform or on GitHub (**A person's own act** above).
   The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
-  A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never writes a merge itself and never switches auto-merge on, and it may switch it off.
+  A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent that acts as a session never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
-  The one exception is the user's hosted orchestrator, which switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).
+  A locally connected agent and the hosted orchestrator are no such session: each switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
 - **A test or a review you started yourself runs to the end.**
   This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head.
   Only the agent that started it, or a person, may decide to stop it.

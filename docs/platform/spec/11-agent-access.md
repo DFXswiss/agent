@@ -453,7 +453,14 @@ classes `browser` and `agent` (and on anonymous routes), with the user's rights 
 query.
 Equality is the default for routes added later; rule [E-49](../KONZEPT.md#e-49) makes it binding for rights and
 attribution too, also for an agent with its own identity (§5.6).
-Exceptions (one list, each with its reason; only what needs
+
+**Never less than the person** ([E-106](../KONZEPT.md#e-106), [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+An agent with full access is never refused, limited, delayed or silently ignored where its user is not, and being an agent is never by itself a reason for another result.
+The same action has the same effect, also in what the hub accepts, keeps and applies afterwards.
+No command sends the user to the web page for something it was asked to do, and none reports success when a part of its effect was refused.
+The deliberate exceptions are the entries of ADR-4749 section 4 alone; where this specification describes another restriction, it describes a defect of the built state, not a permission, and the [inventory](../agent-parity-inventory/README.md) lists it.
+
+Exceptions of the gate for every agent (`EXCEPTIONS`, one list, each with its reason; only what needs
 the user's authenticator): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
 passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
@@ -502,6 +509,7 @@ The write's own transaction judges the lead once more under the audit lock, so a
 A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
+That a named agent is held back where its user is not has no decision of the owner yet (ADR-4749 section 5, U6).
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
 There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
 
@@ -642,6 +650,7 @@ source, the hub's registered routes and the tool's parser of the same checkout a
 section or route of the web client has no row, when a route the browser calls has no `done` row (or only `n/a` and
 `pending` rows with their reason), when a `done` row names a command the tool lacks, or when a command has no example
 in the agent guide.
+A command counts only with the same effect as the action in the web client (E-106); the guards of [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 3 prove the effect, this test proves only that the command exists.
 `agent-platform api <METHOD> <path> [--body <json>|-]` sends any signed request and prints the
 verified answer; it is a fallback, not the way for any action of the web client.
 One row per command group (the
@@ -1660,8 +1669,7 @@ The end-to-end scenarios of the agent access are E2E-49 and E2E-50 (`07-testing.
 are other scenarios).
 Everything else below is part of this package.
 
-Hub: resolver, route parity (every registered user route admits an active agent, the exception list exactly the
-WebAuthn ceremonies and `POST /v1/me/agents`), an agent cannot confirm a pairing, a second pairing leaves the first
+Hub: resolver, route parity (every registered user route admits an active agent, the exception list exactly `EXCEPTIONS` of §6), the same effect as the person for every writing route (ADR-4749 section 3), an agent cannot confirm a pairing, a second pairing leaves the first
 active (two `confirmed`/`active` rows, also under concurrent confirmations; an agent entry without `alongside`
 refused with `client_outdated`, an `alongside` batch refused with `peer_outdated` while a device lacks
 `log.agents_alongside`, ADR-432), notifications of account-changing agent actions, per-source limit, pairing life cycle, gesture

@@ -10,10 +10,12 @@ signed call) stays as a fallback, but it is the only way for no action.
 Rule [E-49](KONZEPT.md#e-49) (2026-12-01) widens this from functions to standing: an agent acting for a user has the
 same rights, checks and attribution (audit, consumption, GitHub) as that user, also under an own identity of the agent
 (ADR-082).
-A difference is allowed only where a written exception names the case and the reason – the `n/a` rows
-below and the `person` row of [Without a person](#without-a-person) are such exceptions; any other difference is a
-defect.
-The known open ones are listed in [KONZEPT part D](KONZEPT.md#d-offen).
+
+Rule [E-106](KONZEPT.md#e-106) (2026-12-31, [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)) says what parity means: an agent with full access is never refused, limited, delayed or silently ignored where its person is not.
+The same action has the same effect, follow-up effects included, and a command that exists but achieves less is no parity.
+A difference is allowed only where ADR-4749 section 4 lists the case; a row below is no exception by itself, and any other difference is a defect.
+This matrix shows only that a command exists; the effect is proven by the guards of ADR-4749 section 3.
+The known open differences are in the [inventory](agent-parity-inventory/README.md) and in [KONZEPT part D](KONZEPT.md#d-offen).
 
 Rule [E-91](KONZEPT.md#e-91) (2026-12-19, [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)) adds a second parity next to this one: for the same user, a locally connected agent, whatever program runs it, and the hosted orchestrator have the same platform actions, capabilities, scope, approval requirements and results.
 A row below that keeps a step from the hosted orchestrator alone describes a gap of ADR-1750 section 4, not an exception; `tests/platform/hub/agents/test_local_hosted_parity.py` holds this parity in the code.
@@ -35,8 +37,8 @@ new screen, section or route of the web client therefore fails the test until it
 button inside an existing screen that calls no new route needs a new row by review.
 
 States: `done` – the command exists, does what the web client does, and is tested; `pending` – another package
-delivers the action in the web client and the tool (the row names it: "package KOR-xx delivers"); `n/a` – no action
-for an agent (the row gives the reason, for example a passkey ceremony or the sign-out of a browser session).
+delivers the action in the web client and the tool (the row names it: "package KOR-xx delivers"); `n/a` – only for what no program can do because it exists only in a browser, for example the sign-out of a browser session, or for a deliberate exception that ADR-4749 section 4 lists, for example a passkey ceremony (the row gives the reason).
+The rows vault-reveal, support-area, support-read-write and release-reviews are neither: they are restrictions without a decision of the owner (ADR-4749 section 5).
 Alternatives in a command are written `a|b`.
 
 **One account model ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); built by AUTH-04 … AUTH-08).**
@@ -545,7 +547,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: release-canary
   - Screen: screens/github-pull (the canary task of the release in the card "Production release": created right after the person's approval, a warning before it without a model access, a failed creation with its reason and "Try again", ADR-1821 section 13)
-  - Command: (none: only a person whose approval counts creates it, and the tool cannot approve a release)
+  - Command: (none: it needs the person's counting approval, which the tool cannot give, and the page creates it right after that; the hub would take it from the person's agent as well)
   - State: n/a
 - Action: deploy-request-show
   - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key with its allowed-signers line)

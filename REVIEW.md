@@ -656,6 +656,26 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
+## An agent with full access is never restricted (E-106)
+
+This is a rule of the owner ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-every-change)): whatever a person may do on the platform, their agent with full access does with the same effect, follow-up effects included.
+The deliberate exceptions are the entries of ADR-4749 section 4 and no others.
+Each of these is a `merge_blocker` with the harm `rule`, unless such an entry covers exactly the case:
+
+- The change compares `author_kind`, `actor_kind`, `principal.kind` or `author_id == actor` so that only the user passes, or only what the user signed.
+- The change adds a route whose authentication class leaves the user's agent out.
+- The change applies `human_only`, `person_act`, `session_paired`, `mode_needs_instruction`, `confirmation_required` or a step confirmation to an agent with full access.
+- The change adds a command that opens the web page, or tells the person to click there, instead of acting.
+- The change adds a follow-up step, such as a job, a projection or a merge rule, that accepts only what the user signed and passes over the same thing from their agent.
+- The change returns a refusal inside a success answer, drops it in a result helper or lets the web client swallow it.
+- The change adds a writing route without its case in the guard that runs each action as the person and as their agent, or exempts a route from that guard.
+- The change adds a row `n/a` to `docs/platform/agent-parity.md` without an entry of ADR-4749 section 4 and without a reason why no program can do it.
+- The change adds or widens an exception, in code or in text, without the owner's decision that names the case.
+- The change gives an agent more than its person has, or the rights of another person, or drops the agent from the audit.
+
+Not a defect of a change: a limit of a session or subagent that was not given full access (E-72), a text or an audit row that only names the agent, and an existing place of the [inventory](docs/platform/agent-parity-inventory/README.md) the change neither touches nor copies.
+A missing feature switch is no defect here either.
+
 ## Local agents and the hosted orchestrator are equal (E-91)
 
 This is a rule of the owner ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent and to the hosted orchestrator.
