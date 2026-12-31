@@ -42,6 +42,8 @@ OBSERVED = 400
 """How many of them wait in the queue for an `observation`; the others for a `reading`."""
 TRIES = 20
 FILLED_TRIES = 4
+MAXIMUM_MS = 500.0
+"""The longest answer of `POST /v1/device/operations` (the default of the list of the response times)."""
 _LIVE = {
     "id": _v7("'live' || i"),
     "task_id": _v7("'task' || i"),
@@ -216,3 +218,7 @@ def test_the_first_start_of_a_child_elsewhere_beside_a_filled_queue(
             f" registration to order ms {[round(until * 1000, 1) for _, until in found]}"
         )
     print(f"\nopen rows once the order stood: {left}; whole drain s {[round(value, 1) for value in drains]}")
+    if variant == "in the registration":
+        slowest = max(ms for ms, _until in [*idle, *filled])
+        assert slowest <= MAXIMUM_MS, f"a registration took {slowest} ms"
+        assert min(left) > 0, "the queue was empty before the order stood, so nothing was measured beside it"

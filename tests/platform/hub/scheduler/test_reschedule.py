@@ -4,6 +4,7 @@ connects, reports capacity or is assigned (03-api.md section 4.6.2; ADR-013; R-0
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -264,17 +265,47 @@ def test_a_failing_signal_entry_is_logged_and_the_drain_goes_on(
             raise RuntimeError("signal work broken")
         ran.append((where, params))
 
-    device, wg = UUID(int=1), UUID(int=2)
+    device, org = UUID(int=1), UUID(int=2)
     monkeypatch.setitem(scheduler_signals._context, "hub", object())
     monkeypatch.setattr(scheduler_signals, "run", run)
     with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
         scheduler_signals.on_device("device.presence", {"device_id": device})
-        scheduler_signals.on_workgroup(wg)
+        scheduler_signals.on_log("log.appended", {"org_id": org})
         scheduler_signals.wait()
     assert "scheduler.signal_failed work=run" in caplog.text
-    assert ran == [(reschedule.BY_WG, (wg,))]
+    assert ran == [(reschedule.BY_ORG, (org,))]
     assert not scheduler_signals._PLACING.pending
     assert not scheduler_signals._PLACING.drain
+
+
+def test_a_start_somebody_asked_for_does_not_wait_behind_the_signals_of_the_devices(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4724: a pass of a device's signal does not end; the session a request leaves meanwhile is placed all the same."""
+    begun, release = threading.Event(), threading.Event()
+    real = scheduler_signals.run
+
+    def run(where: str, params: tuple[Any, ...]) -> None:
+        if where == reschedule.BY_DEVICE:
+            begun.set()
+            assert release.wait(30)
+        else:
+            real(where, params)
+
+    scheduler_signals.bind(desk.hub.app.state.hub)
+    monkeypatch.setattr(scheduler_signals, "run", run)
+    _, session = waiting(desk)
+    desk.online(desk.scene.device)
+    try:
+        signals.emit("device.capacity", device_id=UUID(desk.scene.device.id))
+        assert begun.wait(30)
+        signals.emit("sessions.waiting", wg_id=UUID(desk.wg))
+        while (drain := scheduler_signals._STARTING.drain.get("drain")) is not None:
+            drain.result(30)
+        assert desk.session(session)["device_id"] == desk.scene.device.id
+    finally:
+        release.set()
+        scheduler_signals.wait()
 
 
 def test_registrations_are_discovered() -> None:
