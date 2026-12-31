@@ -14,8 +14,8 @@ two hub calls ADR-1153 adds to or changes answer every single request within 100
   history of `VOLUME_TASKS` further tasks (`VOLUME`: 200,000 sessions, 1,000,000 session transitions, operations,
   events and audit rows, every task's transitions and attention record) and each completing task's own history
   (`OWN`).
-- `POST /v1/device/pr-outcomes` for merges the hub booked from the watch, reported at the stored time without read review
-  facts: a page of `MAX_ITEMS` items of open or of closed tasks, each kept once (`obligations.confirmed`).
+- `POST /v1/device/pr-outcomes` for merges the hub booked from the watch, reported at the stored time without read
+  review facts: a page of `MAX_ITEMS` items of open or of closed tasks, each kept once (`obligations.confirmed`).
 - `POST /v1/device/pr-outcomes` for links the hub booked from its own state (ADR-1316 P8, second slice): a page of
   `MAX_ITEMS` merged items each of whose links has the hub's booking, counted per day instead of written.
 
